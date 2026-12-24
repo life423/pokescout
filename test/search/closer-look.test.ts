@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { randomUUID } from "node:crypto";
 import { createListingReviewer, reconcileListingReading } from "../../server/search/listing-review.ts";
 import { parseCardSearch } from "../../server/search/card-search.ts";
 import type { ListingDetails } from "../../server/ebay/listings.ts";
@@ -91,9 +92,10 @@ const grade = (change: Partial<ConditionAssessment> = {}): ConditionAssessment =
 const maybeCreased = grade({ summary: "A line near the lower center is visible, but a crease cannot be confirmed." });
 const full = (row: Omit<Row, "id">, conditionAssessment: unknown = grade()) => ({ identityReading: reading(row), conditionAssessment, identityConcerns: [] });
 const open = { ...ROWS[0]!, copyright: "Copyright line visible; small print is indistinct." };
-interface Setup { details?: Partial<ListingDetails>; page?: { details: ListingDetails; words: string } | Error }
-async function check(answers: unknown[], first: unknown = reading(ROWS[0]!), { details = {}, page }: Setup = {}) {
-    const asked: string[] = [], saved: unknown[] = [], prompts: any[] = [], pages: string[] = [];
+interface Setup { details?: Partial<ListingDetails>; page?: { details: ListingDetails; words: string } | Error; target?: typeof criteria }
+async function check(answers: unknown[], first: unknown = reading(ROWS[0]!), { details = {}, page, target = criteria }: Setup = {}) {
+    const searchId = randomUUID();
+    const asked: string[] = [], saved: unknown[] = [], prompts: any[] = [], pages: string[] = [], models: string[] = [];
     const reviewer = createListingReviewer({ ready: async () => {}, details: async () => ({ ...listing(ROWS[0]!.title), ...details }),
         images: async (urls: string[]) => urls.map(url => ({ url, dataUrl: "data:image/jpeg;base64,/9j/2Q==" })),
         page: async id => { pages.push(id); if (page instanceof Error) throw page; return page ?? null; },
@@ -102,14 +104,14 @@ async function check(answers: unknown[], first: unknown = reading(ROWS[0]!), { d
             // What is really sent: a key the request builder drops or refuses never reaches the AI.
             const sent: any = publicListingAnalysisBody(request);
             const prompt = JSON.parse(sent.input[0].content[0].text), { closerLook, analysisStage } = prompt;
-            prompts.push(prompt);
+            prompts.push(prompt); models.push(sent.model);
             if (analysisStage === "identity") { asked.push(closerLook ?? "first look"); return closerLook ? reading(ROWS[0]!) : first; }
             asked.push(closerLook ?? "full"); const answer = answers.shift();
             if (answer instanceof Error) throw answer;
             return answer;
         } });
-    const run = (mode: "initial" | "deep") => reviewer({ listingId: listing("").id, searchId: "e13e726a-0323-442a-bd36-e57d5bed6015", criteria, mode });
-    return { asked, saved, run, prompts, pages };
+    const run = (mode: "initial" | "deep") => reviewer({ listingId: listing("").id, searchId, criteria: target, mode });
+    return { asked, saved, run, prompts, pages, models };
 }
 
 test("a full check that leaves the printing open looks closer once and settles it", async () => {
@@ -208,4 +210,66 @@ test("a copyright line filed as a grade is dropped without a second paid answer"
     const { asked, run } = await check([slip]);
     assert.equal((await run("deep")).eligibleForComparison, true);
     assert.deepEqual(asked, ["full"]);
+});
+
+// A December 23 test on real photos: the cheaper AI dropped the "99" of a Shadowless copy, then ruled out two right cards.
+const shadowless = (copyright: string) => full({ ...ROWS[0]!, edition: "shadowless", confidence: "medium", shadow: "absent", copyright });
+const LATE = "©1995, 96, 98 Nintendo, GAMEFREAK ©1999 Wizards", EARLY = "©1995, 96, 98, 99 Nintendo, GAMEFREAK ©1999 Wizards";
+
+test("a Shadowless reading without its years gets one stronger reading, which settles it", async () => {
+    for (const first of ["Copyright line visible; small print is indistinct.", LATE]) {
+        const { asked, run, models } = await check([shadowless(first), shadowless(EARLY)]);
+        const result = await run("deep");
+        assert.deepEqual(asked, ["full", "years"]);
+        assert.notEqual(models[1], models[0]);
+        assert.equal(result.eligibleForComparison, true);
+        assert.equal(result.resolvedIdentity?.find(item => item.field === "edition")?.value, "shadowless");
+    }
+});
+
+test("misread years never turn an open Shadowless copy into a settled Unlimited one", async () => {
+    const { run } = await check([shadowless("Copyright line visible; small print is indistinct."), shadowless(LATE)]);
+    const result = await run("deep");
+    assert.equal(result.eligibleForComparison, false);
+    assert.equal(result.identityTriage, "plausible");
+});
+
+test("a Shadowless search keeps a copy whose years may be misread, and drops a proven Unlimited one", async () => {
+    const target = { ...criteria, edition: "shadowless" as const };
+    const read = await check([shadowless(LATE), shadowless(EARLY)], undefined, { target });
+    assert.equal((await read.run("deep")).eligibleForComparison, true);
+    const open = await check([shadowless(LATE), new Error("no answer"), new Error("no answer")], undefined, { target });
+    const left = await open.run("deep");
+    assert.deepEqual([left.identityTriage, left.verdict], ["plausible", "unclear"]);
+    const unlimited = await check([full({ ...ROWS[0]!, copyright: LATE })], undefined, { target });
+    assert.equal((await unlimited.run("deep")).identityTriage, "rejected");
+});
+
+test("only another photographed name, number or anniversary logo lets a closer look rule a copy out", async () => {
+    const foil = full(ROWS[0]!); foil.identityReading.observations.find(item => item.field === "finish")!.value = "non-holo";
+    const release = full(ROWS[0]!); release.identityReading.printingAssessment.release = "other";
+    const concern = { ...full(ROWS[0]!), identityConcerns: [{ kind: "different-release", photoIndices: [1], evidence: "No symbol visible" }] };
+    for (const answer of [foil, release, concern]) {
+        const { run } = await check([full(open), answer]);
+        const result = await run("deep");
+        assert.equal(result.identityTriage, "plausible");
+        assert.equal(result.conditionAssessment?.grade, 4);
+    }
+});
+
+test("careless item specifics can't undo what the closer look settles", async () => {
+    const { run } = await check([full(open), full(ROWS[0]!)], undefined, { page: { details: { ...listing(""), aspects: { Set: "Yugi", "Card Number": "9/130" } }, words: "" } });
+    assert.equal((await run("deep")).eligibleForComparison, true);
+});
+
+test("a closer look that finds more wear lowers the grade", async () => {
+    const { run } = await check([full(open), full(ROWS[0]!, grade({ grade: 2, cgcGrade: 2, condition: "damaged" }))]);
+    assert.equal((await run("deep")).conditionAssessment?.grade, 2);
+});
+
+test("a hidden number is settled by the photographed name on a proven Base Set print", () => {
+    const value = reading({ ...ROWS[0]!, copyright: LATE }), number = value.observations.find(item => item.field === "number" && item.source === "photo")!;
+    number.value = "hidden by stand";
+    assert.equal(reconcileListingReading(value, listing(ROWS[0]!.title), criteria, photos, at).verdict, "likely-match");
+    assert.notEqual(reconcileListingReading(value, listing("Chansey Base Set Holo"), criteria, photos, at).verdict, "likely-match");
 });

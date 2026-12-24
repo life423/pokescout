@@ -31,7 +31,7 @@ import { listingSourceFingerprint } from "./listing-source.ts";
 import { citeOriginal, enlargedPrint } from "./print-strip.ts";
 import { CONDITION_SCHEMA, DUAL_GRADE_CONDITION_SCHEMA, DUAL_GRADE_CONDITION_INSTRUCTIONS, validateConditionAssessment, unknownCondition, validConditionShape, validDualGradeConditionShape } from "./listing-condition.ts";
 import { withoutConditionSpecifics, withoutConditionWording } from "../../shared/condition-wording.ts";
-import { FULL_PRINTING_SCHEMA, PRINTING_SCHEMA, validatePrintingAssessment, printingGateForSet, namedOriginal, unknownPrinting, observedBaseSetEdition, rawBaseSetEdition, copyrightPrint, anniversaryMarkState, editionStamps } from "./listing-printing.ts";
+import { FULL_PRINTING_SCHEMA, PRINTING_SCHEMA, validatePrintingAssessment, printingGateForSet, namedOriginal, unknownPrinting, observedBaseSetEdition, rawBaseSetEdition, shadowlessYearsOpen, copyrightPrint, anniversaryMarkState, editionStamps } from "./listing-printing.ts";
 import { readReviewContext, repeatsWithheldReview, saveReviewContext, withheldFullReview, type ReviewPhotoEvidence } from "./review-context.ts";
 import { normalizedPhoto } from "../../shared/listing-evidence.ts";
 import { DELIVERY_UNKNOWN, withDelivery } from "../../shared/deals.ts";
@@ -106,6 +106,16 @@ const SECOND_LOOK = {
     printing: "SECOND LOOK: an earlier reading could not settle the printing. Read the label's year, set and edition lines word for word, then inspect the card front: the copyright line (quote the Nintendo years), the expansion symbol area right of the art, the edition-stamp area and the artwork shadow. Mark a feature unreadable only if no photo shows it.",
     photos: "SECOND LOOK: an earlier reading recorded different values for the same field in different photos. Decide from the sharpest, most complete view of the label and card front. Report a conflict only if two clear views truly show different text or a different card.",
 } as const;
+/** Stronger readings of the copyright years one search may buy, at about 5 cents each. */
+const YEARS_LOOKS = 2;
+const yearsLooks = new Map<string, number>();
+function yearsLookLeft(searchId: string): boolean {
+    const used = yearsLooks.get(searchId) ?? 0;
+    if (used >= YEARS_LOOKS) return false;
+    if (yearsLooks.size > 200) yearsLooks.delete(yearsLooks.keys().next().value!);
+    yearsLooks.set(searchId, used + 1);
+    return true;
+}
 /** One more reading of an ungraded copy's photos, aimed at what its full check left open. */
 const CLOSER_LOOK = {
     answer: "",
@@ -566,11 +576,19 @@ export function reconcileListingReading(reading: Extraction, details: ListingDet
         // A holder can hide the "/102". The proven original release prints each Pokémon once, so its photographed name and the
         // digits that do show settle the number, as long as the seller states the same one and no photo disagrees.
         const wanted = String(normalizeCardNumber(criteria.number)!.number), numbers = stated.filter(item => item.field === "number");
+        const photographed = stated.find(item => item.field === "name" && item.source === "photo" && same("name", item.value, criteria.name));
+        const unread = !numbers.some(item => item.source === "photo" && /\d/.test(item.value));
         const partial = numbers.find(item => item.source === "photo" && /^0*(\d{1,3})(?=\s*(?:$|\())/.exec(item.value.trim())?.[1] === wanted);
-        const named = stated.some(item => item.field === "name" && item.source === "photo" && same("name", item.value, criteria.name));
-        if (partial && named && numbers.some(item => item.source !== "photo" && same("number", item.value, criteria.number)) &&
-            !numbers.some(item => item !== partial && conflicts("number", item.value, criteria.number)))
-            stated.splice(stated.indexOf(partial), 1, { ...partial, value: criteria.number });
+        if ((partial || unread) && photographed && numbers.some(item => item.source !== "photo" && same("number", item.value, criteria.number)) &&
+            !numbers.some(item => item !== partial && /\d/.test(item.value) && conflicts("number", item.value, criteria.number)))
+        {
+            if (partial) stated.splice(stated.indexOf(partial), 1, { ...partial, value: criteria.number });
+            else {
+                for (const item of numbers.filter(item => item.source === "photo")) stated.splice(stated.indexOf(item), 1);
+                stated.push({ field: "number", value: criteria.number, source: "photo", photoIndex: photographed.photoIndex,
+                    evidence: `Number not legible. The original Base Set prints one ${criteria.name} card.`.slice(0, 160) });
+            }
+        }
     }
     if (requiresBaseSet && printing?.supported && reading.printingAssessment) {
         // The copyright line, or else the holder's label when that alone established the release.
@@ -1465,7 +1483,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 // At most one closer look per full check. It must pass every rule the first reading had to, and when
                 // it is unusable or the search's budget is spent, the first reading stands.
                 let looked = false;
-                const lookCloser = async (aim: keyof typeof CLOSER_LOOK) => {
+                const lookCloser = async (aim: keyof typeof CLOSER_LOOK, years = false) => {
                     if (looked) return null;
                     looked = tried.closerLook = true;
                     const page = aim === "printing" ? await openPage() : null;
@@ -1476,9 +1494,11 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                         reading.observations.find(item => item.source === "photo" && item.field === "name")?.photoIndex ?? 1 : 1;
                     const sent = aim === "printing" ? [...views, ...await enlargedPrint(images[front - 1]!)] : views;
                     if (page) seller = { ...details, aspects: page.details.aspects };
-                    const closer = await askAgain({ instructions: [FULL_ASSESSMENT_INSTRUCTIONS, CLOSER_LOOK[aim]].filter(Boolean).join("\n"), schemaName: request.schemaName, schema: request.schema },
+                    const ask = (name: string) => askAgain({ instructions: [FULL_ASSESSMENT_INSTRUCTIONS, CLOSER_LOOK[aim]].filter(Boolean).join("\n"), schemaName: request.schemaName, schema: request.schema },
                         { ...evidence, photoOrder: sent.map((_, index) => index + 1), ...(page && { itemSpecifics: publicAspects(page.details), ...(page.words && { sellerWords: page.words }) }) },
-                        answer => { const output = citeOriginal(answer, views.length, front), reading = readIdentity(output, views.length); return { output, reading, condition: readCondition(output, reading, views.length) }; }, aim, sent);
+                        answer => { const output = citeOriginal(answer, views.length, front), reading = readIdentity(output, views.length); return { output, reading, condition: readCondition(output, reading, views.length) }; }, name, sent);
+                    // Where the stronger reading does not fit the budget, the usual one still looks.
+                    const closer = (years && !receiptOnly && yearsLookLeft(searchId) ? await ask("years") : null) ?? await ask(aim);
                     if (!closer) { seller = before; return null; }
                     // The first reading's photo numbers stay as they were; the added photos follow them.
                     for (const image of extra) {
@@ -1520,6 +1540,12 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 identityAnalysis = "full-photo-assessment";
                 const identity = await reconcile(reading, photos);
                 identityTriage = photographicConflict(identity, reading) ? "rejected" : "plausible";
+                // Years that may be misread cannot rule out a copy the photos otherwise call Shadowless.
+                const yearsOpen = !graded && normalizedValue("set", criteria.set) === "base set" && shadowlessYearsOpen(reading.printingAssessment);
+                if (identityTriage === "rejected" && yearsOpen && criteria.edition === "shadowless") {
+                    const anyEdition = reconcileListingReading(reading, details, { ...criteria, edition: "any" }, photos, at, destination);
+                    if (!photographicConflict(anyEdition, reading)) identityTriage = "plausible";
+                }
                 if (identityTriage === "rejected") return finish({ ...identity, eligibleForComparison: false },
                     unknownCondition("The photographed card does not meet the selected printing."), "assessed", "condition");
                 const saveReading = (extraction: Extraction, card: CatalogChoice | undefined) => dependencies.saveReceipt({ version: 1, sourceFingerprint, analysisVersion,
@@ -1546,30 +1572,45 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 if (key && !shared) observe(() => assessmentRow(key, details, output) ?? []);
                 let result = await reconcile({ ...reading, conditionAssessment: condition.assessment }, photos);
                 // The card or its grade is still open. Uncertainty never rules a copy out, so look again at just that.
-                const aim = condition.concerns.length || result.verdict === "conflicting-evidence" ? null
+                const aim = condition.concerns.length ? null : yearsOpen ? "printing" : result.verdict === "conflicting-evidence" ? null
                     : result.verdict === "unclear" ? "printing" : condition.assessment.condition === null ? "wear" : null;
-                const closer = aim && await lookCloser(aim);
+                const closer = aim && await lookCloser(aim, yearsOpen);
                 if (closer) {
                     const card = identifiedCard, copy = identifiedCopy, resolved = resolvedCriteria;
                     identifiedCard = undefined; resolvedCriteria = criteria;
                     const seen = await keepFinish(closer.reading);
                     // A grade that was already settled stays; the closer look was not aimed at it.
-                    const settled = closer.condition.concerns.length || condition.assessment.condition === null ? closer.condition : condition;
-                    const second = await reconcile({ ...seen, conditionAssessment: settled.assessment }, photos);
-                    if (photographicConflict(second, seen)) {
+                    // A lower grade counts, because the closer look can see wear that the first reading missed.
+                    const lower = (closer.condition.assessment.cgcGrade ?? 11) < (condition.assessment.cgcGrade ?? 0);
+                    const settled = !closer.condition.concerns.length && (condition.assessment.condition === null || lower) ? closer.condition : condition;
+                    let second = await reconcile({ ...seen, conditionAssessment: settled.assessment }, photos);
+                    if (second.verdict !== "likely-match" && seller !== details) {
+                        // Careless item specifics must not undo what the photos settle.
+                        seller = details; identifiedCard = undefined; resolvedCriteria = criteria;
+                        second = await reconcile({ ...seen, observations: seen.observations.filter(item => item.source !== "item-specifics"), conditionAssessment: settled.assessment }, photos);
+                    }
+                    // The first full reading found no proof against this copy, so a second one rules it out only on another photographed
+                    // name or number, or an anniversary logo. A missed symbol or a foil guess leaves it open.
+                    const otherCard = second.observations.some(item => item.source === "photo" && ["name", "number"].includes(item.field) && item.relation === "conflicts") ||
+                        Boolean(seen.printingAssessment && anniversaryMarkState(seen.printingAssessment) === "present");
+                    if (otherCard && photographicConflict(second, seen)) {
                         identityTriage = "rejected";
                         await saveReading(seen, identifiedCard as CatalogChoice | undefined);
                         return finish({ ...second, eligibleForComparison: false },
                             unknownCondition("The photographed card does not meet the selected printing."), "assessed", "condition");
                     }
                     condition = settled;
-                    if (second.verdict === "likely-match" || second.verdict === result.verdict) {
+                    const agrees = !photographicConflict(second, seen) && !closer.condition.concerns.length && !shadowlessYearsOpen(seen.printingAssessment);
+                    if (agrees && (second.verdict === "likely-match" || second.verdict === result.verdict)) {
                         reading = seen; result = second;
                         await saveReading(reading, identifiedCard as CatalogChoice | undefined);
                     } else {
                         identifiedCard = card; identifiedCopy = copy; resolvedCriteria = resolved; seller = details;
                         result = await reconcile({ ...reading, conditionAssessment: condition.assessment }, photos);
                     }
+                }
+                if (yearsOpen && result.verdict === "conflicting-evidence" && shadowlessYearsOpen(reading.printingAssessment)) {
+                    result.verdict = "unclear"; result.printingStatus = "unresolved";
                 }
                 // Inspect only a sole cited back when relying on an LP or
                 // better reading. A second angle needs separate adjudication.

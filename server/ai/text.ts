@@ -27,8 +27,8 @@ export const VERIFY_MODEL = process.env.POKESCOUT_VERIFY_MODEL || TEXT_MODEL;
 export const GRADE_MODEL = process.env.POKESCOUT_GRADE_MODEL || "gpt-6.2-sol";
 export const GRADE_EFFORT = process.env.POKESCOUT_GRADE_EFFORT || "low";
 export const STRONGER_VERIFY = VERIFY_MODEL !== TEXT_MODEL;
-/** The one extra look at an ungraded copy whose card or grade its full check left open. */
-export const CLOSER_LOOK_MODEL = process.env.POKESCOUT_CLOSER_MODEL || TEXT_MODEL;
+/** Reads the copyright years when the photos hint at Shadowless: in a test the cheaper model dropped the "99" that proves it. */
+export const YEARS_MODEL = process.env.POKESCOUT_YEARS_MODEL || "gpt-6.2-sol";
 const creditGate = createAiCreditGate();
 const shared = createSharedWork();
 const publicListingDispatch = createSqlAiDispatch({ scope: () => "public-listing-analysis:v1" });
@@ -143,7 +143,7 @@ export function publicListingAnalysisBody(request: VisualRequest, includeSourceF
         // Stage 1 identity, the graded label read, and the stage 2 full assessment (also used for the finalist second look).
         !(prompt.analysisStage === "identity" ? ["listing_identity_reading_v2", ...(prompt.analysisMode === "deep" ? ["listing_slab_label_v3"] : [])]
             : prompt.analysisMode === "initial" ? [] : ["listing_full_assessment_v2"]).includes(request.schemaName) ||
-        prompt.closerLook !== undefined && !["answer", "printing", "wear"].includes(prompt.closerLook) ||
+        prompt.closerLook !== undefined && !["answer", "printing", "years", "wear"].includes(prompt.closerLook) ||
         prompt.sellerWords !== undefined && (!prompt.closerLook || typeof prompt.sellerWords !== "string" || prompt.sellerWords.length > 1500) ||
         !prompt.itemSpecifics || typeof prompt.itemSpecifics !== "object" || Array.isArray(prompt.itemSpecifics) ||
         Object.entries(prompt.itemSpecifics).length > 60 || Object.entries(prompt.itemSpecifics).some(([key, value]) => key.length > 100 || typeof value !== "string" || value.length > 300) ||
@@ -172,7 +172,7 @@ export function publicListingAnalysisBody(request: VisualRequest, includeSourceF
             ["name", "number", "set", "release", "edition"].map(key => [key, prompt.identityEvidence[key]])) }),
         ...(prompt.closerLook && { closerLook: prompt.closerLook }), ...(prompt.sellerWords && { sellerWords: prompt.sellerWords }) };
     return {
-        model: prompt.analysisMode === "verify" ? VERIFY_MODEL : ["printing", "wear"].includes(prompt.closerLook) ? CLOSER_LOOK_MODEL : TEXT_MODEL, service_tier: "default", ...promptCache(publicListingStep(prompt.analysisStage)),
+        model: prompt.analysisMode === "verify" ? VERIFY_MODEL : prompt.closerLook === "years" ? YEARS_MODEL : TEXT_MODEL, service_tier: "default", ...promptCache(publicListingStep(prompt.analysisStage)),
         store: false, max_output_tokens: prompt.analysisStage === "identity" ? 3600 : 9000,
         // Phase 2 (full condition and grade) thinks before answering so its grades follow its findings.
         reasoning: { effort: prompt.analysisStage === "condition" ? "low" : "none" },

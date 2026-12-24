@@ -93,6 +93,10 @@ export function rawBaseSetEdition(value: PrintingAssessment): PrintingAssessment
     if (print === "early" || !print && value.confidence === "high" && !obscured || value.edition === "first-edition") return value;
     return { ...value, edition: print, observations: value.observations.map(item => shadows.includes(item) ? { ...item, value: "unreadable" } : item) };
 }
+/** The reading calls the copy Shadowless and sees neither stamp nor shadow, but its copyright years are missing or say Unlimited.
+ * One dropped "99" makes that difference, so the years need a sharper reading before either name is trusted. */
+export const shadowlessYearsOpen = (value: PrintingAssessment | undefined): boolean => value?.release === "original-base-set" && value.edition === "shadowless" &&
+    featureState(value, "edition-stamp") === "absent" && featureState(value, "artwork-shadow") === "absent" && copyrightPrint(value) !== "early";
 const object = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 export function validatePrintingAssessment(input: unknown, photoCount: number): PrintingAssessment | null {
     if (!object(input) || Object.keys(input).length !== 4 || !RELEASES.includes(input.release as any) ||
