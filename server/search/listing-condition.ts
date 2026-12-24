@@ -152,7 +152,7 @@ function photoClaim(part: string): string {
         // "Neither face shows a crease" says there is none. Only this plain form: "neither corner is clean and a crease shows" is damage.
         .replace(/\bneither (?:face|side|photo|surface|(?:the )?front nor (?:the )?back)(?: of the card)?(?: clearly| obviously| definitely)? (?:shows?|has|displays?|reveals?)(?= )/g, "no")
         .replace(/\bnone of the (?:photos|views|images)(?: clearly)? shows?(?= )/g, "no")
-        .replace(/\b(?:no|without|not a|not an)\s+(?:(?:a|an|any|other|evidence of|visible|definite|clear|obvious|distinct|clearly|identifiable|discernible|observed|apparent|deep|severe|major|minor|large|noticeable|prominent|card|corner|surface|holo|foil|scratch(?:es)?|scuffs?|marks?|stains?|dents?|damage|fold|or|and)[\s,]+){0,12}fold\b(?![- ]like\b)/g, "no mark")
+        .replace(/\b(?:no|without|not a|not an)\s+(?:(?:a|an|any|other|evidence of|visible|definite|clear|obvious|distinct|clearly|identifiable|discernible|observed|apparent|deep|severe|major|minor|large|noticeable|prominent|card|corner|surface|holo|foil|scratch(?:es)?|scuffs?|marks?|stains?|dents?|splits?|tears?|peel(?:ing)?|damage|fold|or|and)[\s,]+){0,12}fold\b(?![- ]like\b)/g, "no mark")
         .replace(/\b(card|copy) in (?:a |the )?(?:clear )?(?:sleeve|holder|toploader)\b/g, "$1");
 }
 

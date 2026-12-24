@@ -526,7 +526,7 @@ test("saying neither face shows a crease is not a crease, and lines across the f
     const read = (front: string, severity = "none-visible", summary = "Clean card.") => validateConditionAssessment({ grade: 8, cgcGrade: 8, condition: "near-mint", confidence: "medium", summary,
         coverage: { front: true, back: true, surface: true }, findings: [finding("front", front, severity), finding("back", "The back is clean.", "none-visible", 2),
             finding("corners", "Sharp corners."), finding("edges", "Clean edges."), finding("surface", "Clean surface.")] }, 2);
-    for (const text of ["Neither face shows a crease.", "Neither face shows a clear crease, dent or tear.", "Neither the front nor the back shows a bend.", "None of the photos show a crease."]) {
+    for (const text of ["Neither face shows a crease.", "Neither face shows a clear crease, dent or tear.", "Neither the front nor the back shows a bend.", "None of the photos show a crease.", "The border is even, without a visible split or fold."]) {
         assert.equal(read(text).grade, 8, text);
         assert.equal(read("The front is clean.", "none-visible", text).grade, 8, text);
     }
