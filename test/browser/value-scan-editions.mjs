@@ -144,11 +144,11 @@ test("Check value shows printing choices first and fills in their pictures witho
         assert.deepEqual(await boxes(parts), before, "choices " + width);
         await shot("choices-ready");
 
-        // One card opens straight away, and its picture fills in beside the prices that are already up.
+        // One card opens straight away, and its picture fills in beside the prices still being read.
         for (const image of [art, null]) {
             await search("charizard base set", [option("pkmnprices-1", "Base Set")]);
             await page.getByRole("heading", { name: "Charizard" }).waitFor();
-            await page.getByText("$410.00").first().waitFor();
+            await page.getByRole("img", { name: "Loading TCGplayer's prices" }).waitFor();
             const hero = '[aria-label="Card value"] h3, [aria-label="Card value"] h3 + p', held = await boxes(hero);
             await shot("card-waiting");
             await page.evaluate(url => { window.line({ index: 0, image: url }); window.line(null); }, image);
