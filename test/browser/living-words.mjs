@@ -211,6 +211,21 @@ test("signed out, the choices work as outlines and nothing is looked up", async 
     assert.deepEqual(peeks, []);
 });
 
+test("a card typed without its set offers only the editions it was printed in", async t => {
+    const meowths = [["base2-56", "Jungle", 1999, "56/64"], ["base4-80", "Base Set 2", 2000, "80/130"]].map(([id, set, year, number]) => ({ ...printing(id, set, year, number, "Meowth"), exact: true }));
+    for (const [cards, text, offered] of [[meowths, "Meowth", ["1st Edition", "Unlimited"]], [charizards, "Charizard", ["1st Edition", "Shadowless", "Unlimited"]]]) {
+        const { page, box, panel, prompt } = await open(t, { cards });
+        // The fixture answers for Charizard only.
+        await page.route("**/sets?*", route => route.fulfill({ json: { cards } }));
+        const looked = page.waitForResponse(/\/sets\?/);
+        await box.fill(`${text} 1999`);
+        await looked;
+        await prompt("any edition").click();
+        await panel.getByRole("button", { name: "Unlimited" }).waitFor();
+        assert.deepEqual((await panel.getByRole("button", { name: /^(?:1st Edition|Shadowless|Unlimited)$/ }).evaluateAll(all => all.map(tile => tile.getAttribute("aria-label")))), offered, text);
+    }
+});
+
 test("a large screen shows the cards a search covers beside the button, never behind it", async t => {
     for (const width of [820, 1440]) {
         const { page, box } = await open(t, { width, touch: false }), cards = page.locator("form [data-covers] span[aria-hidden] img");

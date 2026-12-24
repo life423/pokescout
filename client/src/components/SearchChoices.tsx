@@ -62,7 +62,7 @@ export function SearchChoices({ sets, panelRef, kind, onClose, budgetError, list
             {any && <button type="button" className={styles.any} aria-pressed={any.on} onClick={() => { if (!any.on) choose(kind as "price", any.clear); onClose(); }}>{any.label}</button>}
             <button type="button" className={styles.close} aria-label="Close options" onClick={onClose}><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16"><path d="M4 10l4-4 4 4" stroke="currentColor" strokeWidth="1.8" fill="none" strokeLinecap="round" /></svg></button></div>
         {kind === "condition" && <ConditionChoices {...choice} />}
-        {kind === "edition" && <EditionChoices {...choice} />}
+        {kind === "edition" && <EditionChoices {...choice} picks={sets.picks} />}
         {kind === "finish" && <FinishChoices {...choice} />}
         {kind === "price" && <PriceChoices {...choice} error={budgetError} />}
         {kind === "printing" && <SetPicks key={sets.name} picks={sets.picks} loading={sets.loading} chosen={sets.chosen} onPick={sets.onPick} />}
@@ -74,10 +74,13 @@ export function SearchChoices({ sets, panelRef, kind, onClose, budgetError, list
 const Tile = ({ label, note, on, onChoose, children }: { label: string; note?: string; on: boolean; onChoose: () => void; children: ReactNode }) =>
     <button type="button" className={styles.tile} aria-pressed={on} aria-label={label} onClick={onChoose}>{children}<span className={styles.caption}><b>{label}</b>{note && <small>{note}</small>}</span></button>;
 
-function EditionChoices({ shown, card, settled, choose }: ChoiceProps) {
-    const set = card?.set || shown.set, base = !set || !isTwoEditionSet(set) || editionsOf(set).includes("shadowless");
-    // A set printed once still shows the choices when asked for, as outlines: the person may know better than the catalog.
-    const editions = (set && isTwoEditionSet(set) ? editionsOf(set) : ["first-edition", "shadowless", "unlimited"]) as PhotoEdition[];
+const EDITIONS: PhotoEdition[] = ["first-edition", "shadowless", "unlimited"];
+function EditionChoices({ shown, card, settled, choose, picks }: ChoiceProps & { picks: readonly SetPick[] }) {
+    // With no set chosen, only the editions the named card was printed in. A set printed once still shows every choice when asked
+    // for, as outlines: the person may know better than the catalog.
+    const set = card?.set || shown.set, named = picks.filter(pick => pick.exact), sets = set ? [set] : (named.length ? named : picks).map(pick => pick.set);
+    const printed = new Set(sets.filter(isTwoEditionSet).flatMap(editionsOf)), editions = EDITIONS.filter(edition => !printed.size || printed.has(edition) || edition === shown.edition);
+    const base = editions.includes("shadowless");
     const known = card && isTwoEditionSet(card.set) ? card : null;
     const views = editions.map(edition => {
         const { sources } = pictureOf(known, edition);
