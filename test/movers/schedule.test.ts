@@ -105,6 +105,7 @@ test("a run saves only a complete scan and keeps the last good snapshot otherwis
     assert.equal(kept.prices[`${row.tcgplayerId}|${row.printing.toLowerCase()}`]?.at(-1), row.price);
     assert.equal(store.value?.generatedAt, "2026-12-20T13:04:00.000Z");
     assert.equal(store.value?.requestsUsed, 3);
+    assert.equal(store.value?.market?.day, "2026-12-20", "the whole scan's moves are saved with the lists");
     assert.ok(Object.values(store.value!.lists).some(list => list.length > 0));
 
     const good = store.value;

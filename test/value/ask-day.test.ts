@@ -52,10 +52,11 @@ test("Mint copies count as Near Mint and also on their own", () => {
 });
 
 test("lowest is the copy cheapest delivered, and middle is the median seller's item price", () => {
-    // Shipping makes the 90 copy dearer than the 95 one. Shipping itself is never reported.
+    // Shipping makes the 90 copy dearer than the 95 one. The delivered totals are kept beside the item prices.
     const asks = [{...offer(1,90),shipping:12,total:102}, offer(2,95), offer(3,140)];
     const r = summarizeAsks({...input(),asks});
     assert.deepEqual([r?.lowest,r?.middle,r?.sellers],[95,95,3]);
+    assert.deepEqual([r?.lowestTotal,r?.middleTotal],[95,102]);
     assert.equal(summarizeAsks({...input(),asks:asks.slice(0,2)})?.middle,92.5);
 });
 
@@ -75,4 +76,13 @@ test("a price from the search page counts for an hour, then it's too old", () =>
     const seen = (time: string) => summarizeAsks({ ...input(), asks: [{ ...offer(1, 100), source: "summary", quotedAt: time }] });
     assert.equal(seen("2026-06-21T09:00:00Z")?.lowest, 100);
     assert.equal(seen("2026-06-21T08:59:00Z"), null);
+});
+
+test("a day also says how long its copies have sat unsold, from the ones eBay dates", () => {
+    const listed = (i: number, price: number, listedAt?: string | null) => ({ ...offer(i, price), listedAt });
+    const run = (...asks: ObservedAsk[]) => { const r = summarizeAsks({ ...input(), asks }); return [r?.lowestDays, r?.middleDays, r?.daysKnown]; };
+    assert.deepEqual(run(listed(1, 100, "2026-06-11T09:00:00Z"), listed(2, 110, "2026-06-20T11:00:00Z"), listed(3, 120, "2026-06-01T10:00:00Z")), [10, 10, 3]);
+    // No date, an unreadable one and one after the search are all unknown, never zero.
+    assert.deepEqual(run(listed(1, 100), listed(2, 110, "soon"), listed(3, 120, "2026-06-22T10:00:00Z")), [null, null, 0]);
+    assert.deepEqual(run(listed(1, 100, null), listed(2, 110, "2026-06-19T10:00:00Z")), [null, 2, 1]);
 });

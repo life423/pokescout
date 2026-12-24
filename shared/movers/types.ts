@@ -54,6 +54,16 @@ export interface MoversSnapshot {
     source: "justtcg";
     lists: MoverLists;
     requestsUsed: number;
+    /** How the whole scan moved, not only the cards on the lists. Kept for our records; no page shows it. */
+    market?: MarketDay;
+}
+
+/** One group of cards' price changes since an earlier day, in percent. */
+export interface MarketMove { cards: number; up: number; down: number; low: number; middle: number; high: number }
+export interface MarketDay {
+    day: string;
+    /** By how many days back, then by price band ("all", "30-100", "100-500", "500+"). A day we didn't scan is left out. */
+    moves: Record<string, Record<string, MarketMove>>;
 }
 
 export interface MoversResponse {

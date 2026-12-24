@@ -25,14 +25,24 @@ export function summarizeAsks(run: Run) {
         cents(a.price) + cents(a.shipping) === cents(a.total)).sort((a,b) =>
         cents(a.total)-cents(b.total) || (a.id === b.id ? 0 : a.id < b.id ? -1 : 1));
     if (!ordered.length) return null;
-    const unique = new Map<string, number>();
-    for (const offer of ordered) if (!unique.has(offer.seller)) unique.set(offer.seller,cents(offer.price));
-    const items = [...unique.values()].sort((a,b) => a-b);
-    const middle = Math.round((items[Math.floor((items.length-1)/2)] + items[Math.floor(items.length/2)]) / 2) / 100;
+    const unique = new Map<string, typeof ordered[number]>();
+    for (const offer of ordered) if (!unique.has(offer.seller)) unique.set(offer.seller,offer);
+    const copies = [...unique.values()];
+    const middleOf = (values: number[]) => {
+        const sorted = values.sort((a,b) => a-b);
+        return Math.round((sorted[Math.floor((sorted.length-1)/2)] + sorted[Math.floor(sorted.length/2)]) / 2);
+    };
+    const middle = middleOf(copies.map(a => cents(a.price))) / 100;
+    // How long copies have sat unsold: a price nobody has taken for weeks says more than one listed today. Whole days only.
+    const waited = copies.map(a => Math.floor((cutoff - Date.parse(a.listedAt ?? "")) / 86_400_000)).filter(days => days >= 0);
+    const lowestDays = Math.floor((cutoff - Date.parse(ordered[0].listedAt ?? "")) / 86_400_000);
     const {catalogId,name,set,number,variant,finish} = p;
     const edition = p.edition ?? "unlimited";
     return { kind:"ask-day",version:1,day:asOf.slice(0,10),asOf,printing:{catalogId,name,set,number,variant,edition,finish},
-        condition,lowest:ordered[0].price,middle,sellers:items.length };
+        condition,lowest:ordered[0].price,middle,sellers:copies.length,
+        // Delivered totals sit beside the item prices, never in place of them.
+        lowestTotal:ordered[0].total,middleTotal:middleOf(copies.map(a => cents(a.total))) / 100,
+        lowestDays:lowestDays >= 0 ? lowestDays : null,middleDays:waited.length ? middleOf(waited) : null,daysKnown:waited.length };
 }
 
 export type AskSummary = NonNullable<ReturnType<typeof summarizeAsks>>;

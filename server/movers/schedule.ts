@@ -1,6 +1,6 @@
 import type { MoversSnapshot } from "../../shared/movers/types.ts";
 import { candidates, rankMovers } from "./rank.ts";
-import { createHistoryStore, recordDay, withHistory, type HistoryStore } from "./history.ts";
+import { createHistoryStore, marketDay, recordDay, withHistory, type HistoryStore } from "./history.ts";
 import { maxRequestsFromEnv, scanJustTcg, type ScanOptions, type ScanStop } from "./scan.ts";
 import { createPopularStore, mostPopular, type PopularStore } from "./popular.ts";
 import { createMoversStore, type MoversStore } from "./store.ts";
@@ -46,7 +46,7 @@ export async function runMoversScan(options: Omit<ScanOptions, "key"> & { key?: 
         const today = centralDay(time);
         const history = recordDay(await historyStore.load(), today, pool);
         await historyStore.save(history);
-        ranked = withHistory(ranked, history, today);
+        ranked = { ...withHistory(ranked, history, today), market: marketDay(history, today) };
     } catch { /* the details panel hides its chart until the next scan */ }
     // Flip searches start from the busiest cards; without a new list they keep the last one.
     await popular.save(mostPopular(pool.map(({ base }) => base))).catch(() => {});

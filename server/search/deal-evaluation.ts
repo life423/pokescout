@@ -882,7 +882,7 @@ function askingPrices(rows: Candidate[], criteria: Required<CardSearchRequest>, 
             price: terms.price, total: terms.total, shipping: terms.shipping, eligible: true, available: terms.availability === "ACTIVE",
             language: languages.length && languages.every(l => /^(?:en|english)$/i.test(l)) ? "en" : "unknown",
             photoVerified: agrees, format: "fixed", source: details.fromSearchSummary ? "summary" : "final-read", currency: "USD", destination,
-            quotedAt: terms.checkedAt, observedAt: result.checkedAt });
+            quotedAt: terms.checkedAt, observedAt: result.checkedAt, listedAt: details.listedAt ?? details.createdAt ?? null });
     }
     const groups = new Map(asks.map(a => [JSON.stringify([a.printing, a.band]), a]));
     // Near Mint includes the Mint copies, as sales do. Mint also gets a row of its own.

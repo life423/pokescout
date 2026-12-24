@@ -1,7 +1,15 @@
-import { CONDITION_ORDER, mixedPrice, targetLabel, type CardValue, type SalesWindow, type SoldSummary } from "../../shared/market-value.ts";
+import { digest, printing as projectPrinting, type Observation } from "../db/observations.ts";
+import { CONDITION_ORDER, mixedPrice, targetLabel, type CardPrinting, type CardValue, type SalesWindow, type SoldSummary } from "../../shared/market-value.ts";
 
 export interface SoldSource {
     summarize(value: CardValue): Promise<SoldSummary | null>;
+}
+/** What JustTCG said about one condition or grade of a printing: its price, and each window's sales. */
+export interface QuoteRow { condition?: string; grader?: string; grade?: number; label?: string; qualifier?: string;
+    price: number | null; status: string; windows: SalesWindow[] }
+export interface JustTcgSource extends SoldSource {
+    /** Every English condition and grade the same reply holds for this printing, for our own records. */
+    quotes(printing: Pick<CardPrinting, "variant">): Promise<QuoteRow[]>;
 }
 
 const primary = {
@@ -45,7 +53,7 @@ function printing(label: string) {
 }
 
 // Start alongside the sales read. Share one product request across conditions and finishes.
-export function justTcgSource(product: unknown, signal?: AbortSignal, key = process.env.JUSTTCG_API_KEY): SoldSource | null {
+export function justTcgSource(product: unknown, signal?: AbortSignal, key = process.env.JUSTTCG_API_KEY): JustTcgSource | null {
     const id = String(product);
     if (!key || !/^[1-9]\d*$/.test(id) || signal?.aborted) return null;
     let entry = cache.get(id);
@@ -61,15 +69,21 @@ export function justTcgSource(product: unknown, signal?: AbortSignal, key = proc
         entry = next;
     }
     const pending = entry.rows;
-    return { async summarize(value) {
-        const rows = await pending;
+    const matchingRows = async (variant: string) => (await pending).filter(row => row.language === "English" && printing(row.printing) === printing(variant));
+    return { async quotes({ variant }) {
+        return (await matchingRows(variant)).flatMap((row): QuoteRow[] => {
+            const m = market([row]), { grading } = row;
+            if (!m || (row.type === "graded" ? !grading : !row.condition)) return [];
+            const quote = { price: Number.isFinite(m.price) && m.price > 0 ? m.price : null, status: m.price_status,
+                windows: [7, 30, 90].map(days => salesWindow(m, days)).filter(window => window.sales !== 0) };
+            if (quote.price === null && !quote.windows.some(window => window.sales)) return [];
+            return [row.type === "graded" ? { grader: grading!.company, grade: grading!.grade,
+                ...(grading!.grade_label && { label: grading!.grade_label }), ...(grading!.qualifier && { qualifier: grading!.qualifier }), ...quote }
+                : { condition: row.condition!, ...quote }];
+        });
+    }, async summarize(value) {
+        const matching = await matchingRows(value.printing.variant);
         if (signal?.aborted) return null;
-        const matching = rows.filter(row => row.language === "English" && printing(row.printing) === printing(value.printing.variant));
-        const market = (variants: Variant[]) => {
-            if (variants.length !== 1) return null;
-            const markets = variants[0]!.markets.filter(m => (m.region === "US" || m.region === "NA") && m.currency === "USD");
-            return markets.length === 1 ? markets[0]! : null;
-        };
         const target = value.target;
         if (target.kind === "graded") {
             const m = market(matching.filter(row => row.type === "graded" && row.grading?.company === target.grader
@@ -92,6 +106,20 @@ export function justTcgSource(product: unknown, signal?: AbortSignal, key = proc
         return { source: "justtcg", estimated: true, salesUsed: 0, windowDays: 0, cents: price === null ? null : Math.round(price * 100),
             periods, conditions };
     }};
+}
+
+/** The one US price of the one variant asked for. */
+function market(variants: Variant[]): Market | null {
+    if (variants.length !== 1) return null;
+    const markets = variants[0]!.markets.filter(m => (m.region === "US" || m.region === "NA") && m.currency === "USD");
+    return markets.length === 1 ? markets[0]! : null;
+}
+
+/** One row per printing and UTC day; a later lookup the same day replaces it. A window left out had no sales. */
+export function quoteDayObservation(card: CardPrinting, checkedAt: string, quotes: QuoteRow[]): Observation {
+    const day = checkedAt.slice(0, 10), { catalogId, variant } = card;
+    return { table: "value_snapshots", key: digest(JSON.stringify(["justtcg-day", 1, catalogId, variant, day])),
+        data: { kind: "justtcg-day", version: 1, day, checkedAt, printing: projectPrinting(card), variant, quotes } };
 }
 
 /** One window's sales. JustTCG leaves out a window with no sales (its counts are never 0), so a missing one means none. */
