@@ -53,6 +53,9 @@ test("a long run of misses never settles a copy that costs less than every grade
     const played = (cents: number) => Array.from({ length: 6 }, () => ({ cents, level: 1 as const, weight: 1 }));
     assert.equal(settled(copy, played(1500), 24), false);
     assert.equal(settled(copy, played(900), 24), true);
+    const hopeful = { ...copy, best: 3 as const };
+    assert.equal(settled(hopeful, played(1500), 24), false, "nor one whose first grade was high, when only played copies are known");
+    assert.equal(settled(hopeful, played(900), 24), true);
     const unshown = played(1500).map(other => ({ ...other, level: null }));
     assert.equal(settled(copy, unshown, 24), true, "played copies can't be picks in this search, so another one doesn't matter");
 });
