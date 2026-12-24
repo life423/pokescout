@@ -6,6 +6,7 @@ import { writeCache } from "../../server/lib/cache.ts";
 import { imageKind, photoEdition, savedReading, stampCloseUps, withCatalogPhotoEditions, type PhotoReading } from "../../server/search/catalog-photo-edition.ts";
 import { catalogPhotosForEdition, darkBlastoiseUnlimitedPhoto, fossilLaprasUnlimitedPhoto } from "../../shared/catalog-photo.ts";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
+import type { WrongEdition } from "../../server/search/wrong-edition-log.ts";
 
 // The one Base Set card without an inspected Unlimited scan.
 const machamp: CatalogChoice = { catalogId: "pkmnprices-2", name: "Machamp", number: "8/102", set: "Base Set", year: 1999, finishes: ["holo"],
@@ -29,7 +30,6 @@ test("the stamp and the artwork shadow name the edition; only Base Set has Shado
 test("only check stock images when the requested edition needs verification", async () => {
     const checked: string[] = [];
     const reader = async (url: string) => { checked.push(url); return read("absent", "present"); };
-    await withCatalogPhotoEditions([machamp], undefined, reader, "any");
     await withCatalogPhotoEditions([{ ...machamp, set: "151" }], undefined, reader, "unlimited");
     assert.deepEqual(checked, []);
     const [card] = await withCatalogPhotoEditions([machamp], undefined, reader, "unlimited");
@@ -61,7 +61,8 @@ test("a specific edition shows only photos confirmed to be that edition", () => 
     assert.deepEqual(catalogPhotosForEdition(labeled, "unlimited"), [machamp.fallbackImage]);
     assert.deepEqual(catalogPhotosForEdition(labeled, "first-edition"), [machamp.image]);
     assert.deepEqual(catalogPhotosForEdition(labeled, "shadowless"), [], "no confirmed Shadowless photo shows the card tile");
-    assert.deepEqual(catalogPhotosForEdition(labeled, "any"), [machamp.image, machamp.fallbackImage]);
+    assert.deepEqual(catalogPhotosForEdition(labeled, "any"), [machamp.fallbackImage, machamp.image], "any edition is pictured as Unlimited first");
+    assert.deepEqual(catalogPhotosForEdition(machamp, "any"), [machamp.image, machamp.fallbackImage]);
     assert.deepEqual(catalogPhotosForEdition(machamp, "unlimited"), [], "an unchecked photo is never shown for a specific edition");
     assert.deepEqual(catalogPhotosForEdition({ ...machamp, set: "151" }, "unlimited"), [machamp.image, machamp.fallbackImage], "single-edition sets are unaffected");
 });
@@ -155,4 +156,21 @@ test("Base Set holos show their inspected Unlimited scan without a lookup, and S
     assert.match(catalogPhotosForEdition(card!, "shadowless")[0]!, /0f6ceabe/);
     assert.deepEqual(catalogPhotosForEdition({ ...tcgdex, name: "Machamp", number: "8/102" }, "shadowless"), []);
     assert.deepEqual(catalogPhotosForEdition({ ...tcgdex, name: "Machamp", number: "8/102" }, "unlimited"), []);
+});
+
+test("any edition is pictured as Unlimited: a stamped photo is logged and gives way to an Unlimited one", async () => {
+    const logged: WrongEdition[] = [], card = { ...machamp, set: "Jungle", number: "9/64" };
+    const [checked] = await withCatalogPhotoEditions([card], undefined, async url => read(url === card.image ? "present" : "absent", "present"), "any",
+        async () => undefined, async entry => { logged.push(entry); });
+    assert.deepEqual(logged.map(({ url, wanted, shows, where }) => [url, wanted, shows, where]), [[card.image, "unlimited", "first-edition", "find"]]);
+    assert.equal(catalogPhotosForEdition(checked!, "any")[0], card.fallbackImage);
+    const pichu = { ...card, name: "Pichu", set: "Neo Genesis", number: "012/111" };
+    const [known] = await withCatalogPhotoEditions([pichu], undefined, async () => { throw new Error("not needed"); }, "any");
+    assert.match(catalogPhotosForEdition(known!, "any")[0]!, /2591045f/);
+});
+
+test("a search for any edition never waits long for its picture's edition", async () => {
+    const start = Date.now(), card = { ...machamp, set: "Jungle", number: "9/64" };
+    assert.deepEqual(await withCatalogPhotoEditions([card], undefined, () => new Promise(() => {}), "any"), [card]);
+    assert.ok(Date.now() - start < 3000);
 });

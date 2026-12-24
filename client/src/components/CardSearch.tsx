@@ -88,15 +88,17 @@ function catalogArtwork(card: CatalogChoice, edition: string, finish: string) {
 function CatalogArtwork({ card, edition, finish, pulled = false }: { card: CatalogChoice; edition: string; finish: string; pulled?: boolean }) {
     const { printing, sources } = catalogArtwork(card, edition, finish);
     const { src: image, onError } = useStockPhoto(printing, "find", sources);
-    // For a set with several editions, a chosen one only ever gets photos checked to show it.
-    const confirmed = isOneEditionSet(card.set) || isTwoEditionSet(card.set) && Boolean(edition !== "any" || card.edition);
+    // For a set with several editions, a chosen one only ever gets photos checked to show it. Any edition is pictured as Unlimited when we can.
+    const shown = image && (isVerifiedCatalogPhoto(image) ? "unlimited" : image === card.image ? card.imageEdition : image === card.fallbackImage ? card.fallbackImageEdition : undefined);
+    const confirmed = isOneEditionSet(card.set) || isTwoEditionSet(card.set) && Boolean(edition !== "any" || card.edition || shown === "unlimited");
+    const caption = confirmed ? "Catalog photo" : shown ? `Catalog photo of the ${editionLabels[shown]} card` : "Catalog photo. Edition may vary.";
     return <figure className={`${styles.referenceArtwork} ${pulled ? styles.pulled : ""}`}>
         {pulled && <span className={styles.sparks} aria-hidden="true">{Array.from({ length: 12 }, (_, index) => <i key={index} style={{ "--k": index } as CSSProperties} />)}</span>}
         <div>{image ? <img key={image} src={image} width="245" height="337" alt={`${card.name}, ${card.set} ${card.number} — catalog reference`} decoding="async" referrerPolicy="no-referrer" onError={onError} />
             : <span className={styles.cardTile} aria-label={`${card.name}, ${card.set} ${card.number}`}><strong>{card.name}</strong><small>{card.set}</small><small className={styles.number}>{card.number}</small></span>}</div>
         {image && <figcaption>{isLibraryImage(image)
-            ? <span className={styles.checkedScan}><span aria-hidden="true">✓</span> Verified scan</span>
-            : confirmed ? "Catalog photo" : "Catalog photo. Edition may vary."}</figcaption>}
+            ? card.referenceImage?.made ? "Made from the 1st Edition scan" : <span className={styles.checkedScan}><span aria-hidden="true">✓</span> Verified scan</span>
+            : caption}</figcaption>}
     </figure>;
 }
 
