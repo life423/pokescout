@@ -211,7 +211,6 @@ export function PhotoGrader({ active = true }: { active?: boolean }) {
             allowance={allowanceText(allowance)} message={<>
                 {error && <p role="alert" tabIndex={-1} ref={alert}><strong className={styles.error}><span aria-hidden="true">✕</span> {error.text}</strong></p>}
                 {ordered.filter(s => s.quality.issues.length).map(s => <p key={s.kind}>{shotName(s)} · {SCAN_ISSUE_TEXT[s.quality.issues[0]!]}</p>)}
-                <p>Photos you grade are kept to improve Pokescout's grading.</p>
             </>} myGrades={<button type="button" disabled={reading} className={guide.secondary} onClick={mine}>My grades</button>} />}
     </>;
 }
@@ -261,7 +260,7 @@ function Result({ result, front, retakeName, onRetake, onAgain, onMyGrades }: {
         <GradeReasons result={result} />
         <p className={styles.fine}>Not an official PSA or CGC grade.{result.reused ? " These photos were graded before, so this one was free." : ""}
             {result.costUsd !== null && ` AI cost ${result.costUsd < 0.01 ? `${(result.costUsd * 100).toFixed(2)}¢` : `$${result.costUsd.toFixed(3)}`}.`}</p>
-        {result.savedForTraining && <Training id={result.id} />}
+        {result.savedForTraining && <RealGrade id={result.id} />}
         {result.savedToGrades === false && <p role="alert">Your grade is ready, but it couldn't be saved to My grades.</p>}
         <GradeResultActions onAgain={onAgain} onMyGrades={onMyGrades} saved={result.savedToGrades === true} />
     </div>;
@@ -291,8 +290,8 @@ function Grade({ company, value, main }: { company: string; value: string; main?
     return <div className={styles.grade} data-main={main}><span className={styles.company}>{company}</span><span className={styles.gradeValue}>{value}</span></div>;
 }
 
-/** A saved grade: the owner can say what it really is, which becomes a training label. */
-function Training({ id }: { id: string }) {
+/** A saved grade: whoever knows what the card really graded can add it. */
+function RealGrade({ id }: { id: string }) {
     const [state, setState] = useState<"idle" | "saving" | "saved">("idle");
     const [error, setError] = useState<string | null>(null);
     const [psa, setPsa] = useState(""), [cgc, setCgc] = useState(""), [condition, setCondition] = useState(""), [note, setNote] = useState("");
@@ -303,9 +302,9 @@ function Training({ id }: { id: string }) {
             setState("saved");
         } catch (reason) { setState("idle"); setError(reason instanceof Error ? reason.message : "The correction couldn't be saved."); }
     }
-    return <details className={styles.training}>
-        <summary><span><strong>Know the real grade?</strong> Tell us and the grader learns from it.</span></summary>
-        {state === "saved" ? <p className={styles.fine} role="status">Thanks. Your correction was saved with these photos.</p> : <div className={styles.correction}>
+    return <details className={styles.realGrade}>
+        <summary><span><strong>Know the real grade?</strong> Add it here.</span></summary>
+        {state === "saved" ? <p className={styles.fine} role="status">Thanks. Your correction was saved.</p> : <div className={styles.correction}>
             <label>PSA<select value={psa} onChange={event => setPsa(event.target.value)}><option value="">–</option>
                 {Array.from({ length: 10 }, (_, index) => 10 - index).map(value => <option key={value} value={value}>{value}</option>)}</select></label>
             <label>CGC<select value={cgc} onChange={event => setCgc(event.target.value)}><option value="">–</option>
@@ -313,7 +312,7 @@ function Training({ id }: { id: string }) {
             <label>Condition<select value={condition} onChange={event => setCondition(event.target.value)}><option value="">–</option>
                 {CONDITION_CODES.map(code => <option key={code} value={code}>{CONDITION_NAMES[code]}</option>)}</select></label>
             <label className={styles.noteField}>Note<input value={note} maxLength={500} placeholder="Graded PSA 8 in 2025, small edge nick…" onChange={event => setNote(event.target.value)} /></label>
-            <div className={styles.trainingActions}>
+            <div className={styles.realGradeActions}>
                 <button type="button" className={styles.secondary} disabled={state === "saving" || !psa && !cgc && !condition && !note.trim()} onClick={() => void save()}>Save correction</button>
             </div>
         </div>}

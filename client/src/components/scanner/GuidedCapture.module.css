@@ -128,8 +128,7 @@
 .reviewNotes { display: grid; gap: var(--space-2); font-size: var(--text-sm); font-weight: 600; }
 .reviewNotes textarea { width: 100%; padding: var(--space-3); border-radius: 12px; border: 1px solid var(--border-control); background: var(--surface); color: var(--text); font: inherit; font-size: max(16px, var(--text-md)); font-weight: 400; resize: vertical; }
 .reviewNotes textarea:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.disclosure { margin: 0; color: var(--text-soft); font-size: var(--text-sm); line-height: 1.45; }
-.disclosure strong { display: block; color: var(--text); }
+.allowance { margin: 0; color: var(--text); font-size: var(--text-sm); font-weight: 700; line-height: 1.45; }
 .tipBox { margin: 0; padding: var(--space-3) var(--space-4); border: 1px solid color-mix(in oklch, var(--warning) 50%, transparent); border-radius: 12px;
     background: color-mix(in oklch, var(--warning) 8%, transparent); color: var(--text-soft); font-size: var(--text-sm); }
 .tipBox strong { color: var(--text); }

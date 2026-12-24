@@ -51,4 +51,4 @@ ${report.crops} crops cut; ${report.closeUps} close-ups kept whole; ${report.noC
 Labels: ${report.labeled} by the model, ${report.labeledFree} from earlier photo labels; ${report.unlabeled} crops still unlabeled.
 AI spend this run: $${report.spentUsd.toFixed(4)} (${report.aiCornerCalls} corner-finder calls)${report.stoppedAtCap ? ", stopped at the cap" : ""}.
 ${report.failed.length ? `Failed: ${report.failed.map(item => `${item.photo} (${item.error})`).join("; ")}` : "No failures."}
-Review the crops in the app: account menu, then Training photos.`);
+Review the crops in the app: add ?view=training to its address.`);

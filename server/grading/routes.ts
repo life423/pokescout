@@ -154,9 +154,9 @@ export function photoGradeRoutes(overrides: Partial<Dependencies> = {}) {
         const correction = parseCorrection(req.body);
         if (!correction) { res.status(400).json({ error: "Enter a PSA grade from 1 to 10, a CGC grade in half steps, a condition, or a note." }); return; }
         try {
-            if (!await deps.training.correct(req.params.id, user.id, correction)) { res.status(404).json({ error: "This grade wasn't saved for training." }); return; }
+            if (!await deps.training.correct(req.params.id, user.id, correction)) { res.status(404).json({ error: "This grade wasn't saved, so it can't be corrected." }); return; }
             res.json({ saved: true });
-        } catch { res.status(404).json({ error: "This grade wasn't saved for training." }); }
+        } catch { res.status(404).json({ error: "This grade wasn't saved, so it can't be corrected." }); }
     });
 
     return router;

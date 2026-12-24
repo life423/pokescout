@@ -163,8 +163,7 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
     const leave = () => { void signOut().then(setAccount); };
     const history: MenuItem = { label: "History", current: page === "history", onSelect: () => openPage("history") };
     const tools: MenuItem[] = [
-        ...account?.isAdmin ? [{ label: "Training photos", current: page === "training", onSelect: () => openPage("training") },
-            { label: "Admin", current: page === "admin", onSelect: () => openPage("admin") }] : [],
+        ...account?.isAdmin ? [{ label: "Admin", current: page === "admin", onSelect: () => openPage("admin") }] : [],
         { label: "Settings", onSelect: () => setSettingsOpen(true) }];
 
     return <div className={styles.shell} data-page={page}>
@@ -211,6 +210,7 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
                     flip: query => openPage("flip", {}, query),
                     grade: () => openPage("grade") }} />}
                 {page === "admin" && <AdminPanel onChange={refreshAccount} />}
+                {/* The owner's labeling tool, in no menu: it opens at ?view=training on the computer that holds the photos. */}
                 {page === "training" && <TrainingReview />}
                 {page === "auctions" && <SnipesPage allowSandbox={!!account?.isAdmin} returnNotice={ebayReturnNotice} />}
                 </PageBoundary>

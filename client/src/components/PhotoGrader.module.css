@@ -147,15 +147,15 @@
 .notes { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-1); color: var(--text-muted); font-size: var(--text-sm); }
 .fine { color: var(--text-muted); font-size: var(--text-sm); }
 
-.training { border-radius: var(--radius-card); background: var(--surface-panel); padding: var(--space-4); font-size: var(--text-sm); color: var(--text-soft); }
-.training summary { cursor: pointer; min-height: var(--tap); display: flex; align-items: center; }
-.training summary strong { color: var(--link); font-weight: 650; }
+.realGrade { border-radius: var(--radius-card); background: var(--surface-panel); padding: var(--space-4); font-size: var(--text-sm); color: var(--text-soft); }
+.realGrade summary { cursor: pointer; min-height: var(--tap); display: flex; align-items: center; }
+.realGrade summary strong { color: var(--link); font-weight: 650; }
 .correction { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--space-3); margin-top: var(--space-3); }
 .correction label { display: grid; gap: var(--space-1); font-size: var(--text-xs); color: var(--text-muted); font-weight: 600; }
 .correction select, .correction input { min-height: var(--tap); padding: 0 var(--space-3); border: 1px solid var(--border-control); border-radius: var(--radius-control);
     background: var(--surface); color: var(--text); }
 .noteField { grid-column: 1 / -1; }
-.trainingActions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.realGradeActions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); }
 
 /* A photo that can't be graded: say why and how to fix it. */
 .retakeView { display: grid; gap: var(--space-4); justify-items: start; padding-top: var(--space-3); animation: settle var(--dur-slow) var(--ease-out) both; }
