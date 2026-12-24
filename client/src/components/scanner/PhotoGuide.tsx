@@ -34,7 +34,7 @@ export const GUIDE_STEPS: readonly ShotKind[] = STEPS.map(step => step.kind);
  * small drawing of which part to shoot, and a thumbnail marked Added once taken. On a phone the
  * steps open the guided camera; on a computer they open the file picker, and photos can be dropped.
  */
-export function PhotoGuide({ photos, camera, onStep, onStart, onUpload, onFiles, onRemove, onGrade, gradeNote, generic }: {
+export function PhotoGuide({ photos, camera, onStep, onStart, onUpload, onFiles, onRemove, ready = false, onGrade, gradeNote, generic }: {
     generic?: ReadonlySet<ShotKind>;
     /** Taken photos by step, as image URLs. */
     photos: Partial<Record<ShotKind, string>>;
@@ -44,7 +44,9 @@ export function PhotoGuide({ photos, camera, onStep, onStart, onUpload, onFiles,
     onStep: (kind: ShotKind) => void;
     /** The main button: start (or continue) the guided camera on a phone, choose photos on a computer. */
     onStart: () => void;
-    /** Given once the front and back are ready: grading becomes the main button, and more photos the second. */
+    /** The front and back are ready, so grading is the main button and this guide's own button goes quiet. */
+    ready?: boolean;
+    /** Given while the card can be graded: a Grade button here too, where the page's own one is far below. */
     onGrade?: () => void;
     /** What grading uses, e.g. "4 photo grades left". */
     gradeNote?: string | null;
@@ -69,14 +71,14 @@ export function PhotoGuide({ photos, camera, onStep, onStart, onUpload, onFiles,
         <div className={styles.progress} aria-hidden="true">{STEPS.map(step => <i key={step.kind} data-done={photos[step.kind] ? true : undefined} />)}</div>
         <div className={styles.buttons}>
             {onGrade ? <>
-                <button type="button" className={styles.primary} onClick={onGrade}>Grade my card</button>
+                <button type="button" className={`${styles.primary} ${styles.stacked}`} onClick={onGrade}>Grade my card</button>
                 {taken < STEPS.length && <button type="button" className={styles.secondary} onClick={onStart}>Add more photos</button>}
             </> : <>
-                <button type="button" className={styles.primary} onClick={onStart}>{camera ? taken ? "Continue the guide" : "Start the photo guide" : "Choose photos"}</button>
+                <button type="button" className={ready ? styles.secondary : styles.primary} onClick={onStart}>{camera ? taken ? "Continue the guide" : "Start the photo guide" : "Choose photos"}</button>
                 {camera && <button type="button" className={styles.secondary} onClick={onUpload}>Upload instead</button>}
             </>}
         </div>
-        {onGrade && gradeNote && <p className={styles.gradeNote}>{gradeNote}</p>}
+        {onGrade && gradeNote && <p className={`${styles.gradeNote} ${styles.stacked}`}>{gradeNote}</p>}
         {GROUPS.map(group => {
             const steps = STEPS.filter(group.kinds);
             const mixed = steps.some(step => generic?.has(step.kind));

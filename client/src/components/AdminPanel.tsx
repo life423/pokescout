@@ -8,7 +8,7 @@ interface Member {
 }
 interface Summary {
     sharedDailyBudget: { committedUsd: number; limitUsd: number };
-    totalAccounts: number; newAccounts: number; freeSearches: number; paidSearches: number;
+    totalAccounts: number; newAccounts: number; freeSearches: number; paidSearches: number; unlimitedSearches: number;
     searchStartDay: string; settledUsd: Record<string, number>;
 }
 interface Entry { operationId: string; targetAccountId: string; action: string; details: number | boolean; at: number }
@@ -109,10 +109,11 @@ export function AdminPanel({ onChange }: { onChange: () => void }) {
                 <dl className={styles.cards}>{Object.entries({
                     "Daily AI budget used or reserved": money(summary.sharedDailyBudget.committedUsd) + " of " + money(summary.sharedDailyBudget.limitUsd),
                     Accounts: `${summary.totalAccounts} · ${summary.newAccounts} new`, "Free searches": summary.freeSearches,
-                    "Paid searches": summary.paidSearches,
-                    "Settled search costs": money(Object.values(summary.settledUsd).reduce((a, b) => a + b, 0))
+                    "Paid searches": summary.paidSearches, "Unlimited searches": summary.unlimitedSearches,
+                    "AI cost of these searches": money(Object.values(summary.settledUsd).reduce((a, b) => a + b, 0))
                 }).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
-                <small>Provider spend by search type · {Object.entries(summary.settledUsd).map(([kind, value]) => kind + " " + money(value)).join(" · ")}</small>
+                <p><small>The daily budget is shared with grades, flips and test runs on your computer, and includes money set aside but never spent. So it runs higher than the cost of the searches here.</small></p>
+                <small>AI cost by search type · {Object.entries(summary.settledUsd).map(([kind, value]) => kind + " " + money(value)).join(" · ")}</small>
             </section>
             <section><h3>Accounts</h3><label className={styles.filter}>Filter by email<input type="search" value={query} onChange={e => setQuery(e.target.value)} /></label>
                 <table><thead><tr>{["Account", "Last sign-in", "Free today", "Paid balance", "Unlimited", "Status", "Searches · 7 days"].map(k => <th key={k}>{k}</th>)}</tr></thead>

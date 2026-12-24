@@ -152,7 +152,10 @@ test("admin session required; grant retry repairs audit without double credit", 
     assert.equal(await balance.charge(member.id, "one", "first"), "free");
     assert.equal(await balance.charge(member.id, "two", "second"), "paid");
     assert.equal((await (await route(target + "/revoke", ownerToken, { searches: 500 })).json()).paid, 0);
+    assert.equal(await balance.charge(owner.id, "three", "third", { unlimited: true }), "unlimited");
     assert.equal((await (await route("/summary", ownerToken)).json()).settledUsd.paid, 0.25);
+    const { freeSearches, paidSearches, unlimitedSearches } = await (await route("/summary", ownerToken)).json();
+    assert.deepEqual([freeSearches, paidSearches, unlimitedSearches], [1, 1, 1]);
     assert.equal((await (await route(target + "/searches", ownerToken)).json()).length, 2);
     for (const unlimited of [true, false]) {
         assert.equal((await route(target + "/unlimited", ownerToken, { unlimited })).status, 200);

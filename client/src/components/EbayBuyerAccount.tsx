@@ -4,7 +4,14 @@ import { disconnectBuyerAccount, fetchBuyerAccount, startBuyerConnection } from 
 import styles from "./AuctionSniper.module.css";
 import { StatusIcon } from "./StatusIcon";
 
-export function EbayBuyerAccount({ returnNotice, environment }: { returnNotice?: string; environment: BuyerEnvironment }) {
+export function EbayBuyerAccount({ returnNotice, environment, signInFirst = false, onSignInNeeded }: {
+    returnNotice?: string;
+    environment: BuyerEnvironment;
+    /** Signing in is the page's next step, so its button is the filled one. */
+    signInFirst?: boolean;
+    /** Whether eBay is ready to sign in to and isn't connected yet; false too when that can't be checked. */
+    onSignInNeeded?: (needed: boolean) => void;
+}) {
     const [account, setAccount] = useState<BuyerAccount | null>(null);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState("");
@@ -25,6 +32,11 @@ export function EbayBuyerAccount({ returnNotice, environment }: { returnNotice?:
         void refresh();
         return () => request.current?.abort();
     }, [refresh]);
+
+    useEffect(() => {
+        if (account) onSignInNeeded?.(account.configured && !account.connected);
+        else if (error) onSignInNeeded?.(false);
+    }, [account, error, onSignInNeeded]);
 
     async function change() {
         if (!account || busy) return;
@@ -65,7 +77,7 @@ export function EbayBuyerAccount({ returnNotice, environment }: { returnNotice?:
                     : <p>Sign-in is unavailable for this eBay environment.</p>)}
             </div>
             {account && (account.connected || account.configured) && <button type="button" disabled={busy}
-                className={account.connected ? styles.secondary : styles.primary} onClick={() => void change()}>
+                className={signInFirst && !account.connected ? styles.primary : styles.secondary} onClick={() => void change()}>
                 {busy ? "Please wait…" : account.connected ? "Disconnect eBay" : "Sign in with eBay"}
             </button>}
         </div>

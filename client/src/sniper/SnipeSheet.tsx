@@ -20,12 +20,14 @@ const message = (cause: unknown, fallback: string) => cause instanceof ApiReques
  * Set up one snipe: confirm the auction with eBay, pick a maximum (suggested from the card's value when
  * we know it), pick the lead and optionally a group. Used inline on the Sniper page and from auction cards.
  */
-export function SnipeSheet({ mode, initialUrl = "", value = null, groups = [], onSaved, onCancel }: {
+export function SnipeSheet({ mode, initialUrl = "", value = null, groups = [], quiet = false, onSaved, onCancel }: {
     mode: SniperMode;
     initialUrl?: string;
     /** The card's value from Check value, when known. */
     value?: number | null;
     groups?: SnipeGroupView[];
+    /** Another button on the page comes first, such as signing in to eBay. */
+    quiet?: boolean;
     onSaved: (job: SniperJob, groupId: string | null) => void;
     onCancel?: () => void;
 }) {
@@ -95,7 +97,7 @@ export function SnipeSheet({ mode, initialUrl = "", value = null, groups = [], o
                 <input value={url} disabled={!!working} placeholder={mode === "sandbox" ? "https://www.sandbox.ebay.com/itm/…" : "Paste an eBay auction link"}
                     onChange={event => { setUrl(event.target.value); setQuote(null); setError(""); }} />
             </label>
-            <button className={quote ? styles.button : styles.primary} type="submit" disabled={!!working || !url.trim() || wrongKind}>{working === "preview" ? "Checking…" : "Check auction"}</button>
+            <button className={quote || quiet ? styles.button : styles.primary} type="submit" disabled={!!working || !url.trim() || wrongKind}>{working === "preview" ? "Checking…" : "Check auction"}</button>
         </form>
         {wrongKind && <p className={styles.note}>{mode === "sandbox" ? "That’s a live eBay link. Test snipes need an eBay Sandbox auction." : "That’s an eBay Sandbox link. Switch to Test snipe to use it."}</p>}
         {quote && <form className={styles.terms} onSubmit={arm}>
@@ -138,7 +140,7 @@ export function SnipeSheet({ mode, initialUrl = "", value = null, groups = [], o
             </div>
             {blocked && <p className={styles.caution}><StatusIcon tone="warning" />{blocked}</p>}
             <div className={styles.actions}>
-                <button className={styles.primary} type="submit" disabled={!ready}>{working === "arm" ? "Scheduling…" : mode === "sandbox" ? "Schedule test snipe" : "Set reminder"}</button>
+                <button className={quiet ? styles.button : styles.primary} type="submit" disabled={!ready}>{working === "arm" ? "Scheduling…" : mode === "sandbox" ? "Schedule test snipe" : "Set reminder"}</button>
                 {onCancel && <button className={styles.ghost} type="button" onClick={onCancel}>Cancel</button>}
             </div>
             <p className={styles.note}>{mode === "sandbox"
