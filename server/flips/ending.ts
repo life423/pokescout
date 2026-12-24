@@ -87,7 +87,8 @@ export async function startEndingAuctions(query: string, searchId: string, signa
         const search = await startFlips(query, searchId, signal, { ...given, auctions: true, callsMade: calls,
             catalog: async () => ({ label: "auctions ending soon", target: { kind: "raw" }, cards: ending.map(({ card }) => card), ...(unread > 0 && { partial: true }), ...((!older || batch * AUCTION_CARDS < all.length) && { next: auctionQuery(batch + 1) }) }),
             // The copies already for sale, which the auction's winner will compete with, and the auctions read above.
-            browse: async (parameters, stop) => ({ itemSummaries: [...(await browse(parameters, stop)).itemSummaries ?? [], ...auctions.get(String(parameters)) ?? []] }) });
+            // An auction that also has a Buy It Now price is in both lists, however far off its end is.
+            browse: async (parameters, stop) => ({ itemSummaries: [...((await browse(parameters, stop)).itemSummaries ?? []).filter(item => !item.buyingOptions?.includes("AUCTION")), ...auctions.get(String(parameters)) ?? []] }) });
         /** The cards whose auctions were read, not only those that had one worth a closer look. */
         const whole = (market: FlipMarket): FlipMarket => ({ ...market, checked: covered });
         return { ...search, market: whole(search.market), more: (id, ...rest) => within(id, async () => whole(await search.more(id, ...rest))) };

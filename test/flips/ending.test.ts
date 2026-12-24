@@ -164,3 +164,9 @@ test("without a fast-selling list the older sets are searched, and with neither 
     await run([], [], { popular: async () => [], candidates, vintage: async () => [{ cardId: 1, tcgplayerId: "v1" }] });
     assert.deepEqual(asked, [0, 1]);
 });
+
+test("an auction ending days from now isn't shown because it also has a Buy It Now price", async () => {
+    const live = auction(1, 20, 2), far = { ...auction(1, 21, 200), price: { value: "90", currency: "USD" }, buyingOptions: ["AUCTION", "FIXED_PRICE"] };
+    const { market } = await run([live], [far]);
+    assert.deepEqual(market.cards.flatMap(card => card.listings.map(({ itemId }) => itemId)), [live.itemId]);
+});
