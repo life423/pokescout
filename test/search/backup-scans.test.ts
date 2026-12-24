@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { backupScanUrls, isBackupScan, largeBackupScan } from "../../shared/backup-scan.ts";
+import { backupScanUrls, inspectedScans, isBackupScan, largeBackupScan } from "../../shared/backup-scan.ts";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
 import { backupScan, reprintScan, withBackupScan } from "../../server/search/backup-scans.ts";
 import saved from "../../server/search/backup-scans.json" with { type: "json" };
@@ -50,4 +50,16 @@ test("reprints are matched to the reprint's own scan, not the first printing's",
     assert.equal(shown("Celebrations: Classic Collection", "Claydol", "15/106"), "https://images.pokemontcg.io/cel25c/15_D.png");
     assert.equal(shown("Celebrations: Classic Collection", "Venusaur", "15/102"), "https://images.pokemontcg.io/cel25c/15_A.png");
     for (const other of [shown("Base Set", "Charizard", "4/102"), shown("ME: 30th Celebration", "Charizard", "4/102"), shown("30th Classic Collection", "Charizard", "5/102"), shown("30th Classic Collection", "Charizard", null)]) assert.equal(other, undefined);
+});
+
+test("a card the list has no picture of gets its inspected scan, and no other PriceCharting address counts", () => {
+    for (const id of Object.keys(inspectedScans)) {
+        const { small, large } = backupScan(id)!;
+        assert.equal(id in saved.cards, false, id);
+        assert.ok(isBackupScan(small) && isBackupScan(large), id);
+        assert.equal(largeBackupScan(small), large);
+        assert.equal(largeBackupScan(large), large);
+    }
+    assert.match(withBackupScan(card({ catalogId: "mep-023", name: "Mega Charizard X ex", number: "023", set: "MEP Black Star Promos" })).image!, /\/240\.jpg$/);
+    assert.equal(isBackupScan("https://storage.googleapis.com/images.pricecharting.com/unseen/240.jpg"), false);
 });

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
-import { backupScanUrls } from "../../shared/backup-scan.ts";
+import { backupScanUrls, inspectedScanUrls } from "../../shared/backup-scan.ts";
 
 // Written by scripts/backup-scans.ts, which matches each card by set, number and name.
 const saved = JSON.parse(readFileSync(new URL("./backup-scans.json", import.meta.url), "utf8")) as Record<"cards" | "reprints", Record<string, string>>;
@@ -8,7 +8,7 @@ const scans = { cards: new Map(Object.entries(saved.cards)), reprints: new Map(O
 const urls = (scan: string | undefined) => scan ? backupScanUrls(scan) : undefined;
 
 /** The picture of a TCGdex card that TCGdex has no picture of, or undefined when there is none either. */
-export const backupScan = (tcgdexId: string) => urls(scans.cards.get(tcgdexId));
+export const backupScan = (tcgdexId: string) => urls(scans.cards.get(tcgdexId)) ?? inspectedScanUrls(tcgdexId);
 
 interface Printed { set: string; name: string; number: string | null }
 /** A card of the two Classic Collections. TCGdex numbers these by checklist position; price catalogs use the number printed on the card. */

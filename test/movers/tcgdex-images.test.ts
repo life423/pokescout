@@ -133,7 +133,8 @@ test("a picture an older check called Unlimited is checked again, and hidden unt
 });
 
 test("the early-set Unlimited cards Movers lists have an inspected picture, whatever the punctuation", async () => {
-    const rows = [["Jolteon (4)", "Jungle", "04/64"], ["Gengar (20)", "Fossil", "20/62"], ["Light Jolteon", "Neo Destiny", "48/105"], ["Lt. Surge's Jolteon", "Gym Challenge", "028/132"]]
+    const rows = [["Jolteon (4)", "Jungle", "04/64"], ["Gengar (20)", "Fossil", "20/62"], ["Light Jolteon", "Neo Destiny", "48/105"], ["Lt. Surge's Jolteon", "Gym Challenge", "028/132"],
+        ["Umbreon (32)", "Neo Discovery", "32/75"], ["Misty's Seadra", "Gym Heroes", "009/132"]]
         .flatMap(([name, set, number], i) => ["Unlimited", "1st Edition"].map(printing => row(String(30 + i), { name, set, number, printing })));
     const m = memory({ version: 1, entries: Object.fromEntries(rows.map(r => [r.tcgplayerId, { url: null, checkedAt: now().toISOString(), backup: { url: null, checkedAt: now().toISOString() } }])) });
     const result = await resolveMoverImages(snap(rows), { cache: m.cache, lookup: async () => { throw new Error("cached"); }, backup: async () => { throw new Error("cached"); },

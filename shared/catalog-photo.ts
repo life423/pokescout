@@ -71,10 +71,14 @@ const inspected: { set: string; tcgdex: string; total: number; unlimited: Record
     } },
     { set: "neo discovery", tcgdex: "neo2", total: 75, unlimited: {
         "umbreon/13": "wqfqwqijx4z7iewd",
+        "umbreon/32": "72baeee84904f7fc2e754c32ee7c64745a9f34930a328360506cdb3428b0253a",
     } },
     { set: "neo destiny", tcgdex: "neo4", total: 105, unlimited: {
         "light vaporeon/52": "ab0c9531eb86cffa3686a74d9a2851831d0b2630da81871556edeb15d0b90412",
         "light jolteon/48": "lzfped3nnp6tmjpt",
+    } },
+    { set: "gym heroes", tcgdex: "gym1", total: 132, unlimited: {
+        "misty's seadra/9": "1f4d11614445ffbd5e721c69f8b103583fcf1bc9205799965bead0d0bc64c3e9",
     } },
     { set: "gym challenge", tcgdex: "gym2", total: 132, unlimited: {
         "lt surge's jolteon/28": "6c945933d9a80856b761d26411591bc7b18ed7f092ce6df052b44430ed156fd1",
