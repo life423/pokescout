@@ -29,6 +29,9 @@ test("a wrong market price that appears or is corrected overnight doesn't bend o
     const today = pokescoutPrice(lp, [], date(4), 100)!, line = (prices: number[]) => pokescoutLine(lp, [], today, prices.map((price, index) => ({ date: date(index + 1), price })), days(1, 4)).map(day => day.price);
     assert.deepEqual(line([800, 800, 3700, 3700]), [91, 91, 91, 91]);
     assert.deepEqual(line([400, 800, 3700, 800]), [45.5, 91, 91, 91]);
+    // A jump today leaves the line ending on the price above it, with no step up to it.
+    assert.equal(today.price, 91);
+    assert.deepEqual(line([800, 800, 800, 3700]), [91, 91, 91, 91]);
 });
 
 test("what a price rests on is said in words", () => {
