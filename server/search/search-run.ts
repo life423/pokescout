@@ -29,6 +29,7 @@ import { gradeStrongly } from "./strong-grade.ts";
 import { saveAskingPrices } from "./asking-prices.ts";
 import { admitSearchReview, loadSearchInventory, saveSearchInventory, saveSearchWorkPlan } from "./search-work-plan.ts";
 import { selectGradedOffers } from "./graded/run.ts";
+import { recentSales } from "./recent-sales.ts";
 import { runDealWorkflow, SEARCH_REVIEW_WORKERS, type WorkflowServices } from "./deal-workflow.ts";
 
 // The server runs the whole search: eBay retrieval, every AI review, the
@@ -83,6 +84,7 @@ export interface SearchRunDependencies {
     graded: typeof selectGradedOffers;
     inventory: typeof loadSearchInventory;
     asks: typeof saveAskingPrices;
+    sales: typeof recentSales;
     workers?: number;
     /** Internal benchmark dependency only. Never accept a window from a request. */
     reviewTimeMs?: number;
@@ -95,7 +97,7 @@ export interface SearchRunDependencies {
     finished?: (searchId: string, data: CardSearchResponse, outcome: WorkflowOutcome) => void;
 }
 const defaults: SearchRunDependencies = { search: searchCards, review: reviewListing, admit: admitSearchReview, refresh: refreshListingOffer,
-    compare: evaluateCurrentDeals, regrade: gradeStrongly, graded: selectGradedOffers, inventory: loadSearchInventory, asks: saveAskingPrices, workers: SEARCH_REVIEW_WORKERS,
+    compare: evaluateCurrentDeals, regrade: gradeStrongly, graded: selectGradedOffers, inventory: loadSearchInventory, asks: saveAskingPrices, sales: recentSales, workers: SEARCH_REVIEW_WORKERS,
     recordings: searchRecordings, replay: () => replayMode(), record: () => recordingEnabled(), speed: () => replaySpeed() };
 
 /** Photos that full checks may hold in memory at once, over all searches. Each is about half a megabyte and is held
@@ -256,11 +258,25 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
             ? `Recorded searches: ${[...new Set(saved)].join("; ")}.` : "Run searches with replay off to record them."}`);
     }
 
+    /** Beside the search, never in its way: the usual price of a slab once a checked copy settles its exact printing. */
+    function lookUpSales(run: Run, listingId: string | undefined, signal: AbortSignal) {
+        const review = listingId ? run.reviews[listingId]?.result : undefined;
+        if (!review || !run.criteria) return false;
+        void deps.sales(run.criteria, review, signal).catch(error => {
+            if (!signal.aborted) console.warn("Recent sales not shown", { searchId: run.searchId, error: error instanceof Error ? error.message : "UnknownError" });
+            return null;
+        }).then(sales => {
+            // The outcome is always a run's last event.
+            if (!run.done && !signal.aborted && run.events.at(-1)?.type !== "outcome") emit(run, { type: "sales", sales });
+        });
+        return true;
+    }
+
     async function execute(run: Run, job: SearchRunJob) {
         const signal = run.controller.signal;
         let incoming: AsyncIterable<CardSearchResponse> | undefined, retrieval: Promise<void> | undefined;
         let selected: PrintingGroup | undefined;
-        let restored = false;
+        let restored = false, salesAsked = false;
         let decideBroadening: ((needed: boolean) => void) | undefined;
         const replay = deps.replay!();
         const version = process.env.POKESCOUT_VERSION;
@@ -336,7 +352,10 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
             resolved: (group: PrintingGroup) => emit(run, { type: "resolved", group: { ...group,
                 card: referenceForChoice(group.card, group.criteria.edition, group.criteria.finish) } }),
             received: (data: CardSearchResponse) => { if (data !== run.data) emit(run, { type: "batch", data, criteria: run.criteria! }); },
-            preview: (evaluation: DealEvaluation | null) => emit(run, { type: "preview", evaluation }),
+            preview: (evaluation: DealEvaluation | null) => {
+                emit(run, { type: "preview", evaluation });
+                if (!salesAsked && run.criteria?.grader !== "raw") salesAsked = lookUpSales(run, evaluation?.recommendations[0]?.listingId, signal);
+            },
         };
         const outcome: WorkflowOutcome = await runDealWorkflow(run.data!, run.criteria!, services(run.searchId, restored), events, signal,
             { seed: run.reviews, restored, selected, incoming, decideBroadening, workers: deps.workers, reviewTimeMs: deps.reviewTimeMs, audit(slots, skipped, timedOut, limited) {

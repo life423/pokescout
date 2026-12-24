@@ -71,6 +71,10 @@ export interface SearchListing {
     price: number | null;
     shipping: number | null;
     total: number | null;
+    /** eBay's delivery estimate to the shipping destination, as dates. Only a listing's own page gives it. */
+    arrives?: { from: string | null; to: string };
+    /** Days to send it back; 0 when the seller takes no returns. */
+    returnDays?: number;
     condition: string | null;
     seller: Seller | null;
     checkedAt: string;

@@ -71,7 +71,8 @@ interface EbayItem {
     description?: string;
     image?: { imageUrl: string };
     additionalImages?: { imageUrl: string }[];
-    shippingOptions?: { shippingCost?: Amount; shippingCostType?: string;
+    returnTerms?: { returnsAccepted?: boolean; returnPeriod?: { value?: number; unit?: string } };
+    shippingOptions?: { shippingCost?: Amount; shippingCostType?: string; minEstimatedDeliveryDate?: string; maxEstimatedDeliveryDate?: string;
         shipToLocationUsedForEstimate?: { country?: string; postalCode?: string } }[];
     categories?: { categoryId: string }[];
     seller?: { username?: string; feedbackPercentage?: string; feedbackScore?: number };
@@ -102,6 +103,9 @@ export interface ListingDetails {
     auctionBids?: { currentBid: number | null; minimumBid: number | null };
     // null when eBay does not supply a usable delivery quote.
     shipping: number | null;
+    /** When the quoted delivery should arrive, and how long the buyer can send it back (0: no returns). Details saved before these were read have neither. */
+    arrives?: { from: string | null; to: string };
+    returnDays?: number;
     buyingOption: BuyingOption;
     bids: number;
     /** Older snapshots stored an omitted bid count as zero. New auction reads preserve its provenance. */
@@ -148,6 +152,16 @@ function listingDates(item: EbayItem) {
     // First available to buy and created can differ; never substitute one for
     // the other or use our retrieval time to make old inventory look new.
     return { ...(listedAt ? { listedAt } : {}), ...(createdAt ? { createdAt } : {}) };
+}
+
+const validDay = (value: unknown): string | null => typeof value === "string" && Number.isFinite(Date.parse(value)) ? new Date(value).toISOString().slice(0, 10) : null;
+/** Delivery dates of the option the shipping price comes from, and the return window. What eBay leaves out stays out. */
+export function deliveryTerms(item: Pick<EbayItem, "shippingOptions" | "returnTerms">, zip: string | null): Pick<ListingDetails, "arrives" | "returnDays"> {
+    const option = item.shippingOptions?.find(option => shippingQuote({ shippingOptions: [option] }, zip) !== null);
+    const from = validDay(option?.minEstimatedDeliveryDate), to = validDay(option?.maxEstimatedDeliveryDate);
+    const { returnsAccepted, returnPeriod } = item.returnTerms ?? {};
+    const days = returnsAccepted === false ? 0 : returnsAccepted && returnPeriod?.unit === "CALENDAR_DAY" && Number.isInteger(returnPeriod.value) && returnPeriod.value! > 0 ? returnPeriod.value : undefined;
+    return { ...(to && { arrives: { from: from && from < to ? from : null, to } }), ...(days !== undefined && { returnDays: days }) };
 }
 
 type ShippingDrop = "none" | "calculated-no-echo" | "calculated-no-zip" | "non-US" | "postal-no-zip" | "postal-mismatch" | "non-USD" | "invalid-cost";
@@ -648,6 +662,7 @@ function toListingDetails(item: EbayItem): ListingDetails {
         url: item.itemWebUrl,
         images: photosOf(item),
         ...priceDetails(item),
+        ...deliveryTerms(item, configuredShippingZip()),
         ...(item.buyingOptions?.includes("AUCTION") ? { auctionBids: shownBidTerms(item) } : {}),
         ...listingDates(item),
         seller: toSeller(item.seller),

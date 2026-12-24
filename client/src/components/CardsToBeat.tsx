@@ -7,6 +7,7 @@ import { Price, keyOf, takeoff, useLandings, type Fly } from "../card-landing.ts
 import { CardBack } from "./CardBack.tsx";
 import { BeatStatus } from "./BeatStatus.tsx";
 import { CardRing } from "./CardRing.tsx";
+import { LeaderFacts, type LeaderAbout } from "./LeaderFacts.tsx";
 import styles from "./CardsToBeat.module.css";
 
 // Cards to beat: one spot per condition, held by its cheapest checked copy. A cheaper copy flies in and takes the spot;
@@ -32,7 +33,8 @@ const fly: Fly = (section, target, id) => {
 
 /** left: what is still unchecked while the search runs; leave it out once the search is over and bestId names its winner.
  * unchecked: listings a finished search never reached. onOpen: shows the listing of the copy that was tapped. */
-export interface CardsToBeatProps { spots: Spot[]; listings: PricedListing[]; photos: CheckedPhoto[]; left?: Left; bestId?: string | null; unchecked?: number; onOpen?: (id: string) => void }
+export interface CardsToBeatProps { spots: Spot[]; listings: PricedListing[]; photos: CheckedPhoto[]; left?: Left; bestId?: string | null; unchecked?: number; onOpen?: (id: string) => void;
+    /** A search with one spot has room to say more about its leader. */ about?: LeaderAbout }
 
 /** Phones have no room for several stacks side by side, so there they turn on a ring. */
 export function CardsToBeat(props: CardsToBeatProps) {
@@ -40,7 +42,7 @@ export function CardsToBeat(props: CardsToBeatProps) {
     return phone && props.spots.length > 1 ? <CardRing {...props} /> : <SpotRow {...props} />;
 }
 
-function SpotRow({ spots, listings, photos, left, bestId, unchecked = 0, onOpen }: CardsToBeatProps) {
+function SpotRow({ spots, listings, photos, left, bestId, unchecked = 0, onOpen, about }: CardsToBeatProps) {
     const section = useRef<HTMLElement>(null);
     const copies = useMemo(() => keptCopies(photos, listings, spots), [photos, listings, spots]);
     const { placed, arriving } = useLandings(copies, spots.length, section, fly);
@@ -60,7 +62,7 @@ function SpotRow({ spots, listings, photos, left, bestId, unchecked = 0, onOpen 
                 <span className={styles.pile}>{Array.from({ length: Math.min(4, Math.ceil(left.count / 8)) }, (_, i) => <CardBack key={i} style={{ "--i": i } as CSSProperties} />)}</span>
                 <strong>{left.count.toLocaleString("en-US")}</strong><span>{left.label}</span>
             </div>}
-            <ul className={styles.spots} data-count={spots.length} style={{ "--spots": spots.length } as CSSProperties}>
+            <ul className={styles.spots} data-count={spots.length} data-about={about && spots.length === 1 || undefined} style={{ "--spots": spots.length } as CSSProperties}>
                 {spots.map(({ name }, index) => {
                     const stack = stacks[index]!, lead = landed[index]![0], count = landed[index]!.length;
                     const won = crowned !== undefined && lead === crowned, beaten = !won && isBeaten(landed, index);
@@ -83,6 +85,7 @@ function SpotRow({ spots, listings, photos, left, bestId, unchecked = 0, onOpen 
                                 <span className={styles.count}>{count === 1 ? "1 copy" : <><span className={styles.wide}>{won ? "Best" : "Cheapest"} of {count}</span><span className={styles.narrow}>{count} copies</span></>}</span>
                                 {beaten ? <span key="beaten" className={styles.note}>A better card costs less</span> : !won && <Note lead={lead} crowned={crowned} />}
                             </> : <span className={styles.count}>None {left ? "yet" : "found"}</span>}</div>
+                            {lead && about && spots.length === 1 && <LeaderFacts about={about} spot={spots[0]!} copies={landed[0]!} />}
                             {lead && onOpen && <button type="button" className={styles.open} aria-label={copyLabel(spots[index]!, lead)} onClick={() => onOpen(lead.id)} />}
                         </article>
                     </li>;

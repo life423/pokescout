@@ -88,7 +88,7 @@ test("a search longer than one connection continues on the next one: nothing is 
     });
     const started: string[] = [], none = () => {};
     let batches = 0;
-    const result = await streamSearchRun("run/continue", { searchId: id }, { batch: () => { batches++; }, phase: none, reviewed: none, resolved: none, preview: none,
+    const result = await streamSearchRun("run/continue", { searchId: id }, { batch: () => { batches++; }, phase: none, reviewed: none, resolved: none, preview: none, sales: none,
         started: listingId => started.push(listingId) }, AbortSignal.timeout(8000));
     assert.equal(result.kind === "outcome" && result.outcome.status, "partial");
     assert.deepEqual(started, Array.from({ length: 12 }, (_, i) => String(i)));

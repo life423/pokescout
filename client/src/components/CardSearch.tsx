@@ -29,6 +29,7 @@ import { SearchProgress } from "./SearchProgress";
 import { startCheck, type CheckedPhoto, type PricedListing } from "../search-progress-view";
 import { leftToCheck, searchSpots } from "../cards-to-beat";
 import { CardsToBeat } from "./CardsToBeat";
+import { copyTerms } from "../leader-facts";
 import { SearchButton } from "./SearchButton";
 import { StatusIcon } from "./StatusIcon";
 import { LiveRanking } from "./LiveRanking";
@@ -39,7 +40,7 @@ import { CardValueLookup } from "./ScanValue";
 import { SearchListingCard as ListingCard, type ReviewState, type ReviewControls } from "./SearchListingCard";
 import { explainPicks, type PickExplanation } from "../pick-explanation.ts";
 import { listingChatReady, selectedReference, interpretationText, photoCheckNote, checkCounts, cardTitle, splitTitle } from "../search-workflow";
-import { applyListingSnapshot, excludedReview, rankOffers, type PrintingGroup, type ReviewEntry, type WorkflowStatus } from "../../../shared/search-pipeline.ts";
+import { applyListingSnapshot, excludedReview, rankOffers, type PrintingGroup, type RecentSales, type ReviewEntry, type WorkflowStatus } from "../../../shared/search-pipeline.ts";
 import { usesGradedQueue } from "../../../shared/graded-queue.ts";
 import { pendingSearch, rememberSearch, resumeLabel, SearchInterrupted, stopSearchRun, streamSearchRun, type SearchRunHandlers } from "../search-run.ts";
 import { type CardSearchRequest, type CardSearchResponse, type SearchListing } from "../../../shared/card-search.ts";
@@ -192,6 +193,8 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
     const [printingGroups, setPrintingGroups] = useState<PrintingGroup[]>([]);
     const workflow = useRef<{ data: SearchResult; criteria: CardSearchRequest; reviews: Record<string, ReviewEntry> } | null>(null);
     const [dealEvaluation, setDealEvaluation] = useState<DealEvaluation | null>(null);
+    /** A graded search's recent sales: undefined until they arrive, null when there are none to show. */
+    const [recentSales, setRecentSales] = useState<RecentSales | null>();
     const chatRequests = useRef(new Map<string, AbortController>());
     const [galleryStates, setGalleryStates] = useState<GalleryLoadStates>({});
     const galleryRequests = useRef(new Map<string, AbortController>());
@@ -315,7 +318,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
         auctions.reset(); setOpenId(null);
         setSearchCost(null); setSearchBuild(undefined);
         rememberSearch(null); setResumeId(null);
-        chatRequests.current.forEach(request => request.abort()); chatRequests.current.clear(); setDealEvaluation(null);
+        chatRequests.current.forEach(request => request.abort()); chatRequests.current.clear(); setDealEvaluation(null); setRecentSales(undefined);
         setReviewBusyIds([]); setReviewStates({}); setResultCriteria(null); workflow.current = null; setPrintingGroups([]);
         galleryRequests.current.forEach(request => request.abort()); galleryRequests.current.clear(); setGalleryStates({});
     }
@@ -555,6 +558,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
         let criteria = initialCriteria, first = true;
         const handlers: SearchRunHandlers = {
             preview: evaluation => { if (active()) setDealEvaluation(evaluation); },
+            sales: sales => { if (active()) setRecentSales(sales); },
             batch: (batch, batchCriteria) => { if (active()) {
                 criteria = batchCriteria;
                 const same = workflow.current?.data.searchId === batch.searchId;
@@ -734,6 +738,11 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
     const graded = slab !== null;
     const spotCondition = resultCriteria?.condition ?? shown.condition, spotSlab = slab && `${slab.grader} ${slab.grade}`;
     const spots = useMemo(() => searchSpots(spotCondition, spotSlab), [spotCondition, spotSlab]);
+    // The box holds verified copies, so a leader's delivery and seller are the ones its offer was checked with.
+    const leaderAbout = graded ? { sales: busy ? recentSales : recentSales ?? null, terms: (id: string) => {
+        const row = ranked?.rows.find(item => item.id === id);
+        return row && copyTerms(row);
+    } } : undefined;
     const incompleteRaw = !graded && (completion === "partial" || completion === "limited" || searchStopped || Boolean(error));
     const comparedForDisplay = ranked?.compared ?? [];
     const explanations = !pickProvisional && recommendations.length ? explainPicks(recommendations, comparedForDisplay, reviewStates, dealEvaluation?.evaluatedListingIds.length ?? matchedCount) : new Map<string, PickExplanation>();
@@ -911,9 +920,13 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
                 <span className={styles.choiceGo} aria-hidden="true">Select →</span>
             </button>)}</div>
         </section>}
-        {/* The deal is called only once the search is over, on the same terms as the listing below it. */}
-        {freshResults && displayedCompletion && !pickProvisional && recommendations[0] && checkedPhotos.length > 0 && pricedListings.length > 1 &&
-            <div className={styles.finishedSpots}><CardsToBeat spots={spots} listings={pricedListings} photos={checkedPhotos} bestId={recommendations[0].listing.id} unchecked={Math.max(0, plannedChecks - identifiedCount)} onOpen={setOpenId} /></div>}
+        {/* The deal is called only once the search is over, on the same terms as the listing below it. A graded search shows its
+            leader here from the first verified copy on, under the pinned progress, so nothing jumps when it finishes.
+            One that ends early keeps the box, without a crown. */}
+        {freshResults && (showingProgressPicks || displayedCompletion && (graded || !pickProvisional)) && recommendations[0] && checkedPhotos.length > 0 && pricedListings.length > 1 &&
+            <div className={styles.finishedSpots}><CardsToBeat spots={spots} listings={pricedListings} photos={checkedPhotos} onOpen={setOpenId} about={leaderAbout}
+                {...(busy ? { left: leftToCheck({ planned: plannedChecks, identified: identifiedCount, matched: matchedCount, assessed: assessedCount, graded, choosing: phase === "refreshing" || phase === "comparing" }) }
+                    : { bestId: pickProvisional ? null : recommendations[0].listing.id, unchecked: Math.max(0, plannedChecks - identifiedCount) })} /></div>}
         {!busy && freshResults && (completion === "partial" && canContinue && (graded || !dealEvaluation?.recommendations.length) || searchStopped) && workflow.current && <button type="button" className={`${styles.textButton} ${styles.nextStep}`} onClick={() => void continueWorkflow()}>Finish checking</button>}
         {searchStopped && <p className={styles.notice} role="status">Search stopped. Completed analysis is retained; continue or start a new search.</p>}
         {limitNote && <p className={styles.limitNote} role="status">{limitNote}</p>}

@@ -1639,3 +1639,27 @@ test("edition-first discovery pays for broader coverage only when the opening ph
         assert.ok(broad.checked.includes(broad.rows[5]!.id), "the photos admit a genuine copy whose title omits the edition");
     }
 });
+
+test("a graded search asks once what its slab sells for, never waits for the answer, and still ends with the outcome", async t => {
+    const answers = { quick: async () => ({ label: "PSA 9", usual: 465, count: 10, days: 90, prices: [450] }), failing: async () => { throw new Error("offline"); }, late: () => delay(150, null) };
+    const warn = t.mock.method(console, "warn", () => {});
+    for (const [name, answer] of Object.entries(answers)) {
+        const f = gradedFixture([400, 420, 410, 430]);
+        let asked = 0;
+        const events: SearchRunEvent[] = [], runs = createSearchRuns({
+            recordings: null, admit: async () => {}, record: () => false, replay: () => "off", asks: async () => {},
+            search: async (_criteria, _signal, batch) => { await batch!(f.data); return f.data; },
+            graded: (_id, emit, signal) => f.services.graded!(f.data, event => { if (event.type === "reviewed") f.completed[event.listingId] = event.entry; return emit(event); }, signal),
+            compare: async (body, signal) => f.services.compare(f.target, (body as { listingIds: string[] }).listingIds, signal!)!,
+            sales: async (_criteria, review) => { asked++; assert.equal(review.slabLabel?.grade, "9"); return answer(); },
+        });
+        await runs.start(f.data.searchId, { kind: "new", criteria: f.target });
+        await runs.watch(f.data.searchId, event => events.push(event))!.done;
+        await delay(200);
+        assert.equal(asked, 1, name);
+        const sales = events.filter(event => event.type === "sales");
+        assert.deepEqual(sales.map(event => event.sales?.usual ?? null), name === "quick" ? [465] : name === "failing" ? [null] : [], name);
+        assert.equal(events.at(-1)?.type, "outcome", name);
+    }
+    assert.ok(warn.mock.calls.some(call => call.arguments[0] === "Recent sales not shown"));
+});
