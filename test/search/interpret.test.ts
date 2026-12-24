@@ -21,7 +21,8 @@ test("explicit photo condition filters stay distinct from slab grades and each o
         ["damaged", "damaged"], ["DMG", "damaged"]]) {
         assert.equal(validateInterpretation(reading({ condition }), "Charizard " + words).criteria.condition, condition);
     }
-    assert.throws(() => validateInterpretation(reading({ condition: "mint" }), "Charizard near mint"), /condition/);
+    assert.equal(validateInterpretation(reading({ condition: "mint" }), "Charizard near mint").criteria.condition, "near-mint");
+    assert.throws(() => validateInterpretation(reading({ condition: "mint" }), "Charizard not near mint"), /condition/);
     assert.equal(validateInterpretation(reading(), "Charizard 120 HP").criteria.condition, undefined);
     assert.equal(validateInterpretation(reading({ number: "4/102", condition: "heavily-played" }), "Charizard 4/102 HP").criteria.condition, "heavily-played");
     assert.throws(() => validateInterpretation(reading({ condition: "damaged" }), "Charizard no damaged"), /condition/);
@@ -313,12 +314,30 @@ test("year repair never accepts malformed responses or repairs any other identit
     assert.equal((await read(valid)(input)).year, 1999);
     await assert.rejects(read(withoutYear)(input), SearchInterpretationError);
     for (const change of [{ year: "1999" }, { year: 1999.5 }, { year: 0 }, { name: "Charizard 2000" }, { set: "Base Set 2000" },
-        { number: "4/130" }, { finish: "reverse-holo" }, { edition: "first-edition" }, { grader: "CGC" }, { grade: "10" },
-        { condition: "near-mint" }, { unsupported: ["other constraints"] }])
+        { number: "4/130" }, { condition: "near-mint" }, { unsupported: ["other constraints"] }])
         await assert.rejects(read({ ...valid, ...change })(input), SearchInterpretationError);
     await assert.rejects(read(reading({ number: "1999" }))("1999 Charizard"), /collector number/);
     await assert.rejects(read(reading())("Charizard #1999"), /collector number/);
     await assert.rejects(read(reading())("1999 Blaine's Charizard"), /printed name/);
+});
+
+test("typed finish, edition, condition and grade win over a different AI reading", () => {
+    const wrong = [{ finish: null }, { finish: "reverse-holo" }, { edition: null }, { edition: "shadowless" },
+        { condition: null }, { condition: "mint" }, { condition: "mint-or-near-mint" }, { grader: "raw" }];
+    for (const [name, number, input] of [
+        ["Alakazam", "1/102", "Alakazam 1/102 Base Set Unlimited, holo, near mint"],
+        ["Nidoking", "11/102", "Nidoking 11/102 Base Set Unlimited holo NM"],
+        ["Nidoking", "11/102", "Near mint Nidoking 11/102 Base Set, holo, unlimited"]])
+        for (const change of [{}, ...wrong]) {
+            const answer = reading({ name, set: "Base Set", number, finish: "holo", edition: "unlimited", condition: "near-mint", ...change });
+            assert.deepEqual(validateInterpretation(answer, input).criteria,
+                { name, set: "Base Set", number, finish: "holo", edition: "unlimited", condition: "near-mint" });
+        }
+    const psa = validateInterpretation(reading({ grader: "CGC", grade: "10" }), "Charizard PSA 9").criteria;
+    assert.deepEqual([psa.grader, psa.grade], ["PSA", "9"]);
+    // A finish, edition or condition that only the AI saw is still refused.
+    for (const extra of [{ finish: "holo" }, { edition: "unlimited" }, { condition: "mint" }])
+        assert.throws(() => validateInterpretation(reading(extra), "Charizard"), /changed a requested/);
 });
 
 test("explicit set, number, finish and printing survive natural wording", () => {
@@ -332,10 +351,9 @@ test("missing identity is never invented from model memory", () => {
         assert.throws(() => validateInterpretation(reading({ year: 1999, finish: "holo", ...change }), "1999 Charizard holo"), SearchInterpretationError);
     }
 });
-test("omitted explicit fields, changed grades and stripped printed forms are rejected", () => {
+test("omitted collector numbers and stripped printed forms are rejected", () => {
     assert.throws(() => validateInterpretation(reading({ finish: "holo" }), "1999 Charizard holo"));
     assert.throws(() => validateInterpretation(reading(), "Charizard #4/102"));
-    assert.throws(() => validateInterpretation(reading({ grader: "PSA", grade: "10" }), "Charizard PSA 9"));
     assert.throws(() => validateInterpretation(reading({ finish: "holo" }), "Dark Charizard holo"));
     assert.throws(() => validateInterpretation(reading({ finish: "holo" }), "Blaine's Charizard holo"));
     assert.throws(() => validateInterpretation(reading({ finish: "holo" }), "Charizard ex holo"));
@@ -399,7 +417,7 @@ test("negated finishes do not choose another printing or weaken contradictory re
     for (const phrase of ["Holo (Reverse)", "Holo (Rev)", "Holo [Rev.]", "Holo - Reverse",
         "Reverse - Holo", "Rev. - Holo", "Reverse  Holo", "ReverseHolo", "Rev. – Holo", "Reverse\tHolo"]) {
         assert.equal(validateInterpretation(reading({ finish: "reverse-holo" }), "Charizard " + phrase).criteria.finish, "reverse-holo", phrase);
-        assert.throws(() => validateInterpretation(reading({ finish: "holo" }), "Charizard " + phrase), /finish/, phrase);
+        assert.equal(validateInterpretation(reading({ finish: "holo" }), "Charizard " + phrase).criteria.finish, "reverse-holo", phrase);
         assert.equal(validateInterpretation(reading({ finish: "holo" }), "Charizard holo, not " + phrase).criteria.finish, "holo", phrase);
     }
     assert.equal(validateInterpretation(reading({ finish: "holo", condition: "exclude-damaged" }),
