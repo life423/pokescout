@@ -70,10 +70,23 @@ test("an open listing shows its photos side by side at every width, and closes b
             await page.keyboard.press("Escape");
             await open.waitFor({ state: "detached" });
             await page.waitForFunction(() => document.activeElement?.textContent === "Growlithe 28/102");
+            // Opened with the mouse, Escape closes it straight away too.
+            await opener.click();
+            await open.waitFor();
+            await page.keyboard.press("Escape");
+            await open.waitFor({ state: "detached" });
             await opener.press("Enter");
             await open.getByRole("button", { name: "Close listing details" }).click();
             await open.waitFor({ state: "detached" });
         }
+        // One opened low on the screen comes into view.
+        await page.evaluate(() => { window.show(["a", "b"], true, false); document.body.style.paddingTop = innerHeight - 150 + "px"; scrollTo(0, 0); });
+        await card.getByRole("button", { name: "Growlithe 28/102", exact: true }).click();
+        await open.waitFor();
+        await page.waitForFunction(() => document.querySelector("article").getBoundingClientRect().top < innerHeight / 2);
+        await page.keyboard.press("Escape");
+        await open.waitFor({ state: "detached" });
+        await page.evaluate(() => { document.body.style.paddingTop = ""; });
         // A copy opened from elsewhere on the page takes the focus, and hands closing back to the page.
         await page.evaluate(() => window.show(["a", "b"], true, true));
         await page.waitForFunction(() => document.activeElement?.tagName === "ARTICLE");
@@ -84,4 +97,25 @@ test("an open listing shows its photos side by side at every width, and closes b
         assert.deepEqual(errors, []);
         await page.close();
     }));
+});
+
+test("the results list moves only when places change, not when a listing in it opens", async t => {
+    const server = await fixtureServer(t), browser = await chromium.launch({ channel: "chrome" });
+    t.after(() => browser.close());
+    const page = await browser.newPage(), origin = server.resolvedUrls.local[0];
+    await page.route("**/*", route => new URL(route.request().url()).origin !== new URL(origin).origin ? route.abort()
+        : new URL(route.request().url()).pathname === "/" ? route.fulfill({ contentType: "text/html", body: '<main id="root"></main>' }) : route.continue());
+    await page.goto(origin);
+    const moving = await page.evaluate(async () => {
+        const { React, createRoot, flushSync } = await import("/test/browser/raw-fixture.jsx"), { LiveRanking } = await import("/client/src/components/LiveRanking.tsx");
+        const root = createRoot(document.getElementById("root")), frame = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+        const show = keys => flushSync(() => root.render(React.createElement(LiveRanking, { live: false }, keys.map(key => React.createElement("div", { key, id: key, style: { minHeight: 80 } }, key)))));
+        const count = () => [...document.querySelectorAll("li")].filter(item => item.getAnimations().length).length, seen = [];
+        show(["a", "b"]); await frame();
+        document.getElementById("a").style.paddingTop = "900px"; await frame(); show(["a", "b"]); seen.push(count());
+        document.getElementById("a").style.paddingTop = ""; await frame(); show(["a", "b"]); seen.push(count());
+        show(["b", "a"]); seen.push(count());
+        return seen;
+    });
+    assert.deepEqual(moving, [0, 0, 2]);
 });

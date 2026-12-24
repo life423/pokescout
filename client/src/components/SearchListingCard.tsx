@@ -376,7 +376,14 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
     useLayoutEffect(() => {
         const element = cardElement.current, before = heightBefore.current;
         heightBefore.current = null;
-        if (!element || before === null || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+        if (!element || before === null) return;
+        if (expanded) {
+            // The button that opened it is gone. The card takes the focus, so Escape and Tab carry on from here.
+            element.focus({ preventScroll: true });
+            // Opened low on the screen, most of it would be out of sight: the page goes to it instead.
+            if (element.getBoundingClientRect().top > innerHeight / 2) { flightStart.current = null; setArrivals(count => count + 1); return; }
+        }
+        if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
         element.animate([{ height: `${before}px`, overflow: "clip" }, { height: `${element.offsetHeight}px`, overflow: "clip" }], { duration: 380, easing: "cubic-bezier(.2,.7,.2,1)" });
     }, [expanded]);
     // Asked for from elsewhere on the page, it opens at its full size at once, so the page can go straight to it.
@@ -389,7 +396,10 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
     useEffect(() => {
         if (!arrivals) return;
         cardElement.current?.focus({ preventScroll: true });
-        cardElement.current?.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+        // A smooth scroll can't go past the end the page had at the last paint, so it waits for the open card's.
+        let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(() =>
+            cardElement.current?.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" })); });
+        return () => cancelAnimationFrame(frame);
     }, [arrivals]);
     // Opening the details flies the listing photo from the card into the gallery.
     useEffect(() => {
