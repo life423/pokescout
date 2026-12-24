@@ -37,7 +37,7 @@ import { resolveObservedIdentity, normalizeObservedEdition } from "./observed-ca
 import { labelEdition, psaBaseSetLabel, SLAB_LABEL_INSTRUCTIONS, SLAB_STATUSES, type SlabStatus } from "./graded/label-read.ts";
 import { plainText as norm } from "../../shared/text.ts";
 import { namesAnotherExpansion } from "../../shared/sets.ts";
-import { conflicts, explicitBaseSetEdition, normalizedValue, normalizeObservedFinish, same, TITLE_FINISH } from "./identity-values.ts";
+import { conflicts, disagree, explicitBaseSetEdition, normalizedValue, normalizeObservedFinish, same, TITLE_FINISH } from "./identity-values.ts";
 import { baseSlabEvidence, prepareSlabReading, twoPrintings } from "./graded/slab-evidence.ts";
 import { checkSlab } from "./graded/eligibility.ts";
 import { EDITION_LINES, checkCertificate, lookupPsa, parseLabelViews, type LabelView } from "./graded/certificate.ts";
@@ -666,7 +666,7 @@ export function reconcileListingReading(reading: Extraction, details: ListingDet
     const inspected = inspectDetailsForReview(details, criteria, Date.parse(at), resolvedIdentity, photosShowNoStamp(reading.printingAssessment, photos));
     const fieldConflicts = FIELDS.filter(field => {
         const values = effectiveObservations.filter(item => item.field === field);
-        return values.some(item => item.relation === "conflicts") || values.some((item, index) => values.slice(index + 1).some(other => conflicts(field, item.value, other.value)));
+        return values.some(item => item.relation === "conflicts") || values.some((item, index) => values.slice(index + 1).some(other => disagree(field, item.value, other.value)));
     });
     const resolvedQuestions: ResolvedListingQuestion[] = [];
     const condition = reading.conditionAssessment;
@@ -696,7 +696,7 @@ export function reconcileListingReading(reading: Extraction, details: ListingDet
     if (criteria.grader === "raw" && conditionSupported && !conditionMatches) warnings.push(CONDITION_OUTSIDE_SEARCH);
     const internalConflict = FIELDS.some(field => {
         const values = effectiveObservations.filter(item => item.field === field);
-        return values.some((item, index) => values.slice(index + 1).some(other => conflicts(field, item.value, other.value)));
+        return values.some((item, index) => values.slice(index + 1).some(other => disagree(field, item.value, other.value)));
     });
     const conflict = inspected.excluded || effectiveObservations.some(item => item.relation === "conflicts") || internalConflict || printing?.conflict ||
         supportedFinish?.source === "catalog" && requested.finish && conflicts("finish", supportedFinish.value, requested.finish);
@@ -997,7 +997,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 const actualPrinting = identifiedCard && printingGateForSet(reading.printingAssessment, identifiedCard.set, "any");
                 const photoConflict = FIELDS.some(field => {
                     const values = reading.observations.filter(item => item.field === field && item.source === "photo");
-                    return values.some((item, index) => values.slice(index + 1).some(other => conflicts(field, item.value, other.value)));
+                    return values.some((item, index) => values.slice(index + 1).some(other => disagree(field, item.value, other.value)));
                 });
                 identifiedCopy = Boolean(identifiedCard && name && number && same("name", name, identifiedCard.name) && same("number", number, identifiedCard.number) &&
                     !photoConflict && !reading.issues.some(issue => ["multiple-cards", "stock-photo"].includes(issue)) && (!actualPrinting || actualPrinting.supported));
@@ -1215,7 +1215,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
             // Two photos read differently: unsettled, not proof either way.
             const photosDisagree = (review: ListingReview) => FIELDS.some(field => {
                 const values = review.observations.filter(item => item.field === field && item.source === "photo");
-                return values.some((item, index) => values.slice(index + 1).some(other => conflicts(field, item.value, other.value)));
+                return values.some((item, index) => values.slice(index + 1).some(other => disagree(field, item.value, other.value)));
             });
             const photographicConflict = (review: ListingReview, reading: Extraction) => photographicProof(review, reading) || photosDisagree(review);
             let reusedReading = receipt && (!graded || receipt.photos.length === images.length) ? reuseIdentityReceipt(receipt, images) : null;

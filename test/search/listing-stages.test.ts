@@ -1112,8 +1112,8 @@ test("a PSA label that says Pokemon Rocket is a Team Rocket card", async () => {
         reading.labelViews = [{ photoIndex: 1, certificate: null, text: "2000 POKEMON ROCKET / DARK RAICHU-HOLO / " + extra + " #83 NM-MT 8", editionLine: line }];
         return reading;
     };
-    const review = (reading: ReturnType<typeof rocket>, edition: string) => createListingReviewer({ ...base, ...receiptStore(), read: async () => reading,
-        details: async () => ({ ...details, title: "Dark Raichu 83/82 PSA 8", condition: "Graded", aspects: {} }) })({ ...input,
+    const review = (reading: ReturnType<typeof rocket>, edition: string, offer: Partial<ListingDetails> = {}) => createListingReviewer({ ...base, ...receiptStore(), read: async () => reading,
+        details: async () => ({ ...details, title: "Dark Raichu 83/82 PSA 8", condition: "Graded", aspects: {}, ...offer }) })({ ...input,
         criteria: parseCardSearch({ name: "Dark Raichu", number: "83/82", set: "Team Rocket", finish: "holo", grader: "PSA", grade: "8", edition }) });
     for (const sets of [["2000 Pokemon Rocket"], ["Team Rocket"], ["Team Rocket", "2000 POKEMON ROCKET"]]) {
         assert.equal((await review(rocket(sets, "1ST EDITION", "printed"), "first-edition")).slabLabel?.edition, "first-edition", sets.join());
@@ -1121,6 +1121,19 @@ test("a PSA label that says Pokemon Rocket is a Team Rocket card", async () => {
         assert.equal((await review(rocket(sets, "", "blank"), "unlimited")).slabLabel?.edition, "unlimited", sets.join());
         assert.equal((await review(rocket(sets, "", "blank"), "first-edition")).eligibleForComparison, false, sets.join());
     }
+    // PSA prints the finish onto the name.
+    const named = (name: string) => {
+        const reading = rocket(["Team Rocket"], "1ST EDITION", "printed");
+        reading.observations.push({ field: "name", value: name, photoIndex: 1, evidence: "Label reads " + name, source: "photo" });
+        return review(reading, "first-edition");
+    };
+    assert.equal((await named("DARK RAICHU-HOLO")).eligibleForComparison, true);
+    assert.equal((await named("RAICHU-HOLO")).eligibleForComparison, false);
+    // Sellers title the card 2000 while eBay's own details for it say 1999.
+    const dated = (titleYear: string, detailYear: string) => review(rocket(["Team Rocket"], "1ST EDITION", "printed"), "first-edition",
+        { title: `Dark Raichu Holo #83 1st Edition Team Rocket ${titleYear} PSA 8`, aspects: { Set: "Team Rocket", "Year Manufactured": detailYear } });
+    assert.equal((await dated("2000", "1999")).eligibleForComparison, true);
+    assert.equal((await dated("2021", "1999")).verdict, "conflicting-evidence");
     assert.equal((await review(rocket(["2004 Pokemon EX Team Rocket Returns"], "1ST EDITION", "printed"), "first-edition")).eligibleForComparison, false);
 });
 

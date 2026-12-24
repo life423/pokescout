@@ -45,6 +45,8 @@ export function prepareSlabReading(reading: Extraction, views: LabelView[]): Ext
         if (item.source !== "photo") continue;
         if (item.field === "grader" && /^(?:psa|cgc|bgs(?: beckett)?|professional sports authenticator|certified guaranty company|beckett(?: grading services)?)$/.test(norm(item.value)))
             item.value = normalizedValue("grader", item.value).toUpperCase();
+        // PSA prints the finish onto the name: "DARK RAICHU-HOLO".
+        if (item.field === "name") item.value = item.value.replace(/\s*[-\u2013\u2014]\s*(?:(?:reverse|rev\.?)\s+)?holo(?:foil)?$/i, "");
         if (item.field === "set") item.value = catalogSetName(observedSetName(item.value));
         if (item.field === "set" && /^(?:1999 )?(?:pokemon )?(?:english )?base(?: set)?(?: 1999)?$/.test(norm(item.value)) &&
             views.some(v => v.photoIndex === item.photoIndex && labelRelease(v.text) === "Base Set")) item.value = "Base Set";
