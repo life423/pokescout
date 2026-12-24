@@ -4,8 +4,8 @@ import { catalogPhotosForEdition, isVerifiedCatalogPhoto, printingPhoto, fossilL
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { photoForPrinting, readPhoto, withCatalogPhotoEditions } from "../../server/search/catalog-photo-edition.ts";
-import { addWrongEdition, createWrongEditionLog, MAX_ROWS, type WrongEdition } from "../../server/search/wrong-edition-log.ts";
+import { photoForPrinting, readPhoto, withCatalogPhotoEditions } from "../../server/search/catalog/catalog-photo-edition.ts";
+import { addWrongEdition, createWrongEditionLog, MAX_ROWS, type WrongEdition } from "../../server/search/catalog/wrong-edition-log.ts";
 import express from "express";
 import { cardPrices, printingOptions, printingsFromChoices, startPrintings, valueCard, waitingPhotos, withPhotos, type PrintingOption } from "../../server/value/service.ts";
 import { valueRoutes } from "../../server/value/routes.ts";

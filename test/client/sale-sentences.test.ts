@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { dotSentence, paceSentence, saleSample, typeSentence } from "../../client/src/components/sale-sentences.ts";
+import { dotSentence, paceSentence, saleSample, typeSentence } from "../../client/src/components/value/sale-sentences.ts";
 import { centralDay } from "../../client/src/central-day.ts";
 import type { CheckedSale, SaleType } from "../../shared/market-value.ts";
 

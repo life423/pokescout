@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { explainPicks, conditionNotes } from "../../client/src/pick-explanation.ts";
+import { explainPicks, conditionNotes } from "../../client/src/components/find/pick-explanation.ts";
 import type { SearchListing } from "../../shared/card-search.ts";
 import type { ListingReview } from "../../shared/listing-review.ts";
 

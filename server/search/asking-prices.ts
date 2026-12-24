@@ -13,8 +13,8 @@ import { askDayObservation, summarizeAsks, type AskSummary } from "../value/ask-
 import type { ObservedAsk } from "../value/ask-evidence.ts";
 import { parseCardSearch } from "./card-search.ts";
 import { current, finalOffers, marketPrinting, type Candidate } from "./deal-evaluation.ts";
-import { resolvePkmnPricesCatalog } from "./pkmnprices-catalog.ts";
-import { pricedPrinting } from "./priced-printing.ts";
+import { resolvePkmnPricesCatalog } from "./catalog/pkmnprices-catalog.ts";
+import { pricedPrinting } from "./catalog/priced-printing.ts";
 
 const CATALOG_BUDGET_MS = 30_000;
 const defaults = { destination: configuredShippingZip, now: () => new Date(), summary: searchSummaryDetails, ambiguous: ambiguousGalleryIds,

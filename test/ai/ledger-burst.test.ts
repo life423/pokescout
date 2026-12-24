@@ -5,7 +5,6 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 import fs from "node:fs/promises";
 import { createAiSpendingGuard, reserveRawRequestUsd, requestTier } from "../../server/ai/spending.ts";
-import { withSpendingIdentity } from "../../server/accounts/provider-budget.ts";
 
 const body = { model: "gpt-6-luna", service_tier: "default", max_output_tokens: 1000 };
 const receipt = { service_tier: "default", usage: { input_tokens: 1000, output_tokens: 100 } };
@@ -60,7 +59,7 @@ test("a hold is returned as soon as it is saved, while the next one still waits 
     assert.equal((await guard.summary(ctx.searchId)).unsettledAttempts, 2);
 });
 
-test("[critical:sharedholds] owners and ordinary users compete for the same last daily hold", async t => {
+test("[critical:sharedholds] two searches compete for the same last daily hold", async t => {
     const directory = path.join(isolatedDataDir, randomUUID());
     const guard = createAiSpendingGuard({ directory, holdWaitMs: 0 });
     const ctx = context(), other = context();
@@ -75,8 +74,7 @@ test("[critical:sharedholds] owners and ordinary users compete for the same last
     process.env.POKESCOUT_DAILY_AI_USD = String(amount);
     process.env.POKESCOUT_AI_TIER = "standard";
     await guard.configure({ paused: false, perSearchCapUsd: 3 });
-    const requests = Array.from({ length: 22 }, (_, i) => withSpendingIdentity(i % 2 ? "ordinary" : "owner",
-        () => guard.reserve(big, i % 2 ? other : ctx, "review", undefined, 1000)));
+    const requests = Array.from({ length: 22 }, (_, i) => guard.reserve(big, i % 2 ? other : ctx, "review", undefined, 1000));
     const results = await Promise.allSettled(requests);
     assert.equal(results.filter(r => r.status === "fulfilled").length, 1);
     assert.equal(results.filter(r => r.status === "rejected" && r.reason.code === "AI_BUDGET").length, 21);

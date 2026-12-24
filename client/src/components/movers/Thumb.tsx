@@ -2,7 +2,7 @@ import type { MoverRow } from "../../../../shared/movers/types.ts";
 import { isLibraryImage } from "../../../../shared/catalog-photo.ts";
 import { moverPhotoPrinting } from "../../../../shared/movers/photo.ts";
 import { smallScan } from "../../../../shared/backup-scan.ts";
-import { useStockPhoto } from "../StockPhoto.tsx";
+import { useStockPhoto } from "../common/StockPhoto.tsx";
 
 /** The card's picture when the snapshot has one, else a plain card-shaped placeholder. A list asks for the small file first,
  * so its pictures fill in sooner; `large` is for the open card. */

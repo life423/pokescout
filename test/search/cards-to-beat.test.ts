@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { matchesRawCondition, rawConditionFilters } from "../../shared/card-search.ts";
-import { isBeaten, keptCopies, leftToCheck, searchSpots, stackCopies, type Copy } from "../../client/src/cards-to-beat.ts";
-import type { CheckedPhoto } from "../../client/src/search-progress-view.ts";
+import { isBeaten, keptCopies, leftToCheck, searchSpots, stackCopies, type Copy } from "../../client/src/components/find/cards-to-beat.ts";
+import type { CheckedPhoto } from "../../client/src/components/find/search-progress-view.ts";
 
 const copy = (id: string, spot: number, price: number, delivered = true): Copy => ({ id, image: "", price, delivered, spot });
 const ids = (stacks: Copy[][]) => stacks.map(stack => stack.map(item => item.id));

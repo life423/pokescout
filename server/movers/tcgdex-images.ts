@@ -1,7 +1,7 @@
 import { requireLiveProvider } from "../lib/saved-provider-evidence.ts";
 import type { MoverRow } from "../../shared/movers/types.ts";
 import { isBackupScan } from "../../shared/backup-scan.ts";
-import { backupScan, deadPictureScan, reprintScan } from "../search/backup-scans.ts";
+import { backupScan, deadPictureScan, reprintScan } from "../search/catalog/backup-scans.ts";
 
 // The backup picture for a mover: TCGdex's scan of the same card, found by set and collector
 // number and confirmed by name. TCGdex is free and keyless; one run asks for the set list once

@@ -99,14 +99,6 @@ export function normalizeCertNumber(value: string): string | null {
 /** Graders print 7 to 12 digits; anything else is a typo worth flagging before sending. */
 export const isPlausibleCertNumber = (digits: string) => /^\d{7,12}$/.test(digits);
 
-/** The bundle as the existing photo grader takes it: the front first, then the back, then close-ups. */
-export function toGraderPhotos(bundle: CaptureBundle): { role: "front" | "back" | "close-up"; kind: ShotKind; dataUrl: string }[] {
-    const role = (kind: ShotKind) => kind === "front" || kind === "slab-front" ? "front" as const : kind === "back" || kind === "slab-back" ? "back" as const : "close-up" as const;
-    const order = { front: 0, back: 1, "close-up": 2 };
-    return bundle.shots.map(shot => ({ role: role(shot.kind), kind: shot.kind, dataUrl: shot.image.dataUrl }))
-        .sort((a, b) => order[a.role] - order[b.role]);
-}
-
 export type BundleCheck = { ok: true; bundle: CaptureBundle } | { ok: false; errors: string[] };
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -180,11 +172,6 @@ export function validateCaptureBundle(value: unknown): BundleCheck {
         || !oneOf(["live", "file", "mixed"] as const, client.camera) || typeof client.checkVersion !== "string") errors.push("client: malformed");
 
     return errors.length ? { ok: false, errors } : { ok: true, bundle: value as unknown as CaptureBundle };
-}
-
-/** Shots that the on-phone checks wanted retaken but were sent anyway, for the grader to weigh. */
-export function sentDespite(bundle: CaptureBundle): { kind: ShotKind; issues: ScanIssue[] }[] {
-    return bundle.shots.filter(shot => shot.quality.verdict === "retake").map(shot => ({ kind: shot.kind, issues: shot.quality.issues }));
 }
 
 export { CHECK_VERSION };

@@ -9,7 +9,7 @@ import { createCatalogLibrary, referenceForChoice } from "../../server/db/catalo
 import { catalogPhotosForEdition, isLibraryImage } from "../../shared/catalog-photo.ts";
 import { moverPhotoPrinting } from "../../shared/movers/photo.ts";
 import { prepareFront } from "../../scripts/catalog-images.ts";
-import { withCatalogPhotoEditions, photoForPrinting } from "../../server/search/catalog-photo-edition.ts";
+import { withCatalogPhotoEditions, photoForPrinting } from "../../server/search/catalog/catalog-photo-edition.ts";
 
 const hash = (s: Buffer) => createHash("sha256").update(s).digest("hex");
 const blank = await sharp({create:{ width:365,height:500,channels:3,background:"#346" }}).withMetadata().jpeg().toBuffer();

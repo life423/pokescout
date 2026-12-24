@@ -1,5 +1,5 @@
 import { createRoot } from "react-dom/client";
-import { CardValuePanel } from "../../client/src/components/CardValue";
+import { CardValuePanel } from "../../client/src/components/value/CardValue";
 import { pokescoutPrice } from "../../shared/pokescout-price.ts";
 import "../../client/src/styles/tokens.css";
 import "../../client/src/styles/base.css";

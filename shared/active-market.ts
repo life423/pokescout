@@ -1,4 +1,3 @@
-import type { CardPrinting } from "./market-value.ts";
 import type { ConditionCode } from "./photo-grade.ts";
 
 export type { ConditionCode };
@@ -53,10 +52,3 @@ export interface SoldSummary {
     windowDays: number;
     change24hCents?: number | null;
 }
-
-export type ValueStreamEvent =
-    | { type: "identified"; printing: CardPrinting; band: ValueBand; conditionRange: [ConditionCode, ConditionCode] | null }
-    | { type: "sold"; sold: SoldSummary[] }
-    | { type: "active"; market: ActiveMarket }
-    | { type: "done" }
-    | { type: "error"; code: string; message: string };

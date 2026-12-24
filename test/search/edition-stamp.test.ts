@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import sharp from "sharp";
 import { readCache, writeCache } from "../../server/lib/cache.ts";
-import { checkStampShape, readPhoto, type PhotoReading } from "../../server/search/catalog-photo-edition.ts";
-import { stampInk, stampMatch } from "../../server/search/edition-stamp.ts";
+import { checkStampShape, readPhoto, type PhotoReading } from "../../server/search/catalog/catalog-photo-edition.ts";
+import { stampInk, stampMatch } from "../../server/search/catalog/edition-stamp.ts";
 
 // Every card here is drawn: no catalog picture belongs in this repository.
 const POKEMON = [.073, .557], TRAINER = [.202, .915], ENERGY = [.875, .085];

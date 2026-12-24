@@ -48,7 +48,7 @@ test("Value keeps price context through loading and retry, defaults to sales and
     await open();
     await page.evaluate(async () => {
         const { React, createRoot } = await import("/test/browser/raw-fixture.jsx");
-        const { CardValuePanel } = await import("/client/src/components/CardValue.tsx");
+        const { CardValuePanel } = await import("/client/src/components/value/CardValue.tsx");
         createRoot(document.querySelector("main")).render(React.createElement(CardValuePanel, { catalogId: "fixture", firstEdition: true }));
     });
     const status = page.getByRole("status");
@@ -160,7 +160,7 @@ test("Grade requires both sides and keeps notes through the result and owner his
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.evaluate(async () => {
         const { React, createRoot } = await import("/test/browser/raw-fixture.jsx");
-        const { PhotoGrader } = await import("/client/src/components/PhotoGrader.tsx");
+        const { PhotoGrader } = await import("/client/src/components/grade/PhotoGrader.tsx");
         createRoot(document.querySelector("main")).render(React.createElement(PhotoGrader));
     });
     await page.getByRole("heading", { name: "Grade a card" }).waitFor();
