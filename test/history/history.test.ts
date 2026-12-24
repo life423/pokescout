@@ -274,3 +274,10 @@ test("history has no way to run a search, a price lookup or a photo check", asyn
             assert.doesNotMatch(from!, /^\.\.\/(?:search|value|flips|ebay|ai|pricing|auctions)\//, `${name} imports ${from}`);
     }
 });
+
+test("the condition someone asked for is on the search's line", () => {
+    const data = { searchId: uuid(3), searched: 40, verified: [], candidates: [], shippingDestination: "60601" } as unknown as CardSearchResponse;
+    const detail = (criteria: object) => findRecord(uuid(3), data, { status: "complete", note: "", reviews: {}, evaluation: null, groups: [], criteria: { name: "Haunter", set: "Fossil", number: "6/62", ...criteria } } as unknown as WorkflowOutcome, new Date())!.entry.detail;
+    assert.equal(detail({ grader: "raw", condition: "near-mint" }), "Fossil · 6/62 · Near mint");
+    assert.equal(detail({ grader: "raw", condition: "any" }), "Fossil · 6/62");
+});
