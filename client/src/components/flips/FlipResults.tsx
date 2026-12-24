@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { planned, type FlipOrder } from "../../../../shared/calculators/flip.ts";
-import { bestCards, nearMisses, type CardFlips, type FlipMarket, type FlipSettings } from "../../../../shared/calculators/market.ts";
+import { bestCards, type CardFlips, type FlipMarket, type FlipSettings } from "../../../../shared/calculators/market.ts";
+import { HUNT_SEARCHES } from "./hunt.ts";
 import { ago, clock, days, dollars, signed, wait, wholePercent } from "./format.ts";
 import { Art, Condition, EbayLink, Estimated, Goals, Icon, Split } from "./parts.tsx";
 import styles from "./Flips.module.css";
@@ -61,7 +62,21 @@ function Row({ entry, rank, fresh = false, onOpen }: { entry: CardFlips; rank: n
 }
 
 /** How the page carries on from an answer: search again, or price the cards it hasn't got to. */
-export interface Continue { onAgain: () => void; onMore: () => void; pricing: "idle" | "loading" | "error" }
+export interface Continue { onAgain: () => void; onMore: () => void; pricing: "idle" | "loading" | "error"; hunt: Hunt; onLook: () => void; onStop: () => void }
+
+/** Where "Keep looking" is: how many searches it has finished, or the batch to carry on from. */
+export interface Hunt { state: "idle" | "looking" | "paused" | "finished" | "error"; done?: number; next?: number }
+export function KeepLooking({ hunt: { state, done = 0 }, onLook, onStop }: Pick<Continue, "hunt" | "onLook" | "onStop">) {
+    const looking = state === "looking";
+    return <div className={styles.more}>
+        {looking ? <button type="button" className={styles.secondary} onClick={onStop}>Stop</button>
+            : state !== "finished" && <button type="button" className={styles.primary} onClick={onLook}>Keep looking</button>}
+        <p role="status">{looking ? `Checking fast-selling cards, search ${done + 1} of up to ${HUNT_SEARCHES}. Each takes about 40 seconds.`
+            : state === "paused" ? "Still no flips after more fast-selling cards. You can keep going from here."
+            : state === "finished" ? "Every fast-selling card has been checked. None is a flip right now."
+            : state === "error" ? "That didn't finish. Try again in a minute." : `Runs up to ${HUNT_SEARCHES} searches of fast-selling cards, until one has a flip.`}</p>
+    </div>;
+}
 
 /** When eBay was read, and how much of what's for sale has been priced. */
 export function Checked({ market: { searchedAt, coverage }, onAgain }: { market: FlipMarket; onAgain: () => void }) {
@@ -121,31 +136,17 @@ export function NewFlips({ entries, watch, onOpen }: { entries: CardFlips[]; wat
     </section>;
 }
 
-function NoFlips({ market, entries, settings, onGoals, onOpen, ...carryOn }: Parameters<typeof FlipResults>[0]) {
+/** Only flips lead to eBay, so an empty search says so and offers to look further instead of listing cards that lose money. */
+function NoFlips({ market, settings, onGoals, ...carryOn }: Parameters<typeof FlipResults>[0]) {
     const { label, coverage } = market;
     const { minProfitCents, minReturn, sellWithinDays } = settings.targets;
-    const near = nearMisses(entries, settings);
-    const closest = near.length === 0 ? "" : near.length === 1 ? " This one is the closest." : ` These ${near.length === 2 ? "two" : "three"} are the closest.`;
-    return <>
-        <div className={styles.empty}>
-            <div><p className={styles.section}>Flip a card</p><h1 tabIndex={-1}>No flips in {label} {coverage ? "so far" : "today"}</h1></div>
-            <p className={styles.lead}>{coverage?.priced === 0 ? "Time ran out before any card was priced. What's for sale is saved, so you can carry on from here."
-                : <>Nothing {coverage ? "checked so far" : "for sale right now"} makes {dollars(minProfitCents)} and {wholePercent(minReturn)} within {wait(sellWithinDays)}, after fees, tax and postage.{closest}</>}</p>
-            <Goals settings={settings} onChange={onGoals} />
-            <Checked market={market} onAgain={carryOn.onAgain} />
-            <More coverage={coverage} {...carryOn} />
-        </div>
-        {near.length > 0 && <ol className={styles.near}>{near.map(({ entry, cheapestCents, limitCents }) => <li key={entry.card.id}>
-            <button type="button" data-card={entry.card.id} onClick={() => onOpen(entry.card.id)}>
-                <Art card={entry.card} />
-                <span className={styles.nearText}>
-                    <b>{entry.card.name}</b>
-                    <span className={styles.sub}>{entry.card.number} <Condition card={entry.card} /></span>
-                    <span className={styles.nearLimit}>Buy it at <strong>{dollars(limitCents)}</strong> or less</span>
-                    <span className={styles.fact}><span>Cheapest now</span> <b>{dollars(cheapestCents)}</b></span>
-                    <span className={styles.fact}><span>Resells for</span> <b>{dollars(entry.card.resale!.cents)}</b></span>
-                </span>
-            </button>
-        </li>)}</ol>}
-    </>;
+    return <div className={styles.empty}>
+        <div><p className={styles.section}>Flip a card</p><h1 tabIndex={-1}>No flips in {label} {coverage ? "so far" : "today"}</h1></div>
+        <p className={styles.lead}>{coverage?.priced === 0 ? "Time ran out before any card was priced. What's for sale is saved, so you can carry on from here."
+            : `Nothing ${coverage ? "checked so far" : "for sale right now"} makes ${dollars(minProfitCents)} and ${wholePercent(minReturn)} within ${wait(sellWithinDays)}, after fees, tax and postage.`}</p>
+        <Goals settings={settings} onChange={onGoals} />
+        <KeepLooking {...carryOn} />
+        {carryOn.hunt.state !== "looking" && <More coverage={coverage} {...carryOn} />}
+        <Checked market={market} onAgain={carryOn.onAgain} />
+    </div>;
 }

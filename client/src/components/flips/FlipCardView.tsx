@@ -46,6 +46,7 @@ function Calculator({ entry, settings, onGoals }: { entry: CardFlips; settings: 
 
     const cheaper = first?.cheaperCopies ?? 0, silent = card.unstatedCopies ?? 0;
     const worth = flips.filter(isFlip), over = flips.filter(f => !isFlip(f));
+    const cheapest = over.length ? Math.min(...over.map(({ purchase }) => purchase.itemCents + purchase.shippingCents + purchase.importCents)) : null;
     return <>
         <section className={styles.panel} data-area="answers">
             <dl className={styles.answers}>
@@ -89,28 +90,31 @@ function Calculator({ entry, settings, onGoals }: { entry: CardFlips; settings: 
             <button type="button" className={styles.link} onClick={onGoals}><Icon name="sliders" size={18} />Change your costs</button>
         </section>
         <section className={styles.panel} data-area="copies">
-            <h3>{worth.length ? "Buy one now" : flips.length ? "For sale now" : "None for sale right now"}</h3>
+            <h3>{worth.length ? "Buy one now" : flips.length ? "No copy worth buying right now" : "None for sale right now"}</h3>
             {worth.length > 0 && <Copies entry={entry} flips={worth} />}
-            {!flips.length && limitCents !== null && <p className={styles.note}>Worth buying if one is listed at {dollars(limitCents)} or less.</p>}
-            {over.length > 0 && <>
-                <p className={styles.note}>{over[0].verdict === "too-slow" ? `${worth.length ? "The rest would" : "These would"} likely take longer than ${wait(targets.sellWithinDays)} to resell.`
-                    : limitCents === null ? `No price makes ${dollars(targets.minProfitCents)} and ${wholePercent(targets.minReturn)} on this card.` : `${worth.length ? "The rest are" : "These are"} priced over ${dollars(limitCents)}.`}</p>
-                <Copies entry={entry} flips={over} quiet />
-            </>}
+            {!worth.length && limitCents !== null && over[0]?.verdict !== "too-slow" && <p className={styles.note}>Worth buying if one is listed at {dollars(limitCents)} or less.{cheapest !== null && ` The cheapest is ${dollars(cheapest)}.`}</p>}
+            {over.length > 0 && (worth.length > 0 || limitCents === null || over[0]!.verdict === "too-slow") && <p className={styles.note}>{leftOut(over, worth.length > 0, limitCents, targets)}</p>}
         </section>
     </>;
 }
 
-function Copies({ entry, flips, quiet = false }: { entry: CardFlips; flips: Flip[]; quiet?: boolean }) {
+/** Why the other copies aren't listed: they'd lose money, miss the goals or sit too long, so they get no link. */
+function leftOut(over: readonly Flip[], some: boolean, limitCents: Cents | null, { minProfitCents, minReturn, sellWithinDays }: FlipSettings["targets"]): string {
+    if (limitCents === null) return `No price makes ${dollars(minProfitCents)} and ${wholePercent(minReturn)} on this card.`;
+    const which = some ? `${over.length} more ${over.length === 1 ? "copy" : "copies"}` : over.length === 1 ? "The one copy for sale" : `The ${over.length} copies for sale`;
+    return over[0]!.verdict === "too-slow" ? `${which} would likely take longer than ${wait(sellWithinDays)} to resell.` : `${which} ${over.length === 1 ? "isn't" : "aren't"} worth buying at today's prices.`;
+}
+
+function Copies({ entry, flips }: { entry: CardFlips; flips: Flip[] }) {
     const { card } = entry;
-    return <ol className={styles.copies} data-quiet={quiet || undefined}>{flips.map((f, index) => {
+    return <ol className={styles.copies}>{flips.map((f, index) => {
         const { profitCents } = planned(f), offer = f.verdict === "offer", price = dollars(f.purchase.itemCents + f.purchase.shippingCents + f.purchase.importCents);
         return <li key={f.copy.itemId}>
             <Art card={card} />
             <p className={styles.who}><b>{price}{offer && <em>Offer {dollars(f.offer!.openCents)}</em>}</b>
                 <span>{card.condition.kind === "graded" ? `${card.condition.grader} ${card.condition.grade}` : card.condition.label}, {f.shippingAssumed ? "shipping estimated" : f.purchase.shippingCents ? "shipping included" : "free shipping"}</span></p>
-            <p className={styles.cell} data-profit><b>{signed(profitCents)}</b><small>{offer ? "at your offer" : profitCents < 0 ? "a loss" : "you make"}</small></p>
-            <EbayLink url={card.listings.find(listing => listing.itemId === f.copy.itemId)!.url} quiet={quiet || index > 0} label={`View the ${price} copy on eBay`} />
+            <p className={styles.cell} data-profit><b>{signed(profitCents)}</b><small>{offer ? "at your offer" : "you make"}</small></p>
+            <EbayLink url={card.listings.find(listing => listing.itemId === f.copy.itemId)!.url} quiet={index > 0} label={`View the ${price} copy on eBay`} />
         </li>;
     })}</ol>;
 }

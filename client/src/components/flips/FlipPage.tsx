@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { cardFlips, type FlipMarket, type FlipSettings } from "../../../../shared/calculators/market.ts";
-import { isNewQuery, NEW_QUERY, POPULAR_QUERY } from "../../../../shared/flips.ts";
+import { bestCards, cardFlips, type FlipMarket, type FlipSettings } from "../../../../shared/calculators/market.ts";
+import { isNewQuery, NEW_QUERY, POPULAR_QUERY, popularBatch } from "../../../../shared/flips.ts";
 import { entryState, pushEntry } from "../../back.ts";
 import { closeKeyboard } from "../../keyboard.ts";
 import { Drawer } from "../Drawer";
 import { FlipCardView } from "./FlipCardView.tsx";
 import { FlipCosts } from "./FlipCosts.tsx";
-import { Checked, FlipResults, More, NewFlips, type Continue } from "./FlipResults.tsx";
+import { Checked, FlipResults, KeepLooking, More, NewFlips, type Continue, type Hunt } from "./FlipResults.tsx";
 import { Goals, Icon } from "./parts.tsx";
+import { keepLooking } from "./hunt.ts";
 import { loadFlips, type LoadOptions } from "./load.ts";
 import { readSettings, saveSettings } from "./settings.ts";
 import styles from "./Flips.module.css";
@@ -48,6 +49,7 @@ export function FlipPage({ load = loadFlips }: {
     const again = useRef(false);
     const [pricing, setPricing] = useState<Continue["pricing"]>("idle"), pricingMore = useRef<AbortController | null>(null);
     const [settings, setSettings] = useState<FlipSettings>(readSettings);
+    const [hunt, setHunt] = useState<Hunt>({ state: "idle" }), hunting = useRef<AbortController | null>(null);
     const [goalsOpen, setGoalsOpen] = useState(false);
     const page = useRef<HTMLDivElement>(null);
     /** Set when a card was opened from the list, so closing it goes back to the same spot. */
@@ -59,10 +61,11 @@ export function FlipPage({ load = loadFlips }: {
         again.current = false;
         setResult({ state: "loading" });
         setPricing("idle");
+        setHunt({ state: "idle" });
         load(place.query, controller.signal, fresh ? { fresh } : {}).then(
             market => { if (!controller.signal.aborted) setResult({ state: "ready", market }); },
             () => { if (!controller.signal.aborted) setResult({ state: "error" }); });
-        return () => { controller.abort(); pricingMore.current?.abort(); };
+        return () => { controller.abort(); pricingMore.current?.abort(); hunting.current?.abort(); };
     }, [place.query, attempt, load]);
     function searchAgain() {
         again.current = true;
@@ -75,7 +78,25 @@ export function FlipPage({ load = loadFlips }: {
             market => { if (!controller.signal.aborted) { setResult({ state: "ready", market }); setPricing("idle"); } },
             () => { if (!controller.signal.aborted) setPricing("error"); });
     }
-    const carryOn: Continue = { onAgain: searchAgain, onMore: priceMore, pricing };
+    /** Fast-selling cards, batch after batch, until one has a flip; that batch then opens like any search. */
+    function lookOn() {
+        const controller = hunting.current = new AbortController(), { signal } = controller;
+        const from = hunt.next ?? (popularBatch(place.query) ?? 0) + 1;
+        keepLooking({
+            from, load: query => load(query, signal),
+            hasFlip: market => bestCards(market.cards.map(card => cardFlips(card, settings))).length > 0,
+            onSearch: done => { if (!signal.aborted) setHunt({ state: "looking", done, next: from + done }); },
+        }).then(end => {
+            if (signal.aborted) return;
+            if (end.found !== null) go({ query: end.found, card: null });
+            else setHunt({ state: end.cutShort ? "error" : end.next === null ? "finished" : "paused", next: end.next ?? undefined });
+        }, () => { if (!signal.aborted) setHunt({ state: "error", next: from }); });
+    }
+    function stopLooking() {
+        hunting.current?.abort();
+        setHunt(({ next }) => ({ state: "idle", next }));
+    }
+    const carryOn: Continue = { onAgain: searchAgain, onMore: priceMore, pricing, hunt, onLook: lookOn, onStop: stopLooking };
 
     // The start page shows what the server's watch has found; without one it just isn't there.
     const [fresh, setFresh] = useState<FlipMarket | null>(null), atStart = !place.query;
@@ -168,11 +189,11 @@ export function FlipPage({ load = loadFlips }: {
             </div> : <div className={styles.empty}>
                 <h1>Nothing found for “{market.label}”</h1><p className={styles.lead}>{market.sample ? "The samples cover Delta Reign, 30th Celebration, its Classic Collection and McDonald's 2026." : market.label === "popular cards" ? "The list of fast-selling cards updates once a day. Until then, search a set or card." : "Check the spelling, or search the set's name."}</p>
             </div>)}
-            {market && single && <div className={styles.single}><Checked market={market} onAgain={searchAgain} /><More coverage={market.coverage} {...carryOn} /></div>}
+            {market && single && <div className={styles.single}><Checked market={market} onAgain={searchAgain} />{!single.best && <KeepLooking {...carryOn} />}<More coverage={market.coverage} {...carryOn} /></div>}
             {market && entries.length > 0 && (card
                 ? <FlipCardView key={card.card.id} entry={card} settings={settings} backLabel={single ? undefined : market.label === "popular cards" || isNewQuery(place.query) ? "All flips" : `${market.label} flips`} onBack={closeCard} onGoals={openGoals} />
                 : <FlipResults market={market} entries={entries} settings={settings} onGoals={openGoals} onOpen={openCard} {...carryOn} />)}
-            {market?.next && !place.card && <button type="button" className={`${styles.secondary} ${styles.next}`} onClick={() => search(market.next!)}>Check more fast-selling cards</button>}
+            {market?.next && !place.card && entries.some(entry => entry.best) && <button type="button" className={`${styles.secondary} ${styles.next}`} onClick={() => search(market.next!)}>Check more fast-selling cards</button>}
         </>}
         <Drawer open={goalsOpen} onClose={() => setGoalsOpen(false)} title="Goals and costs">
             {goalsOpen && <FlipCosts settings={settings} onSave={next => { setSettings(next); saveSettings(next); setGoalsOpen(false); }} />}

@@ -141,6 +141,21 @@ test("Flip a card searches, opens cards, tries prices, keeps goals and fits ever
     assert.deepEqual(await page.evaluate(() => window.loads.map(({ fresh = false, more = false }) => fresh ? "fresh" : more ? "more" : "saved")), ["saved", "more", "more", "fresh", "fresh"]);
     await open("?view=flip&q=McDonald's+Collection+2026");
     await heading(/so far$/);
+    // An empty search leads to no card or listing that would lose money, and "Keep looking" goes on until it finds a flip.
+    assert.equal(await page.locator('main a[href*="ebay"], main button[data-card]').count(), 0);
+    await page.evaluate(() => { window.fail = true; });
+    await page.getByRole("button", { name: "Keep looking" }).click();
+    await page.getByText("That didn't finish. Try again in a minute.").waitFor();
+    await page.evaluate(() => { window.fail = false; });
+    await page.getByRole("button", { name: "Keep looking" }).click();
+    await heading(/flips in popular cards/);
+    assert.match(page.url(), /q=Popular\+cards$/);
+    await page.goBack();
+    await heading(/so far$/);
+    // Opened straight from its address, a card with no flip says so without linking to its copies.
+    await open("?view=flip&q=McDonald's+Collection+2026&card=mcd26-4");
+    await page.getByRole("heading", { name: "No copy worth buying right now" }).waitFor();
+    assert.equal(await page.locator('main a[href*="ebay"]').count(), 0);
 
     for (const search of ["", "?view=flip&q=Delta+Reign", "?view=flip&q=Delta+Reign&card=me6-141", "?view=flip&q=30th+Celebration", "?view=flip&q=McDonald's+Collection+2026", "?view=flip&q=kecleon", "?view=flip&q=McDonald's+Collection+2026&card=mcd26-9", "?view=flip&q=zzz"]) {
         await open(search);
