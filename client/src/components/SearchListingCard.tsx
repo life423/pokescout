@@ -6,7 +6,7 @@ import type { ListingChatMessage, ListingChatResponse } from "../../../shared/li
 import { SellerPhotoGallery, sellerPhotoIdentity, sellerPhotoUrls, type PhotoView } from "./SellerPhotoGallery.tsx";
 import styles from "./SearchListingCard.module.css";
 import { useBack } from "../back.ts";
-import { sellerConditionClass, sellerWarningText } from "../../../shared/condition-wording.ts";
+import { agreesWithSeller, sellerWarningText } from "../../../shared/condition-wording.ts";
 import { differsFromName, sellerFeedbackNote, SEVERITY_LABEL } from "../search-workflow.ts";
 import { excludedReview } from "../../../shared/search-pipeline.ts";
 import { canonicalBaseSet2 } from "../../../shared/sets.ts";
@@ -516,7 +516,7 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
                 {photographedCard && <p className={styles.identityCorrection}>Photo identification differs from the listing’s {correctionSummary}.</p>}
                 {/* The seller's eBay label is shown for reference only; condition comes from the photos. */}
                 {!slab && !explained && <p className={styles.condition}><span className={styles.sellerListed}>Seller listed:</span> {listing.condition || "Not specified"}
-                    {assessment?.condition && sellerConditionClass(listing.condition) && sellerConditionClass(listing.condition) !== assessment.condition &&
+                    {assessment?.condition && !agreesWithSeller(listing.condition, assessment.condition) &&
                         <span className={styles.conditionDiffers}> · Photos show {conditionLabel}</span>}</p>}
                 {sellerWarning && <p className={styles.holderWarning}>
                         <StatusIcon tone="warning" /> {sellerWarning}

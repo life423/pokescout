@@ -199,9 +199,10 @@ export function observe(project: () => Observation | Observation[]) {
     } catch { /* optional */ }
 }
 // Purges deliberately propagate failures to the durable deletion worker so it
-// retries instead of acknowledging an incomplete marketplace deletion.
+// retries instead of acknowledging an incomplete marketplace deletion. That
+// includes missing database settings: nobody can tell what is still saved there.
 export async function purgeObservations(keys: string[]) {
-    if (!keys.length || !dbSettings()) return;
+    if (!keys.length) return;
     const pool = await connection();
     await pool.request().input("keys", sql.NVarChar(sql.MAX), JSON.stringify(keys)).query(`${lock}
     INSERT dbo.seller_erasure(fingerprint) SELECT DISTINCT value FROM OPENJSON(@keys)
