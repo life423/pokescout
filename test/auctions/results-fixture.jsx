@@ -13,7 +13,7 @@ const card = { id: "a", title: "Charizard · Base Set 4/102 Holo Rare", url: "ht
     predicted: 364, range: {low: 255, high: 422}, evidence };
 const second = { ...card, id: "b", title: "1999 Charizard 4/102 · Holo Unlimited", grade: "HP",
     endTime: timestamp(15_000), currentBid: 499.99, bids: 0, nextBid: 249.99, shipping: null,
-    evidence: { ...evidence, photoCondition: "heavily-played", hasCurrentBid: false, bidCountKnown: false,
+    evidence: { ...evidence, photoCondition: "heavily-played", hasCurrentBid: false,
         nextSource: "listing", forecast: "insufficient", salesUsed: 2 } };
 const state = { request: { windowHours: 10, criteria: { name: "Charizard", number: "4/102", set: "Base Set", year: 1999, finish: "holo", grader: "raw", edition: "unlimited" } },
     status: "done", total: 13, found: 15, completedSlots: 13, checked: 12, auctions: [card, second], market: {label: "Near Mint", price: null, others: []} };
@@ -33,6 +33,7 @@ window.draw = mode => {
         exhausted: { status: "error", error: {code: "NO_SEARCHES_LEFT", message: "No searches remain."}, auctions: [] },
         unpriced: missing("unavailable"), printing: missing("printing"), unlinked: missing("unlinked"), "lookup-failed": missing("lookup-failed"),
         stale: { auctions: [{ ...card, shipping: 0, evidence: {...evidence, quoteAt: timestamp(-301)} }] },
+        "count-missing": { auctions: [{ ...second, evidence: {...second.evidence, bidCountKnown: false} }] },
         passed: { auctions: [{ ...card, predicted: 322 }] },
         end: { auctions: [{...card, endTime: new Date(Date.now() + 700).toISOString()}] },
         none: { auctions: [] },

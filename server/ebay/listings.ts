@@ -60,6 +60,7 @@ interface EbayItem {
     currentBidPrice?: Amount;
     minimumPriceToBid?: Amount;
     bidCount?: number;
+    uniqueBidderCount?: number;
     itemEndDate?: string;
     itemOriginDate?: string;
     itemCreationDate?: string;
@@ -176,18 +177,32 @@ export function quotedShipping(item: Pick<EbayItem, "shippingOptions">): number 
     return shippingQuote(item, configuredShippingZip());
 }
 
-// eBay sets the opening minimum even before the first bid. On mixed-format
-// auctions the ordinary price can be the Buy It Now price.
-export function auctionBidTerms(item: Pick<EbayItem, "currentBidPrice" | "minimumPriceToBid" | "bidCount">) {
+/** Bids on an auction, or null when eBay doesn't say. A search result states zero bids as bidCount 0;
+ * a full read leaves bidCount out and states zero bidders instead. */
+function bidCountOf(item: Pick<EbayItem, "bidCount" | "uniqueBidderCount">): number | null {
+    if (item.bidCount === undefined) return item.uniqueBidderCount === 0 ? 0 : null;
+    return Number.isSafeInteger(item.bidCount) && item.bidCount >= 0 ? item.bidCount : null;
+}
+
+// eBay sets the opening minimum even before the first bid, and gives that starting price as
+// currentBidPrice too. On mixed-format auctions the ordinary price can be the Buy It Now price.
+export function auctionBidTerms(item: Pick<EbayItem, "currentBidPrice" | "minimumPriceToBid" | "bidCount" | "uniqueBidderCount">) {
     const nativeBid = (amount?: Amount) => {
         if (amount?.convertedFromCurrency && amount.convertedFromCurrency !== "USD") return null;
         const price = toAmount(amount);
         return price !== null && price > 0 && money(price) === price ? price : null;
     };
     return {
-        currentBid: item.bidCount === 0 ? null : nativeBid(item.currentBidPrice),
+        currentBid: bidCountOf(item) === 0 ? null : nativeBid(item.currentBidPrice),
         minimumBid: nativeBid(item.minimumPriceToBid),
     };
+}
+
+/** The same terms for a listing we show. Search results leave the minimum out: before the first bid it is the starting price. */
+function shownBidTerms(item: EbayItem) {
+    const terms = auctionBidTerms(item);
+    if (terms.minimumBid !== null || bidCountOf(item) !== 0) return terms;
+    return { ...terms, minimumBid: auctionBidTerms({ minimumPriceToBid: item.currentBidPrice }).minimumBid };
 }
 
 // What buying it costs right now: the current bid for an auction, the
@@ -202,7 +217,7 @@ function priceDetails(item: EbayItem) {
         buyingOption,
         bestOffer: item.buyingOptions?.includes("BEST_OFFER") ?? false,
         bids: item.bidCount ?? 0,
-        ...(isAuction && { bidCountKnown: Number.isSafeInteger(item.bidCount) && item.bidCount! >= 0 }),
+        ...(isAuction && { bidCountKnown: bidCountOf(item) !== null }),
         // Fixed-price listings usually have no end date.
         endTime: item.itemEndDate ?? null,
     };
@@ -594,7 +609,7 @@ function toListingDetails(item: EbayItem): ListingDetails {
         url: item.itemWebUrl,
         images: photosOf(item),
         ...priceDetails(item),
-        ...(item.buyingOptions?.includes("AUCTION") ? { auctionBids: auctionBidTerms(item) } : {}),
+        ...(item.buyingOptions?.includes("AUCTION") ? { auctionBids: shownBidTerms(item) } : {}),
         ...listingDates(item),
         seller: toSeller(item.seller),
         // authenticityVerification refers to the seller, not an inspection of this card.

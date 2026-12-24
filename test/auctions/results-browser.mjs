@@ -44,13 +44,13 @@ test("separate listing facts, estimates and missing evidence across screen sizes
     assert.match(await first.innerText(), /\$364/);
     assert.match(await first.innerText(), /\$325\.00/);
     assert.match(await second.innerText(), /No estimate/);
-    assert.match(await second.innerText(), /Minimum bid/);
+    assert.match(await second.innerText(), /Starting price/);
     assert.match(await second.innerText(), /\$249\.99/);
-    assert.match(await second.innerText(), /Bid count unknown/);
+    assert.match(await second.innerText(), /No bids yet/);
     assert.doesNotMatch(await second.innerText(), /\$364|Free|\$499\.99|Opening bid/);
     assert.equal(await first.getByRole("link",{name:/Open on eBay .*Charizard/}).count(),1);
     assert.equal(await first.getByRole("button",{name:/Remind me .*Charizard/}).count(),1);
-    assert.match(await second.innerText(), /Unknown/);
+    assert.match(await second.innerText(), /Shipping Not listed/);
     // The second copy has a raw model price that its sales don't support, so its reminder uses the next bid.
     for (const card of [first, second]) {
         await card.getByRole("button",{name:/Remind me/}).click();
@@ -166,6 +166,9 @@ test("separate listing facts, estimates and missing evidence across screen sizes
     await page.getByText(/Bids may have changed/).first().waitFor();
     assert.doesNotMatch(await first.innerText(), /\$325\.00/);
     await visible("Free");
+    await draw("count-missing");
+    await visible("Minimum bid");
+    assert.doesNotMatch(await first.innerText(), /unknown|\bbids?\b yet/i);
     await draw("none");
     await page.getByRole("button",{name:"See Buy now copies"}).waitFor();
     await draw("end");

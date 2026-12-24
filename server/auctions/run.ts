@@ -145,7 +145,7 @@ export function sightingOf(card: ShownCard, criteria: Required<CardSearchRequest
 
 const cents = (amount: number) => Math.round(amount * 100);
 
-// A native current bid proves bidding has started even when the count is missing.
+// A read that leaves the count out but has a current bid (auctionBidTerms drops a starting price) counts as bid on.
 function nextAuctionBid(details: ListingDetails, currentBid: number) {
     return nextBid({ currentBid, bids: observedBidCount(details) ?? (details.auctionBids?.currentBid ? 1 : 0),
         minimumBid: details.auctionBids?.minimumBid });
