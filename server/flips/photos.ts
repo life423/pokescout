@@ -1,4 +1,3 @@
-import type { CardPrinting } from "../../shared/market-value.ts";
 import { conditionCode, type ConditionCode } from "../../shared/photo-grade.ts";
 import { isTwoEditionSet } from "../../shared/catalog-photo.ts";
 import type { CardSearchRequest } from "../../shared/card-search.ts";
@@ -7,9 +6,10 @@ import type { ListingReview } from "../../shared/listing-review.ts";
 import { parseCardSearch } from "../search/card-search.ts";
 import { passesPhotoChecks } from "../search/deal-evaluation.ts";
 import { reviewListing } from "../search/listing-review.ts";
+import { normalizeObservedFinish } from "../search/identity-values.ts";
 import { listingSourceFingerprint } from "../search/listing-source.ts";
 import { printedName } from "../identity/catalog-name.ts";
-import type { FlipKind } from "./match.ts";
+import type { FlipKind, FoilPrinting } from "./match.ts";
 
 // Find's own photo checks on a would-be flip: is it this card, and what condition do the photos
 // show? A title can promise more than the card delivers, and a flip bought on that loses money.
@@ -34,8 +34,10 @@ export async function askSeller(listingId: string, signal?: AbortSignal): Promis
     return sellerCondition((await getListingDetails(listingId, { maxAgeHours: 1, signal })).cardCondition);
 }
 
-export function flipCriteria(printing: CardPrinting, target: FlipKind): Required<CardSearchRequest> {
-    return parseCardSearch({ name: printedName(printing.name), number: printing.number, set: printing.set, finish: printing.finish,
+export function flipCriteria(printing: FoilPrinting, target: FlipKind): Required<CardSearchRequest> {
+    return parseCardSearch({ name: printedName(printing.name), number: printing.number, set: printing.set,
+        // Photos often can't tell holo from reverse holo, so that isn't asked when the card has only one of them.
+        finish: printing.onlyFoil ? "any" : printing.finish,
         edition: printing.edition ?? (isTwoEditionSet(printing.set) ? "unlimited" : "any"),
         ...(target.kind === "graded" && { grader: target.grader, grade: target.grade }) });
 }
@@ -50,9 +52,11 @@ export function withDeliveryPrice(review: ListingReview, listing: ListingDetails
 }
 
 /** The copy's condition and current price from its photos and full listing, whichever of them says it's in worse shape, or null when it shouldn't be bought as this card. */
-export async function checkPhotos(printing: CardPrinting, target: FlipKind, listingId: string, searchId: string, signal?: AbortSignal, { review, details, passes }: PhotoDependencies = LIVE): Promise<PhotoCheck | null> {
+export async function checkPhotos(printing: FoilPrinting, target: FlipKind, listingId: string, searchId: string, signal?: AbortSignal, { review, details, passes }: PhotoDependencies = LIVE): Promise<PhotoCheck | null> {
     const criteria = flipCriteria(printing, target), input = { criteria, listingId, searchId };
-    const ruledOut = (result: ListingReview) => result.preflightExcluded || result.identityTriage === "rejected" || result.identityStatus === "conflicting";
+    const ruledOut = (result: ListingReview) => result.preflightExcluded || result.identityTriage === "rejected" || result.identityStatus === "conflicting" ||
+        // A copy without foil is still another card.
+        printing.onlyFoil === true && Boolean(result.observations?.some(({ field, value }) => field === "finish" && normalizeObservedFinish(value) === "non-holo"));
     let result = await review({ ...input, mode: "initial" }, signal);
     if (ruledOut(result)) return null;
     if (target.kind === "raw") result = await review({ ...input, mode: "deep" }, signal);

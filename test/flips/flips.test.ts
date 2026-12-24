@@ -190,6 +190,18 @@ test("the worse of the seller's condition and the photos counts", async () => {
     assert.deepEqual([await check("Moderately played (Very good)"), await check("Near mint or better"), await check(null)], ["MP", "LP", "LP"]);
 });
 
+test("a card with one foil finish isn't turned away over which foil the photos show", async () => {
+    const detail = (...variants: string[]) => ({ id: 7, name: "Pikachu", number: "RC7/RC25", set: { name: "Test Set" }, prices: variants.map(variant => ({ source: "tcgplayer", currency: "USD", condition: "Near Mint", variant, market_price: 90 })) });
+    const flags = (...variants: string[]) => pricedPrintings(detail(...variants)).map(({ printing }) => printing.onlyFoil ?? false);
+    assert.deepEqual([flags("Holofoil"), flags("Holofoil", "Reverse Holofoil"), flags("Holofoil", "Normal"), flags("Normal"), flags("Holofoil", "Cosmos Foil")], [[true], [false, false], [false, false], [false], [false]]);
+    const asked: string[] = [];
+    const check = async (seen: string, onlyFoil?: true) => await checkPhotos({ ...card("Pikachu", "1/200", "Test Set").printing, ...(onlyFoil && { onlyFoil }) }, { kind: "raw" }, "v1|200000000001|0", SEARCH, undefined, {
+        review: async ({ criteria }) => { asked.push(criteria.finish!); return { observations: [{ field: "finish", value: seen }], identityStatus: criteria.finish === "any" || criteria.finish === seen ? "confirmed" : "conflicting", conditionAssessment: { condition: "lightly-played" } } as never; },
+        details: async () => ({ price: 50, shipping: 5, cardCondition: null }) as never, passes: () => true }) !== null;
+    assert.deepEqual([await check("reverse-holo", true), await check("non-holo", true), await check("reverse-holo"), await check("holo")], [true, false, false, true]);
+    assert.deepEqual([...new Set(asked)], ["any", "holo"]);
+});
+
 test("a delivery price only the full listing has doesn't rule out a copy; anything else still does", () => {
     const missing = "Delivery cost is not confirmed for your destination.";
     const review = { verdict: "likely-match", reviewStage: "condition", reviewStatus: "complete", eligibleForComparison: false, remainingQuestions: [missing], warnings: [missing] };

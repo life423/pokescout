@@ -7,7 +7,7 @@ import { ProviderError } from "../lib/http.ts";
 import { popularCards, type PopularCard } from "../movers/popular.ts";
 import { PricingProviderError } from "../pricing/errors.ts";
 import { pkmnPricesGet } from "../pricing/pkmnprices.ts";
-import { finishesOf } from "../pricing/printing-variants.ts";
+import { finishesOf, priceVariants } from "../pricing/printing-variants.ts";
 import { PriceResearchBudgetError } from "../pricing/research-budget.ts";
 import { printedCatalogName } from "../search/pkmnprices-catalog.ts";
 import { parseConditionPrices } from "../value/market-data.ts";
@@ -32,14 +32,21 @@ const rows = (body: unknown): Row[] => {
     return data.filter(row => row && typeof row === "object" && Number.isSafeInteger(row.id));
 };
 
+/** Whether every variant the catalog lists of this card has the same foil finish. */
+function onlyFoil(detail: unknown): boolean {
+    const { prices } = detail as Row, variants = priceVariants(detail);
+    return variants.length > 0 && variants.every(({ finish }) => finish === variants[0]!.finish && finish !== "non-holo") &&
+        new Set((prices as Row[]).map(row => String(row?.variant).trim())).size === variants.length;
+}
 /** Every printing of a card the catalog prices, with its price in each condition. */
 export function pricedPrintings(detail: unknown): FlipPrinting[] {
+    const foil = onlyFoil(detail);
     return finishesOf(detail).flatMap(finish => [false, ...hasFirstEdition(detail, finish) ? [true] : []].map(first => {
         const printing = printingFrom(detail, finish, first);
         printing.name = printedCatalogName({ ...detail as Row, name: printing.name });
         const guide: Partial<Record<ConditionCode, number>> = {};
         for (const { condition, price } of parseConditionPrices(detail, printing.variant)) if ((FLIP_CONDITIONS as readonly string[]).includes(condition)) guide[condition] = price;
-        return { printing, guide };
+        return { printing: foil ? { ...printing, onlyFoil: true as const } : printing, guide };
     })).filter(({ guide }) => Object.values(guide).some(price => price >= MIN_CARD_PRICE));
 }
 

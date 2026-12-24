@@ -24,8 +24,10 @@ export interface FlipItem {
     seller?: { feedbackPercentage?: string };
     image?: { imageUrl?: string };
 }
+/** `onlyFoil`: the catalog has no other finish of this card, so "holo" and "reverse holo" both mean this one. */
+export type FoilPrinting = CardPrinting & { onlyFoil?: true };
 /** One printing of a card with the catalog's price per condition, in dollars. */
-export interface FlipPrinting { printing: CardPrinting; guide: Partial<Record<ConditionCode, number>> }
+export interface FlipPrinting { printing: FoilPrinting; guide: Partial<Record<ConditionCode, number>> }
 /** What a search is for: raw copies in the condition each title states, or one exact slab. */
 export type FlipKind = { kind: "raw" } | Extract<ValueTarget, { kind: "graded" }>;
 /** `stated` is false when the title gives no condition: the copy is taken as Near Mint only until its listing and photos are checked. */
