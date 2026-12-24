@@ -1,4 +1,5 @@
 import { auctionBatch, auctionQuery, AUCTION_HOURS } from "../../shared/flips.ts";
+import { FLIP_TARGETS } from "../../shared/calculators/costs.ts";
 import { PRICED_CARDS, type FlipMarket } from "../../shared/calculators/market.ts";
 import { EBAY_SEARCH_CALL_CAP } from "../ebay/search-budget.ts";
 import { withShippingDestination } from "../ebay/shipping-destination.ts";
@@ -7,6 +8,7 @@ import { popularCards } from "../movers/popular.ts";
 import { popularCandidates } from "./catalog.ts";
 import { matchListings, type FlipItem } from "./match.ts";
 import { FLIP_CREDIT_CAP, FLIP_LIVE, mostAtGuide, startFlips, type FlipDependencies, type FlipSearch } from "./run.ts";
+import { logStage } from "./stages.ts";
 import { endingParameters, flipParameters, flipQuery, numberGroups, PHOTO_CHECKS, readGroups, type FlipCandidate } from "./search.ts";
 
 // Auctions of fast-selling cards that end soon and are still under what the card is worth paying. One eBay call covers
@@ -24,15 +26,17 @@ export interface EndingDependencies extends FlipDependencies {
 /** Cards whose number has no total or prefix (Ancient Mew 1) can't share a search, so each gets one with its name and set. */
 const OWN_SEARCHES = 4;
 
-/** When a card's first auction under its catalog limit ends, or null when it has none. */
-function firstEnd(card: FlipCandidate, items: readonly FlipItem[], now: Date, quoteShipping: FlipDependencies["quoteShipping"]): number | null {
-    const ends = matchListings(items, card.printings, { kind: "raw" }, now, quoteShipping, undefined, true).flatMap(({ printing, condition, listing }) => {
-        const guide = condition && card.printings.find(entry => entry.printing === printing)!.guide[condition], most = guide ? mostAtGuide(guide) : null;
+/** The card's own auctions, with what each costs now and the catalog's price for its condition. */
+function auctionsOf(card: FlipCandidate, items: readonly FlipItem[], now: Date, quoteShipping: FlipDependencies["quoteShipping"]): { guide: number; costCents: number; ends: number }[] {
+    return matchListings(items, card.printings, { kind: "raw" }, now, quoteShipping, undefined, true).flatMap(({ printing, condition, listing }) => {
+        const guide = condition && card.printings.find(entry => entry.printing === printing)!.guide[condition];
         const wanted = card.only?.includes(printing.variant) ?? true;
-        return wanted && listing.auction && most !== null && listing.itemCents + (listing.shippingCents ?? 0) <= most ? [Date.parse(listing.auction.endsAt)] : [];
+        return wanted && listing.auction && guide ? [{ guide, costCents: listing.itemCents + (listing.shippingCents ?? 0), ends: Date.parse(listing.auction.endsAt) }] : [];
     });
-    return ends.length ? Math.min(...ends) : null;
 }
+/** The goals each search's log compares, so real auctions show what a looser one would let through. Only the first decides anything. */
+const COMPARED = { goals: FLIP_TARGETS, percent15: { ...FLIP_TARGETS, minProfitCents: 0, minReturn: .15 }, breakEven: { ...FLIP_TARGETS, minProfitCents: 0, minReturn: 0 } };
+const isUnder = ({ guide, costCents }: { guide: number; costCents: number }, targets = FLIP_TARGETS) => costCents <= (mostAtGuide(guide, targets) ?? -1);
 
 export async function startEndingAuctions(query: string, searchId: string, signal?: AbortSignal, dependencies: Partial<EndingDependencies> = {}): Promise<FlipSearch> {
     const { popular = popularCards, candidates = popularCandidates, ...given } = dependencies;
@@ -57,10 +61,13 @@ export async function startEndingAuctions(query: string, searchId: string, signa
             calls += read.calls;
             covered += cards.length;
             unread += missed + read.refused + Math.max(0, alone.length - OWN_SEARCHES);
-            ending = read.pages.flatMap(({ group, page: items }) => group.cards.flatMap(card => {
-                const ends = firstEnd(card, items, started, quoteShipping);
-                return ends === null ? [] : [{ card, items, ends }];
-            })).sort((a, b) => a.ends - b.ends).slice(0, PRICED_CARDS);
+            const found = read.pages.flatMap(({ group, page: items }) => group.cards.map(card => ({ card, items, auctions: auctionsOf(card, items, started, quoteShipping) })));
+            const matched = found.flatMap(({ auctions }) => auctions);
+            logStage(searchId, "auctions", { batch, matched: matched.length, under: Object.fromEntries(Object.entries(COMPARED).map(([name, targets]) => [name, matched.filter(auction => isUnder(auction, targets)).length])) });
+            ending = found.flatMap(({ card, items, auctions }) => {
+                const ends = auctions.filter(auction => isUnder(auction)).map(({ ends }) => ends);
+                return ends.length ? [{ card, items, ends: Math.min(...ends) }] : [];
+            }).sort((a, b) => a.ends - b.ends).slice(0, PRICED_CARDS);
             if (ending.length || batch * AUCTION_CARDS >= all.length || calls + read.calls > budget || given.soon?.aborted) break;
         }
         const auctions = new Map(ending.map(({ card, items }) => [String(flipParameters(card, { kind: "raw" })), items]));

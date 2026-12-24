@@ -97,8 +97,8 @@ function toPriceAuctions(groups: readonly Group[], wanted: readonly FlipConditio
     return { order: rows.map(({ group }) => group), first: Math.min(rows.length, PRICED_CARDS) };
 }
 /** The most worth paying for a copy, shipping included, if the card resold at the catalog's price. */
-export function mostAtGuide(guide: number): number | null {
-    return mostToPay(saleProceeds(Math.floor(guide * 100 * (1 - RESALE_ROOM.firm.raw)), "raw").keepCents, 0);
+export function mostAtGuide(guide: number, targets = FLIP_DEFAULTS.targets): number | null {
+    return mostToPay(saleProceeds(Math.floor(guide * 100 * (1 - RESALE_ROOM.firm.raw)), "raw").keepCents, 0, 0, FLIP_COSTS, targets);
 }
 const isWanted = (key: ResaleKey, wanted: readonly FlipCondition[]) => !wanted.length || key === "slab" || (wanted as readonly ResaleKey[]).includes(key);
 /** The cheapest copy's delivered price against the most worth paying if the card resold at the catalog's price: under 1 is
