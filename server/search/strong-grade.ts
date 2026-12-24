@@ -133,8 +133,12 @@ export async function strongLook(review: ListingReview, searchId: string, signal
     const wider = images && await cornersHidden(images) ? otherPhotos(review, pair, null) : null;
     if (wider) { photos = wider; images = await load(photos); }
     let result = await ask(images);
+    if (!wider && (result?.status === "retake" || result?.status === "ungradable")) {
+        const more = otherPhotos(review, pair, result.retake);
+        if (more) { photos = more; images = await load(photos); result = await ask(images); }
+    }
     const first = usable(result), closeUps = review.photos.map(photo => photo.index).filter(index => !photos.includes(index)).slice(0, MAX_CLOSE_UPS);
-    if (!wider && first && (first.grade ?? 0) >= NEAR_MINT_GRADE && closeUps.length) {
+    if (photos.length === 2 && first && (first.grade ?? 0) >= NEAR_MINT_GRADE && closeUps.length) {
         try {
             const all = [...photos, ...closeUps], views = await load(all), second = await ask(views);
             if (usable(second)) { photos = all; images = views; result = second; }
@@ -144,10 +148,6 @@ export async function strongLook(review: ListingReview, searchId: string, signal
             if (aiSpendingFailure(error)?.code === "AI_ACCOUNTING") throw error;
             console.warn("strong-grade-close-ups-failed", { searchId, listingId, error: error instanceof Error ? error.name : "unknown" });
         }
-    }
-    if (!wider && (result?.status === "retake" || result?.status === "ungradable")) {
-        const more = otherPhotos(review, pair, result.retake);
-        if (more) { photos = more; images = await load(photos); result = await ask(images); }
     }
     if (result?.status !== "graded" || !result.assessment) return { photos, status: result?.status ?? "no-photo", problems: result?.retake?.problems };
     return { photos, status: "graded", assessment: images && await cornersHidden(images) ? withoutCorners(result.assessment) : result.assessment };

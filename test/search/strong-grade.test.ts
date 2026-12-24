@@ -118,7 +118,8 @@ test("photos the strong grader can't use are replaced by the listing's others on
     assert.equal(graded!.conditionAssessment!.grade, 8);
     assert.deepEqual(graded!.conditionAssessment!.findings.find(item => item.area === "back")!.photoIndices, [3], "findings cite the photo that was used");
     assert.equal(await grader(more, { status: "retake", retake: asks("back", "blurry"), assessment: null }), null);
-    assert.deepEqual(sent, [["front.jpg", "back.jpg"], ["front.jpg", "back-2.jpg"], ["front.jpg", "back.jpg"], ["front.jpg", "back-2.jpg"]], "never a third try");
+    assert.deepEqual(sent, [["front.jpg", "back.jpg"], ["front.jpg", "back-2.jpg"], ["front.jpg", "back-2.jpg", "back.jpg", "corner.jpg"], ["front.jpg", "back.jpg"], ["front.jpg", "back-2.jpg"]],
+        "only a near mint grade gets a third look");
 });
 
 test("a seller's Heavily played lowers the first and the strong grade, and the app's own grade is kept", () => {
@@ -168,6 +169,12 @@ test("a copy that looks near mint from its front and back is graded again from a
     assert.deepEqual(sent, [["front.jpg", "back.jpg"], ["front.jpg", "back.jpg", "close-3.jpg", "close-4.jpg", "close-5.jpg"]]);
     assert.deepEqual([result!.conditionAssessment!.condition, result!.conditionAssessment!.grade], ["damaged", 3]);
     assert.deepEqual(result!.conditionAssessment!.findings[1]!.photoIndices, [1, 4], "findings cite the listing's own photos");
+    // That copy's first "back" was a tilted front, so its near mint grade came from the retry with another back photo.
+    const answers = [clean, { status: "graded", assessment: creased }], twoBacks = { ...many, conditionAssessment: { ...many.conditionAssessment!,
+        findings: many.conditionAssessment!.findings.map(item => item.area === "back" ? { ...item, photoIndices: [1, 4] } : item) } };
+    const retried = await run(twoBacks, { status: "retake", retake: { role: "back", problems: ["wrong-side"] }, assessment: null }, () => answers.shift());
+    assert.deepEqual(retried.sent, [["front.jpg", "back.jpg"], ["front.jpg", "close-4.jpg"], ["front.jpg", "close-4.jpg", "back.jpg", "close-3.jpg", "close-5.jpg"]]);
+    assert.equal(retried.result!.conditionAssessment!.grade, 3);
     // Nothing more to see, or already worn: one paid look.
     assert.equal((await run(checked(), clean)).sent.length, 1);
     assert.equal((await run(many, { status: "graded", assessment: reading("lightly-played", 6, "moderate") })).sent.length, 1);
