@@ -84,6 +84,30 @@ export function sellerCeiling(title: string, label?: string | null): "heavily-pl
     return texts.some(text => heavyPlayWord(text)) ? "heavily-played" : "damaged";
 }
 
+const CLASS_NAME = "near[ -]?mint|mint|(?:lightly|moderately|heavily)[ -]played|damaged|NM|LP|MP";
+/** A clause that sums the card up, not one that says where wear is: "supports a lightly played assessment", "overall damaged". */
+const VERDICT = new RegExp(`\\b((?:supports?|suggests?|indicates?|fits?|matches|is|are|appears?|looks?|makes?|places?|keeps?|puts?|consistent with|overall)\\b[^.!?;]*?)(["“”']?)\\b(${CLASS_NAME})(?:(?:\\s*(?:/|–|-)\\s*|\\s+(?:to|or)\\s+)(${CLASS_NAME}))?\\b(?=["“”']?\\s*(?:$|[.!?;,)]|and\\b|with\\b|but\\b|based\\b|rather\\b|because\\b|due\\b|overall\\b|for\\b|card\\b|copy\\b|condition\\b|assessment\\b|estimate\\b|grade\\b|range\\b|level\\b|territory\\b))`, "gi");
+const SHORT_CLASS: Record<string, ConditionClass> = { nm: "near-mint", lp: "lightly-played", mp: "moderately-played" };
+const className = (word: string) => SHORT_CLASS[word.toLowerCase()] ?? word.toLowerCase().replace(/^near ?mint$/, "near-mint").replace(" ", "-");
+const DENIED = /\b(?:not|no|never|below|under|than|short of|without|isn[’']t)\s+(?:an?\s+|quite\s+)*$/i;
+/** The grade settles the condition, so the notes that explain it can't sum the card up as another one.
+ * Only that name changes: the wear the notes describe stays as it was read. */
+export function agreeingNotes<T extends Graded & { findings: { detail: string }[] }>(assessment: T): T {
+    const condition = assessment.grade === null ? null : assessment.condition;
+    if (!condition) return assessment;
+    const agree = (text: string) => text.split(/(?<=[.!?;])(?=\s)/).map(clause => /^\s*The seller calls it /.test(clause) ? clause
+        : clause.replace(VERDICT, (phrase, before: string, quote: string, first: string, second?: string) => {
+            if (DENIED.test(before) || [first, second].some(name => name && className(name) === condition)) return phrase;
+            const name = condition.replace("-", " "), titled = /^[A-Z]/.test(first);
+            return before + quote + (titled ? name.replace(/\b[a-z]/g, letter => letter.toUpperCase()) : name);
+        })).join("");
+    const summary = agree(assessment.summary), findings = assessment.findings.map(item => {
+        const detail = agree(item.detail);
+        return detail === item.detail ? item : { ...item, detail };
+    });
+    return summary === assessment.summary && findings.every((item, index) => item === assessment.findings[index]) ? assessment : { ...assessment, summary, findings };
+}
+
 /** A copy its seller calls Heavily played or Damaged is never shown as better than that. No seller's word raises a grade. */
 export function withinSellerCeiling<T extends Graded>(assessment: T, title: string, label?: string | null): T {
     const ceiling = assessment.condition && assessment.grade !== null ? sellerCeiling(title, label) : null;
