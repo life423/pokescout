@@ -1625,6 +1625,25 @@ test("a delivery cost found after the full check makes the same reading comparab
     assert.equal(saved?.review.refreshedTerms?.total, 29);
 });
 
+test("a delivery cost that puts the total outside the price range, or a listing that ended, is never comparable", async () => {
+    for (const [index, [bounds, change]] of ([[{ minPrice: 30 }, {}], [{ maxPrice: 28 }, {}], [{}, { availability: "UNAVAILABLE" }], [{}, { availability: "UNKNOWN" }]] as const).entries()) {
+        const local = { ...input, searchId: `0a3e726a-0323-442a-bd36-e57d5bed602${index}`, criteria: parseCardSearch({ ...criteria, ...bounds }) };
+        let live: Partial<ListingDetails> = { shipping: null };
+        const reviewer = createListingReviewer({ ...base, ...receiptStore(), ...analysisCache(), save: saveReviewContext, readSaved: readReviewContext,
+            details: async () => ({ ...details, ...live }) });
+        await reviewer({ ...local, mode: "initial" });
+        assert.equal((await reviewer({ ...local, mode: "deep" })).awaitingDelivery, true);
+        live = { shipping: 4, ...change };
+        assert.equal((await reviewer({ ...local, mode: "deep" })).eligibleForComparison, false, JSON.stringify({ ...bounds, ...change }));
+    }
+});
+
+test("a title that says Non-1st Edition makes no 1st Edition claim", async () => {
+    const reviewer = createListingReviewer({ ...base, ...receiptStore(), details: async () => ({ ...details, title: "Machamp 8/102 Non-1st Edition", aspects: {} }), read: async () => ({ observations: [], issues: [], unreadableFields: [] }) });
+    const report = await reviewer({ ...input, mode: "initial" });
+    assert.deepEqual(report.observations.filter(item => item.field === "edition" && item.source === "title"), []);
+});
+
 test("a 1st Edition stamp missed in the small first photo is settled by the full photos when the title says 1st Edition", async () => {
     const target = parseCardSearch({ name: "Dark Raichu", number: "83/82", set: "Team Rocket", finish: "holo", edition: "first-edition", condition: "any" });
     const seen = (stamp: "present" | "absent") => {

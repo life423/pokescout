@@ -1431,6 +1431,21 @@ for (const late of [false, true]) test("every copy without a delivery cost gets 
     assert.equal(new Set(lookups).size, lookups.length);
 });
 
+test("a copy with no delivery cost that can't become a pick says why instead of vanishing", async () => {
+    const f = harness(Array.from({ length: 4 }, () => card())), lookups = undelivered(f);
+    const [onePhoto, tooDear, unpriced, fine] = f.rows;
+    onePhoto!.images = onePhoto!.images!.slice(0, 1);
+    tooDear!.price = 120;
+    unpriced!.price = null;
+    const outcome = await runDealWorkflow(f.data, { ...exact(card()), maxPrice: 110 }, f.services, f.events, new AbortController().signal);
+    assert.deepEqual([onePhoto, tooDear, unpriced].map(row => outcome.reviews[row!.id]?.error),
+        ["The listing has one photo and no delivery cost.", "The item price alone is above your price range.", "eBay gave no price for this listing."]);
+    for (const row of [onePhoto, tooDear, unpriced]) assert.deepEqual([outcome.reviews[row!.id]?.screened, outcome.reviews[row!.id]?.otherCard], [true, undefined]);
+    assert.deepEqual(Object.keys(f.completed), [fine!.id], "progress shows only checked copies");
+    assert.deepEqual([...new Set(f.calls.filter(call => call.id).map(call => call.id))], [fine!.id], "none of them costs a photo check");
+    assert.deepEqual(lookups, [fine!.id]);
+});
+
 test("a search never asks for more delivery lookups than its limit, even when none succeeds", async () => {
     const f = harness(Array.from({ length: 30 }, () => card()));
     const lookups = undelivered(f, null);
