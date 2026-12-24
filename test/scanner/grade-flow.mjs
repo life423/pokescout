@@ -178,7 +178,7 @@ test("a tiny flaw has its own name and fits every screen", async t => {
     const { page, errors } = await openGrade(t, true, [result]);
     const [front, , back] = await prints(page);
     await page.locator("input[type=file]").setInputFiles([front, back]);
-    await button(page, "Grade my card").tap();
+    await button(page, "Grade my card").first().tap();
     await page.getByText("Tiny flaw", { exact: true }).first().waitFor();
     assert.equal(await page.getByText("Tiny flaw", { exact: true }).count(), 2);
     await checkLayout(page, "grade-tiny-flaw", [[360,740],[820,1180],[1440,900],[2560,1100],[390,844]]);
