@@ -181,7 +181,7 @@ function CardQuestions({ onAsk, graded, editions, disabled, disabledReason, rese
             setMessages(previous => [...previous, { role: "assistant", text: reply.answer, photoIndices }].slice(-12) as typeof previous);
         } catch (cause) {
             if (current !== sequence.current) return;
-            setMessages(previous => previous.slice(0, -1)); setQuestion(text);
+            setMessages(previous => previous.slice(0, -1)); setQuestion(typed => typed.trim() ? typed : text);
             setError(cause instanceof Error ? cause.message : "The answer could not load. Please try again.");
         } finally { if (current === sequence.current) setPending(false); }
     }
@@ -198,9 +198,10 @@ function CardQuestions({ onAsk, graded, editions, disabled, disabledReason, rese
             <form ref={form} className={styles.questionForm} onSubmit={event => void ask(event)} aria-busy={pending}>
                 <label htmlFor={fieldId} className={styles.visuallyHidden}>Your question about this copy</label>
                 <textarea ref={field} id={fieldId} value={question} onChange={event => setQuestion(event.target.value)} rows={1} maxLength={500}
-                    placeholder={graded ? "Ask about the label or holder" : "Any creases on the back?"} disabled={disabled} readOnly={pending}
+                    placeholder={graded ? "Ask about the label or holder" : "Any creases on the back?"} disabled={disabled}
                     onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void ask(); } }} />
-                <button type="submit" disabled={disabled || pending || !question.trim()}>{pending ? "Answering…" : "Ask"}</button>
+                {/* A tap leaves the cursor in the box, so a phone's keyboard stays up. */}
+                <button type="submit" onPointerDown={event => event.preventDefault()} onMouseDown={event => event.preventDefault()} disabled={disabled || pending || !question.trim()}>{pending ? "Answering…" : "Ask"}</button>
             </form>
             {!messages.length && !disabled && <div className={styles.starters} aria-label="Suggested questions">{(graded ? SLAB_STARTERS : editions ? [...STARTERS, EDITION_STARTER] : STARTERS).map(starter =>
                 <button key={starter} type="button" disabled={pending} onClick={() => void ask(undefined, starter)}>{starter}</button>)}</div>}

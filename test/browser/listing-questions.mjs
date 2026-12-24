@@ -38,9 +38,10 @@ test("questions about a copy stay in view, keep the box ready and say when they 
         assert.deepEqual(await starters.allInnerTexts(), ["How are the back corners?", "What holds the grade back?", "Is this the 1st Edition?"]);
         for (const [index, question] of ["Is it creased?", "How are the corners?", "Would it grade a 9?", "please fail"].entries()) {
             await field.fill(question);
-            await field.press("Enter");
+            if (index % 2) await field.press("Enter"); else await page.getByRole("button", { name: "Ask", exact: true }).click();
             await page.getByText("Reading what the photos showed…").waitFor();
-            assert.equal(await page.evaluate(() => document.activeElement?.tagName), "TEXTAREA", "the keyboard stays up while an answer loads");
+            // A phone closes the keyboard for a box that is read-only or loses the cursor.
+            assert.deepEqual(await field.evaluate(box => [box === document.activeElement, box.readOnly, box.disabled]), [true, false, false], "the keyboard stays up while an answer loads");
             await page.evaluate(() => window.answer());
             if (index < 3) await page.waitForFunction(count => document.querySelectorAll('[role="log"] > div').length === count, (index + 1) * 2);
             else await page.getByRole("alert").waitFor();
