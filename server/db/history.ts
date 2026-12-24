@@ -112,7 +112,7 @@ export async function archiveHistory(pool: sql.ConnectionPool, files: PrivateFil
 
 /** Runs in the hosted app only (POKESCOUT_HISTORY_ARCHIVE=true): soon after start, then every six hours. */
 export function startHistoryArchive(signal: AbortSignal, env = process.env) {
-    if (env.POKESCOUT_HISTORY_ARCHIVE !== "true" || !storageAccount(env)) return;
+    if (env.POKESCOUT_HISTORY_ARCHIVE !== "true" || !storageAccount("history", env)) return;
     let running = false;
     const run = async () => {
         const settings = dbSettings();
