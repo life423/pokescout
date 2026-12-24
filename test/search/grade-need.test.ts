@@ -48,6 +48,15 @@ test("a long run of misses ends the hunt for unlabelled copies, not for those so
     assert.equal(missed(clean, graded(60, null)), null);
 });
 
+test("a long run of misses never settles a copy that costs less than every graded one", () => {
+    const copy = prospect({ title: "Haunter 6/62", condition: "Ungraded" }, 1000, { condition: "any" });
+    const played = (cents: number) => Array.from({ length: 6 }, () => ({ cents, level: 1 as const, weight: 1 }));
+    assert.equal(settled(copy, played(1500), 24), false);
+    assert.equal(settled(copy, played(900), 24), true);
+    const unshown = played(1500).map(other => ({ ...other, level: null }));
+    assert.equal(settled(copy, unshown, 24), true, "played copies can't be picks in this search, so another one doesn't matter");
+});
+
 test("copies are graded by what they probably are for the money", () => {
     const order = (criteria: typeof any | typeof nearMint) => [copy("", 50, criteria), copy("NM", 110, criteria), copy("NM", 200, criteria), copy("HP", 40, criteria)]
         .sort((a, b) => byProspect(a, b, criteria)).map(row => row.cents / 100);
