@@ -6,7 +6,7 @@ import styles from "./OpenInPlace.module.css";
 
 // Something that opens inside the page, at the page's own width, and moves what follows down. Nothing is covered or
 // dimmed, so the rest of the page stays in use. Its close button, Escape and Android's Back close it, and focus goes
-// back to what opened it. On a phone it fills the screen instead, unless `phone` says to stay in the page.
+// back to what opened it. On a phone it fills the screen instead.
 interface Props {
     open: boolean;
     onClose: () => void;
@@ -17,18 +17,16 @@ interface Props {
     closeLabel: string;
     /** What to go back to on closing, for an opener that leaves the page while this is open. */
     returnFocus?: RefObject<HTMLElement | null>;
-    phone?: "panel" | "in-page";
     className?: string;
     children: ReactNode;
 }
 
-export function OpenInPlace({ phone = "panel", ...props }: Props) {
-    const isPhone = usePhone();
-    if (isPhone && phone === "panel") return <Drawer wide open={props.open} onClose={props.onClose} title={props.title} returnFocus={props.returnFocus}>{props.open && props.children}</Drawer>;
+export function OpenInPlace(props: Props) {
+    if (usePhone()) return <Drawer wide open={props.open} onClose={props.onClose} title={props.title} returnFocus={props.returnFocus}>{props.open && props.children}</Drawer>;
     return props.open ? <InPage {...props} /> : null;
 }
 
-function InPage({ onClose, title, label, closeLabel, returnFocus, className = "", children }: Omit<Props, "open" | "phone">) {
+function InPage({ onClose, title, label, closeLabel, returnFocus, className = "", children }: Omit<Props, "open">) {
     const box = useRef<HTMLElement>(null);
     useDialog(true, box, onClose, { modal: false, returnFocus });
     useEffect(() => {
