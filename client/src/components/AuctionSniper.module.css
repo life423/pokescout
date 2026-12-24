@@ -84,4 +84,4 @@
 .state[data-status="ARMED"], .state[data-status="SUBMITTED"] { color: var(--link); }
 .state[data-status="REMINDER"], .state[data-status="UNCERTAIN"] { color: var(--warning); }
 @media (max-width: 32rem) { .lookup { grid-template-columns: 1fr; } }
-.secondary[aria-pressed="true"] { border-color: var(--focus); color: var(--link); background: var(--bg); }
+.secondary[aria-pressed="true"] { border-color: var(--chosen); color: var(--chosen); background: var(--chosen-fill); }

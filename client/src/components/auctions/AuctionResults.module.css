@@ -31,9 +31,8 @@
 }
 .windows button { gap: .25em; }
 .switch button { white-space: nowrap; }
-.windows button[aria-pressed="true"], .switch button[aria-pressed="true"], .primary {
-    font-weight: 700; color: var(--on-primary); background: var(--primary);
-}
+.primary { font-weight: 700; color: var(--on-primary); background: var(--primary); }
+.windows button[aria-pressed="true"], .switch button[aria-pressed="true"] { font-weight: 700; color: var(--chosen); background: var(--chosen-fill); box-shadow: inset 0 0 0 1.5px var(--chosen); }
 .windows button:disabled, .secondary:disabled { cursor: default; }
 .windows button:disabled[aria-pressed="false"] { opacity: .75; }
 .actions { align-self: center; }

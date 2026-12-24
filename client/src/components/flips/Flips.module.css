@@ -1,5 +1,5 @@
-/* Flip a card. Blue is this section's color and marks what you pay; mint is only the money you make on
-   the best flip; lavender is eBay's cut. Everything else stays neutral so the numbers carry the page. */
+/* Flip a card. Blue is this section's color and marks what you pay; green is the money you are after, and the brighter mint only the
+   money you make on the best flip; lavender is eBay's cut. Everything else stays neutral so the numbers carry the page. */
 .page { padding-top: var(--space-2); font-variant-numeric: tabular-nums; }
 .page :is(ol, ul, dl, dd) { margin: 0; padding: 0; list-style: none; }
 .page small { font-size: inherit; }
@@ -29,14 +29,15 @@
 .art { display: block; aspect-ratio: 5 / 7; border-radius: 4.5% / 3.3%; background: var(--surface-image); overflow: hidden; }
 .art img { width: 100%; height: 100%; object-fit: cover; }
 
-.search { display: flex; align-items: center; gap: 14px; max-width: 62rem; padding: 8px 8px 8px 20px; border-radius: 16px; background: var(--surface); box-shadow: var(--elev-2); color: var(--text-muted); }
+.search { display: flex; align-items: center; gap: 14px; max-width: 62rem; padding: 8px 8px 8px 20px; border-radius: 16px; background: var(--surface); box-shadow: var(--elev-2), 0 0 0 1px var(--border-control); color: var(--text-muted); }
 .search:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
 .search input { flex: 1; min-width: 0; min-height: 48px; padding: 0; border: 0; outline: 0; background: transparent; color: var(--text); font-size: 1.1875rem; font-weight: 600; appearance: none; }
 .search input::placeholder { font-weight: 450; }
 .search input::-webkit-search-cancel-button { display: none; }
 .goals { display: inline-flex; align-items: center; gap: 12px; justify-self: start; min-height: var(--tap); padding: 0; border: 0; background: none; color: var(--text-soft); text-align: left; cursor: pointer; }
 .goals b { color: var(--text); }
-.change { color: var(--link); font-weight: 650; text-decoration: underline; text-decoration-color: color-mix(in oklch, currentColor 35%, transparent); text-underline-offset: 3px; }
+.goals .gain, .gain { color: var(--move-up); }
+.change { color: var(--primary); font-weight: 650; text-decoration: underline; text-decoration-color: color-mix(in oklch, currentColor 35%, transparent); text-underline-offset: 3px; }
 .goals:hover .change { text-decoration-color: currentColor; }
 
 /* Start */
@@ -53,7 +54,7 @@
 .single { margin: 14px 0; }
 .single .more { margin-top: 0; }
 /* The start page has one main action; searching by name comes second. */
-.intro .search .primary { background: var(--layer-3); color: var(--text); }
+.intro .search .primary { background: transparent; color: var(--text); box-shadow: inset 0 0 0 1px var(--border-control); }
 .intro .search .primary:hover { background: var(--surface-hover); }
 .fresh { margin-bottom: clamp(32px, 3vw, 48px); }
 .page .fresh h3 { font-size: 1.375rem; }
@@ -102,10 +103,10 @@ i[data-part="keep"] { background: var(--deal); }
 
 .listHead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 12px; margin-bottom: 10px; }
 .page .listHead h3 { font-size: 1.375rem; }
-.segment { display: inline-flex; gap: 2px; padding: 3px; border-radius: var(--radius-pill); background: var(--surface-panel); box-shadow: inset 0 0 0 1px var(--border); }
+.segment { display: inline-flex; gap: 2px; padding: 3px; border-radius: var(--radius-pill); background: var(--surface-panel); box-shadow: inset 0 0 0 1px var(--border-control); }
 .segment button { flex: 1; min-height: 40px; padding: 0 14px; border: 0; border-radius: var(--radius-pill); background: transparent; color: var(--text-muted); font-size: var(--text-sm); font-weight: 620; white-space: nowrap; cursor: pointer; }
 .segment button:hover { color: var(--text); }
-.segment button[aria-pressed="true"] { background: var(--surface-hover); color: var(--text); font-weight: 750; }
+.segment button[aria-pressed="true"] { color: var(--chosen); background: var(--chosen-fill); box-shadow: inset 0 0 0 1.5px var(--chosen); font-weight: 750; }
 .columns, .row { display: grid; grid-template-columns: 28px 62px minmax(9rem, 1.7fr) minmax(8.6rem, 1.15fr) repeat(3, minmax(5.2rem, .8fr)) minmax(6rem, .9fr) 20px; gap: 16px; align-items: center; padding: 14px 16px; }
 .columns { padding-block: 6px; color: var(--text-muted); font-size: .8125rem; }
 .columns span:nth-child(n + 4) { text-align: right; }

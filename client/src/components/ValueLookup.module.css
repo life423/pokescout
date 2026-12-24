@@ -17,6 +17,9 @@
 .submit { flex: none; min-height: 60px; padding: 0 var(--space-6); border: 0; border-radius: var(--radius-card);
     background: var(--primary); color: var(--on-primary); font: inherit; font-size: var(--text-md); font-weight: 750; cursor: pointer; }
 .submit:hover:not(:disabled) { background: var(--primary-hover); }
+/* Beside the scan button, which leads on phones, this one steps back to an outline. */
+.scan + .form .submit:not([aria-busy="true"]) { background: transparent; color: var(--text); box-shadow: inset 0 0 0 1px var(--border-control); }
+.scan + .form .submit:hover:not(:disabled) { background: var(--surface-hover); }
 .submit:disabled { opacity: .5; cursor: default; }
 /* While a card is being found the button fills with gold instead of greying out. */
 .submit[aria-busy="true"] { position: relative; isolation: isolate; overflow: hidden; opacity: 1; background: color-mix(in oklch, var(--section-value) 22%, var(--surface)); color: var(--section-value); }
@@ -46,15 +49,15 @@
 .problem { color: var(--error-text); font-size: var(--text-md); }
 .srOnly { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
-/* Phones and tablets only: the scan button leads, big, in thumb reach, foil-edged. */
-.scan { display: flex; align-items: center; gap: var(--space-4); width: 100%; min-height: 76px; padding: var(--space-3) var(--space-5); border: 1px solid var(--border-selected);
-    border-radius: var(--radius-card); background: var(--surface-selected); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
-.scan:hover { background: var(--surface-hover); }
+/* Phones and tablets only: the scan button leads, big, in thumb reach. It is the page's one filled button. */
+.scan { display: flex; align-items: center; gap: var(--space-4); width: 100%; min-height: 76px; padding: var(--space-3) var(--space-5); border: 0;
+    border-radius: var(--radius-card); background: var(--primary); color: var(--on-primary); font: inherit; text-align: left; cursor: pointer; }
+.scan:hover { background: var(--primary-hover); }
 .scan:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.scan svg { flex: none; width: 34px; height: 34px; fill: none; stroke: var(--foil-cyan); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.scan svg { flex: none; width: 34px; height: 34px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .scan span { display: grid; gap: 2px; }
 .scan strong { font-size: var(--text-lg); font-weight: 750; letter-spacing: -.01em; }
-.scan small { color: var(--text-soft); font-size: var(--text-sm); }
+.scan small { font-size: var(--text-sm); }
 .scanned { display: flex; gap: var(--space-3); align-items: center; padding: var(--space-3); border-radius: var(--radius-control); background: var(--surface-panel); }
 .scanned img { flex: none; width: 56px; aspect-ratio: 63 / 88; object-fit: cover; border-radius: 4px; }
 .reading { font-weight: 700; }

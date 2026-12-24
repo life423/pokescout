@@ -31,7 +31,7 @@ export function Goals({ settings, onChange }: { settings: FlipSettings; onChange
     const { minProfitCents, minReturn, sellWithinDays } = settings.targets;
     return <button type="button" className={styles.goals} onClick={onChange}>
         <Icon name="sliders" />
-        <span>Make <b>{dollars(minProfitCents)}+</b> and <b>{wholePercent(minReturn)}+</b> in <b>{wait(sellWithinDays)}</b></span>
+        <span>Make <b className={styles.gain}>{dollars(minProfitCents)}+</b> and <b className={styles.gain}>{wholePercent(minReturn)}+</b> in <b>{wait(sellWithinDays)}</b></span>
         <span className={styles.change}>Change</span>
     </button>;
 }
