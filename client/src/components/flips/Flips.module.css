@@ -215,6 +215,8 @@ i[data-part="keep"] { background: var(--deal); }
 .settings h3 { margin: 22px 0 6px; font-size: 1.125rem; }
 .settings h3:first-child { margin-top: 0; }
 .setting, .waits { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 8px 0; font-weight: 560; }
+/* Clear of the sticky Save row when a value to correct is brought into view. */
+.setting { scroll-margin-block: var(--space-2) 6rem; }
 .setting small { display: block; color: var(--text-muted); font-size: var(--text-sm); font-weight: 400; }
 .setting small[data-error] { color: var(--error-text); }
 .setting input { flex: none; width: 6.5rem; min-height: 46px; padding: 0 14px; border: 1px solid var(--border-control); border-radius: 10px; background: var(--surface-image); font-weight: 680; font-variant-numeric: tabular-nums; }

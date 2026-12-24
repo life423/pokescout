@@ -23,7 +23,7 @@ export function FlipCosts({ settings, onSave }: { settings: FlipSettings; onSave
     const value = (name: Field) => MONEY.includes(name) ? parseDollars(draft[name]) : parsePercent(draft[name]);
     const field = (name: Field, label: string, hint?: string) => {
         const bad = checked && value(name) === null;
-        return <div className={styles.setting}>
+        return <div className={styles.setting} data-keyboard-top={bad || undefined}>
             <label htmlFor={`${id}-${name}`}>{label}{(bad || hint) && <small id={`${id}-${name}-hint`} data-error={bad || undefined}>{bad ? MONEY.includes(name) ? "Enter an amount like $20" : "Enter a percent from 0 to 99" : hint}</small>}</label>
             <input id={`${id}-${name}`} inputMode="decimal" autoComplete="off" value={draft[name]} aria-invalid={bad || undefined} aria-describedby={bad || hint ? `${id}-${name}-hint` : undefined}
                 onChange={event => setDraft({ ...draft, [name]: event.target.value })} />
@@ -37,7 +37,12 @@ export function FlipCosts({ settings, onSave }: { settings: FlipSettings; onSave
             // A value that needs fixing is never left folded away.
             if ([tax, fee, buyerTax, raw, graded, promoted].includes(null)) setCostsOpen(true);
             const form = event.currentTarget;
-            requestAnimationFrame(() => form.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus());
+            requestAnimationFrame(() => {
+                const bad = form.querySelector<HTMLElement>('[aria-invalid="true"]');
+                bad?.focus({ preventScroll: true });
+                // Its row says what to change, and the Save row covers the drawer's end.
+                bad?.parentElement?.scrollIntoView({ block: "center" });
+            });
             return;
         }
         onSave({

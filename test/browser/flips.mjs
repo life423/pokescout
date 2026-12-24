@@ -186,3 +186,48 @@ test("Flip a card searches, opens cards, tries prices, keeps goals and fits ever
     await live();
     await heading("Flips didn't load");
 });
+
+test("on a phone, a cost to correct and its message stay clear of the keyboard and the Save row", async t => {
+    const server = await fixtureServer(t);
+    const browser = await chromium.launch({ channel: "chrome" });
+    t.after(() => browser.close());
+    const origin = server.resolvedUrls.local[0];
+    const page = await browser.newPage({ reducedMotion: "reduce", viewport: { width: 412, height: 915 }, hasTouch: true, isMobile: true });
+    page.setDefaultTimeout(7000);
+    await page.route("**/*", route => {
+        const url = new URL(route.request().url());
+        if (url.origin !== new URL(origin).origin) return route.abort();
+        return url.pathname === "/" ? route.fulfill({ contentType: "text/html", body: '<meta name="viewport" content="width=device-width,initial-scale=1"><main style="padding:16px"></main>' }) : route.continue();
+    });
+    await page.goto(origin);
+    await page.evaluate(async () => {
+        const { React, createRoot } = await import("/test/browser/raw-fixture.jsx");
+        const { FlipPage } = await import("/client/src/components/flips/FlipPage.tsx");
+        const { sampleMarket } = await import("/client/src/components/flips/sample.ts");
+        const { watchKeyboard } = await import("/client/src/keyboard.ts");
+        watchKeyboard();
+        createRoot(document.querySelector("main")).render(React.createElement(FlipPage, { load: (query, _signal, options) => sampleMarket(query, options) }));
+    });
+    await page.getByRole("button", { name: /Change/ }).tap();
+    const dialog = page.getByRole("dialog", { name: "Goals and costs" });
+    for (const label of ["tax", "promoted"]) {
+        const costs = dialog.getByText("Taxes, fees and postage"), box = dialog.locator(`input[id$="-${label}"]`);
+        if (!await box.isVisible()) await costs.tap();
+        const kept = await box.inputValue();
+        await box.fill("950");
+        await costs.tap();
+        await dialog.getByRole("button", { name: "Save" }).tap();
+        const problem = dialog.getByText("Enter a percent from 0 to 99");
+        await problem.waitFor();
+        for (const height of [915, 520]) {
+            await page.setViewportSize({ width: 412, height });
+            await page.waitForTimeout(700);
+            for (const target of [problem, box]) assert.ok(await target.evaluate(el => {
+                const at = el.getBoundingClientRect(), seen = document.elementFromPoint(at.left + 6, at.bottom - 4);
+                return at.top >= 0 && at.bottom <= innerHeight && (seen === el || el.contains(seen));
+            }), `${label} at ${height}`);
+        }
+        await box.fill(kept);
+        await page.setViewportSize({ width: 412, height: 915 });
+    }
+});
