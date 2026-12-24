@@ -159,10 +159,15 @@ test("a card TCGdex has no picture of gets its backup scan, and the saved copy i
 });
 
 test("a 30th Celebration reprint is found by its printed number, and a lettered Mew by its letter", async () => {
-    const asked: string[] = [];
+    // TCGdex lists an address for this Mew that has no file behind it.
+    const asked: string[] = [], mew = "https://images.scrydex.com/pokemon/me55-R/large";
     const lookup = tcgdexImageLookup(async url => { asked.push(url); return url.endsWith("/sets") ? SETS : { id: "30th-R", name: "Mew", image: "https://assets.tcgdex.net/en/me/30th/R" }; });
     assert.equal(await lookup(row("1", { name: "Lugia", set: "ME: 30th Celebration Classic Collection", number: "149/147" })), "https://images.scrydex.com/pokemon/me55c-149/large");
     assert.deepEqual(asked, []);
-    assert.equal(await lookup(row("2", { name: "Mew", set: "ME: 30th Celebration", number: "R/RGB" })), dex("me/30th/R"));
+    assert.equal(await lookup(row("2", { name: "Mew", set: "ME: 30th Celebration", number: "R/RGB" })), mew);
     assert.deepEqual(asked.slice(1).map(url => url.split("/sets/")[1]), ["30th/R"]);
+    // A dead address saved before is replaced without asking again.
+    const checkedAt = now().toISOString(), store = memory({ version: 1, entries: { 717607: { url: null, checkedAt, backup: { url: dex("me/30th/R"), checkedAt } } } });
+    const saved = await resolveMoverImages(snap([row("717607", { name: "Mew", set: "ME: 30th Celebration", number: "R/RGB" })]), { cache: store.cache, lookup: async () => { throw new Error("cached"); }, backup: async () => { throw new Error("cached"); }, now });
+    assert.deepEqual(pictures(saved.snapshot), [mew]);
 });
