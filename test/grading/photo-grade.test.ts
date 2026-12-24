@@ -11,7 +11,7 @@ import express from "express";
 import { createBalanceStore, NoSearchesLeftError } from "../../server/accounts/balance.ts";
 import { AiSpendingError, estimateRequestUsd, requestTier, STAGE_CEILINGS } from "../../server/ai/spending.ts";
 import { createGradeStore, rubricFor, sha256 } from "../../server/ai/grade-store.ts";
-import { createPhotoGrader, MAX_PHOTOS, tidyPhotoGradeOutput, PHOTO_GRADE_SCHEMA, parsePhotos, photoGradeResult, photoPrompt, PHOTO_GRADE_INSTRUCTIONS, PHOTO_GRADE_SCHEMA_NAME, PhotoGradeInputError } from "../../server/grading/photo-grade.ts";
+import { createPhotoGrader, MAX_PHOTOS, tidyPhotoGradeOutput, PHOTO_GRADE_SCHEMA, parsePhotos, photoGradeResult, photoPrompt, PHOTO_GRADE_INSTRUCTIONS, PHOTO_GRADE_SCHEMA_NAME, PhotoGradeInputError, gradeListingPhotos } from "../../server/grading/photo-grade.ts";
 import { createTrainingData } from "../../server/grading/training-data.ts";
 import { photoGradeRoutes } from "../../server/grading/routes.ts";
 import { userPhotoGradeBody, runUserPhotoGrade } from "../../server/ai/text.ts";
@@ -540,4 +540,13 @@ test("wear that slabs below PSA 6 share limits the grade, and a possible crease 
     const unsure = grade("minor", "trace", "A pale line crosses the text, which may be a crease.");
     assert.equal(unsure.psa, null);
     assert.match(unsure.summary, /could be a crease/);
+});
+
+test("a listing's photos are put in the grader's order, front and back first", async () => {
+    let sent: { images: string[]; roles: string[] } | undefined;
+    const grade = async (photos: { images: string[]; roles: string[] }) => { sent = photos; return { output: answer(), reused: false, receipt: null }; };
+    const result = await gradeListingPhotos(["a", "b", "c", "d"], { front: 3, back: 1, grade });
+    assert.deepEqual(sent, { images: ["c", "a", "b", "d"], roles: ["front", "back", "close-up", "close-up"], notes: null });
+    assert.deepEqual([result.status, result.psa, result.reused], ["graded", 7, false]);
+    await assert.rejects(gradeListingPhotos(["a"], { grade }), PhotoGradeInputError);
 });

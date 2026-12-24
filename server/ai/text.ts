@@ -276,8 +276,8 @@ export function userPhotoGradeBody(request: VisualRequest): Record<string, unkno
 }
 export function runUserPhotoGrade(request: VisualRequest, signal?: AbortSignal, onSettled?: (receipt: GradeReceipt) => void,
     /** Whether a saved answer is worth reusing. An unreadable one would otherwise answer every retry of the same photos. */
-    usable?: (output: unknown) => boolean): Promise<unknown> {
-    return runStructured(userPhotoGradeBody(request), "user-photo-grade:v1", "Grade card photo", "Photo grade", "grade", signal, sqlAiDispatch, onSettled, usable);
+    usable?: (output: unknown) => boolean, stage: "grade" | "verify" = "grade"): Promise<unknown> {
+    return runStructured(userPhotoGradeBody(request), "user-photo-grade:v1", "Grade card photo", "Photo grade", stage, signal, sqlAiDispatch, onSettled, usable);
 }
 
 /** One private photo of the user's own card, read by the cheap model without reasoning. */
