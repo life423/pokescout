@@ -1,6 +1,9 @@
 import { FLIP_COSTS, FLIP_TARGETS, RESALE_ROOM, roomFor, type CardKind, type Cents, type FlipCosts, type FlipTargets } from "./costs.ts";
 import { daysToSell, flip, mostToPay, rankFlips, saleProceeds, type Flip, type FlipOrder, type ResaleEstimate } from "./flip.ts";
 
+import { CONDITION_NAMES } from "../photo-grade.ts";
+import type { FlipCondition } from "../flips.ts";
+
 // Turns what's for sale now into flips: every copy of every card is priced
 // against its other copies, and the best copy stands for its card.
 
@@ -44,7 +47,13 @@ export interface FlipCoverage {
     next: number;
     /** Copies that look like flips but whose photos nobody has checked, so they aren't shown as flips. */
     uncheckedCopies: number;
+    /** Every card counted above with the conditions its copies could be in, so the counts can follow a choice of conditions. */
+    byCard?: { conditions: FlipCondition[]; state: "priced" | "open" | "failed" }[];
+    /** The condition of each copy in `uncheckedCopies`, or null where the seller hasn't said. */
+    uncheckedIn?: (FlipCondition | null)[];
 }
+/** How many cards one round prices. Each one reads its recorded sales, up to 121 credits. */
+export const PRICED_CARDS = 8;
 
 export interface FlipMarket {
     /** What the search matched, as shown in headings: a set's name or a card's. */
@@ -89,6 +98,17 @@ export interface CardFlips {
 export const isFlip = (f: Flip): boolean => f.verdict === "buy" || f.verdict === "offer";
 export const kindOf = (card: FlipCard): CardKind => card.condition.kind;
 const deliveredCents = (listing: FlipListing, costs: FlipCosts): Cents => listing.itemCents + (listing.shippingCents ?? costs.unquotedShippingCents) + (listing.importCents ?? 0);
+
+/** The part of a market in these conditions, with its coverage counted again; none means any. Slabs are never left out. */
+export function inConditions(market: FlipMarket, wanted: readonly FlipCondition[]): FlipMarket {
+    if (!wanted.length) return market;
+    const names = wanted.map(code => CONDITION_NAMES[code]), { coverage, ...rest } = market;
+    const cards = market.cards.filter(({ condition }) => condition.kind === "graded" || names.includes(condition.label));
+    if (!coverage?.byCard) return { ...market, cards };
+    const byCard = coverage.byCard.filter(({ conditions }) => !conditions.length || conditions.some(code => wanted.includes(code)));
+    const uncheckedIn = coverage.uncheckedIn?.filter(code => !code || wanted.includes(code)) ?? [], left = byCard.filter(({ state }) => state === "open").length;
+    return { ...rest, cards, ...((left > 0 || uncheckedIn.length > 0) && { coverage: { priced: byCard.filter(({ state }) => state === "priced").length, cards: byCard.length, next: Math.min(left, PRICED_CARDS), uncheckedCopies: uncheckedIn.length, byCard, uncheckedIn } }) };
+}
 
 /** A copy that meets these goals but whose photos weren't checked is left out: loosened goals must not turn an unseen copy into a flip.
  * Each one left out shortens the queue ahead of the others, so the rest are worked out again. */

@@ -1,4 +1,4 @@
-import { useId, useState, type CSSProperties } from "react";
+import { useId, useState, type CSSProperties, type ReactNode } from "react";
 import type { Cents } from "../../../../shared/calculators/costs.ts";
 import { meetsTargets, planned, purchaseCost, saleProceeds, type Flip } from "../../../../shared/calculators/flip.ts";
 import { isFlip, kindOf, type CardFlips, type FlipSettings } from "../../../../shared/calculators/market.ts";
@@ -9,7 +9,7 @@ import styles from "./Flips.module.css";
 const STEP = 50;
 
 /** One card: the most to pay, what it resells for, a price to try, where the money goes, and the copies for sale. */
-export function FlipCardView({ entry, settings, backLabel, onBack, onGoals }: { entry: CardFlips; settings: FlipSettings; backLabel?: string; onBack: () => void; onGoals: () => void }) {
+export function FlipCardView({ entry, settings, backLabel, onBack, costs }: { entry: CardFlips; settings: FlipSettings; backLabel?: string; onBack: () => void; /** The way to change the costs. */ costs: ReactNode }) {
     const { card } = entry;
     return <div>
         {backLabel && <button type="button" className={styles.crumb} onClick={onBack}><Icon name="back" size={18} />{backLabel}</button>}
@@ -18,13 +18,13 @@ export function FlipCardView({ entry, settings, backLabel, onBack, onGoals }: { 
                 <Art card={card} />
                 <div><h1 tabIndex={-1}>{card.name}</h1><p className={styles.sub}>{card.set} · {card.number} <Condition card={card} /></p></div>
             </section>
-            {card.resale ? <Calculator entry={entry} settings={settings} onGoals={onGoals} />
+            {card.resale ? <Calculator entry={entry} settings={settings} change={costs} />
                 : <section className={styles.panel}><h3>No resale price yet</h3><p className={styles.note}>Either too few have sold lately in this condition, or no copy is cheap enough today to be a flip.</p></section>}
         </div>
     </div>;
 }
 
-function Calculator({ entry, settings, onGoals }: { entry: CardFlips; settings: FlipSettings; onGoals: () => void }) {
+function Calculator({ entry, settings, change }: { entry: CardFlips; settings: FlipSettings; change: ReactNode }) {
     const { card, flips, limitCents, breakEvenCents, room } = entry, resale = card.resale!, { costs, targets } = settings;
     const first = flips[0], start = first ? planned(first).payCents + first.purchase.shippingCents + first.purchase.importCents : limitCents ?? 0;
     const [payCents, setPayCents] = useState<Cents>(start);
@@ -87,7 +87,7 @@ function Calculator({ entry, settings, onGoals }: { entry: CardFlips; settings: 
                 <div><dt><i data-part="post" />Postage and packing</dt><dd>{exact(sale.shipOutCents)}</dd></div>
                 <div data-total><dt>{profitCents >= 0 && <i data-part="keep" />}{profitCents < 0 ? "You lose" : "You make"}</dt><dd>{exact(Math.abs(profitCents))}</dd></div>
             </dl>
-            <button type="button" className={styles.link} onClick={onGoals}><Icon name="sliders" size={18} />Change your costs</button>
+            {change}
         </section>
         <section className={styles.panel} data-area="copies">
             <h3>{worth.length ? "Buy one now" : flips.length ? "No copy worth buying right now" : "None for sale right now"}</h3>

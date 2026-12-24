@@ -1,5 +1,5 @@
 import type { FlipMarket } from "../../../../shared/calculators/market.ts";
-import type { FlipEvent, FlipProgress } from "../../../../shared/flips.ts";
+import type { FlipCondition, FlipEvent, FlipProgress } from "../../../../shared/flips.ts";
 import { ApiRequestError, request, requestLines } from "../../api.ts";
 import { readSettings } from "./settings.ts";
 
@@ -8,6 +8,8 @@ export interface LoadOptions {
     fresh?: boolean;
     /** Price the next few cards of the last answer. */
     more?: boolean;
+    /** The conditions to price first. The answer holds every condition. */
+    conditions?: readonly FlipCondition[];
     onProgress?: (progress: FlipProgress) => void;
     /** Ends the search when it aborts, and answers with what was found by then. */
     stop?: AbortSignal;

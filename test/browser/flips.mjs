@@ -85,30 +85,78 @@ test("Flip a card searches, opens cards, tries prices, keeps goals and fits ever
     await heading("7 flips in Delta Reign");
     await page.waitForFunction(() => document.activeElement?.getAttribute("data-card") === "me6-117");
 
-    // Goals: a bad value is refused by name, a good one reprices the list and survives a refresh.
-    await page.getByRole("button", { name: /Change/ }).click();
-    const dialog = page.getByRole("dialog", { name: "Goals and costs" });
-    await dialog.getByLabel("Make at least").fill("a lot");
-    await dialog.getByRole("button", { name: "Save" }).click();
-    await dialog.getByText("Enter an amount like $20").waitFor();
-    // Taxes and fees are folded away, and open by themselves when one needs fixing.
-    const fee = dialog.getByLabel("eBay fee");
-    assert.equal(await fee.isVisible(), false);
-    await dialog.getByText("Taxes, fees and postage").click();
-    const rate = await fee.inputValue();
+    // Goals open under their own words and count as they're made: a bad amount changes nothing, a good one lasts through a refresh.
+    const goals = page.getByRole("group", { name: "What counts as a flip" });
+    const loads = () => page.evaluate(() => window.loads.length);
+    const before = await loads();
+    await goals.getByRole("button", { name: "Make $20+" }).click();
+    const profit = page.getByLabel("Make at least, another amount");
+    await profit.fill("a lot");
+    assert.equal(await profit.getAttribute("aria-invalid"), "true");
+    await heading("7 flips in Delta Reign");
+    await profit.fill("$30");
+    await heading("3 flips in Delta Reign");
+    await page.keyboard.press("Escape");
+    await profit.waitFor({ state: "detached" });
+    await page.waitForFunction(() => document.activeElement?.textContent === "Make $30+");
+    // Fees say what's wrong, go back to the last good value, and can be put back to the usual ones.
+    await goals.getByRole("button", { name: "Fees" }).click();
+    const fee = page.getByLabel("eBay fee"), rate = await fee.inputValue();
     await fee.fill("a lot");
-    await dialog.getByText("Taxes, fees and postage").click();
-    await dialog.getByLabel("Make at least").fill("$30");
-    await dialog.getByRole("button", { name: "Save" }).click();
-    await dialog.getByText("Enter a percent from 0 to 99").waitFor();
-    await fee.fill(rate);
-    await dialog.getByRole("button", { name: "Save" }).click();
+    await page.getByText("Enter a percent from 0 to 99").waitFor();
+    await fee.blur();
+    assert.equal(await fee.inputValue(), rate);
+    await fee.fill("50%");
+    await heading("No flips in Delta Reign today");
+    await page.getByRole("button", { name: "Use the usual costs" }).click();
     await heading("3 flips in Delta Reign");
+    await page.locator("h1").click();
+    await fee.waitFor({ state: "detached" });
+    // Conditions: several at once, slabs always stay, and all four are the same as any.
+    await goals.getByRole("button", { name: "Lightly Played" }).click();
+    await heading("2 flips in Delta Reign");
+    assert.equal(await loads(), before, "no choice searches again");
     await open("?view=flip&q=Delta+Reign");
-    await heading("3 flips in Delta Reign");
-    await page.getByRole("button", { name: /Change/ }).click();
-    await dialog.getByRole("button", { name: "Reset" }).click();
-    await dialog.getByRole("button", { name: "Save" }).click();
+    await heading("2 flips in Delta Reign");
+    assert.deepEqual(await page.evaluate(() => window.loads[0].conditions), ["LP"]);
+    for (const name of ["Near Mint", "Moderately Played", "Heavily Played"]) await goals.getByRole("button", { name }).click();
+    assert.equal(await goals.getByRole("button", { name: /^Any/ }).getAttribute("aria-pressed"), "true");
+    await goals.getByRole("button", { name: "Heavily Played" }).click();
+    await goals.getByRole("button", { name: /^Any/ }).click();
+
+    // On a phone the same choices are in a sheet: only Apply changes anything, and the app's Back, Escape or a pull down closes it.
+    await page.setViewportSize({ width: 390, height: 844 });
+    const pill = page.getByRole("button", { name: /^Change what counts as a flip/ }), sheet = page.getByRole("dialog", { name: "What counts as a flip" });
+    assert.equal(await pill.textContent(), "$30+20%+3 moAny");
+    const closings = {
+        back: () => page.evaluate(() => window.__pokescoutBack()), escape: () => page.keyboard.press("Escape"),
+        pull: async () => { const box = await sheet.getByRole("heading").boundingBox(); await page.mouse.move(box.x + 20, box.y + 8); await page.mouse.down(); await page.mouse.move(box.x + 20, box.y + 160, { steps: 4 }); await page.mouse.up(); },
+    };
+    for (const close of Object.values(closings)) {
+        await pill.click();
+        await sheet.getByRole("button", { name: "$50+" }).click();
+        await close();
+        await sheet.waitFor({ state: "detached" });
+        await heading("3 flips in Delta Reign");
+        assert.match(page.url(), /q=Delta\+Reign$/);
+    }
+    await pill.click();
+    await sheet.getByRole("button", { name: "$20+" }).click();
+    await sheet.getByRole("button", { name: "Near Mint" }).click();
+    await sheet.getByText("Taxes, fees and postage").click();
+    await sheet.getByLabel("Send a raw card").fill("$7");
+    await sheet.getByRole("button", { name: "Apply" }).click();
+    await sheet.waitFor({ state: "detached" });
+    assert.equal(await pill.textContent(), "$20+20%+3 moNM");
+    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("pokescout:flip-settings")).costs.shipOutCents.raw), 700);
+    // A card's own page leads to the costs too, already open.
+    await page.locator('button[data-card="me6-117"]').click();
+    await page.getByRole("button", { name: "Change your costs" }).click();
+    await sheet.getByRole("button", { name: "Use the usual costs" }).click();
+    await sheet.getByRole("button", { name: "Near Mint" }).click();
+    await sheet.getByRole("button", { name: "Apply" }).click();
+    await page.goBack();
+    await page.setViewportSize({ width: 1440, height: 900 });
     await heading("7 flips in Delta Reign");
 
     // One match goes straight to the card; a failed load can be tried again.
@@ -295,7 +343,7 @@ test("a flip search shows its progress, lands flips as they pass, and can be sto
     assert.equal(await page.evaluate(() => window.runs[1].options.more ?? false), false);
 });
 
-test("on a phone, a cost to correct and its message stay clear of the keyboard and the Save row", async t => {
+test("on a phone, a cost to correct and its message stay clear of the keyboard and the Apply row", async t => {
     const server = await fixtureServer(t);
     const browser = await chromium.launch({ channel: "chrome" });
     t.after(() => browser.close());
@@ -316,15 +364,13 @@ test("on a phone, a cost to correct and its message stay clear of the keyboard a
         watchKeyboard();
         createRoot(document.querySelector("main")).render(React.createElement(FlipPage, { load: (query, _signal, options) => sampleMarket(query, options) }));
     });
-    await page.getByRole("button", { name: /Change/ }).tap();
-    const dialog = page.getByRole("dialog", { name: "Goals and costs" });
-    for (const label of ["tax", "promoted"]) {
-        const costs = dialog.getByText("Taxes, fees and postage"), box = dialog.locator(`input[id$="-${label}"]`);
-        if (!await box.isVisible()) await costs.tap();
-        const kept = await box.inputValue();
+    await page.getByRole("button", { name: /Change what counts as a flip/ }).tap();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByText("Taxes, fees and postage").tap();
+    for (const label of ["purchaseTaxRate", "promotedRate"]) {
+        const box = dialog.locator(`input[id$="-${label}"]`), kept = await box.inputValue();
+        await box.tap();
         await box.fill("950");
-        await costs.tap();
-        await dialog.getByRole("button", { name: "Save" }).tap();
         const problem = dialog.getByText("Enter a percent from 0 to 99");
         await problem.waitFor();
         for (const height of [915, 520]) {
@@ -335,7 +381,8 @@ test("on a phone, a cost to correct and its message stay clear of the keyboard a
                 return at.top >= 0 && at.bottom <= innerHeight && (seen === el || el.contains(seen));
             }), `${label} at ${height}`);
         }
-        await box.fill(kept);
+        await box.blur();
+        assert.equal(await box.inputValue(), kept);
         await page.setViewportSize({ width: 412, height: 915 });
     }
 });

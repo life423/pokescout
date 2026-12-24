@@ -1,8 +1,9 @@
 import { assertCosts, assertTargets } from "../../../../shared/calculators/costs.ts";
 import { FLIP_DEFAULTS, type FlipSettings } from "../../../../shared/calculators/market.ts";
+import { flipConditions, type FlipCondition } from "../../../../shared/flips.ts";
 
-// Goals and costs are kept on this device. Anything unreadable falls back to the defaults.
-const KEY = "pokescout:flip-settings";
+// Goals, costs and conditions are kept on this device. Anything unreadable falls back to the defaults.
+const KEY = "pokescout:flip-settings", CONDITIONS_KEY = "pokescout:flip-conditions";
 
 export function readSettings(): FlipSettings {
     try {
@@ -26,4 +27,14 @@ export function saveSettings(settings: FlipSettings): void {
         if (!Object.keys(costs).length && !Object.keys(targets).length) localStorage.removeItem(KEY);
         else localStorage.setItem(KEY, JSON.stringify({ costs, targets }));
     } catch { /* Storage is off: the settings last until the page closes. */ }
+}
+
+export function readConditions(): FlipCondition[] {
+    try { return flipConditions(JSON.parse(localStorage.getItem(CONDITIONS_KEY) ?? "[]")); } catch { return []; }
+}
+export function saveConditions(conditions: readonly FlipCondition[]): void {
+    try {
+        if (conditions.length) localStorage.setItem(CONDITIONS_KEY, JSON.stringify(conditions));
+        else localStorage.removeItem(CONDITIONS_KEY);
+    } catch { /* Storage is off: the choice lasts until the page closes. */ }
 }

@@ -30,18 +30,15 @@
 .art { display: block; aspect-ratio: 5 / 7; border-radius: 4.5% / 3.3%; background: var(--surface-image); overflow: hidden; }
 .art img { width: 100%; height: 100%; object-fit: cover; }
 
-.search { display: flex; align-items: center; gap: 14px; max-width: 62rem; padding: 8px 8px 8px 20px; border-radius: 16px; background: var(--surface); box-shadow: var(--elev-2), 0 0 0 1px var(--border-control); color: var(--text-muted); }
+/* The search and what counts as a flip share one row, as wide as the page. */
+.tools { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; }
+.search { display: flex; flex: 1 1 25rem; align-items: center; gap: 14px; min-width: 0; padding: 8px 8px 8px 20px; border-radius: 16px; background: var(--surface); box-shadow: var(--elev-2), 0 0 0 1px var(--border-control); color: var(--text-muted); }
 .search .secondary { color: var(--text-soft); }
-.search + .goals { margin-top: 6px; }
 .search:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
 .search input { flex: 1; min-width: 0; min-height: 48px; padding: 0; border: 0; outline: 0; background: transparent; color: var(--text); font-size: 1.1875rem; font-weight: 600; appearance: none; }
 .search input::placeholder { font-weight: 450; }
 .search input::-webkit-search-cancel-button { display: none; }
-.goals { display: inline-flex; align-items: center; gap: 12px; justify-self: start; min-height: var(--tap); padding: 0; border: 0; background: none; color: var(--text-soft); text-align: left; cursor: pointer; }
-.goals b { color: var(--text); }
 .gain { color: var(--move-up); }
-.change { color: var(--primary); font-weight: 650; text-decoration: underline; text-decoration-color: color-mix(in oklch, currentColor 35%, transparent); text-underline-offset: 3px; }
-.goals:hover .change { text-decoration-color: currentColor; }
 
 /* Start */
 .intro { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; padding: clamp(8px, 2vw, 40px) 0 clamp(32px, 3vw, 48px); max-width: 62rem; }
@@ -57,7 +54,6 @@
 .more { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; margin-top: 28px; }
 .more p { margin: 0; color: var(--text-soft); }
 .more [aria-disabled="true"] { opacity: .6; cursor: default; }
-.empty .more { margin-top: 0; }
 .single { margin: 14px 0; }
 .single .more { margin-top: 0; }
 /* The start page has one main action; searching by name comes second. */
@@ -196,6 +192,12 @@ i[data-part="keep"] { background: var(--deal); }
 .panel h3 + .note { margin-top: 8px; }
 
 /* No flips, nothing found, errors and loading */
+.none { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px 48px; align-items: center; margin-bottom: 36px; padding: clamp(20px, 2.2vw, 36px); border-radius: 22px; background: var(--layer-2); box-shadow: var(--elev-2); }
+.none h2 { font-size: clamp(1.375rem, 1.1rem + .6vw, 1.875rem); line-height: 1.2; letter-spacing: -.02em; font-weight: 760; text-wrap: balance; }
+.none > div:first-child p { margin: 8px 0 0; color: var(--text-soft); font-size: 1.0625rem; }
+.none .more { margin-top: 0; }
+.none .more + .more { margin-top: 12px; }
+.none .more button { min-width: 11.5rem; }
 .empty { display: grid; justify-items: start; gap: 14px; margin: clamp(26px, 3vw, 48px) 0 clamp(20px, 2vw, 32px); }
 
 /* A running search: one slim bar that stays in view, with the flips it finds fading in below. Cyan is work under way; green waits for the money. */
@@ -231,37 +233,24 @@ i[data-part="keep"] { background: var(--deal); }
     .track > i > i { transition: none; }
 }
 
-/* Goals and costs */
+/* Taxes, fees and postage */
 .settings { display: grid; }
-.settings h3 { margin: 22px 0 6px; font-size: 1.125rem; }
-.settings h3:first-child { margin-top: 0; }
-.setting, .waits { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 8px 0; font-weight: 560; }
-/* Clear of the sticky Save row when a value to correct is brought into view. */
-.setting { scroll-margin-block: var(--space-2) 6rem; }
+.page .settings h3 { margin: 14px 0 4px; font-size: 1rem; }
+.page .settings section:first-child h3 { margin-top: 0; }
+.setting { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 6px 0; font-weight: 560; }
+.setting { scroll-margin-block: var(--space-2); }
 .setting small { display: block; color: var(--text-muted); font-size: var(--text-sm); font-weight: 400; }
 .setting small[data-error] { color: var(--error-text); }
-.setting input { flex: none; width: 6.5rem; min-height: 46px; padding: 0 14px; border: 1px solid var(--border-control); border-radius: 10px; background: var(--surface-image); font-weight: 680; font-variant-numeric: tabular-nums; }
+.setting input { flex: none; width: 6.5rem; min-height: var(--tap); padding: 0 14px; border: 1px solid var(--border-control); border-radius: 10px; background: var(--surface-image); font-weight: 680; font-variant-numeric: tabular-nums; }
 .setting input[aria-invalid] { border-color: var(--error); }
-.waits { display: grid; justify-content: stretch; gap: 8px; }
-.waits .segment { display: flex; }
-.waits .segment button { padding: 0 6px; }
-.costs { margin-top: 18px; border-top: 1px solid var(--border); }
-.costs summary { display: flex; align-items: flex-start; gap: 12px; min-height: var(--tap); padding: 14px 0; border-radius: 10px; font-size: 1.125rem; font-weight: 680; list-style: none; cursor: pointer; }
-.costs summary::-webkit-details-marker { display: none; }
-.costs summary::before { content: ""; flex: none; width: 8px; height: 8px; margin: .45em 4px 0 2px; border: solid var(--text-soft); border-width: 0 2px 2px 0; rotate: -45deg; transition: rotate 160ms var(--ease-out); }
-.costs[open] summary::before { rotate: 45deg; }
-.costs summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.costs summary small { display: block; margin-top: 2px; color: var(--text-muted); font-size: var(--text-sm); font-weight: 400; }
-.costs h3:first-of-type { margin-top: 4px; }
-@media (prefers-reduced-motion: reduce) { .costs summary::before { transition: none; } }
-/* Save stays in reach while the form scrolls inside the drawer. */
-.settings .actions { position: sticky; bottom: calc(var(--space-4) * -1); margin: 12px calc(var(--space-4) * -1) calc(var(--space-4) * -1); padding: var(--space-3) var(--space-4) var(--space-4); border-top: 1px solid var(--border); background: var(--surface); }
 
 /* Wide: the best flip and the list side by side; the card's three panels around its picture. */
 @media (min-width: 118.75rem) {
     .results { grid-template-columns: minmax(0, 47rem) minmax(0, 1fr); }
 }
 @media (min-width: 73.75rem) {
+    .intro { max-width: none; }
+    .none { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); }
     .cardGrid { grid-template-columns: clamp(15rem, 18vw, 21rem) minmax(0, 1.25fr) minmax(0, 1fr); }
     .cardHead { grid-row: 1 / 3; }
     .cardGrid > .panel { grid-column: 2 / 4; }
@@ -285,7 +274,6 @@ i[data-part="keep"] { background: var(--deal); }
     .search { gap: 10px; padding: 6px 6px 6px 14px; }
     .search input { font-size: 1rem; }
     .search .primary { padding: 0 16px; }
-    .goals { gap: 10px; font-size: .9375rem; }
     .progress { gap: 10px 12px; margin-top: 8px; padding: 12px 14px 14px; border-radius: 16px; }
     .progress[data-state="stopped"] { padding-block: 20px; }
     .thumb { width: 36px; }

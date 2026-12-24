@@ -23,7 +23,8 @@ import { readDataFile } from "../storage/data-file.ts";
 import { popularCandidates } from "./catalog.ts";
 import { flipWatchEnabled } from "./enabled.ts";
 import { matchListings, type FlipItem } from "./match.ts";
-import { ANY_FLIP, findFlips, FLIP_CREDIT_CAP, mostAtGuide, PRICED_CARDS } from "./run.ts";
+import { ANY_FLIP, findFlips, FLIP_CREDIT_CAP, mostAtGuide } from "./run.ts";
+import { PRICED_CARDS } from "../../shared/calculators/market.ts";
 import { askSeller, checkPhotos } from "./photos.ts";
 import { flipParameters, newestParameters, numberGroups, PHOTO_CHECKS, type FlipCandidate } from "./search.ts";
 

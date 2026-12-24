@@ -4,16 +4,17 @@ import { flipsEnabled } from "./enabled.ts";
 import { createFlipSearches, flipSource, type FlipSignals } from "./saved.ts";
 import type { OnProgress } from "./run.ts";
 import { newFlips } from "./watch.ts";
-import { isNewQuery, type FlipEvent } from "../../shared/flips.ts";
+import { flipConditions, isNewQuery, type FlipEvent } from "../../shared/flips.ts";
 import { SearchInterpretationError } from "../search/interpret.ts";
 import { ValueInputError } from "../value/service.ts";
 import { flipRecord, flipSettings } from "../history/record.ts";
 import { remember, type PastSearches } from "../history/store.ts";
 
-// POST /api/flips/search { query, fresh?, more? }: what to buy now and what it resells for (shared/calculators/market.ts).
+// POST /api/flips/search { query, fresh?, more?, conditions? }: what to buy now and what it resells for (shared/calculators/market.ts).
 // `settings` are the person's goals and costs, which decide what counts as a flip in their history.
 // A recent answer is given again unless `fresh` is set; `more` prices the next few cards of it. Asked for as
 // application/x-ndjson, the answer comes last, after a line for each step (FlipEvent in shared/flips.ts).
+// `conditions` (NM, LP, MP, HP) says what to price first; the answer still holds every condition.
 // POST /api/flips/stop { id }: ends that running search now, with what it has found.
 
 export function flipsRouter({ shutdownSignal, enabled = flipsEnabled(), find = createFlipSearches(), fresh = newFlips, history }: { history?: Pick<PastSearches, "save">; fresh?: typeof newFlips; enabled?: boolean; shutdownSignal?: AbortSignal; find?: ReturnType<typeof createFlipSearches> } = {}) {
@@ -28,7 +29,7 @@ export function flipsRouter({ shutdownSignal, enabled = flipsEnabled(), find = c
         const cancelled = new AbortController();
         res.once("close", () => { if (!res.writableEnded) cancelled.abort(); });
         const server = AbortSignal.any([AbortSignal.timeout(120_000), ...(shutdownSignal ? [shutdownSignal] : [])]);
-        const asked = AbortSignal.any([cancelled.signal, server]), options = { fresh: req.body.fresh === true, more: req.body.more === true };
+        const asked = AbortSignal.any([cancelled.signal, server]), options = { fresh: req.body.fresh === true, more: req.body.more === true, conditions: flipConditions(req.body.conditions) };
         const streaming = req.get("accept") === "application/x-ndjson" && !isNewQuery(query), id = randomUUID(), stop = new AbortController();
         const send = (event: FlipEvent) => { if (!cancelled.signal.aborted) res.write(`${JSON.stringify(event)}\n`); };
         const refuse = (status: number, error: string, code?: string) => {

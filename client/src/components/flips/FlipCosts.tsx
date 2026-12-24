@@ -1,73 +1,38 @@
-import { useId, useState, type FormEvent } from "react";
+import { useId, useState } from "react";
 import { FLIP_DEFAULTS, type FlipSettings } from "../../../../shared/calculators/market.ts";
-import { dollars, parseDollars, parsePercent, percent, wait } from "./format.ts";
+import type { FlipCosts as Costs } from "../../../../shared/calculators/costs.ts";
+import { dollars, parseDollars, parsePercent, percent } from "./format.ts";
 import styles from "./Flips.module.css";
 
-const WAITS = [30, 90, 180];
-type Draft = Record<"profit" | "return" | "tax" | "fee" | "buyerTax" | "raw" | "graded" | "promoted", string> & { days: number };
-const draftOf = ({ costs, targets }: FlipSettings): Draft => ({
-    profit: dollars(targets.minProfitCents), return: percent(targets.minReturn), days: targets.sellWithinDays,
-    tax: percent(costs.purchaseTaxRate), fee: percent(costs.feeRate), buyerTax: percent(costs.buyerTaxRate),
-    raw: dollars(costs.shipOutCents.raw), graded: dollars(costs.shipOutCents.graded), promoted: percent(costs.promotedRate),
-});
+interface Field { name: string; label: string; hint?: string; money?: boolean; get: (costs: Costs) => number; set: (costs: Costs, value: number) => Costs }
+const rate = (key: "purchaseTaxRate" | "feeRate" | "buyerTaxRate" | "promotedRate"): Pick<Field, "name" | "get" | "set"> => ({ name: key, get: costs => costs[key], set: (costs, value) => ({ ...costs, [key]: value }) });
+const postage = (kind: "raw" | "graded"): Pick<Field, "name" | "get" | "set" | "money"> => ({ name: kind, money: true, get: costs => costs.shipOutCents[kind], set: (costs, value) => ({ ...costs, shipOutCents: { ...costs.shipOutCents, [kind]: value } }) });
+const PARTS: { title: string; fields: Field[] }[] = [
+    { title: "When you buy", fields: [{ ...rate("purchaseTaxRate"), label: "Sales tax" }] },
+    { title: "When you sell", fields: [
+        { ...rate("feeRate"), label: "eBay fee", hint: "Plus 40¢ an order. This is eBay's rate for trading cards." },
+        { ...rate("buyerTaxRate"), label: "Buyer's sales tax", hint: "eBay's fee counts it. This is the US average." },
+        { ...postage("raw"), label: "Send a raw card" },
+        { ...postage("graded"), label: "Send a slab" },
+        { ...rate("promotedRate"), label: "Promoted listing" },
+    ] },
+];
 
-type Field = Exclude<keyof Draft, "days">;
-const MONEY: readonly Field[] = ["profit", "raw", "graded"];
-
-/** The goals and costs form inside its drawer. Mounted fresh each time the drawer opens. */
-export function FlipCosts({ settings, onSave }: { settings: FlipSettings; onSave: (settings: FlipSettings) => void }) {
-    const [draft, setDraft] = useState(() => draftOf(settings));
-    const [checked, setChecked] = useState(false);
-    const [costsOpen, setCostsOpen] = useState(false);
-    const id = useId();
-    const value = (name: Field) => MONEY.includes(name) ? parseDollars(draft[name]) : parsePercent(draft[name]);
-    const field = (name: Field, label: string, hint?: string) => {
-        const bad = checked && value(name) === null;
-        return <div className={styles.setting} data-keyboard-top={bad || undefined}>
-            <label htmlFor={`${id}-${name}`}>{label}{(bad || hint) && <small id={`${id}-${name}-hint`} data-error={bad || undefined}>{bad ? MONEY.includes(name) ? "Enter an amount like $20" : "Enter a percent from 0 to 99" : hint}</small>}</label>
-            <input id={`${id}-${name}`} inputMode="decimal" autoComplete="off" value={draft[name]} aria-invalid={bad || undefined} aria-describedby={bad || hint ? `${id}-${name}-hint` : undefined}
-                onChange={event => setDraft({ ...draft, [name]: event.target.value })} />
+/** Taxes, fees and postage. A good value counts as it's typed; leaving a box with a bad one brings back the last good one. */
+export function FlipCosts({ costs, onChange }: { costs: Costs; onChange: (costs: FlipSettings["costs"]) => void }) {
+    const [typed, setTyped] = useState<{ name: string; text: string } | null>(null), id = useId();
+    const field = ({ name, label, hint, money, get, set }: Field) => {
+        const parse = money ? parseDollars : parsePercent, text = typed?.name === name ? typed.text : (money ? dollars : percent)(get(costs));
+        const bad = parse(text) === null, help = bad ? money ? "Enter an amount like $6" : "Enter a percent from 0 to 99" : hint;
+        return <div key={name} className={styles.setting} data-keyboard-top>
+            <label htmlFor={`${id}-${name}`}>{label}{help && <small id={`${id}-${name}-hint`} data-error={bad || undefined}>{help}</small>}</label>
+            <input id={`${id}-${name}`} inputMode="decimal" autoComplete="off" value={text} aria-invalid={bad || undefined} aria-describedby={help ? `${id}-${name}-hint` : undefined}
+                onChange={event => { setTyped({ name, text: event.target.value }); const value = parse(event.target.value); if (value !== null) onChange(set(costs, value)); }}
+                onBlur={() => setTyped(null)} />
         </div>;
     };
-    function save(event: FormEvent<HTMLFormElement>) {
-        event.preventDefault();
-        const [profit, goal, tax, fee, buyerTax, raw, graded, promoted] = (["profit", "return", "tax", "fee", "buyerTax", "raw", "graded", "promoted"] as const).map(value);
-        if (profit === null || goal === null || tax === null || fee === null || buyerTax === null || raw === null || graded === null || promoted === null) {
-            setChecked(true);
-            // A value that needs fixing is never left folded away.
-            if ([tax, fee, buyerTax, raw, graded, promoted].includes(null)) setCostsOpen(true);
-            const form = event.currentTarget;
-            requestAnimationFrame(() => {
-                const bad = form.querySelector<HTMLElement>('[aria-invalid="true"]');
-                bad?.focus({ preventScroll: true });
-                // Its row says what to change, and the Save row covers the drawer's end.
-                bad?.parentElement?.scrollIntoView({ block: "center" });
-            });
-            return;
-        }
-        onSave({
-            costs: { ...settings.costs, purchaseTaxRate: tax, feeRate: fee, buyerTaxRate: buyerTax, promotedRate: promoted, shipOutCents: { raw, graded } },
-            targets: { minProfitCents: profit, minReturn: goal, sellWithinDays: draft.days },
-        });
-    }
-    return <form className={styles.settings} onSubmit={save} noValidate>
-        <h3>Your goals</h3>
-        {field("profit", "Make at least")}
-        {field("return", "Return at least", "Profit as a share of what you pay")}
-        <div className={styles.waits}><span id={`${id}-wait`}>Sold within</span>
-            <div className={styles.segment} role="group" aria-labelledby={`${id}-wait`}>{WAITS.map(days => <button key={days} type="button" aria-pressed={draft.days === days} onClick={() => setDraft({ ...draft, days })}>{wait(days)}</button>)}</div></div>
-        <details className={styles.costs} open={costsOpen} onToggle={event => setCostsOpen(event.currentTarget.open)}>
-        <summary><span>Taxes, fees and postage<small>{draft.fee} eBay fee, plus tax and postage. Most people can leave these.</small></span></summary>
-        <h3>When you buy</h3>
-        {field("tax", "Sales tax")}
-        <h3>When you sell</h3>
-        {field("fee", "eBay fee", "Plus 40¢ an order. This is eBay's rate for trading cards.")}
-        {field("buyerTax", "Buyer's sales tax", "eBay's fee counts it. This is the US average.")}
-        {field("raw", "Send a raw card")}
-        {field("graded", "Send a slab")}
-        {field("promoted", "Promoted listing")}
-        </details>
-        <div className={styles.actions}><button type="submit" className={styles.primary}>Save</button>
-            <button type="button" className={styles.secondary} onClick={() => { setChecked(false); setDraft(draftOf(FLIP_DEFAULTS)); }}>Reset</button></div>
-    </form>;
+    return <div className={styles.settings}>
+        {PARTS.map(({ title, fields }) => <section key={title}><h3>{title}</h3>{fields.map(field)}</section>)}
+        {JSON.stringify(costs) !== JSON.stringify(FLIP_DEFAULTS.costs) && <button type="button" className={styles.link} onClick={() => { setTyped(null); onChange(FLIP_DEFAULTS.costs); }}>Use the usual costs</button>}
+    </div>;
 }

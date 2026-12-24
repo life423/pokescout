@@ -12,7 +12,8 @@ import { PriceResearchBudgetError } from "../pricing/research-budget.ts";
 import { printedCatalogName } from "../search/pkmnprices-catalog.ts";
 import { parseConditionPrices } from "../value/market-data.ts";
 import { findCardForValue, hasFirstEdition, printingFrom, printingOptions } from "../value/service.ts";
-import { FLIP_CONDITIONS, type FlipKind, type FlipPrinting } from "./match.ts";
+import { FLIP_CONDITIONS } from "../../shared/flips.ts";
+import { type FlipKind, type FlipPrinting } from "./match.ts";
 import { byWorth, FLIP_CARDS, type FlipCandidate } from "./search.ts";
 
 // What a flip search covers: a set's most valuable cards, or the card that was typed.

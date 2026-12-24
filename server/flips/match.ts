@@ -1,6 +1,7 @@
 import { normalizeCardNumber } from "../../shared/card-number.ts";
 import { typedSlab } from "../../shared/card-search.ts";
 import type { FlipListing } from "../../shared/calculators/market.ts";
+import { FLIP_CONDITIONS } from "../../shared/flips.ts";
 import type { CardPrinting, SoldSale, ValueTarget } from "../../shared/market-value.ts";
 import type { ConditionCode } from "../../shared/photo-grade.ts";
 import { setKey, setSearchNames } from "../../shared/sets.ts";
@@ -33,8 +34,6 @@ export type FlipKind = { kind: "raw" } | Extract<ValueTarget, { kind: "graded" }
 /** `stated` is false when the title gives no condition: the copy is taken as Near Mint only until its listing and photos are checked. */
 export interface MatchedListing { printing: CardPrinting; condition: ConditionCode | null; stated: boolean; /** Its photos passed. */ checked?: boolean; image: string | null; listing: FlipListing }
 
-/** Damaged copies are never offered: titles say too little about how bad the damage is. */
-export const FLIP_CONDITIONS = ["NM", "LP", "MP", "HP"] as const satisfies readonly ConditionCode[];
 const MIN_FEEDBACK = 95;
 // Later prints that carry the original card's name and number.
 const REPRINT = /\b(?:celebrations?|ccc|classic collection|anniversary|25th|world championships?|championship deck)\b/i;

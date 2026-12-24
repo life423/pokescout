@@ -1,4 +1,14 @@
 import type { FlipCard, FlipMarket } from "./calculators/market.ts";
+import type { ConditionCode } from "./photo-grade.ts";
+
+/** The conditions Flip buys, best first. Damaged copies are never offered: titles say too little about how bad the damage is. */
+export const FLIP_CONDITIONS = ["NM", "LP", "MP", "HP"] as const satisfies readonly ConditionCode[];
+export type FlipCondition = typeof FLIP_CONDITIONS[number];
+/** The known conditions in a list, best first. Every one of them is the same as none: any condition. */
+export function flipConditions(list: unknown): FlipCondition[] {
+    const chosen = Array.isArray(list) ? FLIP_CONDITIONS.filter(code => list.includes(code)) : [];
+    return chosen.length === FLIP_CONDITIONS.length ? [] : chosen;
+}
 
 /** The flips the server's own watch for new listings has found. It reads what's saved and spends nothing. */
 export const NEW_QUERY = "New listings";

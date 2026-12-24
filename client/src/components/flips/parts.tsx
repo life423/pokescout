@@ -1,8 +1,8 @@
 import type { ReactNode } from "react";
 import type { Cents } from "../../../../shared/calculators/costs.ts";
-import type { CardFlips, FlipCard, FlipSettings } from "../../../../shared/calculators/market.ts";
+import type { CardFlips, FlipCard } from "../../../../shared/calculators/market.ts";
 import { SlabLabel } from "../SlabLabel";
-import { dollars, wait, wholePercent } from "./format.ts";
+import { dollars } from "./format.ts";
 import styles from "./Flips.module.css";
 
 const ICONS = {
@@ -25,15 +25,6 @@ export function Art({ card, className }: { card: FlipCard; className?: string })
     return <span className={[styles.art, className].filter(Boolean).join(" ")} aria-hidden="true">
         {card.imageUrl && <img src={card.imageUrl} alt="" decoding="async" onError={event => { event.currentTarget.hidden = true; }} />}
     </span>;
-}
-
-export function Goals({ settings, onChange }: { settings: FlipSettings; onChange: () => void }) {
-    const { minProfitCents, minReturn, sellWithinDays } = settings.targets;
-    return <button type="button" className={styles.goals} onClick={onChange}>
-        <Icon name="sliders" />
-        <span>Make <b>{dollars(minProfitCents)}+</b> and <b>{wholePercent(minReturn)}+</b> in <b>{wait(sellWithinDays)}</b></span>
-        <span className={styles.change}>Change</span>
-    </button>;
 }
 
 export interface SplitAmounts { payCents: Cents; feeCents: Cents; shipOutCents: Cents; profitCents: number }

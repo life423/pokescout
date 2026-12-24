@@ -198,7 +198,7 @@ async function readCardValue(input: { catalogId: string; finish?: string; firstE
     if (!inLines(response)) return response.json();
     let primary: CardValue | undefined;
     try {
-        for await (const event of readLines<Pick<CardValue, "sold"> & { value?: CardValue; pokescout?: CardValue["pokescout"] }>(response)) {
+        for await (const event of readLines<{ value?: CardValue; sold?: CardValue["sold"]; pokescout?: CardValue["pokescout"] }>(response)) {
             if (!primary && event.value) { primary = event.value; onPrimary?.(primary); }
             else if (primary && Array.isArray(event.sold)) return { ...primary, sold: event.sold, ...event.pokescout !== undefined && { pokescout: event.pokescout } };
         }

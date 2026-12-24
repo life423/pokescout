@@ -1,6 +1,8 @@
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { planned, type FlipOrder } from "../../../../shared/calculators/flip.ts";
 import { bestCards, type CardFlips, type FlipMarket, type FlipSettings } from "../../../../shared/calculators/market.ts";
+import type { FlipCondition } from "../../../../shared/flips.ts";
+import { CONDITION_NAMES } from "../../../../shared/photo-grade.ts";
 import { HUNT_SEARCHES } from "./hunt.ts";
 import { ago, clock, days, dollars, signed, wait, wholePercent } from "./format.ts";
 import { Art, Condition, EbayLink, Estimated, Icon, Split } from "./parts.tsx";
@@ -74,7 +76,7 @@ export function KeepLooking({ hunt: { state, done = 0 }, onLook, onStop }: Pick<
         <p role="status">{looking ? `Checking fast-selling cards, search ${done + 1} of up to ${HUNT_SEARCHES}. Each takes about 40 seconds.`
             : state === "paused" ? "Still no flips after more fast-selling cards. You can keep going from here."
             : state === "finished" ? "Every fast-selling card has been checked. None is a flip right now."
-            : state === "error" ? "That didn't finish. Try again in a minute." : `Runs up to ${HUNT_SEARCHES} searches of fast-selling cards, until one has a flip.`}</p>
+            : state === "error" ? "That didn't finish. Try again in a minute." : `Checks fast-selling cards until one is a flip, up to ${HUNT_SEARCHES} searches.`}</p>
     </div>;
 }
 
@@ -99,10 +101,11 @@ export function More({ coverage, pricing, onMore }: Pick<FlipMarket, "coverage">
     </div>;
 }
 
-export function FlipResults({ market, entries, settings, onOpen, ...carryOn }: { market: FlipMarket; entries: CardFlips[]; settings: FlipSettings; onOpen: (id: string) => void } & Continue) {
+interface Results { market: FlipMarket; entries: CardFlips[]; settings: FlipSettings; /** Undefined for slabs. */ conditions?: readonly FlipCondition[]; /** Other places to look, for a search without flips. */ elsewhere: ReactNode; onOpen: (id: string) => void }
+export function FlipResults({ market, entries, settings, conditions, elsewhere, onOpen, ...carryOn }: Results & Continue) {
     const [order, setOrder] = useState<FlipOrder>("profit");
     const flips = bestCards(entries, order);
-    if (!flips.length) return <NoFlips market={market} entries={entries} settings={settings} onOpen={onOpen} {...carryOn} />;
+    if (!flips.length) return <NoFlips market={market} settings={settings} conditions={conditions} elsewhere={elsewhere} {...carryOn} />;
     const { label, coverage } = market, rest = flips.slice(1), firstOffer = rest.findIndex(entry => entry.best!.verdict === "offer");
     // The offers get their own heading, unless the best flip is an offer too and so is everything after it.
     const split = firstOffer >= 0 && flips[0].best!.verdict === "buy" ? firstOffer : rest.length;
@@ -148,15 +151,19 @@ export function NewFlips({ entries, watch, onOpen }: { entries: CardFlips[]; wat
 }
 
 /** Only flips lead to eBay, so an empty search says so and offers to look further instead of listing cards that lose money. */
-function NoFlips({ market, settings, ...carryOn }: Parameters<typeof FlipResults>[0]) {
-    const { label, coverage } = market;
-    const { minProfitCents, minReturn, sellWithinDays } = settings.targets;
-    return <div className={styles.empty}>
-        <div><p className={styles.section}>Flip a card</p><h1 tabIndex={-1}>No flips in {label} {coverage ? "so far" : "today"}</h1></div>
-        <p className={styles.lead}>{coverage?.priced === 0 ? "Time ran out before any card was priced. What's for sale is saved, so you can carry on from here."
-            : `Nothing ${coverage ? "checked so far" : "for sale right now"} makes ${dollars(minProfitCents)} and ${wholePercent(minReturn)} within ${wait(sellWithinDays)}, after fees, tax and postage.`}</p>
-        <KeepLooking {...carryOn} />
-        {carryOn.hunt.state !== "looking" && <More coverage={coverage} {...carryOn} />}
-        <Checked market={market} onAgain={carryOn.onAgain} />
-    </div>;
+function NoFlips({ market, settings, conditions = [], elsewhere, ...carryOn }: Omit<Results, "entries" | "onOpen"> & Continue) {
+    const { label, coverage, partial } = market, { minProfitCents, minReturn, sellWithinDays } = settings.targets;
+    const goal = `${dollars(minProfitCents)} and ${wholePercent(minReturn)} in ${wait(sellWithinDays)}`, wear = conditions.map(code => CONDITION_NAMES[code]).join(" or ");
+    const [head, body] = coverage?.priced === 0
+        ? partial ? ["Time ran out before any card was priced", "What's for sale is saved, so you can carry on from here."] : [`No ${wear} copies are priced yet`, "Price them to see if one is a flip."]
+        : [`Nothing makes ${goal}${coverage ? " yet" : ""}`, `That's after fees, tax and postage${wear ? `, counting only ${wear} copies` : ""}.`];
+    return <>
+        <Checked market={market} title={`No flips in ${label} ${coverage ? "so far" : "today"}`} onAgain={carryOn.onAgain} />
+        <section className={styles.none} aria-label="No flips">
+            <div><h2>{head}</h2><p>{body}</p></div>
+            <div><KeepLooking {...carryOn} />{carryOn.hunt.state !== "looking" && <More coverage={coverage} {...carryOn} />}</div>
+        </section>
+        <h3>Or try a set</h3>
+        {elsewhere}
+    </>;
 }
