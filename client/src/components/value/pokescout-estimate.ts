@@ -1,3 +1,4 @@
+import type { ConditionCode } from "../../../../shared/photo-grade.ts";
 import type { CheckedSale, DailyPrice, PokescoutPrice, ValueTarget } from "../../../../shared/market-value.ts";
 import { pokescoutPrice } from "../../../../shared/pokescout-price.ts";
 
@@ -52,4 +53,12 @@ export function spreadLabels<T extends { y: number }>(labels: T[], gap: number, 
     placed.forEach((label, index) => { label.y = Math.max(label.y, index ? placed[index - 1]!.y + gap : top); });
     for (let index = placed.length - 1, limit = bottom; index >= 0; index--, limit -= gap) placed[index]!.y = Math.min(placed[index]!.y, limit);
     return placed;
+}
+
+/** Each condition's daily prices with today's price as the last one. */
+export function endOn(histories: Partial<Record<ConditionCode, DailyPrice[]>>, prices: readonly { condition: ConditionCode; price: number }[], today: string): Partial<Record<ConditionCode, DailyPrice[]>> {
+    return Object.fromEntries(Object.entries(histories).map(([condition, days]) => {
+        const price = prices.find(row => row.condition === condition)?.price;
+        return [condition, days.length && price ? [...days.filter(day => day.date < today), { date: today, price }] : days];
+    }));
 }

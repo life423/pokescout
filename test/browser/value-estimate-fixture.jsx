@@ -53,7 +53,8 @@ function valueStream(target) {
     const { pokescout, ...rest } = value(target), send = part => new TextEncoder().encode(JSON.stringify(part) + "\n");
     return new Response(new ReadableStream({ start(stream) {
         stream.enqueue(send({ value: { ...rest, pokescout: { ...pokescout, price: 1.23 } } }));
-        window.finish = () => { stream.enqueue(send({ sold: [], pokescout })); stream.close(); };
+        // The newer report puts every TCGplayer price a tenth higher.
+        window.finish = () => { stream.enqueue(send({ sold: [], pokescout, tcgplayer: tcgplayer.map(row => ({ ...row, price: row.price * 1.1 })) })); stream.close(); };
         if (target.condition === "any" || target.kind === "graded") window.finish();
     } }), { headers: { "Content-Type": "application/x-ndjson" } });
 }

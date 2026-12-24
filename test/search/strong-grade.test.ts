@@ -84,11 +84,13 @@ test("the seller's title only says which copies are graded first in a search for
         assert.equal(sellerSaysOutside(title, null, { condition }), outside, `${title} ${condition}`);
 });
 
-test("a 9 with one trace of wear is kept as a near mint 8, not thrown away", () => {
-    // Nidoking 11/102, December 23: the cheapest near mint copy lost its grade, because a Mint copy needs spotless corners.
+test("a 9 with one trace of wear stays a 9, and a grade that fails the final check is never replaced with another", () => {
+    // Nidoking 11/102, December 23: the cheapest near mint copy lost its grade, because a Mint copy needed spotless corners.
     const nine = reading("mint", 9); nine.findings = nine.findings.map(item => item.area === "corners" ? { ...item, severity: "trace" as never } : item);
     const kept = withStrongGrade(checked(), criteria("near-mint"), nine, [2, 1]);
-    assert.deepEqual([kept.conditionAssessment!.grade, kept.conditionAssessment!.cgcGrade, kept.conditionAssessment!.condition, kept.eligibleForComparison], [8, 8.5, "near-mint", true]);
+    assert.deepEqual([kept.conditionAssessment!.grade, kept.conditionAssessment!.cgcGrade, kept.conditionAssessment!.condition, kept.eligibleForComparison], [9, 9.5, "mint", true]);
+    const hidden = { ...nine, findings: nine.findings.filter(item => item.area !== "edges") };
+    assert.equal(withStrongGrade(checked(), criteria("near-mint"), hidden, [2, 1]).conditionAssessment!.grade, null, "edges never described");
     assert.equal(withStrongGrade(checked(), criteria("near-mint"), reading("mint", 9), [2, 1]).conditionAssessment!.grade, 9);
 });
 
@@ -118,7 +120,8 @@ test("photos the strong grader can't use are replaced by the listing's others on
     assert.equal(graded!.conditionAssessment!.grade, 8);
     assert.deepEqual(graded!.conditionAssessment!.findings.find(item => item.area === "back")!.photoIndices, [3], "findings cite the photo that was used");
     assert.equal(await grader(more, { status: "retake", retake: asks("back", "blurry"), assessment: null }), null);
-    assert.deepEqual(sent, [["front.jpg", "back.jpg"], ["front.jpg", "back-2.jpg"], ["front.jpg", "back.jpg"], ["front.jpg", "back-2.jpg"]], "never a third try");
+    assert.deepEqual(sent, [["front.jpg", "back.jpg"], ["front.jpg", "back-2.jpg"], ["front.jpg", "back-2.jpg", "back.jpg", "corner.jpg"], ["front.jpg", "back.jpg"], ["front.jpg", "back-2.jpg"]],
+        "only a near mint grade gets a third look");
 });
 
 test("a seller's Heavily played lowers the first and the strong grade, and the app's own grade is kept", () => {
@@ -148,4 +151,44 @@ test("a front and back cut inside the card's border can't earn near mint, unless
     assert.deepEqual(await grade(checked()), [[2], "lightly-played", 6, true], "the copy stays, with a lower grade");
     const more = { ...checked(), photos: [...checked().photos, { index: 3, url: "whole.jpg" }], reviewedPhotoCount: 3 };
     assert.deepEqual(await grade(more), [[3], "mint", 9, true], "one paid grade, with the photo that shows the corners");
+});
+
+test("a copy that looks near mint from its front and back is graded again from all its photos", async () => {
+    // Blaine's Arcanine 1/132, December 24: a line across the back border was called "visible from one angle only", because the
+    // grader never saw the close-ups that show it too. The copy became the best pick as a PSA 8.
+    const many = { ...checked(), photos: [...checked().photos, ...[3, 4, 5].map(index => ({ index, url: `close-${index}.jpg` }))], reviewedPhotoCount: 5 };
+    const creased = reading("damaged", 3);
+    creased.findings[1] = { area: "back", detail: "A crease crosses the bottom border in both views.", severity: "major", photoIndices: [2, 4] };
+    const run = async (review: ListingReview, first: unknown, second: () => unknown = assert.fail) => {
+        const sent: string[][] = [];
+        const result = await createStrongGrader({ read: async () => ({ criteria: criteria(), review }), save: async (_id, _criteria, value) => value,
+            images: (async (urls: string[]) => urls.map(url => ({ url, dataUrl: url }))) as never,
+            grade: (async (images: string[]) => { sent.push(images); return sent.length === 1 ? first : second(); }) as never })(searchId, review.listingId, signal);
+        return { sent, result };
+    };
+    const clean = { status: "graded", assessment: reading("near-mint", 8, "minor") };
+    const { sent, result } = await run(many, clean, () => ({ status: "graded", assessment: creased }));
+    assert.deepEqual(sent, [["front.jpg", "back.jpg"], ["front.jpg", "back.jpg", "close-3.jpg", "close-4.jpg", "close-5.jpg"]]);
+    assert.deepEqual([result!.conditionAssessment!.condition, result!.conditionAssessment!.grade], ["damaged", 3]);
+    assert.deepEqual(result!.conditionAssessment!.findings[1]!.photoIndices, [1, 4], "findings cite the listing's own photos");
+    // That copy's first "back" was a tilted front, so its near mint grade came from the retry with another back photo.
+    const answers = [clean, { status: "graded", assessment: creased }], twoBacks = { ...many, conditionAssessment: { ...many.conditionAssessment!,
+        findings: many.conditionAssessment!.findings.map(item => item.area === "back" ? { ...item, photoIndices: [1, 4] } : item) } };
+    const retried = await run(twoBacks, { status: "retake", retake: { role: "back", problems: ["wrong-side"] }, assessment: null }, () => answers.shift());
+    assert.deepEqual(retried.sent, [["front.jpg", "back.jpg"], ["front.jpg", "close-4.jpg"], ["front.jpg", "close-4.jpg", "back.jpg", "close-3.jpg", "close-5.jpg"]]);
+    assert.equal(retried.result!.conditionAssessment!.grade, 3);
+    // Nothing more to see, or already worn: one paid look.
+    assert.equal((await run(checked(), clean)).sent.length, 1);
+    assert.equal((await run(many, { status: "graded", assessment: reading("lightly-played", 6, "moderate") })).sent.length, 1);
+    // Better than the first check, which saw wear in a photo the grader wasn't sent: look at that one, or keep the first grade.
+    const worse = reading("moderately-played", 4, "moderate", 2, 1); worse.findings[4]!.photoIndices = [5];
+    const worn = { ...many, conditionAssessment: worse }, six = { status: "graded", assessment: reading("lightly-played", 6, "moderate") };
+    const raised = await run(worn, six, () => six);
+    assert.deepEqual(raised.sent[1], ["front.jpg", "back.jpg", "close-5.jpg", "close-3.jpg", "close-4.jpg"]);
+    assert.equal(raised.result!.conditionAssessment!.grade, 6);
+    assert.equal((await run(worn, six, () => ({ status: "retake", retake: null, assessment: null }))).result, null);
+    assert.equal((await run(worn, { status: "graded", assessment: reading("heavily-played", 3, "moderate") })).sent.length, 1, "a lower grade needs no second look");
+    // A second look that fails or gives no grade leaves the first one, when it had seen the wear.
+    for (const second of [() => ({ status: "retake", retake: null, assessment: null }), () => { throw new Error("offline"); }])
+        assert.equal((await run(many, clean, second)).result!.conditionAssessment!.grade, 8);
 });

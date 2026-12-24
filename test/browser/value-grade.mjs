@@ -53,8 +53,10 @@ test("Value keeps price context through loading and retry, defaults to sales and
     });
     const status = page.getByRole("status");
     await status.getByText(/Checking recent sales/).waitFor();
-    await page.getByText(/433\.30/).first().waitFor();
-    assert.equal(await page.getByText(/433[.]30.*433[.]30/).count(), 0);
+    // TCGplayer's price waits for the newer report that comes with the value, so it never changes in view.
+    await page.getByRole("img", { name: "Loading TCGplayer's prices" }).waitFor();
+    await page.getByText(/Team Rocket · 1st Edition · 4\/82/).waitFor();
+    assert.equal(await page.getByText(/433\.30/).count(), 0);
     const audit = async phase => {
         for (const width of [360, 390, 820, 1440, 2560]) {
             await page.setViewportSize({ width, height: 900 });
@@ -66,6 +68,9 @@ test("Value keeps price context through loading and retry, defaults to sales and
     assert.equal(await page.getByText(/Team Rocket · 1st Edition · 4\/82/).count(), 1);
     for (const source of ["ebay", "tcgplayer"]) assert.match(await page.locator("div[data-source=" + source + "]").first().innerText(), /1st Edition/);
     release();
+    // When the value can't be loaded, the price we already have still shows, once.
+    await page.getByText(/433\.30/).first().waitFor();
+    assert.equal(await page.getByText(/433[.]30.*433[.]30/).count(), 0);
     await page.getByRole("button", { name: "Try again" }).tap();
     const tabs = page.getByRole("tab");
     const sold = page.getByRole("tab", { name: "eBay sales" });

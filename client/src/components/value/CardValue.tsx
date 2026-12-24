@@ -5,7 +5,7 @@ import { centralDay } from "../../central-day.ts";
 import { priceOn } from "../../../../shared/sale-price.ts";
 import { CONDITION_CODES, CONDITION_NAMES, type ConditionCode } from "../../../../shared/photo-grade.ts";
 import { ESTIMATED_BELOW, KIND_SALES, salesByType } from "../../../../shared/pokescout-price.ts";
-import { basisText, pokescoutLine, spreadLabels } from "./pokescout-estimate.ts";
+import { endOn, basisText, pokescoutLine, spreadLabels } from "./pokescout-estimate.ts";
 import { rollingMedian, WINDOW_SALES, type LinePoint } from "./sale-line.ts";
 import { dollars, paceSentence, saleSample, dotSentence, typeSentence } from "./sale-sentences.ts";
 import { KIND_NAMES, placeDots, type SaleKind } from "./sale-dots.ts";
@@ -90,7 +90,7 @@ export function CardValuePanel({ catalogId, finish, expectedEdition, firstEditio
     const [view, setView] = useState<ChartView>("all");
     useEffect(() => { if (initialTarget) pick(initialTarget); }, [initialTarget && targetKey(initialTarget)]);
     useEffect(() => { answers.current.clear(); setVersion(n => n + 1); setPrices(null); }, [catalogId, finish, firstEdition]);
-    // TCGplayer's side first: one cached catalog read, so it shows while the eBay sales are still being read.
+    // The card itself first: one cached catalog read. Its TCGplayer prices stand in only when the value can't be loaded.
     useEffect(() => {
         const controller = new AbortController();
         fetchCardPrices({ catalogId, finish, firstEdition, ...card && { photo: false } }, controller.signal).then(result => { if (!controller.signal.aborted) setPrices(result); }, () => {});
@@ -128,7 +128,9 @@ export function CardValuePanel({ catalogId, finish, expectedEdition, firstEditio
     // Any raw answer carries every condition's estimate and the condition mix.
     const rawAnswer = current?.target.kind === "raw" ? current : [...answers.current.values()].find(answer => answer.target.kind === "raw") ?? null;
     const requestedEdition = firstEdition ? "first-edition" : expectedEdition ?? card?.edition;
-    const tcgplayer = prices?.tcgplayer ?? current?.tcgplayer ?? null;
+    // TCGplayer's prices wait for the newer of the two reports, so the number never changes in view. Every raw answer carries the same list.
+    const settled = [current, ...answers.current.values()].find(answer => answer?.target.kind === "raw" && !waiting.current.has(targetKey(answer.target)));
+    const tcgplayer = settled?.tcgplayer ?? (error ? prices?.tcgplayer ?? null : null);
     const known = current?.printing ?? prices?.printing;
     const identity: ValueCard | undefined = card ?? (known && { name: known.name, set: known.set, number: known.number, finish: known.finish, firstEdition: known.edition === "first-edition", image: known.image });
     const set = identity?.set.replace(/\s*\((?:Shadowless|Unlimited|1st Edition)\)$/i, "");
@@ -173,10 +175,10 @@ export function CardValuePanel({ catalogId, finish, expectedEdition, firstEditio
         <div className={styles.side}>
             {mint ? <div className={styles.mintGraph}><h4>Mint price over time</h4><p>The line starts once enough sold copies are graded Mint.</p></div>
                 : current ? <>
-                    <TrendGraph key={targetKey(current.target)} value={current} settling={quotePending} view={view} onView={setView} mix={rawAnswer?.mix ?? null} firstEdition={firstEdition} />
+                    <TrendGraph key={targetKey(current.target)} value={current} settling={quotePending} view={view} onView={setView} mix={rawAnswer?.mix ?? null} tcgplayer={tcgplayer} firstEdition={firstEdition} />
                     {foldSales && <button type="button" className={styles.fold} aria-expanded={salesOpen} aria-controls={salesOpen ? salesId : undefined} onClick={() => setSalesOpen(open => !open)}>
                         {salesOpen ? "Hide" : "See"} {salesBehind(current)}<span aria-hidden="true">{salesOpen ? "−" : "+"}</span></button>}
-                    {salesOpen && <div id={salesId}><Sources value={current} tcgplayer={tcgplayer ?? []} tcgSales={quotePending ? "loading" : quote?.conditions ?? null} /></div>}
+                    {salesOpen && <div id={salesId}><Sources value={current} tcgplayer={tcgplayer} tcgSales={quotePending ? "loading" : quote?.conditions ?? null} /></div>}
                 </> : loading && <div className={styles.graphWait} aria-hidden="true" />}
         </div>
     </div>
@@ -336,7 +338,7 @@ const RANGES = [30, 90, 180, 365] as const;
  * or grade uses its own matching sales; Any condition uses PKMNPrices' daily medians of raw sales in every condition.
  * Auction vs Buy It Now: two eBay lines from the same checked sales, each priced the way the value is.
  * No line breaks: a day without a price keeps the last one. */
-function TrendGraph({ value, settling, view, onView, mix, firstEdition }: { value: CardValue; settling: boolean; view: ChartView; onView: (view: ChartView) => void; mix: CardValue["mix"] | null; firstEdition: boolean }) {
+function TrendGraph({ value, settling, view, onView, mix, tcgplayer, firstEdition }: { value: CardValue; settling: boolean; view: ChartView; onView: (view: ChartView) => void; mix: CardValue["mix"] | null; tcgplayer: Prices | null; firstEdition: boolean }) {
     // Opens on the shortest range that holds this selection's sales, so a slab that sold four months ago isn't an empty chart.
     const [range, setRange] = useState<typeof RANGES[number]>(() => fittingRange(value));
     const [volume, setVolume] = useState<DailyVolume[] | "failed" | null>(null);
@@ -396,7 +398,8 @@ function TrendGraph({ value, settling, view, onView, mix, firstEdition }: { valu
     const usual = recentDays[15] ?? 0;
     const sourceStart = usual >= WINDOW_SALES ? fullEbay.find(point => salesIn14(point.date) * 2 >= usual)?.date ?? earliest : earliest;
     const ebayLine = fullEbay.filter(point => point.date >= sourceStart);
-    const tcgLine = useMemo(() => histories && histories !== "failed" ? combineHistories(histories, shares, sourceStart, today) : [], [histories, shares, sourceStart, today]);
+    // The line ends on the price in the tile above it.
+    const tcgLine = useMemo(() => histories && histories !== "failed" ? combineHistories(endOn(histories, tcgplayer ?? [], today), shares, sourceStart, today) : [], [histories, tcgplayer, shares, sourceStart, today]);
     // Drawn with the price above it, once the market price that counts with it is in.
     const ours = settling ? null : value.pokescout;
     const oursLine = useMemo(() => ours ? pokescoutLine(value.target, counted, ours, tcgLine, daysFrom(sourceStart, today)) : [], [value, counted, ours, tcgLine, sourceStart, today]);
@@ -643,13 +646,15 @@ function axisMoney(value: number) {
 
 const FIRST_SALES = 8;
 /** The two sources, eBay sales then TCGplayer, as two tabs. */
-function Sources({ value, tcgplayer, tcgSales }: { value: CardValue; tcgplayer: Prices; tcgSales: ConditionSales[] | "loading" | null }) {
+function Sources({ value, tcgplayer: settled, tcgSales }: { value: CardValue; tcgplayer: Prices | null; tcgSales: ConditionSales[] | "loading" | null }) {
     const id = useId();
     const graded = value.target.kind === "graded";
     const [tab, setTab] = useState<"tcgplayer" | "ebay">("ebay");
     const counted = value.sales.filter(sale => sale.counted);
     const what = targetLabel(value.target);
-    const wrong = wrongPrices(tcgplayer, value.conditions);
+    // Until TCGplayer's prices are settled, the conditions show with their prices still on the way.
+    const tcgplayer = settled ?? value.tcgplayer;
+    const wrong = settled ? wrongPrices(settled, value.conditions) : [];
     const asOf = tcgplayer.map(row => row.asOf).filter(Boolean).sort().at(-1);
     return <section className={styles.sources} aria-label="Sources">
         <h3 className={styles.sourcesTitle}>Sources</h3>
@@ -670,7 +675,7 @@ function Sources({ value, tcgplayer, tcgSales }: { value: CardValue; tcgplayer: 
                     <p className={styles.sourceNote} role="status">{tcgSales === "loading" ? "Loading sale totals…" : tcgSales ? "Market price, then sale totals. TCGplayer's individual sales aren't available." : "Sale totals aren't available for this card right now."}</p>
                     <ul className={styles.sales}>{tcgplayer.map(row => <li key={row.condition} className={`${styles.sale} ${styles.conditionRow}`} data-totals={tcgSales !== null || undefined} data-current={value.target.kind === "raw" && row.condition === value.target.condition || undefined}>
                         <span className={styles.conditionName}>{CONDITION_NAMES[row.condition]}{wrong.includes(row.condition) && <small>Looks wrong</small>}</span>
-                        <span className={styles.salePrice}>{money(row.price)}</span>
+                        {settled ? <span className={styles.salePrice}>{money(row.price)}</span> : <span className={`${styles.salePrice} ${styles.totalWait}`} aria-hidden="true" />}
                         {tcgSales === "loading" ? [7, 30].map(days => <span key={days} className={styles.totalWait} aria-hidden="true" />)
                             : tcgSales?.find(item => item.condition === row.condition)?.windows.map(window => <SaleTotal key={window.days} window={window} />)}
                     </li>)}</ul></>

@@ -232,6 +232,7 @@ export function findingsCeiling(findings: ConditionAssessment["findings"]): numb
     // Barely visible flaws rule out a perfect card, and several rule out a 9, but they never add up to visible
     // wear: PSA allows a 9 one minor flaw and an 8 the slightest fraying at a corner or two.
     const traces = [...wear, ...sides].filter(level => level === 0.5).length;
+    // PSA allows a 10 about 55/45, but lifting this limit doubled the 8s shown as a 10 (5 to 10 of 38 on December 24).
     if (traces || centering === 0.5) ceiling = 9;
     if (wear.filter(level => level === 0.5).length >= 2) ceiling = 8;
     if (wear.some(level => level === 1)) ceiling = 8;
@@ -286,7 +287,7 @@ function withinFindings(reading: ConditionAssessment, usage: "grade" | "search")
         else if (condition === "near-mint" || condition === "mint") condition = "lightly-played";
     }
     if (condition === "mint" && (!reading.coverage.front || !reading.coverage.back || !reading.coverage.surface ||
-        !["corners", "edges"].every(area => reading.findings.some(item => item.area === area && item.severity === "none-visible")) ||
+        !["corners", "edges"].every(area => reading.findings.some(item => item.area === area && item.severity !== "unassessable")) ||
         reading.findings.some(item => ["front", "back"].includes(item.area) && ["minor", "moderate", "major"].includes(item.severity)))) {
         return { ...reading, condition: null, grade: null, confidence: "low",
             ...(Object.hasOwn(reading, "cgcGrade") && { cgcGrade: null }) };

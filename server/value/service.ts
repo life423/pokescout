@@ -3,6 +3,7 @@ import { finishesOf, priceVariants, variantFor } from "../pricing/printing-varia
 export { finishesOf, variantFor };
 import { titleEdition } from "./printing.ts";
 import { justTcgSource, quoteDayObservation, soldSummaries } from "./sold.ts";
+import { currentPrices, onePrice } from "./one-price.ts";
 import { replayMode } from "../lib/dev-replay.ts";
 import { requireSpendingLease } from "../lib/spending-lease.ts";
 import { randomUUID } from "node:crypto";
@@ -190,7 +191,10 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
             priced();
             // The same reply prices every condition and grade of this printing, more than the page shows. Already in hand: no wait, no call.
             const quotes = await opinion.quotes(printing).catch(() => []);
-            if (quotes.length) observe(() => quoteDayObservation(printing, result.checkedAt, quotes));
+            if (quotes.length) {
+                if (raw) result.tcgplayer = onePrice(tcgplayer, currentPrices(quotes, result.checkedAt), conditions);
+                observe(() => quoteDayObservation(printing, result.checkedAt, quotes));
+            }
         }
         console.info("value-timing-ms", JSON.stringify({ detail: Math.round(detailDone - start),
             sales: Math.round(salesDone - detailDone), titles: Math.round(titlesDone - salesDone),
