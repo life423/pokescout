@@ -87,8 +87,6 @@ function sides(review: ListingReview): [number, number] {
     return front === back ? [1, 2] : [front, back];
 }
 
-/** At most this many of a listing's other photos go along as close-ups when its front and back weren't enough. */
-const EXTRA_PHOTOS = 4;
 /** The photos to send when the grader couldn't use a copy's front and back: another view of the side it asked for, the two sides
  * swapped, or the same two with the listing's other photos. Null when the listing has nothing more to show. */
 export function otherPhotos(review: ListingReview, [front, back]: [number, number], retake: { problems: string[]; role: string } | null): [number, number, ...number[]] | null {
@@ -99,7 +97,7 @@ export function otherPhotos(review: ListingReview, [front, back]: [number, numbe
         if (other !== undefined) return retake.role === "front" ? [other, back] : [front, other];
     }
     if (wrongSide) return [back, front];
-    return rest.length ? [front, back, ...rest.slice(0, EXTRA_PHOTOS)] : null;
+    return rest.length ? [front, back, ...rest.slice(0, MAX_CLOSE_UPS)] : null;
 }
 
 /** A copy graded this high is near mint, so all its photos are looked at before it is called one. */
