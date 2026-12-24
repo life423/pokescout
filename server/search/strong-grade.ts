@@ -9,6 +9,7 @@ import { sellerDisclosesCardCrease, sellerDisclosesCardInk, sellerDisclosesCardP
 import type { ListingDetails } from "../ebay/listings.ts";
 import { gradeListingPhotos } from "../grading/photo-grade.ts";
 import { withProviderContext } from "../lib/provider-context.ts";
+import { cornersHidden, withoutCorners } from "./cropped-photos.ts";
 import { observedCrease } from "./listing-condition.ts";
 import { loadListingImages } from "./listing-images.ts";
 import { normalizeSavedCondition, readReviewContext, saveReviewContext } from "./review-context.ts";
@@ -118,26 +119,30 @@ export function createStrongGrader(overrides: Partial<typeof live> = {}) {
         const saved = await deps.read(searchId, listingId);
         if (!saved || !confirmedCard(saved.review, saved.criteria)) return null;
         if (saved.review.strongGrade) return saved.review;
-        const ask = async (photos: readonly number[]) => {
+        const load = async (photos: readonly number[]) => {
             const urls = photos.flatMap(index => saved.review.photos.find(photo => photo.index === index)?.url ?? []);
-            if (urls.length < photos.length) return null;
-            return withProviderContext({ searchId, listingId }, () => withAiUsageContext({ searchId, listingId, rawSearch: true }, async () => {
-                const images = await deps.images(urls, signal, { maxImages: urls.length });
-                return deps.grade(images.map(image => image.dataUrl), { signal });
-            }));
+            return urls.length < photos.length ? null : (await deps.images(urls, signal, { maxImages: urls.length })).map(image => image.dataUrl);
         };
+        const ask = async (images: string[] | null) => images && withProviderContext({ searchId, listingId }, () =>
+            withAiUsageContext({ searchId, listingId, rawSearch: true }, () => deps.grade(images, { signal })));
         const ungraded = (status: string, problems: string[] = []) => {
             console.warn("strong-grade-missing", { searchId, listingId, status, problems });
             return null;
         };
         try {
-            let photos: readonly number[] = sides(saved.review), result = await ask(photos);
-            if (result?.status === "retake" || result?.status === "ungradable") {
-                const more = otherPhotos(saved.review, photos as [number, number], result.retake);
-                if (more) { photos = more; result = await ask(photos); }
+            const pair = sides(saved.review);
+            let photos: readonly number[] = pair, images = await load(photos);
+            // Another photo may show the corners that a cropped front and back leave out.
+            const wider = images && await cornersHidden(images) ? otherPhotos(saved.review, pair, null) : null;
+            if (wider) { photos = wider; images = await load(photos); }
+            let result = await ask(images);
+            if (!wider && (result?.status === "retake" || result?.status === "ungradable")) {
+                const more = otherPhotos(saved.review, pair, result.retake);
+                if (more) { photos = more; images = await load(photos); result = await ask(images); }
             }
             if (result?.status !== "graded" || !result.assessment) return ungraded(result?.status ?? "no-photo", result?.retake?.problems);
-            const review = withStrongGrade(saved.review, saved.criteria, result.assessment, photos);
+            const assessment = images && await cornersHidden(images) ? withoutCorners(result.assessment) : result.assessment;
+            const review = withStrongGrade(saved.review, saved.criteria, assessment, photos);
             // A grade and condition that contradict each other are no grade.
             return review.conditionAssessment?.grade ? await deps.save(searchId, saved.criteria, review) : ungraded("contradictory");
         } catch (error) {
