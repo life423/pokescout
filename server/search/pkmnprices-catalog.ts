@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { CatalogQuery, CatalogResolution } from "./catalog.ts";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
 import { compareCardNumbers, normalizeCardNumber } from "../../shared/card-number.ts";
-import { catalogSetName, setKey, setSearchNames } from "../../shared/sets.ts";
+import { catalogSetName, setKey, setsAgree, setSearchNames } from "../../shared/sets.ts";
 import { sameCatalogName } from "../identity/catalog-name.ts";
 import { getProviderContext, withProviderContext } from "../lib/provider-context.ts";
 import { withPriceResearchSignal } from "../pricing/research-budget.ts";
@@ -85,6 +85,16 @@ export function saleVariant(card: CatalogChoice, finish: PriceVariant["finish"],
 function specialPrinting(value: RecordValue) {
     return ["pattern", "stamp", "distribution", "placement", "stamp_number"].some(key => value[key] != null && value[key] !== "") ||
         /\b(?:anniversary|reprint|reproduction|staff|prerelease|stamped|cosmos|cosmic|cracked ice|master ball|poke ?ball|jumbo|pocket)\b/i.test(`${value.name} ${value.set.name}`);
+}
+
+/** This card's picture, or null when the catalog has none: one short list, one credit a row. */
+export async function pkmnPricesPicture({ name, set, number }: { name: string; set: string; number: string }, signal?: AbortSignal,
+    { get }: PkmnCatalogDependencies = { get: pkmnPricesGet }): Promise<string | null> {
+    const listed = await withPriceResearchSignal(signal, () => get("/cards?" + new URLSearchParams({ name, language: "English", per_page: String(MAX_CARDS), page: "1", number: number.split("/")[0]!.replace(/^0+(?=\d)/, "") })));
+    const promo = /\bpromos?\b/i;
+    const image = page(listed).rows.filter(card).filter(row => sameCatalogName(printedCatalogName(row), name) && compareCardNumbers(collectorNumber(row), number) === true && !specialPrinting(row) &&
+        (sameSet(row.set.name, set) || setsAgree(row.set.name, set) || promo.test(row.set.name) && promo.test(set))).map(row => pkmnCatalogImage(row.image_url)).find(Boolean);
+    return image ?? null;
 }
 
 /** Search metadata only. Prices establish available finish labels, never a deal verdict.

@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { plainText } from "../../shared/text.ts";
-import type { CardPrinting } from "../../shared/card-sets.ts";
+import { setPicks, shownCard, shownPicks, type CardPrinting } from "../../shared/card-sets.ts";
 import { canonicalCatalogName } from "../identity/catalog-name.ts";
 import { BASE, cardNumber, catalogDefaults, catalogImage, list, page, type CatalogDependencies } from "./catalog.ts";
+import { pkmnPricesPicture } from "./pkmnprices-catalog.ts";
 import { SearchInputError } from "./card-search.ts";
 import { backupScan } from "./backup-scans.ts";
 import { withProviderContext } from "../lib/provider-context.ts";
@@ -60,3 +61,23 @@ export function createCardSets({ fetch, read, write, now }: Dependencies = { ...
     };
 }
 export const cardSets = createCardSets();
+
+const PICTURES = 24, AT_ONCE = 4;
+/** Pictures from the second catalog for the sets shown without one: an address, or null when it has none either. A card
+ * whose lookup failed or ran out of time is left out, so it is never taken for a missing picture. */
+export function createSetPictures({ sets = cardSets, picture = pkmnPricesPicture, read = catalogDefaults.read as Dependencies["read"], write = catalogDefaults.write as Dependencies["write"], wait = 12_000 } = {}) {
+    return async (input: { name?: unknown }, signal?: AbortSignal): Promise<Record<string, string | null>> => {
+        const until = AbortSignal.any([AbortSignal.timeout(wait), ...(signal ? [signal] : [])]);
+        const waiting = shownPicks(setPicks(await sets(input, until))).filter(pick => !pick.image).slice(0, PICTURES).map(shownCard), pictures: Record<string, string | null> = {};
+        await withProviderContext({ searchId: randomUUID() }, () => Promise.all(Array.from({ length: AT_ONCE }, async () => {
+            for (let card = waiting.shift(); card && !until.aborted; card = waiting.shift()) try {
+                const key = `pkmnprices:set-picture:v1:${card.id}`, saved = await read(key, CARD_HOURS) as { url: string | null } | null;
+                const url = saved ? saved.url : await picture(card, until);
+                if (!saved) await write(key, { url });
+                pictures[card.id] = url;
+            } catch { /* Left out: this lookup proves nothing. */ }
+        })));
+        return pictures;
+    };
+}
+export const setPictures = createSetPictures();

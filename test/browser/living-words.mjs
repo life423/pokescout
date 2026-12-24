@@ -15,7 +15,7 @@ const charizards = [printing("base1-4", "Base Set", 1999, "4/102"), printing("ba
     printing("ex-6", "EX Dragon", 2003, "100/97"), printing("ex6-105", "EX FireRed & LeafGreen", 2004, "105/112", "Charizard ex"), printing("pl4-1", "Arceus", 2009, "1/99"), printing("bw7-20", "Boundaries Crossed", 2012, "20/149"),
     printing("xy12-11", "Evolutions", 2016, "11/108"), printing("cel25c-4", "Celebrations: Classic Collection", 2021, "4/102"), printing("sv3-125", "Obsidian Flames", 2023, "125/197", "Charizard ex"), printing("sv3pt5-6", "151", 2023, "6/165", "Charizard ex"), printing("me2-12", "Phantasmal Flames", 2025, "12/94", "Charizard ex")];
 
-async function open(t, { width = 390, touch = true, signedOut = false, broken = () => false, plan } = {}) {
+async function open(t, { width = 390, touch = true, signedOut = false, broken = () => false, plan, cards = charizards } = {}) {
     const server = await fixtureServer(t), browser = await chromium.launch({ channel: "chrome" });
     t.after(() => browser.close());
     const origin = new URL(server.resolvedUrls.local[0]).origin;
@@ -29,7 +29,8 @@ async function open(t, { width = 390, touch = true, signedOut = false, broken = 
         if (url.origin !== origin) return route.abort();
         if (url.pathname === "/") return route.fulfill({ contentType: "text/html", body: '<meta name="viewport" content="width=device-width,initial-scale=1"><main id="root" style="padding:16px 16px 96px"></main>' });
         if (url.pathname.endsWith("/peek")) { peeks.push(url.search); return route.fulfill({ json: { card: { "14/102": raichu, "50/88": gengar, "58/102": { ...pikachu, photos: url.searchParams.has("full") ? raichu.photos : { "first-edition": [FIRST] } } }[url.searchParams.get("number")] ?? null } }); }
-        if (url.pathname.endsWith("/sets")) { setsAsked.push(url.searchParams.get("name")); return route.fulfill({ json: { cards: url.searchParams.get("name") === "charizard" ? charizards : [] } }); }
+        if (url.pathname.endsWith("/sets/pictures")) return route.fulfill({ json: { pictures: { "me2-12": UNLIMITED, "sv3-125": null } } });
+        if (url.pathname.endsWith("/sets")) { setsAsked.push(url.searchParams.get("name")); return route.fulfill({ json: { cards: url.searchParams.get("name") === "charizard" ? cards : [] } }); }
         if (url.pathname.endsWith("/photo-gaps")) { gaps.push(...route.request().postDataJSON()); return route.fulfill({ status: 204, body: "" }); }
         if (url.pathname.endsWith("/interpret")) { asked.push(route.request().postDataJSON()); return route.fulfill(plan ? { json: plan } : { status: 503, json: { error: "Offline" } }); }
         if (url.pathname.endsWith("/run")) { runs.push(route.request().postDataJSON()); return route.fulfill({ status: 503, json: { error: "Offline" } }); }
@@ -285,4 +286,18 @@ test("the set fills itself in when the words fit only one, and Any set opens it 
     await box.press("Enter");
     await page.getByRole("alert").waitFor();
     assert.equal(asked.at(-1).defaults.set, "Base Set 2", "what is shown is what is searched");
+});
+
+test("a set without a picture gets the second catalog's, and one in neither is recorded as missing", async t => {
+    const bare = new Set(["me2-12", "sv3-125", "sv3pt5-6"]);
+    const { box, page, panel, prompt, gaps, pick } = await open(t, { cards: charizards.map(card => bare.has(card.id) ? { ...card, image: undefined } : card) });
+    await box.fill("Charizard");
+    await prompt("any set").click();
+    const src = name => panel.getByRole("button", { name }).locator("img").getAttribute("src");
+    await page.waitForFunction(url => document.querySelector(`[data-option=printing] img[src="${url}"]`), UNLIMITED);
+    await pick("2020 to 2023");
+    assert.equal(await src(/^Obsidian Flames/), "/card-back.webp");
+    assert.equal(await src(/^151/), "/card-back.webp");
+    await page.waitForTimeout(100);
+    assert.deepEqual(gaps.map(gap => [gap.reason, gap.printing.catalogId]), [["no-source", "sv3-125"]], "a lookup that didn't finish proves nothing");
 });

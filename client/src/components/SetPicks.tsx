@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
-import type { CardPrinting } from "../../../shared/card-sets.ts";
+import { shownCard, shownPicks, type CardPrinting, type SetPick } from "../../../shared/card-sets.ts";
 import { isExpansionName, setKey } from "../../../shared/sets.ts";
-import { coverImages, erasOf, inEra, looksLikeNumber, matchingPicks, setCount, shownPicks, type SetPick } from "../set-picks.ts";
+import { coverImages, erasOf, inEra, looksLikeNumber, matchingPicks, setCount } from "../set-picks.ts";
 import { CardBack } from "./CardBack.tsx";
 import { StockPhoto } from "./StockPhoto.tsx";
 import styles from "./SetPicks.module.css";
@@ -11,11 +11,10 @@ const FEW = 11;
 
 const FaceDown = () => <CardBack className={`${styles.picture} ${styles.back}`} />;
 /** The card's own picture, or a card face down when there is none. */
-const Picture = ({ card }: { card: CardPrinting }) => card.image
+const Picture = ({ card }: { card: CardPrinting }) => card.image || card.missing
     ? <StockPhoto printing={{ catalogId: card.id, name: card.name, set: card.set, number: card.number || null, edition: null, finish: null }} where="search-choices" sources={[card.image]}
         className={styles.picture} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" fallback={<FaceDown />} />
     : <FaceDown />;
-const shownCard = (pick: SetPick) => pick.cards.find(card => card.image) ?? pick.cards[0]!;
 
 /** The set, picked by the picture of your own card in it. "Any set" is a choice like the others and starts chosen, so
  * nothing here waits to be filled in. */

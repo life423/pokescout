@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { coverImages, matchingPicks, onlySet, setPicks, shownPicks } from "../../client/src/set-picks.ts";
-import type { CardPrinting } from "../../shared/card-sets.ts";
+import { coverImages, matchingPicks, onlySet } from "../../client/src/set-picks.ts";
+import { setPicks, shownPicks, type CardPrinting } from "../../shared/card-sets.ts";
 
 const card = (set: string, year: number, number: string, name = "Charizard"): CardPrinting => ({ id: `${set}-${number}`, name, set, year, number, image: `${set} ${number}`, exact: name === "Charizard" });
 const picks = setPicks([card("Base Set", 1999, "4/102"), card("Team Rocket", 2000, "4/82", "Dark Charizard"), card("Base Set 2", 2000, "4/130"), card("Generations", 2016, "11/83", "Charizard EX"),

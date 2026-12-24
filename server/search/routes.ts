@@ -6,7 +6,7 @@ import { StorageUnavailableError } from "../storage/config.ts";
 import { searchCards, SearchInputError, getSearchListingDetails } from "./card-search.ts";
 import { prepareCardSearch } from "./plan.ts";
 import { cardPeek } from "./card-peek.ts";
-import { cardSets } from "./card-sets.ts";
+import { cardSets, setPictures } from "./card-sets.ts";
 import { rateLimit } from "../lib/hardening.ts";
 import { SearchInterpretationError } from "./interpret.ts";
 import { aiSpending, aiSpendingFailure, SearchCostLimitError } from "../ai/spending.ts";
@@ -23,13 +23,13 @@ import { createKeyedLock } from "../lib/keyed-lock.ts";
 /** How long one connection follows a search. Azure ends a request after about four minutes. */
 const FOLLOW_MS = 180_000;
 
-export function cardSearchRoutes({ shutdownSignal, followMs = FOLLOW_MS, search = searchCards, prepare = prepareCardSearch, details = getSearchListingDetails, chat = askListingQuestion, peek = cardPeek, sets = cardSets,
+export function cardSearchRoutes({ shutdownSignal, followMs = FOLLOW_MS, search = searchCards, prepare = prepareCardSearch, details = getSearchListingDetails, chat = askListingQuestion, peek = cardPeek, sets = cardSets, pictures = setPictures,
     spending = id => aiSpending.summary(id), ebayCalls = id => withProviderContext({ searchId: id }, async () => (await browseSearchAllowance())?.used ?? 0), run, access }: {
     spending?: (searchId: string) => Promise<{ settledUsd: number; heldUsd: number }>;
     /** eBay Browse calls this search has used against the 5,000-a-day limit. */
     ebayCalls?: (searchId: string) => Promise<number>;
     shutdownSignal?: AbortSignal; followMs?: number; search?: typeof searchCards; prepare?: typeof prepareCardSearch;
-    details?: typeof getSearchListingDetails; peek?: typeof cardPeek; sets?: typeof cardSets; chat?: typeof askListingQuestion;
+    details?: typeof getSearchListingDetails; peek?: typeof cardPeek; sets?: typeof cardSets; pictures?: typeof setPictures; chat?: typeof askListingQuestion;
     run?: Partial<SearchRunDependencies>; access?: SearchAccess } = {}) {
     const router = Router();
     const runs = createSearchRuns({ search, ...run }, shutdownSignal);
@@ -111,6 +111,7 @@ export function cardSearchRoutes({ shutdownSignal, followMs = FOLLOW_MS, search 
     extra("/peek", (req, res, next) => (req.query.full ? fullPeeks : peeks)(req, res, next), req => req.query.full ? 15_000 : 6_000, async (req, signal) => ({ card: await peek(req.query, signal) }), { card: null });
     // Every set the named card is in, to choose it by its picture.
     extra("/sets", rateLimit({ windowMs: 60_000, max: 60 }), () => 10_000, async (req, signal) => ({ cards: await sets(req.query, signal) }), { cards: [] });
+    extra("/sets/pictures", rateLimit({ windowMs: 60_000, max: 20 }), () => 15_000, async (req, signal) => ({ pictures: await pictures(req.query, signal) }), { pictures: {} });
     router.post("/interpret", async (req, res) => {
         res.set("Cache-Control", "no-store");
         const cancelled = new AbortController();

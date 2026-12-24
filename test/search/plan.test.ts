@@ -240,3 +240,13 @@ test("a graded search never starts without one exact printing: a miss asks for t
     const ambiguous = createSearchPlanner({ interpret: async () => interpreted, catalog: async () => ({ status: "ambiguous", candidates: [card, { ...card, catalogId: "base2-4", set: "Base Set 2" }], truncated: false }) });
     assert.equal((await ambiguous({ input: interpreted.input, defaults: { grader: "PSA", grade: "9" } })).requiresReview, true);
 });
+
+test("one card filed apart by edition is not a question while any edition is wanted", async () => {
+    const plain = { ...card, catalogId: "pkmnprices-1", name: "Pikachu", number: "58/102", finishes: ["non-holo" as const], provider: "PKMNPrices" as const }, shadowless = { ...plain, catalogId: "pkmnprices-2", set: "Base Set (Shadowless)", edition: "shadowless" as const };
+    const plan = (edition: "any" | "unlimited", ...candidates: (typeof plain)[]) => createSearchPlanner({ interpret: async () => ({ ...interpreted, criteria: { name: "Pikachu", number: "58/102", edition } }),
+        catalog: async () => ({ status: "ambiguous", candidates, truncated: false }), photoEditions: async choices => choices })({ input: "Pikachu 58/102" });
+    const any = await plan("any", shadowless, plain);
+    assert.deepEqual([any.requiresReview, any.catalogStatus, any.choices.map(choice => choice.catalogId), any.criteria.edition, any.criteria.set], [false, "matched", ["pkmnprices-1"], "any", "Base Set"]);
+    assert.equal((await plan("any", plain, { ...plain, catalogId: "pkmnprices-3", set: "Celebrations" })).requiresReview, true, "another set is still a question");
+    assert.equal((await plan("any", shadowless, { ...shadowless, catalogId: "pkmnprices-4" })).requiresReview, true);
+});

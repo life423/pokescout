@@ -297,7 +297,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
     const budgetError = shown.minPrice !== "" && shown.maxPrice !== "" && Number(shown.minPrice) > Number(shown.maxPrice)
         ? "The lower price has to come first." : "";
     const searchedName = selectedCard?.name ?? (typing ? cardName(boxText) : form.name);
-    const cardSets = useCardSets(gate?.signedOut || !boxText ? "" : searchedName);
+    const cardSets = useCardSets(gate?.signedOut || !boxText ? "" : searchedName, openOption === "printing");
     // The set fills itself in once the words fit only one. Choosing "Any set" for those words keeps it open.
     const writtenYear = Number(/\b(?:19|20)\d\d\b/.exec(typing ? withWords(boxText, "printing", "") : "")?.[0]) || undefined;
     const [keptOpen, setKeptOpen] = useState("");

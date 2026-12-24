@@ -43,8 +43,8 @@ export function createCardPeek({ catalog = resolveCatalog, backup = backupCatalo
     };
 }
 
-/** PKMNPrices files some printings of one card apart, such as "Base Set" and "Base Set (Shadowless)". */
-function oneCard([first, ...rest]: CatalogChoice[]) {
+/** Whether the choices are one card: PKMNPrices files some of its printings apart, such as "Base Set" and "Base Set (Shadowless)". */
+export function oneCard([first, ...rest]: CatalogChoice[]) {
     return Boolean(first) && new Set([first, ...rest].map(card => card!.edition)).size === rest.length + 1 && rest.every(card => plainText(card.name) === plainText(first!.name) &&
         isTwoEditionSet(card.set) && isTwoEditionSet.key(card.set) === isTwoEditionSet.key(first!.set) && compareCardNumbers(card.number, first!.number) === true);
 }

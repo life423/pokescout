@@ -5,7 +5,7 @@ import { isVerifiedCatalogPhoto, editionsOf, isLibraryImage, isTwoEditionSet, ty
 import type { PhotoGap, PhotoStandIn } from "../../../shared/catalog-photo-gap.ts";
 import { labelGrades, type RawConditionFilter } from "../../../shared/card-search.ts";
 import { conditionNames, editionLabels, finishLabels, type ChoiceKind, type SearchInput } from "../search-fields.ts";
-import type { SetPick } from "../set-picks.ts";
+import type { SetPick } from "../../../shared/card-sets.ts";
 import { ListingTypeSwitch, type ListingType } from "./auctions/ListingTypeSwitch";
 import { ChoiceCard, type Spot } from "./ChoiceCard";
 import { SetPicks, type ChosenSet } from "./SetPicks.tsx";

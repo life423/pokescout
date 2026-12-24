@@ -2,6 +2,7 @@ import type { CardSearchRequest } from "../../shared/card-search.ts";
 import type { CatalogChoice, SearchPlan } from "../../shared/search-plan.ts";
 import { catalogPhotosForEdition, isTwoEditionSet } from "../../shared/catalog-photo.ts";
 import { waitForRoute } from "./wait-for-route.ts";
+import { oneCard } from "./card-peek.ts";
 import { parseCardSearch, SearchInputError } from "./card-search.ts";
 import { mentionsFullArt, planSearch } from "./interpret.ts";
 import { resolveCatalog } from "./catalog.ts";
@@ -61,9 +62,12 @@ export function createSearchPlanner({ interpret = planSearch, catalog = resolveC
         const parsed = await timed("interpret", () => interpret(text, signal));
         signal?.throwIfAborted();
         const criteria = parseCardSearch({ ...defaults, ...parsed.criteria, year: parsed.year ?? 0, ...manual });
-        const found = await timed("catalog", () => catalog({ name: criteria.name, year: parsed.year ?? undefined, set: criteria.set || undefined,
+        const listed = await timed("catalog", () => catalog({ name: criteria.name, year: parsed.year ?? undefined, set: criteria.set || undefined,
             number: criteria.number || undefined, finish: criteria.finish, edition: criteria.edition }, { signal }));
         signal?.throwIfAborted();
+        // With any edition wanted, one card filed apart by edition is no question. Its plain record covers them all.
+        const plain = criteria.edition === "any" && !listed.truncated && listed.candidates.length > 1 && oneCard(listed.candidates) && listed.candidates.find(card => !card.edition);
+        const found = plain ? { ...listed, status: "matched" as const, candidates: [plain] } : listed;
         const notes = [...parsed.notes], graded = criteria.grader !== "raw";
         const chooseArtwork = mentionsFullArt(text) && !criteria.number;
         if (chooseArtwork) {

@@ -1,13 +1,12 @@
 import { useEffect, useState } from "react";
-import type { CardPrinting } from "../../shared/card-sets.ts";
+import { setPicks, shownPicks, type CardPrinting, type SetPick } from "../../shared/card-sets.ts";
 import { request } from "./api";
-import { setPicks, type SetPick } from "./set-picks.ts";
 
 const PAUSE = 300, KEEP = 60, NONE: SetPick[] = [];
-const answers = new Map<string, SetPick[]>();
+const answers = new Map<string, SetPick[]>(), pictured = new Set<string>();
 
-/** Every set the named card is in. `loading` is true until the answer, or the failure, is in. */
-export function useCardSets(name: string): { picks: SetPick[]; loading: boolean } {
+/** Every set the named card is in. Once its choices are `open`, pictures the first catalog lacks are looked for in the second. `loading` is true until the answer, or the failure, is in. */
+export function useCardSets(name: string, open: boolean): { picks: SetPick[]; loading: boolean } {
     const wanted = name.length > 2 && name.length <= 120 ? name.toLowerCase() : "";
     const [failed, setFailed] = useState("");
     const [, redraw] = useState(0);
@@ -27,5 +26,17 @@ export function useCardSets(name: string): { picks: SetPick[]; loading: boolean 
         }, PAUSE);
         return () => { window.clearTimeout(timer); leaving.abort(); };
     }, [need]);
-    return { picks: answers.get(wanted) ?? NONE, loading: Boolean(need) && failed !== need };
+    const picks = answers.get(wanted) ?? NONE;
+    const bare = open && !pictured.has(wanted) && shownPicks(picks).some(pick => !pick.image) ? wanted : "";
+    useEffect(() => {
+        if (!bare) return;
+        const leaving = new AbortController();
+        request<{ pictures?: Record<string, string | null> }>(`/api/card-search/sets/pictures?${new URLSearchParams({ name: bare })}`, { signal: leaving.signal }).then(({ pictures = {} }) => {
+            pictured.add(bare);
+            answers.set(bare, setPicks(picks.flatMap(pick => pick.cards).map(card => pictures[card.id] === undefined ? card : { ...card, ...(pictures[card.id] ? { image: pictures[card.id]! } : { missing: true }) })));
+            redraw(count => count + 1);
+        }, () => { /* The cards stay face down. */ });
+        return () => leaving.abort();
+    }, [bare]);
+    return { picks, loading: Boolean(need) && failed !== need };
 }

@@ -1,30 +1,12 @@
-import type { CardPrinting } from "../../shared/card-sets.ts";
+import { shownPicks, type CardPrinting, type SetPick } from "../../shared/card-sets.ts";
 import { compareCardNumbers } from "../../shared/card-number.ts";
 import { observedSetName, setKey } from "../../shared/sets.ts";
 import { plainText } from "../../shared/text.ts";
 
-/** One choice of set: a card of that name in that set, with the picture that shows it. */
-export interface SetPick { key: string; name: string; set: string; year: number; exact: boolean; cards: CardPrinting[]; image?: string }
 export interface Era { label: string; from: number; to: number }
 const ERAS: Era[] = ([[1999, 2003], [2004, 2012], [2013, 2019], [2020, 2023]] as const).map(([from, to]) => ({ label: `${from} to ${to}`, from, to }));
 ERAS.push({ label: "2024 to now", from: 2024, to: Infinity });
 
-/** The cards grouped by set. Another card with the name in it, like Charizard ex, is its own choice. */
-export function setPicks(cards: readonly CardPrinting[]): SetPick[] {
-    const picks = new Map<string, SetPick>();
-    for (const card of cards) {
-        const key = JSON.stringify([card.set, card.name]), pick = picks.get(key);
-        if (pick) { pick.cards.push(card); pick.image ??= card.image; }
-        else picks.set(key, { key, name: card.name, set: card.set, year: card.year, exact: card.exact, cards: [card], image: card.image });
-    }
-    return [...picks.values()];
-}
-/** What the picker shows: a set with the very card asked for is one picture, without the EX, V or trainer cards beside it.
- * They are still found by number. */
-export const shownPicks = (picks: readonly SetPick[]) => {
-    const exact = new Set(picks.filter(pick => pick.exact).map(pick => pick.set));
-    return picks.filter(pick => pick.exact || !exact.has(pick.set));
-};
 export const setCount = (picks: readonly SetPick[]) => new Set(picks.map(pick => pick.set)).size;
 export const erasOf = (picks: readonly SetPick[]) => ERAS.filter(era => picks.some(pick => inEra(pick, era)));
 export const inEra = ({ year }: SetPick, { from, to }: Era) => year >= from && year <= to;
