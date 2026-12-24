@@ -94,13 +94,13 @@ test("the other early sets' edition-only labels are their regular cards, never a
     const card = (set: string, number: string, total: string, rarity: string) => ({ set: { name: set }, number, total_set_number: total, rarity, prices: [{ variant: "1st Edition" }, { variant: "Unlimited" }] });
     // Umbreon, Dark Alakazam, Lt. Surge's Jolteon, Light Vaporeon and a common.
     for (const [set, number, total, rarity] of [["Neo Discovery", "32", "75", "Rare"], ["Team Rocket", "18", "82", "Rare"], ["Gym Challenge", "28", "132", "Rare"],
-        ["Neo Destiny", "52", "105", "Uncommon"], ["Neo Revelation", "64", "64", "Common"]] as const) {
+        ["Base Set (Shadowless)", "17", "102", "Rare"], ["Base Set (Shadowless)", "71", "102", "Rare"], ["Neo Destiny", "52", "105", "Uncommon"], ["Neo Revelation", "64", "64", "Common"]] as const) {
         assert.equal(variantFor(card(set, number, total, rarity), "non-holo"), "Unlimited", set);
         assert.equal(variantFor(card(set, number, total, rarity), "non-holo", true), "1st Edition", set);
         assert.equal(variantFor(card(set, number, total, rarity), "holo"), null, set);
     }
     for (const [set, number, total, rarity] of [["Neo Discovery", "13", "75", "Rare"], ["Neo Discovery", "32", "75", "Holo Rare"], ["Neo Discovery", "32", "111", "Rare"],
-        ["Team Rocket", "83", "82", "Rare"], ["Neo Destiny", "107", "105", "Rare"], ["toString", "32", "75", "Rare"]] as const)
+        ["Base Set (Shadowless)", "16", "102", "Rare"], ["Team Rocket", "83", "82", "Rare"], ["Neo Destiny", "107", "105", "Rare"], ["toString", "32", "75", "Rare"]] as const)
         assert.deepEqual(priceVariants(card(set, number, total, rarity)), [], `${set} ${number}`);
 });
 

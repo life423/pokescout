@@ -16,6 +16,7 @@ export type PriceVariant = { label: string; finish: Finish; first: boolean };
 const REGULAR: Record<string, { total: number; rares: readonly [number, number]; uncommons?: number; commons?: number }> = {
     Jungle: { total: 64, rares: [17, 32], uncommons: 48, commons: 64 }, Fossil: { total: 62, rares: [16, 30], uncommons: 45, commons: 57 },
     // Trainers and Energy break the rarity order in these, so only the holo rares at the front are kept out.
+    "Base Set (Shadowless)": { total: 102, rares: [17, 102] },
     "Team Rocket": { total: 82, rares: [18, 82] }, "Gym Heroes": { total: 132, rares: [20, 132] }, "Gym Challenge": { total: 132, rares: [21, 132] },
     "Neo Genesis": { total: 111, rares: [20, 111] }, "Neo Discovery": { total: 75, rares: [18, 75] },
     "Neo Revelation": { total: 64, rares: [15, 64] }, "Neo Destiny": { total: 105, rares: [17, 105] },
