@@ -61,8 +61,6 @@
 .referenceArtwork { margin: 0; display: grid; gap: var(--space-2); justify-items: center; }
 .referenceArtwork > div { width: 100%; aspect-ratio: 63 / 88; display: grid; place-items: center; border-radius: 10px; overflow: hidden; background: var(--surface-image); box-shadow: var(--lift-strong), 0 0 0 1px var(--sheen); }
 .referenceArtwork img { display: block; width: 100%; height: 100%; object-fit: contain; }
-.checkedScan { color: var(--verified); }
-.checkedScan > span { color: var(--foil-mint); font-weight: 700; }
 .referenceArtwork .cardTile { width: 100%; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; gap: 2px; padding: 14px; text-align: left;
     background: radial-gradient(120% 70% at 30% 20%, color-mix(in oklch, var(--foil-lavender) 28%, transparent), transparent 60%), radial-gradient(90% 60% at 80% 90%, color-mix(in oklch, var(--foil-cyan) 18%, transparent), transparent 60%), var(--surface-panel);
     box-shadow: inset 0 0 0 6px var(--surface), inset 0 0 0 7px var(--sheen); }

@@ -6,7 +6,7 @@ import { fixtureServer } from "./fixture-server.mjs";
 const shots = process.env.POKESCOUT_MADE_PICTURES;
 const url = `/catalog/images/${"a".repeat(64)}.webp`;
 
-test("a library scan says it's verified, and a picture we made carries no label", async t => {
+test("pictures from our own library carry no label, scanned or made", async t => {
     const server = await fixtureServer(t);
     const origin = server.resolvedUrls.local[0];
     const browser = await chromium.launch({ channel: "chrome" });
@@ -41,8 +41,8 @@ test("a library scan says it's verified, and a picture we made carries no label"
         const figure = page.locator("figure", { has: page.locator(`img[src="${url}"]`) }).first();
         await figure.waitFor();
         await page.waitForFunction(src => document.querySelector(`figure img[src="${src}"]`)?.naturalWidth > 0, url);
-        assert.equal((await figure.innerText()).trim(), made ? "" : "✓ Verified scan", `made ${made} at ${width}`);
-        assert.equal(await page.getByText(/made from|1st edition scan/i).count(), 0);
+        assert.equal((await figure.innerText()).trim(), "", `made ${made} at ${width}`);
+        assert.equal(await page.getByText(/made from|1st edition scan|verified scan/i).count(), 0);
         if (shots) await page.screenshot({ path: `${shots}/made-${made}-${width}.png` });
         await page.close();
     })));
