@@ -428,7 +428,7 @@ test("a failed condition stage retains identity and retry resumes without anothe
     let fail = true;
     f.services.review = async (...args) => { if (fail && args[2] === "deep") throw Error("Condition provider unavailable"); return review(...args); };
     const stopped = await runDealWorkflow(f.data, broad, f.services, f.events, new AbortController().signal);
-    assert.equal(stopped.status, "partial"); assert.match(stopped.note, /retained/);
+    assert.equal(stopped.status, "partial"); assert.match(stopped.note, /1 listing is still to check/);
     assert.equal(Object.keys(stopped.reviews).length, 1); assert.equal(stopped.reviews[f.rows[0]!.id]?.result?.identityStatus, "confirmed");
     assert.equal(f.calls.filter(call => call.stage === "compare").length, 0);
     fail = false;

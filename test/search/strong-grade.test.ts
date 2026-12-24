@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { parseCardSearch } from "../../server/search/card-search.ts";
-import { confirmedCard, createStrongGrader, sellerSaysOutside, sellerSaysWithin, sellerWordsAllow, withStrongGrade } from "../../server/search/strong-grade.ts";
+import { confirmedCard, createStrongGrader, otherPhotos, sellerSaysOutside, sellerSaysWithin, sellerWordsAllow, withStrongGrade } from "../../server/search/strong-grade.ts";
 import { normalizeSavedCondition } from "../../server/search/review-context.ts";
 import type { ConditionAssessment, ListingReview } from "../../shared/listing-review.ts";
 import { clearStampArea } from "./printing-fixture.ts";
@@ -81,4 +81,33 @@ test("the seller's title only says which copies are graded first in a search for
     for (const [title, condition, outside] of [["Nidoking CREASED 11/102", "near-mint", true], ["Nidoking CREASED 11/102", "any", false],
         ["Nidoking CREASED 11/102", "damaged", false], ["Nidoking no creases NM", "near-mint", false]] as const)
         assert.equal(sellerSaysOutside(title, null, { condition }), outside, `${title} ${condition}`);
+});
+
+test("a 9 with one trace of wear is kept as a near mint 8, not thrown away", () => {
+    // Nidoking 11/102, December 23: the cheapest near mint copy lost its grade, because a Mint copy needs spotless corners.
+    const nine = reading("mint", 9); nine.findings = nine.findings.map(item => item.area === "corners" ? { ...item, severity: "trace" as never } : item);
+    const kept = withStrongGrade(checked(), criteria("near-mint"), nine, [2, 1]);
+    assert.deepEqual([kept.conditionAssessment!.grade, kept.conditionAssessment!.cgcGrade, kept.conditionAssessment!.condition, kept.eligibleForComparison], [8, 8.5, "near-mint", true]);
+    assert.equal(withStrongGrade(checked(), criteria("near-mint"), reading("mint", 9), [2, 1]).conditionAssessment!.grade, 9);
+});
+
+test("photos the strong grader can't use are replaced by the listing's others once", async () => {
+    const two = checked(), photos = [...two.photos, { index: 3, url: "back-2.jpg" }, { index: 4, url: "corner.jpg" }], more = { ...two, photos, reviewedPhotoCount: 4,
+        conditionAssessment: { ...two.conditionAssessment!, findings: [...two.conditionAssessment!.findings, { area: "back" as const, detail: "Second view", severity: "none-visible" as const, photoIndices: [3] }] } };
+    const asks = (role: string, ...problems: string[]) => ({ role, problems });
+    // The front is photo 2 and the back photo 1.
+    assert.deepEqual(otherPhotos(more, [2, 1], asks("back", "blurry")), [2, 3], "another photo of the same side");
+    assert.deepEqual(otherPhotos(more, [2, 1], asks("front", "cropped")), [2, 1, 3, 4], "no other front, so the rest go along");
+    assert.deepEqual(otherPhotos(more, [2, 1], asks("front", "wrong-side")), [3, 1]);
+    assert.deepEqual(otherPhotos(two, [2, 1], asks("front", "wrong-side")), [1, 2]);
+    assert.equal(otherPhotos(two, [2, 1], asks("front", "cropped")), null);
+    const sent: string[][] = [];
+    const grader = (review: ListingReview, last: unknown) => createStrongGrader({ read: async () => ({ criteria: criteria(), review }), save: async (_id, _criteria, value) => value,
+        images: (async (urls: string[]) => { sent.push(urls); return urls.map(url => ({ url, dataUrl: url })); }) as never,
+        grade: (async () => sent.length % 2 ? { status: "retake", retake: asks("back", "blurry"), assessment: null } : last) as never })(searchId, review.listingId, signal);
+    const graded = await grader(more, { status: "graded", assessment: reading("near-mint", 8, "minor") });
+    assert.equal(graded!.conditionAssessment!.grade, 8);
+    assert.deepEqual(graded!.conditionAssessment!.findings.find(item => item.area === "back")!.photoIndices, [3], "findings cite the photo that was used");
+    assert.equal(await grader(more, { status: "retake", retake: asks("back", "blurry"), assessment: null }), null);
+    assert.deepEqual(sent, [["front.jpg", "back.jpg"], ["front.jpg", "back-2.jpg"], ["front.jpg", "back.jpg"], ["front.jpg", "back-2.jpg"]], "never a third try");
 });

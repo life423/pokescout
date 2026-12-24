@@ -90,33 +90,59 @@ function sides(review: ListingReview): [number, number] {
     return front === back ? [1, 2] : [front, back];
 }
 
+/** At most this many of a listing's other photos go along as close-ups when its front and back weren't enough. */
+const EXTRA_PHOTOS = 4;
+/** The photos to send when the grader couldn't use a copy's front and back: another view of the side it asked for, the two sides
+ * swapped, or the same two with the listing's other photos. Null when the listing has nothing more to show. */
+export function otherPhotos(review: ListingReview, [front, back]: [number, number], retake: { problems: string[]; role: string } | null): [number, number, ...number[]] | null {
+    const rest = review.photos.map(photo => photo.index).filter(index => index !== front && index !== back), wrongSide = retake?.problems.includes("wrong-side");
+    if (retake?.role === "front" || retake?.role === "back") {
+        const shown = review.conditionAssessment?.findings.filter(item => item.area === retake.role).flatMap(item => item.photoIndices) ?? [];
+        const other = rest.find(index => shown.includes(index)) ?? (wrongSide ? rest[0] : undefined);
+        if (other !== undefined) return retake.role === "front" ? [other, back] : [front, other];
+    }
+    if (wrongSide) return [back, front];
+    return rest.length ? [front, back, ...rest.slice(0, EXTRA_PHOTOS)] : null;
+}
+
 /** The same finished check with the strong grade in place of the first one. */
-export function withStrongGrade(review: ListingReview, criteria: CardSearchRequest, graded: ConditionAssessment, photos: [number, number]): ListingReview {
+export function withStrongGrade(review: ListingReview, criteria: CardSearchRequest, graded: ConditionAssessment, photos: readonly number[]): ListingReview {
     const conditionAssessment = { ...graded, findings: graded.findings.map(item => ({ ...item, photoIndices: item.photoIndices.map(index => photos[index - 1]!) })) };
-    return normalizeSavedCondition(criteria, { ...anyCondition(review), conditionAssessment, strongGrade: true });
+    const settle = (assessment: ConditionAssessment) => normalizeSavedCondition(criteria, { ...anyCondition(review), conditionAssessment: assessment, strongGrade: true });
+    const settled = settle(conditionAssessment);
+    // A Mint grade is dropped when the notes show any trace of wear. The copy is still a clean one, so it counts as near mint.
+    return !settled.conditionAssessment?.grade && (graded.grade ?? 0) >= 9 ? settle({ ...conditionAssessment, condition: "near-mint", grade: 8, cgcGrade: 8.5 }) : settled;
 }
 
 const live = { images: loadListingImages, grade: gradeListingPhotos, read: readReviewContext, save: saveReviewContext };
-/** Grade one checked copy again from its full-size front and back, charged to its search. Null when no grade came back. */
+/** Grade one checked copy again from its full-size front and back, charged to its search. When those can't be graded, its other
+ * photos get one try. Null when no grade came back. */
 export function createStrongGrader(overrides: Partial<typeof live> = {}) {
     const deps = { ...live, ...overrides };
     return async (searchId: string, listingId: string, signal: AbortSignal): Promise<ListingReview | null> => {
         const saved = await deps.read(searchId, listingId);
         if (!saved || !confirmedCard(saved.review, saved.criteria)) return null;
         if (saved.review.strongGrade) return saved.review;
-        const photos = sides(saved.review), urls = photos.map(index => saved.review.photos.find(photo => photo.index === index)?.url);
-        if (!urls[0] || !urls[1]) return null;
+        const ask = async (photos: readonly number[]) => {
+            const urls = photos.flatMap(index => saved.review.photos.find(photo => photo.index === index)?.url ?? []);
+            if (urls.length < photos.length) return null;
+            return withProviderContext({ searchId, listingId }, () => withAiUsageContext({ searchId, listingId, rawSearch: true }, async () => {
+                const images = await deps.images(urls, signal, { maxImages: urls.length });
+                return deps.grade(images.map(image => image.dataUrl), { signal });
+            }));
+        };
         const ungraded = (status: string, problems: string[] = []) => {
             console.warn("strong-grade-missing", { searchId, listingId, status, problems });
             return null;
         };
         try {
-            const { status, assessment, retake } = await withProviderContext({ searchId, listingId }, () => withAiUsageContext({ searchId, listingId, rawSearch: true }, async () => {
-                const images = await deps.images([urls[0]!, urls[1]!], signal, { maxImages: 2 });
-                return deps.grade(images.map(image => image.dataUrl), { signal });
-            }));
-            if (status !== "graded" || !assessment) return ungraded(status, retake?.problems);
-            const review = withStrongGrade(saved.review, saved.criteria, assessment, photos);
+            let photos: readonly number[] = sides(saved.review), result = await ask(photos);
+            if (result?.status === "retake" || result?.status === "ungradable") {
+                const more = otherPhotos(saved.review, photos as [number, number], result.retake);
+                if (more) { photos = more; result = await ask(photos); }
+            }
+            if (result?.status !== "graded" || !result.assessment) return ungraded(result?.status ?? "no-photo", result?.retake?.problems);
+            const review = withStrongGrade(saved.review, saved.criteria, result.assessment, photos);
             // A grade and condition that contradict each other are no grade.
             return review.conditionAssessment?.grade ? await deps.save(searchId, saved.criteria, review) : ungraded("contradictory");
         } catch (error) {

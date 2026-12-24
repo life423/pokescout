@@ -1695,3 +1695,32 @@ test("a 1st Edition stamp missed in the small first photo is settled by the full
         assert.equal(plain.calls, 1, title);
     }
 });
+
+test("an Unlimited Base Set card misread as an early print in the small first photo is settled by the full photos", async () => {
+    // Hitmonchan 7/102, December 21: the first look quoted a 99 that isn't printed on two Unlimited copies.
+    const target = parseCardSearch({ name: "Hitmonchan", number: "7/102", set: "Base Set", finish: "holo", edition: "unlimited", condition: "any" });
+    const early = "\u00a91995, 96, 98, 99 Nintendo, Creatures, GAMEFREAK. \u00a91999 Wizards.", late = early.replace(", 99 ", " ");
+    const seen = (line: string) => {
+        const photo = (field: string, value: string, evidence = "Photo shows " + value) => ({ field, value, source: "photo", photoIndex: 1, evidence });
+        const mark = (feature: string, value: string, evidence: string) => ({ feature, value, photoIndices: [1], evidence });
+        const edition = line === early ? "shadowless" : "unlimited";
+        return { observations: [...Object.entries({ name: "Hitmonchan", number: "7/102", language: "English", set: "Base Set", finish: "holo" }).map(([field, value]) => photo(field, value)),
+            photo("edition", edition, "No stamp; no frame shadow")], issues: [], unreadableFields: ["year", "grader", "grade"],
+        printingAssessment: { release: "original-base-set", edition, confidence: "high", observations: [mark("anniversary-mark", "absent", "No Pikachu logo"), mark("expansion-symbol", "absent", "No symbol"),
+            mark("copyright-line", "present", line), mark("edition-stamp", "absent", "No 1 / EDITION stamp"), mark("artwork-shadow", line === early ? "absent" : "present", "Right and lower edges of the frame"),
+            mark("front-layout", "present", "Complete card front"), mark("variant-stamp", "absent", "No extra stamp")] } };
+    };
+    const look = async (title: string, full: string) => {
+        const reviewer = createListingReviewer({ ...base, ...receiptStore(), details: async () => ({ ...details, title, aspects: {} }),
+            read: async (request: any) => request.schemaName === "listing_full_assessment_v2" ? fullOutput(seen(full) as any) : seen(early) });
+        const initial = await reviewer({ ...input, criteria: target });
+        return { initial, deep: await reviewer({ ...input, criteria: target, mode: "deep" }) };
+    };
+    const found = await look("Hitmonchan 7/102 Base Set Rare Holo", late);
+    assert.equal(found.initial.identityTriage, "plausible");
+    assert.equal(found.deep.eligibleForComparison, true);
+    const shadowless = await look("Hitmonchan 7/102 Base Set Rare Holo", early);
+    assert.equal(shadowless.deep.identityTriage, "rejected", "the full photos can still show an early print");
+    assert.equal(shadowless.deep.eligibleForComparison, false);
+    assert.equal((await look("Hitmonchan 7/102 Shadowless Holo", early)).initial.identityTriage, "rejected", "the title agrees with the reading");
+});

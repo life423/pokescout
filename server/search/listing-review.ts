@@ -440,9 +440,21 @@ function titleReadings(title: string): Reading[] {
     return observations;
 }
 
+/** The small print can be misread there too: two Unlimited Hitmonchan 7/102 copies were read as "98, 99 Nintendo", the years of an early
+ * print, and removed. In a search for Unlimited Base Set, an early print without a stamp is therefore left to the full check. */
+function withEarlyPrintUnsettled(reading: Extraction, title: string): Extraction {
+    const printing = reading.printingAssessment;
+    if (printing?.release !== "original-base-set" || observedBaseSetEdition(printing) !== "shadowless" || /\bshadowless\b|\bno[ -]shadow\b/i.test(title)) return reading;
+    return { ...reading,
+        observations: reading.observations.filter(item => item.field !== "edition" || item.source !== "photo" || !same("edition", item.value, "shadowless")),
+        printingAssessment: { ...printing, edition: null, observations: printing.observations.map(item =>
+            item.feature === "copyright-line" || item.feature === "artwork-shadow" ? { ...item, value: "unreadable" as const } : item) } };
+}
+
 /** The first look sees one small photo, where the 1st Edition stamp can be too small to read. When the title says 1st Edition, a
  * missing stamp there is unsettled, and the full check decides from every photo at full size. All other readings stand. */
-function withStampUnsettled(reading: Extraction, criteria: Required<CardSearchRequest>, title: string): Extraction {
+function withEditionUnsettled(reading: Extraction, criteria: Required<CardSearchRequest>, title: string): Extraction {
+    if (criteria.grader === "raw" && criteria.edition === "unlimited" && normalizedValue("set", criteria.set) === "base set") return withEarlyPrintUnsettled(reading, title);
     if (criteria.grader !== "raw" || criteria.edition !== "first-edition" || !claimsFirstEdition(title)) return reading;
     const printing = reading.printingAssessment;
     return { ...reading,
@@ -1372,7 +1384,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
             if (mode !== "initial") {
                 resultMode = "deep";
                 const priorReading = !reusedReading ? { observations: [], issues: [] } :
-                    identityAnalysis === "full-photo-assessment" ? reusedReading : withStampUnsettled(reusedReading, criteria, details.title);
+                    identityAnalysis === "full-photo-assessment" ? reusedReading : withEditionUnsettled(reusedReading, criteria, details.title);
                 const priorIdentity = await reconcile(priorReading, reusedReading ? photos : []);
                 identityTriage = photographicConflict(priorIdentity, priorReading) ? "rejected" : reusedReading ? "plausible" : undefined;
                 if (identityTriage === "plausible" && priorIdentity.verdict === "conflicting-evidence") priorIdentity.verdict = "unclear";
@@ -1594,7 +1606,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 const again = await askAgain(identityRequest, identityPhotoInput, readFirstLook);
                 reading = again ?? recoverIdentityEvidence(output, details, images.length); valid = Boolean(again);
             }
-            const firstLook = identityAnalysis === "full-photo-assessment" ? reading : withStampUnsettled(reading, criteria, details.title);
+            const firstLook = identityAnalysis === "full-photo-assessment" ? reading : withEditionUnsettled(reading, criteria, details.title);
             const identity = await reconcile(firstLook, identityPhotos);
             const rejected = photographicConflict(identity, firstLook);
             identityTriage = rejected ? "rejected" : valid ? "plausible" : undefined;
