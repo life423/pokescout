@@ -7,7 +7,7 @@ import { CardSearch, type SearchGate, type SearchStart } from "./components/Card
 import { SignIn } from "./components/SignIn";
 import { AccountMenu, type MenuItem } from "./components/AccountMenu";
 import { HistoryPage } from "./components/history/HistoryPage.tsx";
-import { PAGE_ICONS } from "./page-icons.tsx";
+import { OPEN_ICONS, PAGE_ICONS } from "./page-icons.tsx";
 import { HeaderLinks } from "./components/HeaderLinks";
 import { ReplayBanner } from "./components/ReplayBanner";
 import { PhotoGrader } from "./components/PhotoGrader";
@@ -128,8 +128,10 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
         if (!nav) return;
         const place = () => {
             const active = nav.querySelector<HTMLElement>('[aria-current="page"]');
-            nav.style.setProperty("--nav-x", `${active?.offsetLeft ?? 0}px`);
-            nav.style.setProperty("--nav-w", `${active?.offsetWidth ?? 0}px`);
+            // Whole-pixel offsets would leave it a hair off tabs that share the bar's width evenly.
+            const bar = nav.getBoundingClientRect(), tab = active?.getBoundingClientRect() ?? { left: bar.left, width: 0 };
+            nav.style.setProperty("--nav-x", `${tab.left - bar.left}px`);
+            nav.style.setProperty("--nav-w", `${tab.width}px`);
         };
         place();
         const resized = new ResizeObserver(place);
@@ -177,7 +179,7 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
                 <span className={styles.navIndicator} aria-hidden="true" />
                 {tabs.map(item => <button key={item.view} type="button" className={styles.navButton} data-section={item.view} aria-current={tab === item.view ? "page" : undefined}
                     onClick={() => openPage(item.view)}>
-                    <span className={styles.navPill}><svg className={styles.navIcon} viewBox="0 0 24 24" aria-hidden="true">{item.icon}</svg></span><span className={styles.navLong}>{item.label}</span><span className={styles.navShort}>{item.short}</span>
+                    <span className={styles.navPill}><svg className={styles.navIcon} viewBox="0 0 24 24" aria-hidden="true">{phone && tab === item.view && OPEN_ICONS[item.view] || item.icon}</svg></span><span className={styles.navLong}>{item.label}</span><span className={styles.navShort}>{item.short}</span>
                 </button>)}
             </nav>
             {account.account && (wide ? <HeaderLinks items={[history, ...tools, { label: "Sign out", onSelect: leave }]} />

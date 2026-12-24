@@ -136,6 +136,11 @@
     --section-flip: var(--verified);
     /* Movers: ember is the section's own color (its nav pill). The data colors are separate. */
     --section-movers: oklch(80% 0.13 50);
+    /* The phone's two bars are one material: a raised surface, just see-through enough to feel the cards move behind it.
+       The open tab is a soft neutral patch, so the one bright thing on the bar is its icon. */
+    --bar-glass: oklch(27% 0.034 278 / 0.88);
+    --bar-edge: oklch(100% 0 0 / 0.11);
+    --bar-open: oklch(100% 0 0 / 0.1);
     /* Movers data: market green up, coral down. Both below the deal in chroma and lightness; the coral
        is lighter and softer than --error so a falling price never reads as a failure. Both pass APCA Lc 60
        as text, which leaves no room for a lightness gap: deuteranopes see them alike, so every move
