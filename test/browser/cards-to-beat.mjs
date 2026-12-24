@@ -117,7 +117,7 @@ test("cards to beat fits every screen, never moves while the search runs and cro
     assert.deepEqual(failures, []);
 });
 
-test("on a phone the ring turns to a new leader, to a tap and to a swipe, and ruled-out photos open from the count", async t => {
+test("on a phone the ring turns to a new leader, to a tap and to a swipe", async t => {
     const server = await fixtureServer(t);
     const browser = await chromium.launch({ channel: "chrome" });
     t.after(() => browser.close());
@@ -183,16 +183,7 @@ test("on a phone the ring turns to a new leader, to a tap and to a swipe, and ru
     await card.tap(); await card.press("Enter"); await card.click();
     assert.deepEqual(await page.evaluate(() => window.opened.splice(0)), ["v5", "v5", "v5"]);
 
-    const count = page.getByRole("button", { name: /ruled out/ }), list = page.getByRole("list", { name: "Listings ruled out" }), top = () => page.locator("[data-stage]").evaluate(el => el.getBoundingClientRect().top);
-    await count.waitFor();
-    assert.ok((await count.boundingBox()).height >= 44);
-    const before = await top();
-    await count.tap(); await list.waitFor();
-    assert.equal(await list.getByRole("listitem").count(), 2);
-    assert.equal(await top(), before, "opening the list moves nothing");
-    if (process.env.POKESCOUT_UI_AUDIT === "1") await page.screenshot({ path: "output/ruled-out-390.png" });
-    await page.evaluate(() => window.__pokescoutBack()); await list.waitFor({ state: "detached" });
-    await count.tap(); await list.waitFor(); await page.keyboard.press("Escape"); await list.waitFor({ state: "detached" });
+    assert.equal(await page.getByText(/ruled out/).filter({ visible: true }).count(), 0, "a phone gives ruled-out copies no space of their own");
 
     await page.evaluate(() => window.finish("v2")); await facing("Lightly played, $50, best deal", "the winner comes to the front");
     await page.getByRole("button", { name: /^Heavy wear/ }).tap(); await facing("Heavy wear", "other stacks can still be looked at");

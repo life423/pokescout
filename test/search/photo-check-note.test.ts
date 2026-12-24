@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { checkCounts, differsFromName, photoCheckNote } from "../../client/src/search-workflow.ts";
+import { checkCounts, differsFromName, photoCheckNote, PHOTOS_MISSING, UNFINISHED } from "../../client/src/search-workflow.ts";
 import { CONDITION_OUTSIDE_SEARCH } from "../../shared/listing-review.ts";
 import type { ListingReview } from "../../shared/listing-review.ts";
 import { parseCardSearch } from "../../server/search/card-search.ts";
@@ -27,10 +27,10 @@ test("the right card in another condition is ruled out for that, never left open
 });
 
 test("the progress strip gives each checked listing a calm, plain reason", () => {
-    assert.deepEqual(photoCheckNote({}), { verdict: "unchecked", note: "Skipped" });
+    assert.deepEqual(photoCheckNote({}), { verdict: "unchecked", note: UNFINISHED });
     assert.deepEqual(photoCheckNote({ error: "The title says this card isn't in English.", screened: true, otherCard: true }), { verdict: "fail", note: "Not in English" });
     assert.deepEqual(photoCheckNote({ error: "The title names card 9/130, a different card.", screened: true, otherCard: true }), { verdict: "fail", note: "Different card" });
-    assert.deepEqual(photoCheckNote(review({ analysisOutcome: "no-usable-photos" })), { verdict: "unchecked", note: "Skipped" });
+    assert.deepEqual(photoCheckNote(review({ analysisOutcome: "no-usable-photos" })), { verdict: "unchecked", note: PHOTOS_MISSING });
     assert.deepEqual(photoCheckNote(review({})), { verdict: "pass", note: "Your card" });
     assert.equal(photoCheckNote(review({ conditionAssessment: { condition: "near-mint" } as ListingReview["conditionAssessment"] })).note, "AI condition: Near mint");
     assert.equal(photoCheckNote(review({ conditionAssessment: { condition: "near-mint" } as ListingReview["conditionAssessment"] })).condition, "near-mint");
@@ -92,7 +92,7 @@ test("a slab set aside before its label read says why, never Skipped", () => {
     assert.equal(screened("The seller's feedback is below 95% positive."), "Seller under 95%");
     assert.equal(screened("This listing is no longer available."), "No longer for sale");
     assert.equal(screened("The seller doesn't quote shipping to your address."), "Can't ship to you");
-    assert.equal(screened("The delivered price is outside your price range."), "Outside your price range");
+    assert.equal(screened("The delivered price is outside your price range."), "Outside price range");
     assert.equal(screened("This offer can't be bought as listed."), "Doesn't fit your search");
     // A check that failed is still not a verdict on the copy.
     assert.equal(photoCheckNote({ error: "This listing could not be checked.", offerChecked: false }).verdict, "unchecked");
@@ -102,4 +102,16 @@ test("extra words around the card's name are not another card", () => {
     for (const claim of ["Growlithe", "Pokemon Growlithe", "Growlithe 28/102", "1999 Pokémon Growlithe 1st Edition PSA 9"]) assert.equal(differsFromName(claim, "Growlithe"), false, claim);
     for (const [claim, name] of [["Arcanine", "Growlithe"], ["Fukano", "Growlithe"], ["Dark Raichu", "Raichu"], ["Raichu", "Dark Raichu"], ["Mewtwo EX", "Mewtwo"]] as const)
         assert.equal(differsFromName(claim, name), true, claim);
+});
+
+test("a slab ruled out by its full label check says so in a few words", () => {
+    const note = (warning: string, fields: Partial<ListingReview> = {}) => photoCheckNote(review({ conditionStatus: "not-required", eligibleForComparison: false, warnings: [warning], ...fields })).note;
+    const edition = (value: string) => ({ resolvedIdentity: [{ field: "edition", value, source: "photo", photoIndices: [1], evidence: "", sellerCorrections: [] }] }) as Partial<ListingReview>;
+    assert.equal(note("The label shows PSA 8. You requested PSA 9."), "PSA 8");
+    assert.equal(note("The photos show German text. This search compares English copies."), "Not in English");
+    assert.equal(note("The photos show card 58/102. You requested 28/102."), "Different card");
+    assert.equal(note("The visible edition does not match the selected Base Set printing.", edition("unlimited")), "Unlimited");
+    assert.equal(note("The photographed label shows a different edition."), "Different printing");
+    assert.equal(note("The holder appears damaged or opened."), "Damaged holder");
+    assert.equal(note("The grading label is unclear in the seller photos.", { labelUnsure: "label" }), "Label hidden");
 });

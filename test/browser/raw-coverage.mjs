@@ -341,8 +341,6 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
             assert.ok(pass[1] > Math.max(pass[0], pass[2]), "accepted copies use green");
             assert.ok(Math.max(...open) - Math.min(...open) < 60, "copies still open use a neutral color");
             assert.equal(await progress.getByText(/unsure|not confirmed/i).count(), 0, "uncertainty is never shown");
-            await progress.getByRole("button", { name: /ruled out/i }).click({ timeout: 3000 });
-            await progress.getByRole("list", { name: "Listings ruled out" }).waitFor({ timeout: 3000 });
             await page.evaluate(() => window.removeProgress());
         }
         // Reattach to a partial run with picks. A populated shortlist must

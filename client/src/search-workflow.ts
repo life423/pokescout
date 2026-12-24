@@ -110,33 +110,46 @@ export function differsFromName(claim: string, identified: string): boolean {
     return words.replace(` ${name} `, " ").split(" ").some(word => word && !NAME_FILLER.has(word) && !/^\d+$/.test(word));
 }
 
-/** The server's full reason for setting a slab aside before its label read, as the short label under its photo. */
-const SCREENED_LABELS: [RegExp, string][] = [
-    [/anniversary logo/i, "Anniversary reprint"], [/not printed in English|isn't in English/i, "Not in English"],
-    [/^The label shows grade (\d+(?:\.\d)?)/, "Grade $1"], [/^The label shows (\S{1,8})\./, "$1 slab"],
-    [/ungraded card/i, "Not graded"], [/not show a single card/i, "Not a single card"],
+/** The server's full reason for ruling a slab out, as the few words that fit under its photo. */
+const RULED_OUT_LABELS: [RegExp, string][] = [
+    [/anniversary logo/i, "Anniversary reprint"], [/not printed in English|isn't in English|^The photos show \S+ text/i, "Not in English"],
+    [/^The label shows grade (\d+(?:\.\d)?)/, "Grade $1"], [/^The label shows (\S{1,8} \d+(?:\.\d)?)\. You/, "$1"], [/^The label shows (\S{1,8})\. You/, "$1 slab"],
+    [/ungraded card/i, "Not graded"], [/not show a single|single consistent/i, "Not a single card"],
     [/^The title names .*different product/i, "Different product"], [/feedback/i, "Seller under 95%"],
-    [/^The card is numbered|different card/i, "Different card"], [/no longer available/i, "No longer for sale"],
-    [/quote shipping/i, "Can't ship to you"], [/price range/i, "Outside your price range"],
+    [/^The card is numbered|^The photos show card|different card/i, "Different card"], [/different grading company/i, "Different grader"],
+    [/qualifier|premium/i, "Special label"], [/holder|case/i, "Damaged holder"], [/certificate/i, "Wrong certificate"],
+    [/no longer available/i, "No longer for sale"], [/quote shipping/i, "Can't ship to you"], [/price range/i, "Outside price range"],
+    [/edition|printing|release/i, "Different printing"],
 ];
-function screenedNote(reason = ""): string {
-    for (const [pattern, label] of SCREENED_LABELS) {
+/** What the photos left out, for a slab whose second look couldn't settle it either. */
+const LABEL_GAPS = { label: "Label hidden", printing: "Printing marks hidden", photos: "Photos don't match" } as const;
+function ruledOutLabel(reason = "", edition?: string): string {
+    for (const [pattern, label] of RULED_OUT_LABELS) {
         const match = pattern.exec(reason);
-        if (match) return label.replace("$1", match[1] ?? "");
+        if (match) return label === "Different printing" && edition ? edition : label.replace("$1", match[1] ?? "");
     }
     return "Doesn't fit your search";
 }
+function photographedEdition(review: ListingReview): string | undefined {
+    const value = review.resolvedIdentity?.find(item => item.field === "edition" && item.source === "photo")?.value ?? "";
+    return /shadowless/i.test(value) ? "Shadowless" : /unlimited/i.test(value) ? "Unlimited" : /1st|first/i.test(value) ? "1st Edition" : undefined;
+}
+/** A check that ended without an answer. It says nothing about the copy. */
+export const UNFINISHED = "Check didn't finish";
+export const PHOTOS_MISSING = "Photos won't load";
+
 /** Display only: the progress strip's state and its calm one-line reason for one checked listing. */
 export function photoCheckNote(entry: ReviewEntry): { verdict: "pass" | "fail" | "unchecked"; note: string; condition?: string; findings?: Partial<Record<InspectedArea, string>> } {
     const review = entry.result;
     if (entry.otherCard && !review) return { verdict: "fail", note: /isn't in English/.test(entry.error ?? "") ? "Not in English" : "Different card" };
     // A slab Find set aside on purpose was decided, not skipped.
-    if (entry.screened && !review) return { verdict: "fail", note: screenedNote(entry.error) };
-    if (entry.unresolvedStage || !review || review.analysisOutcome === "invalid-response" || review.analysisOutcome === "no-usable-photos") return { verdict: "unchecked", note: "Skipped" };
+    if (entry.screened && !review) return { verdict: "fail", note: ruledOutLabel(entry.error) };
+    if (entry.unresolvedStage || !review || review.analysisOutcome === "invalid-response") return { verdict: "unchecked", note: UNFINISHED };
+    if (review.analysisOutcome === "no-usable-photos") return { verdict: "unchecked", note: PHOTOS_MISSING };
     if (review.conditionStatus === "not-required") {
         const label = review.slabLabel;
         return label && review.eligibleForComparison ? { verdict: "pass", note: `${label.grader} ${label.grade}` }
-            : { verdict: "fail", note: review.warnings[0] ?? "Outside your search" };
+            : { verdict: "fail", note: review.labelUnsure ? LABEL_GAPS[review.labelUnsure] : ruledOutLabel(review.warnings[0], photographedEdition(review)) };
     }
     if (!excludedReview(review)) {
         if (review.identityStatus === "confirmed" && review.conditionStatus === "complete" && review.warnings?.includes(CONDITION_OUTSIDE_SEARCH))
