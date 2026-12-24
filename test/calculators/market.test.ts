@@ -91,7 +91,7 @@ test("saved settings keep only changes, and damaged ones fall back to the defaul
     const before = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
     Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v), removeItem: (k: string) => store.delete(k) } });
     t.after(() => { if (before) Object.defineProperty(globalThis, "localStorage", before); else delete (globalThis as { localStorage?: unknown }).localStorage; });
-    const mine = { costs: { ...FLIP_DEFAULTS.costs, feeRate: 0.1 }, targets: { ...FLIP_DEFAULTS.targets, sellWithinDays: 30 } };
+    const mine = { costs: { ...FLIP_DEFAULTS.costs, feeRate: 0.1 }, targets: { ...FLIP_DEFAULTS.targets, sellWithinDays: 30 }, conditions: "all" as const };
     saveSettings(mine);
     assert.deepEqual(JSON.parse([...store.values()][0]), { costs: { feeRate: 0.1 }, targets: { sellWithinDays: 30 } });
     assert.deepEqual(readSettings(), mine);

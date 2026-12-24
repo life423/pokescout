@@ -2,7 +2,7 @@ import { useState } from "react";
 import { planned, type FlipOrder } from "../../../../shared/calculators/flip.ts";
 import { bestCards, nearMisses, type CardFlips, type FlipMarket, type FlipSettings } from "../../../../shared/calculators/market.ts";
 import { ago, clock, days, dollars, signed, wait, wholePercent } from "./format.ts";
-import { Art, Condition, EbayLink, Estimated, Goals, Icon, Split } from "./parts.tsx";
+import { Art, Condition, EbayLink, Estimated, Icon, Split } from "./parts.tsx";
 import styles from "./Flips.module.css";
 
 const ORDERS: { value: FlipOrder; label: string }[] = [{ value: "profit", label: "Most profit" }, { value: "return", label: "Best return" }, { value: "fastest", label: "Fastest" }];
@@ -83,16 +83,16 @@ export function More({ coverage, pricing, onMore }: Pick<FlipMarket, "coverage">
     </div>;
 }
 
-export function FlipResults({ market, entries, settings, onGoals, onOpen, ...carryOn }: { market: FlipMarket; entries: CardFlips[]; settings: FlipSettings; onGoals: () => void; onOpen: (id: string) => void } & Continue) {
+export function FlipResults({ market, entries, settings, onOpen, ...carryOn }: { market: FlipMarket; entries: CardFlips[]; settings: FlipSettings; onGoals?: () => void; onOpen: (id: string) => void } & Continue) {
     const [order, setOrder] = useState<FlipOrder>("profit");
     const flips = bestCards(entries, order);
-    if (!flips.length) return <NoFlips market={market} entries={entries} settings={settings} onGoals={onGoals} onOpen={onOpen} {...carryOn} />;
+    if (!flips.length) return <NoFlips market={market} entries={entries} settings={settings} onOpen={onOpen} {...carryOn} />;
     const { label, coverage } = market, rest = flips.slice(1), firstOffer = rest.findIndex(entry => entry.best!.verdict === "offer");
     // The offers get their own heading, unless the best flip is an offer too and so is everything after it.
     const split = firstOffer >= 0 && flips[0].best!.verdict === "buy" ? firstOffer : rest.length;
     const list = (from: number, to: number) => <ol className={styles.rows}>{rest.slice(from, to).map((entry, index) => <Row key={entry.card.id} entry={entry} rank={from + index + 2} onOpen={onOpen} />)}</ol>;
     return <>
-        <div className={styles.titleRow}><h1 tabIndex={-1}>{flips.length} flip{flips.length === 1 ? "" : "s"} in {label}</h1><Goals settings={settings} onChange={onGoals} /></div>
+        <div className={styles.titleRow}><h1 tabIndex={-1}>{flips.length} flip{flips.length === 1 ? "" : "s"} in {label}</h1></div>
         <Checked market={market} onAgain={carryOn.onAgain} />
         <div className={styles.results}>
             <Hero entry={flips[0]} onOpen={onOpen} />
@@ -121,7 +121,7 @@ export function NewFlips({ entries, watch, onOpen }: { entries: CardFlips[]; wat
     </section>;
 }
 
-function NoFlips({ market, entries, settings, onGoals, onOpen, ...carryOn }: Parameters<typeof FlipResults>[0]) {
+function NoFlips({ market, entries, settings, ...carryOn }: Parameters<typeof FlipResults>[0]) {
     const { label, coverage } = market;
     const { minProfitCents, minReturn, sellWithinDays } = settings.targets;
     const near = nearMisses(entries, settings);
@@ -131,12 +131,14 @@ function NoFlips({ market, entries, settings, onGoals, onOpen, ...carryOn }: Par
             <h1 tabIndex={-1}>No flips in {label} {coverage ? "so far" : "today"}</h1>
             <p className={styles.lead}>{coverage?.priced === 0 ? "Time ran out before any card was priced. What's for sale is saved, so you can carry on from here."
                 : <>Nothing {coverage ? "checked so far" : "for sale right now"} makes {dollars(minProfitCents)} and {wholePercent(minReturn)} within {wait(sellWithinDays)}, after fees, tax and postage.{closest}</>}</p>
-            <Goals settings={settings} onChange={onGoals} />
             <Checked market={market} onAgain={carryOn.onAgain} />
             <More coverage={coverage} {...carryOn} />
         </div>
-        {near.length > 0 && <ol className={styles.near}>{near.map(({ entry, cheapestCents, limitCents }) => <li key={entry.card.id}>
-            <button type="button" data-card={entry.card.id} onClick={() => onOpen(entry.card.id)}>
+        {near.length > 0 && <section aria-label="Watch targets">
+            <h3>Watch targets</h3>
+            <p className={styles.note}>These are close, but nothing for sale today is a flip. No buy links until a copy meets your goals.</p>
+            <ol className={styles.near}>{near.map(({ entry, cheapestCents, limitCents }) => <li key={entry.card.id}>
+            <div className={styles.nearCard}>
                 <Art card={entry.card} />
                 <span className={styles.nearText}>
                     <b>{entry.card.name}</b>
@@ -145,7 +147,7 @@ function NoFlips({ market, entries, settings, onGoals, onOpen, ...carryOn }: Par
                     <span className={styles.fact}><span>Cheapest now</span> <b>{dollars(cheapestCents)}</b></span>
                     <span className={styles.fact}><span>Resells for</span> <b>{dollars(entry.card.resale!.cents)}</b></span>
                 </span>
-            </button>
-        </li>)}</ol>}
+            </div>
+        </li>)}</ol></section>}
     </>;
 }

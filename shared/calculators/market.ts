@@ -1,5 +1,6 @@
 import { FLIP_COSTS, FLIP_TARGETS, RESALE_ROOM, roomFor, type CardKind, type Cents, type FlipCosts, type FlipTargets } from "./costs.ts";
 import { daysToSell, flip, mostToPay, rankFlips, saleProceeds, type Flip, type FlipOrder, type ResaleEstimate } from "./flip.ts";
+import type { ConditionCode } from "../photo-grade.ts";
 
 // Turns what's for sale now into flips: every copy of every card is priced
 // against its other copies, and the best copy stands for its card.
@@ -62,10 +63,30 @@ export interface FlipMarket {
     next?: string;
     /** The watch for new listings: when it last looked, and at how many cards. */
     watch?: { checkedAt: string; cards: number };
+    /** Live search funnel: candidates, copies under the buy ceiling, photo checks, verified flips. */
+    funnel?: { candidates: number; underMaxBuy: number; photoCheck: number; verified: number };
 }
 
-export interface FlipSettings { costs: FlipCosts; targets: FlipTargets }
-export const FLIP_DEFAULTS: FlipSettings = { costs: FLIP_COSTS, targets: FLIP_TARGETS };
+/** Raw conditions Flip can buy. Damaged copies stay out: titles say too little about the damage. */
+export const FLIP_PICKS = ["NM", "LP", "MP", "HP"] as const satisfies readonly ConditionCode[];
+export type FlipPick = typeof FLIP_PICKS[number];
+/** `all` is every raw condition; `graded` is the slab named in the search, or PSA 10. */
+export type FlipConditions = "all" | "graded" | readonly FlipPick[];
+
+export interface FlipSettings { costs: FlipCosts; targets: FlipTargets; conditions: FlipConditions }
+export const FLIP_DEFAULTS: FlipSettings = { costs: FLIP_COSTS, targets: FLIP_TARGETS, conditions: "all" };
+
+export function rawPicks(conditions: FlipConditions = "all"): readonly FlipPick[] {
+    return conditions === "all" || conditions === "graded" ? FLIP_PICKS : conditions;
+}
+export function wantsGraded(conditions: FlipConditions = "all"): boolean {
+    return conditions === "graded";
+}
+export function wantsCondition(conditions: FlipConditions, condition: ConditionCode | "slab" | null): boolean {
+    if (conditions === "graded") return condition === "slab" || condition === null;
+    if (condition === "slab" || condition === null) return conditions === "all";
+    return rawPicks(conditions).includes(condition as FlipPick);
+}
 
 export interface CardFlips {
     card: FlipCard;
@@ -119,6 +140,27 @@ function priceCopies(card: FlipCard, { costs, targets }: FlipSettings): CardFlip
 export function bestCards(cards: readonly CardFlips[], order: FlipOrder = "profit"): CardFlips[] {
     const byItem = new Map(cards.flatMap(entry => entry.best ? [[entry.best.copy.itemId, entry] as const] : []));
     return rankFlips([...byItem.values()].map(entry => entry.best!), order).map(best => byItem.get(best.copy.itemId)!);
+}
+
+const RAW_LABEL: Record<string, FlipPick> = { "Near Mint": "NM", "Lightly Played": "LP", "Moderately Played": "MP", "Heavily Played": "HP" };
+
+export function cardMatchesConditions(card: FlipCard, conditions: FlipConditions = "all"): boolean {
+    if (conditions === "graded") return card.condition.kind === "graded";
+    if (card.condition.kind === "graded") return conditions === "all";
+    if (conditions === "all") return true;
+    const pick = RAW_LABEL[card.condition.label];
+    return Boolean(pick && conditions.includes(pick));
+}
+
+/** Cards a Flip search may show: at least one verified Buy now or Worth an offer copy. */
+export function profitableCards(cards: readonly FlipCard[], settings: FlipSettings = FLIP_DEFAULTS): FlipCard[] {
+    return cards.filter(card => cardMatchesConditions(card, settings.conditions) && cardFlips(card, settings).best !== null);
+}
+
+/** Copies of one card that meet the goals. Losing copies stay off the Flip page. */
+export function profitableListings(card: FlipCard, settings: FlipSettings = FLIP_DEFAULTS): FlipListing[] {
+    const ids = new Set(cardFlips(card, settings).flips.filter(isFlip).map(flip => flip.copy.itemId));
+    return card.listings.filter(listing => ids.has(listing.itemId));
 }
 
 export interface NearMiss { entry: CardFlips; cheapestCents: Cents; limitCents: Cents }

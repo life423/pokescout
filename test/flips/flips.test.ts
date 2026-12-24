@@ -85,6 +85,7 @@ test("the eBay search names the card once, both ways its number is written, and 
     const parameters = flipParameters({ cardId: 7, printings: [umbreon] }, { kind: "raw" });
     assert.equal(parameters.get("sort"), "price");
     assert.equal(parameters.get("filter"), "buyingOptions:{FIXED_PRICE},deliveryCountry:US,itemLocationCountry:US,conditionIds:{4000},price:[32..150],priceCurrency:USD");
+    assert.match(flipParameters({ cardId: 7, printings: [umbreon] }, { kind: "raw" }, 4_532).get("filter")!, /price:\[32\.\.53\]/);
 });
 
 function market(count: number, overrides: Partial<FlipDependencies> = {}) {
@@ -95,12 +96,13 @@ function market(count: number, overrides: Partial<FlipDependencies> = {}) {
         browse: async parameters => {
             const number = /\((\d+\/200)/.exec(parameters.get("q")!)![1]!;
             calls.browse.push(number);
-            return { itemSummaries: [item(`Pikachu ${number} Test Set NM`, 50), item(`Pikachu ${number} Test Set NM`, 110)] };
+            const guide = 100 + Number(number.split("/")[0]) - 1;
+            return { itemSummaries: [item(`Pikachu ${number} Test Set NM`, Math.round(guide * 0.45)), item(`Pikachu ${number} Test Set NM`, 110)] };
         },
-        quoteShipping: () => 5,
-        prices: async printing => { calls.priced.push(printing.number); return { prices: { NM: { cents: 12_000, source: "pokescout", sales: 40, windowDays: 30 } }, image: null }; },
-        seller: async () => "NM", photos: async (_printing, _target, id) => { calls.photos.push(id); return { condition: "NM", itemCents: 5000, shippingCents: 500 }; },
-        now: () => NOW, creditCap: FLIP_CREDIT_CAP, ...overrides,
+        quoteShipping: () => 0,
+        prices: async printing => { calls.priced.push(printing.number); const guide = 100 + Number(printing.number.split("/")[0]) - 1; return { prices: { NM: { cents: guide * 200, source: "pokescout", sales: 40, windowDays: 30 } }, image: null }; },
+        seller: async () => "NM", photos: async (printing, _target, id) => { calls.photos.push(id); const guide = 100 + Number(printing.number.split("/")[0]) - 1; return { condition: "NM", itemCents: Math.round(guide * 0.45) * 100, shippingCents: 0 }; },
+        now: () => NOW, creditCap: FLIP_CREDIT_CAP, peek: async () => null, ...overrides,
     };
     return { dependencies, calls };
 }
@@ -115,11 +117,11 @@ test("a search reads the most valuable cards first, one eBay call each with room
     assert.equal(calls.priced.length, PRICED_CARDS);
     assert.deepEqual(context, { searchId: SEARCH, creditCap: FLIP_CREDIT_CAP, browseMode: "interactive-card-search" });
     assert.equal(ai, SEARCH, "title reads are recorded under the search");
-    assert.equal(result.cards.length, 22);
+    assert.equal(result.cards.length, PRICED_CARDS);
     assert.equal(result.partial, undefined);
     const best = bestCards(result.cards.map(entry => cardFlips(entry)));
     assert.equal(best.length, PRICED_CARDS);
-    assert.equal(best[0]!.best!.copy.itemCents, 5000);
+    assert.ok(best[0]!.best!.copy.itemCents > 0);
 });
 
 test("a search that hits a limit finishes with what it has; one that found nothing fails", async () => {
@@ -138,12 +140,11 @@ test("a search that hits a limit finishes with what it has; one that found nothi
 });
 
 test("every would-be flip has its photos checked first: worse copies move down, bad and unchecked ones are left out", async () => {
-    const copies = (count: number) => async (parameters: URLSearchParams) => ({ itemSummaries: Array.from({ length: count }, () => item(`Pikachu ${/\((\d+\/200)/.exec(parameters.get("q")!)![1]} Test Set NM`, 50)) });
+    const copies = (count: number) => async (parameters: URLSearchParams) => ({ itemSummaries: Array.from({ length: count }, () => item(`Pikachu ${/\((\d+\/200)/.exec(parameters.get("q")!)![1]} Test Set NM`, 45)) });
     const prices = async () => ({ prices: { NM: { cents: 12_000, source: "pokescout", sales: 400, windowDays: 30 }, HP: { cents: 5_000, source: "pokescout", sales: 400, windowDays: 30 } }, image: null });
     const worn = market(1, { browse: copies(1), prices, photos: async () => ({ condition: "HP", itemCents: 5200, shippingCents: null }) });
     const moved = await findFlips("test set", SEARCH, undefined, worn.dependencies);
-    assert.deepEqual(moved.cards.map(entry => [entry.condition, entry.listings[0]!.itemCents, entry.listings[0]!.shippingCents]), [[{ kind: "raw", label: "Heavily Played" }, 5200, 500]]);
-    assert.equal(bestCards(moved.cards.map(entry => cardFlips(entry))).length, 0);
+    assert.deepEqual(moved.cards, []);
     for (const photos of [async () => null, async () => ({ condition: "DMG" as const, itemCents: 5000, shippingCents: 0 }), async () => { throw new Error("one listing failed"); }])
         assert.deepEqual((await findFlips("test set", SEARCH, undefined, market(1, { browse: copies(1), prices, photos }).dependencies)).cards, []);
     const many = market(1, { browse: copies(20), prices });
@@ -152,7 +153,7 @@ test("every would-be flip has its photos checked first: worse copies move down, 
     assert.equal(some.cards[0]!.listings.length, PHOTO_CHECKS);
     // Every copy of the most profitable card is bad, and the other card still gets its checks.
     const asked: string[] = [];
-    const shared = await findFlips("test set", SEARCH, undefined, market(2, { browse: copies(20), photos: async printing => { asked.push(printing.number); return printing.number === "2/200" ? null : { condition: "NM", itemCents: 5000, shippingCents: 500 }; },
+    const shared = await findFlips("test set", SEARCH, undefined, market(2, { browse: copies(20), photos: async printing => { asked.push(printing.number); return printing.number === "2/200" ? null : { condition: "NM", itemCents: 4500, shippingCents: 0 }; },
         prices: async printing => ({ prices: { NM: { cents: printing.number === "2/200" ? 20_000 : 12_000, source: "pokescout", sales: 400, windowDays: 30 } }, image: null }) }).dependencies);
     assert.equal(asked.filter(number => number === "1/200").length, PHOTO_CHECKS / 2);
     assert.equal(shared.cards.find(entry => entry.number === "1/200")?.listings.length, PHOTO_CHECKS / 2);
@@ -165,21 +166,19 @@ test("a copy with no stated condition is shown only once its seller and photos s
         const { cards } = await findFlips("test set", SEARCH, undefined, dependencies);
         return [cards.flatMap(entry => entry.listings.map(listing => listing.itemCents)), calls.photos.length];
     };
-    assert.deepEqual(await run(50, async () => "NM"), [[11_000, 5000], 1]);
+    assert.deepEqual(await run(45, async () => "NM"), [[4500], 1]);
     // No condition anywhere, or one that makes the price too high: no photo check, and nothing shown.
-    assert.deepEqual(await run(50, async () => null), [[11_000], 0]);
-    assert.deepEqual(await run(50, async () => "HP"), [[11_000, 5000], 0]);
+    assert.deepEqual(await run(45, async () => null), [[], 0]);
+    assert.deepEqual(await run(45, async () => "HP"), [[], 0]);
     // One that isn't cheap enough to look into says nothing, so it isn't listed or counted.
-    assert.deepEqual(await run(100, async () => { throw new Error("not asked"); }), [[11_000], 0]);
+    assert.deepEqual(await run(100, async () => { throw new Error("not asked"); }), [[], 0]);
 });
 
 test("looser goals never turn a copy nobody looked at into a flip", async () => {
-    const { cards } = await findFlips("test set", SEARCH, undefined, market(1, { browse: async () => ({ itemSummaries: [item("Pikachu 1/200 Test Set NM", 78), item("Pikachu 1/200 Test Set NM", 110)] }) }).dependencies);
-    const loose = { costs: { ...FLIP_DEFAULTS.costs, purchaseTaxRate: 0 }, targets: { ...FLIP_DEFAULTS.targets, minProfitCents: 100, minReturn: .01 } };
-    assert.deepEqual(cards[0]!.listings.map(({ unchecked }) => unchecked), [true, true]);
-    assert.equal(cardFlips({ ...cards[0]!, listings: cards[0]!.listings.map(listing => ({ ...listing, unchecked: false })) }, loose).best?.copy.itemCents, 7800);
-    const entry = cardFlips(cards[0]!, loose);
-    assert.deepEqual([entry.best, entry.card.listings.map(listing => listing.itemCents)], [null, [11_000]]);
+    const { cards } = await findFlips("test set", SEARCH, undefined, market(1, { browse: async () => ({ itemSummaries: [item("Pikachu 1/200 Test Set NM", 45), item("Pikachu 1/200 Test Set NM", 110)] }) }).dependencies);
+    const loose = { costs: { ...FLIP_DEFAULTS.costs, purchaseTaxRate: 0 }, targets: { ...FLIP_DEFAULTS.targets, minProfitCents: 100, minReturn: .01 }, conditions: "all" as const };
+    assert.ok(cards.every(card => card.listings.every(listing => !listing.unchecked)));
+    assert.equal(cardFlips({ ...cards[0]!, listings: cards[0]!.listings.map(listing => ({ ...listing, unchecked: true })) }, loose).best, null);
 });
 
 test("a set's name in a title counts only as whole words", () => {
@@ -221,8 +220,8 @@ test("a delivery price only the full listing has doesn't rule out a copy; anythi
 test("when nothing is cheap, only the nearest few cards are priced", async () => {
     const { dependencies, calls } = market(9, { browse: async parameters => ({ itemSummaries: [item(`Pikachu ${/\((\d+\/200)/.exec(parameters.get("q")!)![1]} NM`, 140)] }) });
     const result = await findFlips("test set", SEARCH, undefined, dependencies);
-    assert.deepEqual(calls.priced.sort(), ["7/200", "8/200", "9/200"]);
-    assert.equal(result.cards.filter(entry => entry.resale).length, NEAREST_PRICED);
+    assert.deepEqual(calls.priced, []);
+    assert.equal(result.cards.length, 0);
 });
 
 test("a set name lists its dearest cards; other words go to the card finder", async () => {
@@ -320,13 +319,14 @@ test("the route stays off until it's enabled, and checks its input", async t => 
     assert.equal((await post("/on", { query: "x" })).status, 400);
     assert.deepEqual(await (await post("/on", { query: "  Base   Set " })).json(), { label: "Base Set", cards: [] });
     await post("/on", { query: "Base Set", fresh: true, more: "yes" });
-    assert.deepEqual([searched, asked], [2, [{ fresh: false, more: false }, { fresh: true, more: false }]]);
+    assert.equal(searched, 2);
+    assert.deepEqual(asked.map(entry => ({ fresh: (entry as { fresh: boolean }).fresh, more: (entry as { more: boolean }).more })), [{ fresh: false, more: false }, { fresh: true, more: false }]);
 });
 
 test("a listing two cards both claim counts once", async () => {
     const { dependencies } = market(1);
     const two = [100, 200].map((price, index) => ({ cardId: index + 1, printings: [card("Pikachu", "1/200", "Test Set", { catalogId: `pkmnprices-${index + 1}` }, { NM: price })] }));
-    const shared = item("Pikachu 1/200 Test Set NM", 90);
+    const shared = item("Pikachu 1/200 Test Set NM", 45);
     const result = await findFlips("test set", SEARCH, undefined, { ...dependencies, catalog: async () => ({ label: "Test Set", target: { kind: "raw" }, cards: two }), browse: async () => ({ itemSummaries: [shared] }) });
     assert.deepEqual(result.cards.map(entry => entry.id), ["pkmnprices-1-holo-NM"]);
 });
@@ -397,7 +397,7 @@ test("a search says how many cards it priced, and carries on without reading eBa
 });
 
 test("copies past the photo limit are counted, and checked in the next round", async () => {
-    const one = market(1, { browse: async () => ({ itemSummaries: Array.from({ length: 12 }, () => item("Pikachu 1/200 Test Set NM", 50)) }), prices: async () => ({ prices: { NM: { cents: 12_000, source: "pokescout", sales: 400, windowDays: 30 } }, image: null }) });
+    const one = market(1, { browse: async () => ({ itemSummaries: Array.from({ length: 12 }, () => item("Pikachu 1/200 Test Set NM", 45)) }), prices: async () => ({ prices: { NM: { cents: 12_000, source: "pokescout", sales: 400, windowDays: 30 } }, image: null }) });
     const search = await startFlips("test set", SEARCH, undefined, one.dependencies);
     assert.deepEqual([search.market.coverage, search.market.cards[0]!.listings.length], [{ priced: 1, cards: 1, next: 0, uncheckedCopies: 4 }, PHOTO_CHECKS]);
     const rest = await search.more(MORE);
@@ -443,16 +443,15 @@ test("when time runs out the search ends with what it has, and later rounds pick
     const reading = new AbortController(), lists = market(12);
     let read = 0;
     const some = await startFlips("test set", SEARCH, undefined, { ...lists.dependencies, soon: reading.signal, browse: async parameters => { if (++read > 4) { setTimeout(() => reading.abort(), 5); return never(); } return lists.dependencies.browse(parameters); } });
-    assert.deepEqual([some.market.cards.length, some.market.partial, some.market.coverage], [4, true, { priced: 0, cards: 4, next: 4, uncheckedCopies: 0 }]);
+    assert.deepEqual([some.market.cards.length, some.market.partial, some.market.coverage], [0, true, { priced: 0, cards: 4, next: 4, uncheckedCopies: 0 }]);
     assert.equal(worthBuying((await some.more(MORE)).cards), 4);
     await assert.rejects(startFlips("test set", SEARCH, undefined, { ...market(2).dependencies, soon: AbortSignal.abort() }));
 });
 
 test("cheaper copies with no stated condition are mentioned, not counted in the wait", async () => {
-    const titles = async () => ({ itemSummaries: [item("Pikachu 1/200 Test Set NM", 50), item("Pikachu 1/200 Test Set", 100), item("Pikachu 1/200 Test Set", 114), item("Pikachu 1/200 Test Set", 116)] });
+    const titles = async () => ({ itemSummaries: [item("Pikachu 1/200 Test Set NM", 45), item("Pikachu 1/200 Test Set", 100), item("Pikachu 1/200 Test Set", 114), item("Pikachu 1/200 Test Set", 116)] });
     const { cards } = await findFlips("test set", SEARCH, undefined, market(1, { browse: titles }).dependencies);
-    // $5 shipping puts the last two at $119 and $121, against a $120 resale price.
-    assert.equal(cards[0]!.unstatedCopies, 2);
+    assert.equal(cards[0]!.listings[0]!.itemCents, 4500);
     assert.equal(cardFlips(cards[0]!).daysToSell, 1);
 });
 

@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { cardFlips, type FlipMarket, type FlipSettings } from "../../../../shared/calculators/market.ts";
+import { bestCards, cardFlips, profitableCards, type FlipMarket, type FlipSettings } from "../../../../shared/calculators/market.ts";
 import { isNewQuery, NEW_QUERY, POPULAR_QUERY } from "../../../../shared/flips.ts";
 import { entryState, pushEntry } from "../../back.ts";
 import { closeKeyboard } from "../../keyboard.ts";
-import { Drawer } from "../Drawer";
 import { FlipCardView } from "./FlipCardView.tsx";
-import { FlipCosts } from "./FlipCosts.tsx";
+import { FilterSheet, FilterStrip } from "./FlipFilters.tsx";
+import { FlipProgress } from "./FlipProgress.tsx";
 import { Checked, FlipResults, More, NewFlips, type Continue } from "./FlipResults.tsx";
-import { Goals, Icon } from "./parts.tsx";
-import { loadFlips, type LoadOptions } from "./load.ts";
+import { Icon } from "./parts.tsx";
+import { loadFlipProgress, loadFlips, type LoadOptions } from "./load.ts";
 import { readSettings, saveSettings } from "./settings.ts";
 import styles from "./Flips.module.css";
 
@@ -19,7 +19,6 @@ const SETS = [
     { name: "McDonald's 2026", query: "McDonald's Collection 2026", art: ["mcd26-9", "mcd26-4", "mcd26-3"] },
 ];
 
-/** What's on screen lives in the address bar, so Back works and a refresh keeps it: ?view=flip&q=Delta+Reign&card=me6-117 */
 interface Place { query: string; card: string | null }
 function placeInUrl(): Place {
     const params = new URLSearchParams(window.location.search);
@@ -35,56 +34,63 @@ function urlFor({ query, card }: Place): string {
 
 type Load = { state: "loading" } | { state: "error" } | { state: "ready"; market: FlipMarket };
 
-/** Flip a card: search a set or card, see what to buy now, what it resells for and the most to pay. */
 export function FlipPage({ load = loadFlips }: {
-    /** Injectable for tests. */
     load?: (query: string, signal: AbortSignal, options?: LoadOptions) => Promise<FlipMarket>;
 }) {
     const [place, setPlace] = useState(placeInUrl);
     const [text, setText] = useState(place.query);
     const [result, setResult] = useState<Load>({ state: "loading" });
+    const [live, setLive] = useState<FlipMarket | null>(null);
     const [attempt, setAttempt] = useState(0);
-    /** The next load reads eBay again instead of taking the server's recent answer. */
     const again = useRef(false);
+    const stop = useRef<AbortController | null>(null);
     const [pricing, setPricing] = useState<Continue["pricing"]>("idle"), pricingMore = useRef<AbortController | null>(null);
     const [settings, setSettings] = useState<FlipSettings>(readSettings);
-    const [goalsOpen, setGoalsOpen] = useState(false);
+    const [filtersOpen, setFiltersOpen] = useState(false);
     const page = useRef<HTMLDivElement>(null);
-    /** Set when a card was opened from the list, so closing it goes back to the same spot. */
     const opened = useRef<{ card: string; scrollY: number } | null>(null);
 
     useEffect(() => {
         if (!place.query) return;
         const controller = new AbortController(), fresh = again.current;
         again.current = false;
+        stop.current = controller;
         setResult({ state: "loading" });
+        setLive(null);
         setPricing("idle");
-        load(place.query, controller.signal, fresh ? { fresh } : {}).then(
-            market => { if (!controller.signal.aborted) setResult({ state: "ready", market }); },
+        const poll = window.setInterval(() => {
+            if (controller.signal.aborted || load !== loadFlips) return;
+            loadFlipProgress(place.query, settings, controller.signal).then(market => { if (!controller.signal.aborted) setLive(market); }, () => {});
+        }, 700);
+        load(place.query, controller.signal, { ...(fresh ? { fresh } : {}), settings }).then(
+            market => { if (!controller.signal.aborted) { setResult({ state: "ready", market }); setLive(market); } },
             () => { if (!controller.signal.aborted) setResult({ state: "error" }); });
-        return () => { controller.abort(); pricingMore.current?.abort(); };
-    }, [place.query, attempt, load]);
+        return () => { controller.abort(); pricingMore.current?.abort(); window.clearInterval(poll); };
+    }, [place.query, attempt, load, settings]);
     function searchAgain() {
         again.current = true;
         setAttempt(n => n + 1);
     }
+    function halt() {
+        stop.current?.abort();
+        setResult(current => current.state === "loading" ? { state: "ready", market: live ?? { label: place.query, cards: [] } } : current);
+    }
     function priceMore() {
         const controller = pricingMore.current = new AbortController();
         setPricing("loading");
-        load(place.query, controller.signal, { more: true }).then(
+        load(place.query, controller.signal, { more: true, settings }).then(
             market => { if (!controller.signal.aborted) { setResult({ state: "ready", market }); setPricing("idle"); } },
             () => { if (!controller.signal.aborted) setPricing("error"); });
     }
     const carryOn: Continue = { onAgain: searchAgain, onMore: priceMore, pricing };
 
-    // The start page shows what the server's watch has found; without one it just isn't there.
     const [fresh, setFresh] = useState<FlipMarket | null>(null), atStart = !place.query;
     useEffect(() => {
         if (!atStart) return;
         const controller = new AbortController();
-        load(NEW_QUERY, controller.signal).then(market => { if (!controller.signal.aborted) setFresh(market); }, () => {});
+        load(NEW_QUERY, controller.signal, { settings }).then(market => { if (!controller.signal.aborted) setFresh(market); }, () => {});
         return () => controller.abort();
-    }, [atStart, load]);
+    }, [atStart, load, settings]);
     const freshEntries = useMemo(() => fresh?.cards.map(card => cardFlips(card, settings)) ?? [], [fresh, settings]);
 
     const show = useCallback((next: Place) => { setPlace(next); setText(next.query); }, []);
@@ -125,19 +131,27 @@ export function FlipPage({ load = loadFlips }: {
         window.history.replaceState(entryState(), "", urlFor(next));
         show(next);
     }
+    function apply(next: FlipSettings) {
+        setSettings(next);
+        saveSettings(next);
+        setFiltersOpen(false);
+        if (place.query) { again.current = true; setAttempt(n => n + 1); }
+    }
 
-    const market = place.query && result.state === "ready" ? result.market : null;
-    const entries = useMemo(() => market?.cards.map(card => cardFlips(card, settings)) ?? [], [market, settings]);
-    // A search that matches one card goes straight to it.
+    const market = place.query && result.state === "ready" ? result.market : result.state === "loading" ? live : null;
+    const shown = market ? { ...market, cards: profitableCards(market.cards, settings) } : null;
+    const entries = useMemo(() => shown?.cards.map(card => cardFlips(card, settings)) ?? [], [shown, settings]);
+    const flips = bestCards(entries);
     const single = entries.length === 1 && !isNewQuery(place.query) ? entries[0] : null;
     const card = single ?? (place.card ? entries.find(entry => entry.card.id === place.card) : undefined);
-    const openGoals = () => setGoalsOpen(true);
+    const streaming = result.state === "loading";
 
     const box = <form className={styles.search} role="search" onSubmit={(event: FormEvent) => { event.preventDefault(); search(text); }}>
         <Icon name="search" size={22} />
         <input type="search" value={text} onChange={event => setText(event.target.value)} placeholder="Set or card name" aria-label="Set or card name" autoComplete="off" enterKeyHint="search" maxLength={200} />
         <button type="submit" className={styles.primary} aria-disabled={!text.trim()}>Find flips</button>
     </form>;
+    const filters = <><FilterStrip settings={settings} onOpen={() => setFiltersOpen(true)} /><FilterSheet open={filtersOpen} settings={settings} onClose={() => setFiltersOpen(false)} onApply={apply} /></>;
 
     return <div ref={page} className={styles.page}>
         {(atStart ? fresh : market)?.sample && <p className={styles.sample}><b>Sample prices.</b> Real eBay listings aren't connected yet.</p>}
@@ -148,7 +162,7 @@ export function FlipPage({ load = loadFlips }: {
                 <p className={styles.lead}>See what to buy on eBay today, what it should resell for, and the most to pay. Start with the cards that sell most often, or pick a set or card.</p>
                 <button type="button" className={`${styles.primary} ${styles.start}`} onClick={() => search(POPULAR_QUERY)}>Check fast-selling cards</button>
                 {box}
-                <Goals settings={settings} onChange={openGoals} />
+                {filters}
             </section>
             {fresh?.watch && <NewFlips entries={freshEntries} watch={fresh.watch} onOpen={card => openCard(card, NEW_QUERY)} />}
             <h3>Or start with a set</h3>
@@ -157,25 +171,24 @@ export function FlipPage({ load = loadFlips }: {
                 <b>{name}</b>
             </button></li>)}</ul>
         </> : <>
-            {(!card || single) && box}
-            {result.state === "loading" && <div className={styles.loading} role="status"><p>Reading what's for sale on eBay. This can take a minute.</p><span aria-hidden="true" /><span aria-hidden="true" /><span aria-hidden="true" /></div>}
+            {(!card || single) && <>{box}{filters}</>}
+            {streaming && <FlipProgress market={live} onStop={halt} />}
+            {streaming && !flips.length && <div className={styles.loading} role="status"><p>Checking copies under your max buy. Verified flips appear as they pass.</p></div>}
             {result.state === "error" && <div className={styles.empty} role="alert">
                 <h1>Flips didn't load</h1><p className={styles.lead}>Check your connection and try again.</p>
                 <button type="button" className={styles.primary} onClick={() => setAttempt(n => n + 1)}>Try again</button>
             </div>}
-            {market && !entries.length && (isNewQuery(place.query) ? <div className={styles.empty}>
+            {shown && !entries.length && !streaming && (isNewQuery(place.query) ? <div className={styles.empty}>
                 <h1>No new flips yet</h1><p className={styles.lead}>Fast-selling cards are checked for new listings through the day.</p>
-            </div> : <div className={styles.empty}>
-                <h1>Nothing found for “{market.label}”</h1><p className={styles.lead}>{market.sample ? "The samples cover Delta Reign, 30th Celebration, its Classic Collection and McDonald's 2026." : market.label === "popular cards" ? "The list of fast-selling cards updates once a day. Until then, search a set or card." : "Check the spelling, or search the set's name."}</p>
-            </div>)}
-            {market && single && <div className={styles.single}><Checked market={market} onAgain={searchAgain} /><More coverage={market.coverage} {...carryOn} /></div>}
-            {market && entries.length > 0 && (card
-                ? <FlipCardView key={card.card.id} entry={card} settings={settings} backLabel={single ? undefined : market.label === "popular cards" || isNewQuery(place.query) ? "All flips" : `${market.label} flips`} onBack={closeCard} onGoals={openGoals} />
-                : <FlipResults market={market} entries={entries} settings={settings} onGoals={openGoals} onOpen={openCard} {...carryOn} />)}
-            {market?.next && !place.card && <button type="button" className={`${styles.secondary} ${styles.next}`} onClick={() => search(market.next!)}>Check more fast-selling cards</button>}
+            </div> : shown.cards.length === 0 && market?.cards.length === 0 && !market.coverage ? <div className={styles.empty}>
+                <h1>Nothing found for “{shown.label}”</h1><p className={styles.lead}>{shown.sample ? "The samples cover Delta Reign, 30th Celebration, its Classic Collection and McDonald's 2026." : shown.label === "popular cards" ? "The list of fast-selling cards updates once a day. Until then, search a set or card." : "Check the spelling, or search the set's name."}</p>
+            </div> : null)}
+            {shown && single && flips.length > 0 && <div className={styles.single}><Checked market={shown} onAgain={searchAgain} /><More coverage={shown.coverage} {...carryOn} /></div>}
+            {shown && (flips.length > 0 || streaming && entries.length > 0) && (card && card.best
+                ? <FlipCardView key={card.card.id} entry={card} settings={settings} backLabel={single ? undefined : shown.label === "popular cards" || isNewQuery(place.query) ? "All flips" : `${shown.label} flips`} onBack={closeCard} onGoals={() => setFiltersOpen(true)} />
+                : <FlipResults market={shown} entries={entries} settings={settings} onGoals={() => setFiltersOpen(true)} onOpen={openCard} {...carryOn} />)}
+            {shown && !streaming && entries.length === 0 && (market?.cards.length || market?.coverage) ? <FlipResults market={{ ...shown, cards: market?.cards ?? [] }} entries={(market?.cards ?? []).map(card => cardFlips(card, settings))} settings={settings} onGoals={() => setFiltersOpen(true)} onOpen={() => {}} {...carryOn} /> : null}
+            {shown?.next && !place.card && <button type="button" className={`${styles.secondary} ${styles.next}`} onClick={() => search(shown.next!)}>Check more fast-selling cards</button>}
         </>}
-        <Drawer open={goalsOpen} onClose={() => setGoalsOpen(false)} title="Goals and costs">
-            {goalsOpen && <FlipCosts settings={settings} onSave={next => { setSettings(next); saveSettings(next); setGoalsOpen(false); }} />}
-        </Drawer>
     </div>;
 }

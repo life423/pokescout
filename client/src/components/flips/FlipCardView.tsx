@@ -1,8 +1,8 @@
 import { useId, useState, type CSSProperties } from "react";
 import type { Cents } from "../../../../shared/calculators/costs.ts";
 import { meetsTargets, planned, purchaseCost, saleProceeds, type Flip } from "../../../../shared/calculators/flip.ts";
-import { isFlip, kindOf, type CardFlips, type FlipSettings } from "../../../../shared/calculators/market.ts";
-import { days, dollars, exact, parseDollars, percent, signed, wait, wholePercent } from "./format.ts";
+import { isFlip, kindOf, profitableListings, type CardFlips, type FlipSettings } from "../../../../shared/calculators/market.ts";
+import { days, dollars, exact, parseDollars, percent, signed, wholePercent } from "./format.ts";
 import { Art, Condition, EbayLink, Estimated, Icon, Split } from "./parts.tsx";
 import styles from "./Flips.module.css";
 
@@ -45,7 +45,8 @@ function Calculator({ entry, settings, onGoals }: { entry: CardFlips; settings: 
     const typedCents = typed === null ? payCents : parseDollars(typed);
 
     const cheaper = first?.cheaperCopies ?? 0, silent = card.unstatedCopies ?? 0;
-    const worth = flips.filter(isFlip), over = flips.filter(f => !isFlip(f));
+    const worth = flips.filter(isFlip);
+    const safe = { ...entry, card: { ...card, listings: profitableListings(card, settings) }, flips: worth };
     return <>
         <section className={styles.panel} data-area="answers">
             <dl className={styles.answers}>
@@ -89,14 +90,9 @@ function Calculator({ entry, settings, onGoals }: { entry: CardFlips; settings: 
             <button type="button" className={styles.link} onClick={onGoals}><Icon name="sliders" size={18} />Change your costs</button>
         </section>
         <section className={styles.panel} data-area="copies">
-            <h3>{worth.length ? "Buy one now" : flips.length ? "For sale now" : "None for sale right now"}</h3>
-            {worth.length > 0 && <Copies entry={entry} flips={worth} />}
-            {!flips.length && limitCents !== null && <p className={styles.note}>Worth buying if one is listed at {dollars(limitCents)} or less.</p>}
-            {over.length > 0 && <>
-                <p className={styles.note}>{over[0].verdict === "too-slow" ? `${worth.length ? "The rest would" : "These would"} likely take longer than ${wait(targets.sellWithinDays)} to resell.`
-                    : limitCents === null ? `No price makes ${dollars(targets.minProfitCents)} and ${wholePercent(targets.minReturn)} on this card.` : `${worth.length ? "The rest are" : "These are"} priced over ${dollars(limitCents)}.`}</p>
-                <Copies entry={entry} flips={over} quiet />
-            </>}
+            <h3>{worth.length ? "Buy one now" : "None for sale right now"}</h3>
+            {worth.length > 0 && <Copies entry={safe} flips={worth} />}
+            {!worth.length && limitCents !== null && <p className={styles.note}>Watch for a copy at {dollars(limitCents)} or less. These are not flips at today's prices.</p>}
         </section>
     </>;
 }

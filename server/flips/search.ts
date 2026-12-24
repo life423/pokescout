@@ -3,6 +3,7 @@ import { sellerSetName } from "../../shared/sets.ts";
 import type { CardPrinting } from "../../shared/market-value.ts";
 import { EBAY_SEARCH_CALL_CAP } from "../ebay/search-budget.ts";
 import { canonicalCatalogName } from "../identity/catalog-name.ts";
+import { ebayPriceCap } from "../../shared/calculators/ceiling.ts";
 import { TOO_CHEAP, type FlipKind, type FlipPrinting } from "./match.ts";
 
 // The eBay side of a flip search: one Browse call per card, most valuable card first.
@@ -51,17 +52,20 @@ export function flipQuery({ name, number, set }: CardPrinting, target: FlipKind)
     const printing = /^[a-z]{2,}\d+$/i.test(number) ? number : number.includes("/") ? `(${numbers(number).join(",")})` : `${number} ${sellerSetName(set).replace(/[^\p{L}\p{N}&' ]+/gu, " ")}`;
     return `${canonicalCatalogName(name)} ${printing}${slab}`.replace(/\s+/g, " ").slice(0, MAX_QUERY);
 }
-export function flipParameters(card: FlipCandidate, target: FlipKind): URLSearchParams {
+export function flipParameters(card: FlipCandidate, target: FlipKind, maxBuyCents?: number | null): URLSearchParams {
     const prices = guides(card);
-    // Far below the cheapest price are proxies, code cards and other cards; far above the best one nothing affects a flip.
-    const low = Math.floor(Math.min(...prices) * (target.kind === "raw" ? TOO_CHEAP : .25)), high = target.kind === "raw" ? Math.ceil(worth(card) * 1.5) : "";
+    // Far below the cheapest price are proxies, code cards and other cards.
+    const low = Math.floor(Math.min(...prices) * (target.kind === "raw" ? TOO_CHEAP : .25));
+    // Price-capped: Buy It Now at the ceiling, Best Offer up to 15% over it.
+    const high = maxBuyCents != null ? Math.ceil(ebayPriceCap(maxBuyCents) / 100) : target.kind === "raw" ? Math.ceil(worth(card) * 1.5) : "";
     const range = prices.length ? `,price:[${low}..${high}],priceCurrency:USD` : "";
     return listingParameters(flipQuery(card.printings[0]!.printing, target), "price", target, range);
 }
-/** The newest listings of a group of cards. */
-export function newestParameters({ query, cards }: { query: string; cards: readonly FlipCandidate[] }): URLSearchParams {
+/** The newest listings of a group of cards, capped at what those cards can still flip for. */
+export function newestParameters({ query, cards }: { query: string; cards: readonly FlipCandidate[] }, maxBuyCents?: number | null): URLSearchParams {
     const prices = cards.flatMap(guides);
-    return listingParameters(query, "newlyListed", { kind: "raw" }, `,price:[${Math.floor(Math.min(...prices) * TOO_CHEAP)}..${Math.ceil(Math.max(...prices))}],priceCurrency:USD`);
+    const high = maxBuyCents != null ? Math.ceil(ebayPriceCap(maxBuyCents) / 100) : Math.ceil(Math.max(...prices));
+    return listingParameters(query, "newlyListed", { kind: "raw" }, `,price:[${Math.floor(Math.min(...prices) * TOO_CHEAP)}..${high}],priceCurrency:USD`);
 }
 function listingParameters(q: string, sort: "price" | "newlyListed", target: FlipKind, range: string): URLSearchParams {
     return new URLSearchParams({

@@ -117,6 +117,11 @@
     --section-grade: var(--foil-lavender);
     --section-shop: var(--foil-pink);
     --section-flip: var(--verified);
+    /* Flip's main action is the bright cyan the rest of the app saves for foil. */
+    --flip-action: oklch(86.5% 0.115 207);
+    --flip-action-hover: oklch(89.7% 0.097 205);
+    --on-flip-action: oklch(22.8% 0.032 217);
+    --flip-summary: oklch(88% 0.023 283);
     /* Movers: ember is the section's own color (its nav pill). The data colors are separate. */
     --section-movers: oklch(80% 0.13 50);
     /* Movers data: market green up, coral down. Both below the deal in chroma and lightness; the coral

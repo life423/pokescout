@@ -85,30 +85,30 @@ test("Flip a card searches, opens cards, tries prices, keeps goals and fits ever
     await heading("7 flips in Delta Reign");
     await page.waitForFunction(() => document.activeElement?.getAttribute("data-card") === "me6-117");
 
-    // Goals: a bad value is refused by name, a good one reprices the list and survives a refresh.
-    await page.getByRole("button", { name: /Change/ }).click();
-    const dialog = page.getByRole("dialog", { name: "Goals and costs" });
-    await dialog.getByLabel("Make at least").fill("a lot");
-    await dialog.getByRole("button", { name: "Save" }).click();
+    // Filters: a bad value is refused by name, a good one reprices the list and survives a refresh.
+    await page.getByRole("button", { name: /Filters/ }).click();
+    const dialog = page.getByRole("dialog", { name: "Filters" });
+    await dialog.getByLabel("Min $").fill("a lot");
+    await dialog.getByRole("button", { name: "Apply" }).click();
     await dialog.getByText("Enter an amount like $20").waitFor();
-    // Taxes and fees are folded away, and open by themselves when one needs fixing.
-    const fee = dialog.getByLabel("eBay fee");
+    // Costs are folded away, and open by themselves when one needs fixing.
+    const fee = dialog.getByLabel("Fees");
     assert.equal(await fee.isVisible(), false);
-    await dialog.getByText("Taxes, fees and postage").click();
+    await dialog.getByText("Costs").click();
     const rate = await fee.inputValue();
     await fee.fill("a lot");
-    await dialog.getByText("Taxes, fees and postage").click();
-    await dialog.getByLabel("Make at least").fill("$30");
-    await dialog.getByRole("button", { name: "Save" }).click();
+    await dialog.getByText("Costs").click();
+    await dialog.getByLabel("Min $").fill("$30");
+    await dialog.getByRole("button", { name: "Apply" }).click();
     await dialog.getByText("Enter a percent from 0 to 99").waitFor();
     await fee.fill(rate);
-    await dialog.getByRole("button", { name: "Save" }).click();
+    await dialog.getByRole("button", { name: "Apply" }).click();
     await heading("3 flips in Delta Reign");
     await open("?view=flip&q=Delta+Reign");
     await heading("3 flips in Delta Reign");
-    await page.getByRole("button", { name: /Change/ }).click();
+    await page.getByRole("button", { name: /Filters/ }).click();
     await dialog.getByRole("button", { name: "Reset" }).click();
-    await dialog.getByRole("button", { name: "Save" }).click();
+    await dialog.getByRole("button", { name: "Apply" }).click();
     await heading("7 flips in Delta Reign");
 
     // One match goes straight to the card; a failed load can be tried again.

@@ -5,7 +5,8 @@ import type { FlipMarket } from "../../shared/calculators/market.ts";
 import { flipWatchEnabled } from "../../server/flips/enabled.ts";
 import type { FlipItem } from "../../server/flips/match.ts";
 import { EbayError } from "../../server/ebay/api.ts";
-import { findFlips, mostAtGuide } from "../../server/flips/run.ts";
+import { findFlips } from "../../server/flips/run.ts";
+import { guideCeiling } from "../../server/flips/ceiling.ts";
 import { flipParameters, newestParameters, numberGroups, type FlipCandidate } from "../../server/flips/search.ts";
 import { checkNewListings, newFlips, startFlipWatch, WATCH_DAILY_CALLS, type WatchDependencies, type WatchState } from "../../server/flips/watch.ts";
 
@@ -192,8 +193,8 @@ test("the watch needs both settings, keeps going after a failure and stops at sh
 });
 
 test("a copy that takes offers can ask for more and still get the full search", async () => {
-    const limit = mostAtGuide(100)! / 100, offers = (id: number, number: string, price: number): FlipItem => ({ ...listing(id, number, price), buyingOptions: ["FIXED_PRICE", "BEST_OFFER"] });
-    const run = watch({}, [listing(1, "1/200", Math.floor(limit * 1.15)), offers(2, "2/200", Math.floor(limit * 1.15)), offers(3, "3/200", Math.ceil(limit * 1.2))]);
+    const limit = (guideCeiling(100, { kind: "raw" }).breakEvenCents ?? 0) / 100, offers = (id: number, number: string, price: number): FlipItem => ({ ...listing(id, number, price), buyingOptions: ["FIXED_PRICE", "BEST_OFFER"] });
+    const run = watch({}, [listing(1, "1/200", Math.floor(limit * 1.15)), offers(2, "2/200", Math.floor(limit * 1.15)), offers(3, "3/200", Math.ceil(limit * 1.25))]);
     await checkNewListings(undefined, run.dependencies);
     assert.deepEqual(run.searched, [[2]]);
 });

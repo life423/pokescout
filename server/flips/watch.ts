@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import { cardFlips, isFlip, type FlipCard, type FlipMarket } from "../../shared/calculators/market.ts";
+import { cardFlips, FLIP_DEFAULTS, isFlip, type FlipCard, type FlipMarket } from "../../shared/calculators/market.ts";
 import { MAX_OFFER_DISCOUNT } from "../../shared/calculators/flip.ts";
 import type { ConditionCode } from "../../shared/photo-grade.ts";
 import { NEW_QUERY } from "../../shared/flips.ts";
@@ -22,9 +22,10 @@ import { readDataFile } from "../storage/data-file.ts";
 import { popularCandidates } from "./catalog.ts";
 import { flipWatchEnabled } from "./enabled.ts";
 import { matchListings, type FlipItem } from "./match.ts";
-import { ANY_FLIP, findFlips, FLIP_CREDIT_CAP, mostAtGuide, PRICED_CARDS } from "./run.ts";
+import { ANY_FLIP, findFlips, FLIP_CREDIT_CAP, PRICED_CARDS } from "./run.ts";
+import { bestCeiling, guideCeiling, liquidCards, type CeilingRow } from "./ceiling.ts";
 import { askSeller, checkPhotos } from "./photos.ts";
-import { flipParameters, newestParameters, numberGroups, PHOTO_CHECKS, type FlipCandidate } from "./search.ts";
+import { newestParameters, numberGroups, PHOTO_CHECKS, type FlipCandidate } from "./search.ts";
 
 // Watches the fast-selling cards for new listings. A bargain on a card everyone wants sells soon after
 // it's listed, so a search now and then misses it. One eBay call covers about ten cards' newest
@@ -134,11 +135,15 @@ export async function checkNewListings(signal?: AbortSignal, dependencies: Parti
     const scanId = randomUUID(), fullId = randomUUID();
     let state: WatchState = { ...saved, calls };
     try {
+        let ceilings = new Map<number, CeilingRow[]>();
         const { cards, missed, newest } = await withShippingDestination(() => withProviderContext({ searchId: scanId, creditCap: FLIP_CREDIT_CAP }, async () => {
-            const { cards, missed } = await candidates(signal), limit = createLimiter(3);
+            const looked = await candidates(signal), liquid = await liquidCards(looked.cards, { kind: "raw" }, FLIP_DEFAULTS);
+            ceilings = liquid.ceilings;
+            const { missed } = looked, cards = liquid.cards, limit = createLimiter(3);
             const pages = await Promise.all(numberGroups(cards).map(group => limit(async () => {
                 signal?.throwIfAborted();
-                return { group, items: (await browse(newestParameters(group), signal)).itemSummaries ?? [] };
+                const cap = Math.max(0, ...group.cards.map(card => { const best = bestCeiling(ceilings.get(card.cardId) ?? []); return best ? (best.source === "saved" ? best.maxBuyCents : best.breakEvenCents ?? best.maxBuyCents) ?? 0 : 0; })) || null;
+                return { group, items: (await browse(newestParameters(group, cap), signal)).itemSummaries ?? [] };
             })));
             return { missed, cards: pages.flatMap(({ group }) => group.cards), newest: pages.flatMap(({ group, items }) => matchListings(items, group.cards.flatMap(card => card.printings), { kind: "raw" }, started, quoteShipping)
                 .map(match => ({ match, card: group.cards.find(card => card.printings.some(({ printing }) => printing === match.printing))! }))) };
@@ -149,7 +154,8 @@ export async function checkNewListings(signal?: AbortSignal, dependencies: Parti
         // New copies the catalog's price says could be flips, best first.
         const handled = new Set(saved.handled), failed = new Set(saved.failed), promising = new Map<FlipCandidate, string[]>();
         const ratioOf = ({ match: { listing, printing }, card }: typeof newest[number], condition: ConditionCode | null) => {
-            const guide = condition && card.printings.find(entry => entry.printing === printing)!.guide[condition], most = guide ? mostAtGuide(guide) : null;
+            if (!condition) return Infinity;
+            const rows = ceilings.get(card.cardId), ceiling = rows?.find(row => row.condition === condition), most = ceiling ? (ceiling.source === "saved" ? ceiling.maxBuyCents : ceiling.breakEvenCents ?? ceiling.maxBuyCents) : (card.printings.find(entry => entry.printing === printing)!.guide[condition] ? guideCeiling(card.printings.find(entry => entry.printing === printing)!.guide[condition]!, { kind: "raw" }).maxBuyCents : null);
             return most === null ? Infinity : (listing.itemCents + (listing.shippingCents ?? 0)) / most;
         };
         const nearEnough = ({ match }: typeof newest[number]) => match.listing.acceptsOffers ? NEAR_ENOUGH_WITH_OFFER : NEAR_ENOUGH;
@@ -223,7 +229,10 @@ export async function checkNewListings(signal?: AbortSignal, dependencies: Parti
         const settled = (key: string) => !unsettled.has(key) && (all || looked.has(key));
         const done = [...ruledOut, ...searched.flatMap(card => promising.get(card) ?? []).filter(key => settled(key))];
         // An earlier find stays while this check couldn't tell: its card or page wasn't read, or the copy is still there at its price, unchecked.
-        const pageRead = (find: Find) => searched.some(card => card.cardId === find.cardId && read.has(String(flipParameters(card, { kind: "raw" }))));
+        const pageRead = (find: Find) => {
+            const card = searched.find(entry => entry.cardId === find.cardId);
+            return Boolean(card && [...read].some(key => decodeURIComponent(key).includes(card.printings[0]!.printing.number)));
+        };
         const kept = saved.finds.filter(find => {
             if (started.getTime() - seenAt(find) >= SHOW_FOR_MS || finds.some(({ card }) => card.id === find.card.id)) return false;
             if (!pageRead(find)) return missed > 0 || cards.some(({ cardId }) => cardId === find.cardId);
