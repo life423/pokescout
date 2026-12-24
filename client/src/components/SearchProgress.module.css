@@ -109,11 +109,14 @@
 .stop { justify-self: start; min-height: var(--tap); padding: 0; border: 0; background: none; color: var(--quiet-action); font-size: var(--text-sm); cursor: pointer; }
 .stop:hover { color: var(--text); }
 
-@media (max-width: 40rem) { .panel { padding: 16px; } .panel:not([data-has-picks]) .headline { min-height: 59px; align-content: flex-start; } .panel:not([data-has-picks]) .funnel { min-height: 60px; align-content: flex-start; align-items: center; } .stageLabel { display: none; }.track li[aria-current="step"] .stageLabel { display: block; overflow: visible; } }
+@media (max-width: 40rem) { .panel { grid-template-columns: minmax(0, 1fr); padding: 16px; } .panel:not([data-has-picks]) .headline { min-height: 59px; align-content: flex-start; } .panel:not([data-has-picks]) .funnel { min-height: 60px; align-content: flex-start; align-items: center; } .stageLabel { display: none; }.track li[aria-current="step"] .stageLabel { display: block; overflow: visible; } }
 
 @media (max-width: 26rem) { .panel:not([data-has-picks]) .headline { min-height: 84px; } }
-/* The smallest phones: the four counts keep two lines instead of growing to four. */
-@media (max-width: 23rem) { .panel:not([data-has-picks]) .funnel { display: grid; grid-template-columns: auto auto; justify-content: space-between; gap: 6px 4px; font-size: var(--text-xs); white-space: nowrap; } .panel:not([data-has-picks]) .arrow { display: none; } .ruledCount { gap: 5px; padding: 0 8px 0 6px; } .ruledCount .count { gap: 4px; } .ruledCount .stack span + span { margin-left: -15px; } }
+/* The four counts keep two lines, two by two, however large they grow. */
+@media (max-width: 26rem) { .panel:not([data-has-picks]) .funnel { display: grid; grid-template-columns: auto auto; justify-content: space-between; gap: 6px 4px; white-space: nowrap; } .panel:not([data-has-picks]) .arrow { display: none; }
+    .ruledCount { gap: 5px; padding: 0 8px 0 6px; } .ruledCount .count { gap: 4px; } .ruledCount .stack span + span { display: none; } }
+@media (max-width: 24rem) { .panel:not([data-has-picks]) .funnel { font-size: var(--text-xs); } }
+@media (max-width: 21rem) { .panel:not([data-has-picks]) .count { gap: 3px; letter-spacing: -0.02em; } .panel:not([data-has-picks]) .count strong { font-size: var(--text-sm); } .ruledCount { padding-left: 10px; } .ruledCount .stack { display: none; } }
 
 /* Hover or focus a photo for a larger look. */
 .sheet li { cursor: zoom-in; }
