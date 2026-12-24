@@ -7,7 +7,7 @@ import { CardSearch, type SearchGate, type SearchStart } from "./components/find
 import { SignIn } from "./components/account/SignIn";
 import { AccountMenu, type MenuItem } from "./components/account/AccountMenu";
 import { HistoryPage } from "./components/history/HistoryPage.tsx";
-import { PAGE_ICONS } from "./page-icons.tsx";
+import { OPEN_ICONS, PAGE_ICONS } from "./page-icons.tsx";
 import { HeaderLinks } from "./components/common/HeaderLinks";
 import { ReplayBanner } from "./components/find/ReplayBanner";
 import { PhotoGrader } from "./components/grade/PhotoGrader";
@@ -177,7 +177,7 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
                 <span className={styles.navIndicator} aria-hidden="true" />
                 {tabs.map(item => <button key={item.view} type="button" className={styles.navButton} data-section={item.view} aria-current={tab === item.view ? "page" : undefined}
                     onClick={() => openPage(item.view)}>
-                    <span className={styles.navPill}><svg className={styles.navIcon} viewBox="0 0 24 24" aria-hidden="true">{item.icon}</svg></span><span className={styles.navLong}>{item.label}</span><span className={styles.navShort}>{item.short}</span>
+                    <span className={styles.navPill}><svg className={styles.navIcon} viewBox="0 0 24 24" aria-hidden="true">{phone && tab === item.view && OPEN_ICONS[item.view] || item.icon}</svg></span><span className={styles.navLong}>{item.label}</span><span className={styles.navShort}>{item.short}</span>
                 </button>)}
             </nav>
             {account.account && (wide ? <HeaderLinks items={[history, ...tools, { label: "Sign out", onSelect: leave }]} />

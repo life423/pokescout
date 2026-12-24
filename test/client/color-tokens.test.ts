@@ -133,6 +133,24 @@ test("control outlines and signal colors reach 3:1 against the surfaces they sit
     }
 });
 
+test("the phone's bars read over anything that scrolls behind them", () => {
+    const glass = (name: string): [Lch, number] => {
+        const match = resolve(name).match(/^oklch\(([\d.]+)%\s+([\d.]+)\s+([\d.]+)\s*\/\s*([\d.]+)\)$/);
+        assert.ok(match, `--${name} is a see-through oklch() color`);
+        return [[Number(match[1]) / 100, Number(match[2]), Number(match[3])], Number(match[4])];
+    };
+    // Browsers blend see-through layers in display values, not linear light.
+    const over = (name: string, under: Rgb): Rgb => {
+        const [color, alpha] = glass(name), top = linear(color).map(encode), base = under.map(encode);
+        return top.map((v, i) => decode(v * alpha + base[i] * (1 - alpha))) as Rgb;
+    };
+    // The worst case is a white card straight behind the bar, on a phone that can't blur it.
+    const icon = over("bar-fade-icon", [1, 1, 1]), label = over("bar-fade-label", [1, 1, 1]), button = over("bar-button", paint("bg"));
+    for (const [text, background, floor] of [["text-soft", icon, 3], ["primary", icon, 3], ["text-soft", label, 4.5], ["text", label, 4.5], ["text-soft", button, 4.5], ["primary", button, 4.5]] as [string, Paint, number][]) {
+        assert.ok(wcag(text, background) >= floor, `--${text}: WCAG ${wcag(text, background).toFixed(2)}`);
+    }
+});
+
 test("the verified deal is the most chromatic color in the interface", () => {
     const deal = lch("deal")[1];
     for (const name of ["warning", "error", "error-text", "focus", "link", "grade", "foil-cyan", "foil-lavender", "foil-pink", "foil-gold", "foil-mint", "move-up", "move-down"]) {
