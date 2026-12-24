@@ -427,6 +427,21 @@ function titleReadings(title: string): Reading[] {
     return observations;
 }
 
+/** Whether the title says 1st Edition, in words or as "1st Ed", without denying or questioning it. */
+const claimsFirstEdition = (title: string) => [...title.matchAll(/\b(?:1st|first)[ -]*ed(?:ition)?\b/gi)].some(match =>
+    !/\b(?:not|non|no|without)(?: an?)?\s*$/i.test(title.slice(0, match.index)) && !/^\.?\s*\?/.test(title.slice(match.index + match[0].length)));
+
+/** The first look sees one small photo, where the 1st Edition stamp can be too small to read. When the title says 1st Edition, a
+ * missing stamp there is unsettled, and the full check decides from every photo at full size. All other readings stand. */
+function withStampUnsettled(reading: Extraction, criteria: Required<CardSearchRequest>, title: string): Extraction {
+    if (criteria.grader !== "raw" || criteria.edition !== "first-edition" || !claimsFirstEdition(title)) return reading;
+    const printing = reading.printingAssessment;
+    return { ...reading,
+        observations: reading.observations.filter(item => item.field !== "edition" || item.source !== "photo" || same("edition", item.value, "first-edition")),
+        ...(printing && { printingAssessment: { ...printing, edition: printing.edition === "first-edition" ? printing.edition : null,
+            observations: printing.observations.map(item => item.feature === "edition-stamp" && item.value === "absent" ? { ...item, value: "unreadable" as const } : item) } }) };
+}
+
 const QUESTION_FIELDS: Record<string, IdentityField> = {
     "The exact card name is not confirmed in item specifics.": "name",
     "English language is not confirmed in item specifics.": "language",
@@ -1303,7 +1318,8 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
             if (mode === "verify") return verifyGrade();
             if (mode !== "initial") {
                 resultMode = "deep";
-                const priorReading = reusedReading ?? { observations: [], issues: [] };
+                const priorReading = !reusedReading ? { observations: [], issues: [] } :
+                    identityAnalysis === "full-photo-assessment" ? reusedReading : withStampUnsettled(reusedReading, criteria, details.title);
                 const priorIdentity = await reconcile(priorReading, reusedReading ? photos : []);
                 identityTriage = photographicConflict(priorIdentity, priorReading) ? "rejected" : reusedReading ? "plausible" : undefined;
                 if (identityTriage === "plausible" && priorIdentity.verdict === "conflicting-evidence") priorIdentity.verdict = "unclear";
@@ -1440,8 +1456,9 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 if (!(error instanceof ListingReviewError)) throw error;
                 reading = recoverIdentityEvidence(output, details, images.length); valid = false;
             }
-            const identity = await reconcile(reading, identityPhotos);
-            const rejected = photographicConflict(identity, reading);
+            const firstLook = identityAnalysis === "full-photo-assessment" ? reading : withStampUnsettled(reading, criteria, details.title);
+            const identity = await reconcile(firstLook, identityPhotos);
+            const rejected = photographicConflict(identity, firstLook);
             identityTriage = rejected ? "rejected" : valid ? "plausible" : undefined;
             if (valid && !rejected && identity.verdict === "conflicting-evidence") {
                 // Seller text can disagree with the requested printing without

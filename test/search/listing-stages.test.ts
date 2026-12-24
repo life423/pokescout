@@ -1603,3 +1603,41 @@ test("a delivery cost found after the full check makes the same reading comparab
     assert.equal(saved?.review.eligibleForComparison, true, "the comparison reads the saved review");
     assert.equal(saved?.review.refreshedTerms?.total, 29);
 });
+
+test("a 1st Edition stamp missed in the small first photo is settled by the full photos when the title says 1st Edition", async () => {
+    const target = parseCardSearch({ name: "Dark Raichu", number: "83/82", set: "Team Rocket", finish: "holo", edition: "first-edition", condition: "any" });
+    const seen = (stamp: "present" | "absent") => {
+        const photo = (field: string, value: string) => ({ field, value, source: "photo", photoIndex: 1, evidence: "Photo shows " + value });
+        const mark = (feature: string, value: string, evidence: string) => ({ feature, value, photoIndices: [1], evidence });
+        return { observations: [...Object.entries({ name: "Dark Raichu", number: "83/82", language: "English", set: "Team Rocket", finish: "holo",
+            edition: stamp === "present" ? "first-edition" : "unlimited" }).map(([field, value]) => photo(field, value))], issues: [], unreadableFields: ["year", "grader", "grade"],
+        printingAssessment: { release: "other", edition: null, confidence: "high", observations: [mark("anniversary-mark", "absent", "No Pikachu logo"), mark("expansion-symbol", "present", "Team Rocket R symbol"),
+            mark("copyright-line", "present", "1999-2000 Wizards"), mark("edition-stamp", stamp, "Stamp area below the artwork: " + stamp), mark("front-layout", "present", "Complete card front"), mark("variant-stamp", "absent", "No extra stamp")] } };
+    };
+    const look = async (title: string, full: "present" | "absent", first: "present" | "absent" = "absent") => {
+        const store = receiptStore(), calls: string[] = [];
+        const reviewer = createListingReviewer({ ...base, ...store, details: async () => ({ ...details, title, aspects: {} }), read: async (request: any) => {
+            calls.push(request.schemaName);
+            return request.schemaName === "listing_full_assessment_v2" ? fullOutput(seen(full) as any) : seen(first);
+        } });
+        const initial = await reviewer({ ...input, criteria: target });
+        return { initial, deep: await reviewer({ ...input, criteria: target, mode: "deep" }), calls: calls.length };
+    };
+    for (const title of ["Dark Raichu 83/82 1st Edition Team Rocket Holo", "Dark Raichu 83/82 1st Ed. Holo", "First Edition Dark Raichu 83/82"]) {
+        const found = await look(title, "present");
+        assert.equal(found.initial.identityTriage, "plausible", title);
+        assert.equal(found.initial.eligibleForComparison, false, title);
+        assert.equal(found.deep.identityTriage, "plausible", title);
+        assert.equal(found.deep.resolvedIdentity?.find(item => item.field === "edition")?.value, "first-edition", title);
+        assert.equal(found.deep.eligibleForComparison, true, title);
+        // The title only earns the closer look. The full photos can still show an Unlimited card.
+        const unlimited = await look(title, "absent");
+        assert.equal(unlimited.deep.identityTriage, "rejected", title);
+        assert.equal(unlimited.deep.eligibleForComparison, false, title);
+    }
+    for (const title of ["Dark Raichu 83/82 Team Rocket Holo", "Dark Raichu 83/82 not 1st Edition", "Dark Raichu 83/82 1st Edition?", "Dark Raichu 83/82 Unlimited"]) {
+        const plain = await look(title, "present");
+        assert.equal(plain.initial.identityTriage, "rejected", title);
+        assert.equal(plain.calls, 1, title);
+    }
+});
