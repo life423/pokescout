@@ -36,14 +36,17 @@ test("Back closes what's open, then goes back a page, and photos taken for a gra
     };
     await start();
     const tabs = page.getByRole("navigation", { name: "Workspace" }), tab = name => tabs.getByRole("button", { name });
-    const on = async name => { await tabs.locator('[aria-current="page"]', { hasText: name }).waitFor(); };
+    // Movers has no tab on a phone: Value's stays lit, so its own headline says it is showing.
+    const moversTitle = page.getByRole("heading", { level: 1, name: /^Biggest (gainers|losers)/ });
+    const on = async name => { await tabs.locator('[aria-current="page"]', { hasText: name === "Movers" ? "Value" : name }).waitFor(); await moversTitle.waitFor({ state: name === "Movers" ? "visible" : "detached" }); };
+    const openMovers = async () => { await page.getByRole("button", { name: "Menu", exact: true }).click(); await page.getByRole("button", { name: "Movers", exact: true }).click(); await on("Movers"); };
     // What MainActivity.java asks on the phone's Back button.
     const back = async () => { const answer = await page.evaluate(() => window.__pokescoutBack()); await page.waitForTimeout(150); return answer; };
 
     await on("Find");
     assert.equal(await back(), false, "the first page has nothing behind it, so the app goes to the background");
     await tab("Value").click(); await on("Value");
-    await tab("Movers").click(); await on("Movers");
+    await openMovers();
     assert.equal(await back(), true); await on("Value");
     await page.goBack(); await on("Find");
     assert.equal(await back(), false);
@@ -53,7 +56,7 @@ test("Back closes what's open, then goes back a page, and photos taken for a gra
     await tab("Find").click(); await on("Find");
     const filter = page.locator('[aria-controls="search-option-panel"]').first();
     await filter.click(); assert.equal(await filter.getAttribute("aria-expanded"), "true");
-    await tab("Movers").click(); await on("Movers");
+    await openMovers();
     assert.equal(await back(), true); await on("Find");
     assert.equal(await filter.getAttribute("aria-expanded"), "true");
     assert.equal(await back(), true); await on("Find");
@@ -92,7 +95,7 @@ test("Back closes what's open, then goes back a page, and photos taken for a gra
     const taken = page.locator('main img[src^="data:image"]');
     await taken.first().waitFor();
     const count = await taken.count();
-    await tab("Movers").click(); await on("Movers");
+    await openMovers();
     assert.equal(await taken.first().isVisible(), false);
     assert.equal(await back(), true); await on("Grade");
     assert.equal(await taken.count(), count); assert.equal(await taken.first().isVisible(), true, "the photo is still there");

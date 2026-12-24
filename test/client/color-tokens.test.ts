@@ -142,7 +142,7 @@ test("Movers up and down stay apart for color-blind viewers", () => {
         const gap = distance(simulate(up, matrix), simulate(down, matrix));
         assert.ok(gap >= 12, `${kind}: up and down are ΔE ${gap.toFixed(1)} apart`);
     }
-    const page = fs.readFileSync(path.join(root, "client/src/components/movers/MoversPage.tsx"), "utf8");
+    const page = fs.readFileSync(path.join(root, "client/src/components/movers/parts.tsx"), "utf8");
     assert.match(page, /<Arrow direction=\{direction\}/, "every move shows its ▲/▼ arrow");
     assert.ok(lch("move-up")[0] < lch("deal")[0], "rising green stays darker than the deal");
     assert.ok(lch("move-down")[0] > lch("error")[0] && lch("move-down")[1] < lch("error")[1], "falling coral stays lighter and softer than the error red");

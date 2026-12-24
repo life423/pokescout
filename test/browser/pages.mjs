@@ -45,7 +45,9 @@ test("every page names itself in the browser tab, and a phone's tabs never cover
     };
     await open("");
     for (const [tab, title] of Object.entries(TITLES)) {
-        await tabs.getByRole("button", { name: tab }).tap();
+        // Movers has no tab on a phone; the menu opens it, as Check value's "See all" does.
+        if (tab === "Movers") await page.getByRole("button", { name: "Menu", exact: true }).tap();
+        await (tab === "Movers" ? page : tabs).getByRole("button", { name: tab }).tap();
         await titled(title);
         await clear(title, page.locator("footer").last());
     }
