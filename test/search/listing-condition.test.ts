@@ -520,3 +520,18 @@ test("barely visible flaws lower a grade gently and never add up to visible wear
 test("the listing search's own wear scale is unchanged, so saved photo checks still answer", () => {
     assert.deepEqual(CONDITION_SCHEMA.properties.findings.items.properties.severity.enum, ["none-visible", "minor", "moderate", "major", "unassessable"]);
 });
+
+test("saying neither face shows a crease is not a crease, and lines across the foil are not folds", () => {
+    const finding = (area: string, detail: string, severity = "none-visible", photo = 1) => ({ area, detail, severity, photoIndices: [photo] });
+    const read = (front: string, severity = "none-visible", summary = "Clean card.") => validateConditionAssessment({ grade: 8, cgcGrade: 8, condition: "near-mint", confidence: "medium", summary,
+        coverage: { front: true, back: true, surface: true }, findings: [finding("front", front, severity), finding("back", "The back is clean.", "none-visible", 2),
+            finding("corners", "Sharp corners."), finding("edges", "Clean edges."), finding("surface", "Clean surface.")] }, 2);
+    for (const text of ["Neither face shows a crease.", "Neither face shows a clear crease, dent or tear.", "Neither the front nor the back shows a bend.", "None of the photos show a crease."]) {
+        assert.equal(read(text).grade, 8, text);
+        assert.equal(read("The front is clean.", "none-visible", text).grade, 8, text);
+    }
+    assert.equal(read("Neither corner is clean and a crease crosses the border.", "major").grade, 3);
+    assert.equal(read("Neither face shows glare, and a crease crosses the lower border.", "major").grade, 3);
+    assert.equal(typeof read("Fine lines cross the foil pattern at the left of the artwork.", "minor").grade, "number");
+    assert.equal(read("Several lines cross the artwork and border.", "minor").grade, null, "lines that may be folds still need another look");
+});

@@ -123,9 +123,11 @@ export function validateConditionAssessment(input: unknown, photoCount: number, 
     // matching back mark. Keep identified print lines and reflections separate.
     const crossing = /\b(?:lines|(?:line[- ]like|linear) marks)\s+(?:(?:run|extend|running|extending) )?(?:cross(?:ing)?|across)\b[^.!?;]{0,70}\b(?:artwork|illustration|border|header|card face)\b/i;
     const resolved = /\b(?:lines|marks) (?:are|were|confirmed as) (?:clearly )?(?:print lines|scratches|reflections?|glare)\b|\bmove with (?:the )?(?:(?:sleeve|holder) )?(?:reflection|glare)\b/i;
+    // Lines said to cross the foil or its pattern are scratches in the holo, which the wear limits already cover.
+    const inFoil = /\b(?:lines|marks)\s+(?:(?:run|extend|running|extending) )?(?:cross(?:ing)?|across) (?:the |its )?(?:(?:front|back|lower|upper|left|right|dark|shiny|printed) ){0,2}(?:holo\w*|foil)\b/i;
     if (!findings.some(observedCrease) && !resolved.test(reading.summary) && findings.some(f =>
         (f.area === "front" || f.area === "surface" || f.area === "back") && f.photoIndices.length &&
-        !resolved.test(f.detail) && f.detail.split(/[.!?;]/).some(part => crossing.test(part) &&
+        !resolved.test(f.detail) && f.detail.split(/[.!?;]/).some(part => crossing.test(part) && !inFoil.test(part) &&
             !/\b(?:(?:no|without) (?:visible |clear |pale )?(?:lines|marks|linear marks)|print(?:ed|ing)? lines|on the sleeve|on the holder|(?:sleeve|holder) (?:has|shows))\b/i.test(part))))
         return { ...reading, ...noGrades, condition: null, confidence: "low",
             summary: "Several lines cross the card. Another angle is needed to tell whether they are folds." };
@@ -147,6 +149,9 @@ export function validateConditionAssessment(input: unknown, photoCount: number, 
 function photoClaim(part: string): string {
     return part.toLowerCase()
         .replace(/\b(?:creas(?:e[ds]?|ing)|bend(?:s|ing)?|bent|fold(?:ed|s|ing)?)\b/g, "fold")
+        // "Neither face shows a crease" says there is none. Only this plain form: "neither corner is clean and a crease shows" is damage.
+        .replace(/\bneither (?:face|side|photo|surface|(?:the )?front nor (?:the )?back)(?: of the card)?(?: clearly| obviously| definitely)? (?:shows?|has|displays?|reveals?)(?= )/g, "no")
+        .replace(/\bnone of the (?:photos|views|images)(?: clearly)? shows?(?= )/g, "no")
         .replace(/\b(?:no|without|not a|not an)\s+(?:(?:a|an|any|other|evidence of|visible|definite|clear|obvious|distinct|clearly|identifiable|discernible|observed|apparent|deep|severe|major|minor|large|noticeable|prominent|card|corner|surface|holo|foil|scratch(?:es)?|scuffs?|marks?|stains?|dents?|damage|fold|or|and)[\s,]+){0,12}fold\b(?![- ]like\b)/g, "no mark")
         .replace(/\b(card|copy) in (?:a |the )?(?:clear )?(?:sleeve|holder|toploader)\b/g, "$1");
 }
