@@ -94,7 +94,7 @@ export function valueRoutes(deps = { value: valueCard, prices: cardPrices, find:
             const value = await deps.value({ catalogId, finish: finishOf(req.body?.finish), firstEdition: req.body?.firstEdition === true,
                 target, ...(stream && { onPrimary }) }, signal);
             if (signal.aborted) return;
-            if (res.headersSent) res.end(JSON.stringify({ sold: value.sold }) + "\n");
+            if (res.headersSent) res.end(JSON.stringify({ sold: value.sold, pokescout: value.pokescout }) + "\n");
             else res.json(value);
         } catch (error) {
             if (res.headersSent) res.end();

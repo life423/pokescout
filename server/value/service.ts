@@ -27,6 +27,7 @@ import { CONDITION_CODES, valueConditionForFilter } from "../../shared/photo-gra
 import { checkSales, needsRead } from "./clean.ts";
 import { READ_BATCH, readTitles } from "./condition.ts";
 import { estimateValue } from "./estimate.ts";
+import { pokescoutPrice } from "../../shared/pokescout-price.ts";
 import { closedDayEstimate, dayObservation, daySeries, readDays } from "./daily-estimate.ts";
 import { loadConditionHistory, loadVolume, parseConditionPrices, VOLUME_PERIODS, volumeRowsPerDay } from "./market-data.ts";
 import { createSeriesStore, seriesRows, seriesStore } from "./series-store.ts";
@@ -169,6 +170,13 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
             result.pokescoutDays = prior;
         }
         result.sold = await soldSummaries(result, null);
+        // Our own price: from the sales now, then with JustTCG's market price once it answers.
+        const priced = () => {
+            if (request.target.kind === "raw" && request.target.condition === "any") return;
+            const quote = result.sold?.find(row => row.source === "justtcg")?.cents;
+            result.pokescout = pokescoutPrice(request.target, checked.filter(sale => sale.counted), today, quote ? quote / 100 : null);
+        };
+        priced();
         observe(() => ({ table: "value_snapshots", key: digest(JSON.stringify([id, printing.variant, request.target, result.checkedAt])),
             data: { printing: projectPrinting(printing), variant: printing.variant, target: request.target, checkedAt: result.checkedAt,
                 price: estimate.price, salesUsed: estimate.salesUsed, conditions, tcgplayer } }));
@@ -176,6 +184,7 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
         if (opinion) {
             request.onPrimary?.(result);
             result.sold = await soldSummaries(result, opinion);
+            priced();
             // The same reply prices every condition and grade of this printing, more than the page shows. Already in hand: no wait, no call.
             const quotes = await opinion.quotes(printing).catch(() => []);
             if (quotes.length) observe(() => quoteDayObservation(printing, result.checkedAt, quotes));

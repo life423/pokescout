@@ -4,21 +4,25 @@ import { mixedPrice, targetLabel, type CheckedSale, type ConditionSales, type Sa
 import { centralDay } from "../central-day.ts";
 import { priceOn } from "../../../shared/sale-price.ts";
 import { CONDITION_CODES, CONDITION_NAMES, type ConditionCode } from "../../../shared/photo-grade.ts";
-import { estimateLine, evidenceText, spreadLabels, type EstimateDay } from "./pokescout-estimate.ts";
+import { KIND_SALES, salesByType } from "../../../shared/pokescout-price.ts";
+import { basisText, pokescoutLine, spreadLabels } from "./pokescout-estimate.ts";
 import { rollingMedian, WINDOW_SALES, type LinePoint } from "./sale-line.ts";
-import { dollars, paceSentence, salesByType, saleSample, TYPE_LINE_SALES, typeSentence } from "./sale-sentences.ts";
+import { dollars, paceSentence, saleSample, typeSentence } from "./sale-sentences.ts";
 import styles from "./CardValue.module.css";
 import { StockPhoto } from "./StockPhoto.tsx";
 
-// One card's value, laid out by Andrew's rules for this page (test/client/check-value-rules.test.ts checks them):
-// - Two estimates, each labeled with its source, never blended: sold listings first, then TCGplayer.
+// One card's value, laid out by Andrew's rules for this page:
+// - Pokescout's own price leads, in violet: what a copy sells for with Buy It Now, and what it goes for at auction beside it
+//   (shared/pokescout-price.ts). It needs one condition or grade, so Any asks for one. Mint says there is no price yet: it
+//   may only come from sold copies whose photos we graded Mint.
+// - Below it two smaller prices, each labeled with its source: sold listings first, then TCGplayer. Any shows these alone.
 //   A graded card has only ours; the TCGplayer side says plainly that TCGplayer doesn't price graded cards.
 // - Condition chips (Any, NM, LP, MP, HP, DMG) and graded chips with a grade menu sit together under the prices.
 // - The chart has one TCGplayer line (cyan) and one eBay line (gold), both solid and unbroken, over the same stretch of
 //   days, with dates along the bottom and a readout that follows the pointer. No dots, no dashes. Only real data is drawn:
 //   when a card's history starts later than the range, the chart starts there and says so.
-// - When the panel is given Pokescout estimates, the chart adds them as a third line: one solid, unbroken violet line in a
-//   single style (Andrew, Dec 22). What backs a day is said in the tooltip only. The two source lines keep their own look. Without estimates the chart is unchanged.
+// - Our price is the chart's third line: one solid, unbroken violet line in a single style (Andrew, Dec 22). What backs a
+//   day is said in the tooltip only.
 // - A switch above the chart shows the market price (the default) or auctions against Buy It Now, two eBay lines (Andrew, Dec 23).
 //   Every line is named at its right end with its latest price. How often the card sells is a sentence, not bars.
 // - Sources come in two tabs, eBay sales and TCGplayer. No lists of left-out sales, no shares, no process notes,
@@ -42,6 +46,7 @@ export interface ValueSuggestion { label: string; target: ValueTarget }
 const targetKey = (target: ValueTarget) => target.kind === "raw" ? `raw:${target.condition}` : `graded:${target.grader}:${Number(target.grade)}:${target.qualifier ?? ""}`;
 const sameTarget = (a: ValueTarget, b: ValueTarget) => targetKey(a) === targetKey(b);
 const ANY: ValueTarget = { kind: "raw", condition: "any" };
+export const NEAR_MINT: ValueTarget = { kind: "raw", condition: "NM" };
 /** The grades either side of one, for "try PSA 6 or PSA 8" when a grade has too few sales. */
 function nearbyGrades(target: Extract<ValueTarget, { kind: "graded" }>): ValueTarget[] {
     const grades = gradesFor(target.grader), at = grades.indexOf(target.grade);
@@ -53,16 +58,15 @@ const mixText = (mix: CardValue["mix"]) => Object.entries(mix).sort((a, b) => b[
 /** What the panel shows of the card before its value arrives. */
 export interface ValueCard { name: string; set: string; number: string; finish: keyof typeof FINISH_NAMES; firstEdition?: boolean; edition?: CardValue["printing"]["edition"]; image: string | null }
 
-export function CardValuePanel({ catalogId, finish, expectedEdition, firstEdition = expectedEdition === "first-edition", initialTarget, suggestions = [], card, onChangePrinting, estimatesFor, showEstimates = false }: {
+export function CardValuePanel({ catalogId, finish, expectedEdition, firstEdition = expectedEdition === "first-edition", initialTarget, suggestions = [], card, onChangePrinting }: {
     catalogId: string; finish?: string; firstEdition?: boolean; initialTarget?: ValueTarget; suggestions?: ValueSuggestion[];
     card?: ValueCard; expectedEdition?: ValueCard["edition"]; onChangePrinting?: () => void;
-    /** Pokescout's line stays off the chart until Andrew approves its price. The server still records its days. */
-    showEstimates?: boolean;
-    /** Optional local preview, used in place of the answer's own daily estimates. */
-    estimatesFor?: (target: ValueTarget) => EstimateDay[] | undefined;
 }) {
     // Opens on "Any condition" unless a scan or a search named one.
     const [target, setTarget] = useState<ValueTarget>(initialTarget ?? ANY);
+    // Mint has no price of its own yet. Choosing it reads Near Mint, the closest price there is.
+    const [mint, setMint] = useState(false);
+    const pick = (next: ValueTarget) => { setMint(false); setTarget(next); };
     // Every selection's answer is kept, so going back to one is instant.
     const answers = useRef(new Map<string, CardValue>());
     const [, setVersion] = useState(0);
@@ -70,7 +74,7 @@ export function CardValuePanel({ catalogId, finish, expectedEdition, firstEditio
     const [attempt, setAttempt] = useState(0);
     const [prices, setPrices] = useState<CardPrices | null>(null);
     const [view, setView] = useState<ChartView>("all");
-    useEffect(() => { if (initialTarget) setTarget(initialTarget); }, [initialTarget && targetKey(initialTarget)]);
+    useEffect(() => { if (initialTarget) pick(initialTarget); }, [initialTarget && targetKey(initialTarget)]);
     useEffect(() => { answers.current.clear(); setVersion(n => n + 1); setPrices(null); }, [catalogId, finish, firstEdition]);
     // TCGplayer's side first: one cached catalog read, so it shows while the eBay sales are still being read.
     useEffect(() => {
@@ -109,13 +113,7 @@ export function CardValuePanel({ catalogId, finish, expectedEdition, firstEditio
     const current = answers.current.get(targetKey(target)) ?? null;
     // Any raw answer carries every condition's estimate and the condition mix.
     const rawAnswer = current?.target.kind === "raw" ? current : [...answers.current.values()].find(answer => answer.target.kind === "raw") ?? null;
-    // Never carry an estimate between conditions, grades or printings while a selection changes.
     const requestedEdition = firstEdition ? "first-edition" : expectedEdition ?? card?.edition;
-    const estimates = current && current.target.kind === "raw" && current.target.condition !== "any" &&
-        sameTarget(current.target, target) && current.printing.catalogId === catalogId &&
-        (!finish || current.printing.finish === finish) &&
-        (!requestedEdition || (current.printing.edition ?? "unlimited") === requestedEdition)
-        ? estimatesFor?.(current.target) ?? (showEstimates ? current.pokescoutDays : undefined) : undefined;
     const tcgplayer = prices?.tcgplayer ?? current?.tcgplayer ?? null;
     const known = current?.printing ?? prices?.printing;
     const identity: ValueCard | undefined = card ?? (known && { name: known.name, set: known.set, number: known.number, finish: known.finish, firstEdition: known.edition === "first-edition", image: known.image });
@@ -126,8 +124,8 @@ export function CardValuePanel({ catalogId, finish, expectedEdition, firstEditio
     const quote = current?.sold?.find(row => row.source === "justtcg");
     const quotePending = waiting.current.has(targetKey(target));
     const loading = !current && !error;
-    return <section className={styles.panel} aria-label="Card value" aria-busy={loading}>
-        <div className={styles.hero}>
+    return <section className={styles.frame} aria-label="Card value" aria-busy={loading}><div className={styles.panel}>
+        <div className={styles.side}>
             {identity && <div className={styles.identity}>
                 <StockPhoto where="check-value" printing={{ catalogId, name: identity.name, set: identity.set, number: identity.number || null,
                     edition: requestedEdition ?? (edition === "1st Edition" ? "first-edition" : edition === "Shadowless" ? "shadowless" : "unlimited"),
@@ -138,22 +136,31 @@ export function CardValuePanel({ catalogId, finish, expectedEdition, firstEditio
                     {onChangePrinting && <button type="button" className={styles.change} onClick={onChangePrinting}>Change printing</button>}
                 </div>
             </div>}
-            <Estimates edition={edition} target={target} current={current} rawAnswer={rawAnswer} tcgplayer={tcgplayer} error={error} onRetry={() => setAttempt(n => n + 1)} onPick={setTarget} />
-        </div>
-        {current?.sold && <div className={styles.marketActivity} aria-live="polite">
+            <div className={styles.block} aria-live="polite">
+                <OurPrice edition={edition} target={target} mint={mint} current={current} settling={quotePending} error={error} onRetry={() => setAttempt(n => n + 1)} onPick={pick} />
+                {!mint && <Estimates edition={edition} target={target} current={current} rawAnswer={rawAnswer} tcgplayer={tcgplayer} error={error} onRetry={() => setAttempt(n => n + 1)} />}
+            </div>
+        {suggestions.length > 0 && <div className={styles.chips} role="group" aria-label="From your scan">
+            <span className={styles.fieldLabel}>From your scan</span>
+            {suggestions.map(item => <button key={item.label} type="button" className={styles.chip} aria-pressed={!mint && sameTarget(item.target, target)} onClick={() => pick(item.target)}>{item.label}</button>)}
+        </div>}
+        <Choices target={target} mint={mint} onPick={pick} onMint={() => { setTarget(NEAR_MINT); setMint(true); }} />
+        {!mint && current?.sold && <div className={styles.marketActivity} aria-live="polite">
             <strong>JustTCG</strong>
             {quotePending ? <span>Loading sales…</span>
                 : quote?.periods?.some(window => window.sales !== null) ? quote.periods.filter(window => window.sales !== null).map(window => <span key={window.days}>
                     {[`${window.days} days`, salesCount(window), averageText(window)].filter(Boolean).join(" · ")}
                 </span>) : <span>Sales unavailable for this selection</span>}
         </div>}
-        {suggestions.length > 0 && <div className={styles.chips} role="group" aria-label="From your scan">
-            <span className={styles.fieldLabel}>From your scan</span>
-            {suggestions.map(item => <button key={item.label} type="button" className={styles.chip} aria-pressed={sameTarget(item.target, target)} onClick={() => setTarget(item.target)}>{item.label}</button>)}
-        </div>}
-        <Choices target={target} onPick={setTarget} />
-        {current && <TrendGraph key={targetKey(current.target)} value={current} view={view} onView={setView} mix={rawAnswer?.mix ?? null} firstEdition={firstEdition} estimates={estimates} />}
-        {current && <Sources value={current} tcgplayer={tcgplayer ?? []} tcgSales={quotePending ? "loading" : quote?.conditions ?? null} />}
+        </div>
+        <div className={styles.side}>
+            {mint ? <div className={styles.mintGraph}><h4>Mint price over time</h4><p>The line starts once enough sold copies are graded Mint.</p></div>
+                : current ? <>
+                    <TrendGraph key={targetKey(current.target)} value={current} settling={quotePending} view={view} onView={setView} mix={rawAnswer?.mix ?? null} firstEdition={firstEdition} />
+                    <Sources value={current} tcgplayer={tcgplayer ?? []} tcgSales={quotePending ? "loading" : quote?.conditions ?? null} />
+                </> : loading && <div className={styles.graphWait} aria-hidden="true" />}
+        </div>
+    </div>
     </section>;
 }
 
@@ -189,13 +196,47 @@ function SalesLoading() {
         <span className={styles.activity} aria-hidden="true" />
     </div>;
 }
-function Estimates({ edition, target, current, rawAnswer, tcgplayer, error, onRetry, onPick }: {
-    edition: string; target: ValueTarget; current: CardValue | null; rawAnswer: CardValue | null; tcgplayer: Prices | null; error: string | null; onRetry: () => void; onPick: (target: ValueTarget) => void;
+const PRICE_WHAT = { "buy-it-now": "Buy It Now, today", "all-sales": "On eBay, today", market: "Market price, today" } as const;
+/** Our own price, first and largest. */
+function OurPrice({ edition, target, mint, current, settling, error, onRetry, onPick }: {
+    edition: string; target: ValueTarget; mint: boolean; current: CardValue | null; settling: boolean; error: string | null; onRetry: () => void; onPick: (target: ValueTarget) => void;
+}) {
+    // The sales arrive a moment before the market price that counts with them: wait for both, so the number never changes in view.
+    const any = target.kind === "raw" && target.condition === "any", ours = settling ? undefined : current?.pokescout;
+    const what = [edition, any ? "" : mint ? "Mint" : targetLabel(target)].filter(Boolean).join(" · ");
+    const body = mint ? <>
+            <p className={styles.wait}>No Mint price yet</p>
+            <p className={styles.basis}>It will come only from sold copies whose photos we graded Mint.</p>
+            <button type="button" className={styles.near} onClick={() => onPick(NEAR_MINT)}>See Near Mint{ours ? ` · ${money(ours.price)}` : ""}</button>
+        </>
+        : any ? <p className={styles.basis}>Choose a condition to see our price. Worn and clean copies sell for very different amounts.</p>
+        : error ? <div className={styles.problem} role="alert"><p>{error}</p><button type="button" className={styles.retry} onClick={onRetry}>Try again</button></div>
+        : !current || settling ? <><div className={styles.placeholder} aria-hidden="true" /><SalesLoading /></>
+        : !ours ? <>
+            <p className={styles.wait}>Not enough {targetLabel(target)} sales to price it</p>
+            {target.kind === "graded" && <div className={styles.chips} role="group" aria-label="Nearby grades">
+                {nearbyGrades(target).map(item => <button key={targetKey(item)} type="button" className={styles.chip} onClick={() => onPick(item)}>Try {targetLabel(item)}</button>)}
+            </div>}
+        </>
+        : <>
+            <div className={styles.prices}>
+                <div><p className={`${styles.price} ${styles.big}`} data-long={ours.price >= 100 || undefined} key={targetKey(target) + current.checkedAt} data-reveal>{money(ours.price)}</p><p className={styles.kind}>{PRICE_WHAT[ours.basis]}</p></div>
+                {ours.auction && <div className={styles.auction}><p className={styles.auctionPrice}>{money(ours.auction.price)}</p><p className={styles.kind}><span className={styles.keyAuction} />At auction</p></div>}
+            </div>
+            <p className={styles.basis} title={ours.market === null ? undefined : "TCGplayer's market price counts as one more sale"}>{ours.lastSale ? "From " : ""}{basisText(ours, dayLabel)}</p>
+        </>;
+    return <div className={styles.ours}>
+        <p className={styles.oursHead}><span className={styles.keyPokescout} />Pokescout price {what && <span className={styles.what}>{what}</span>}{!mint && !error && ours?.estimated && <span className={styles.badge}>Estimated</span>}</p>
+        {body}
+    </div>;
+}
+function Estimates({ edition, target, current, rawAnswer, tcgplayer, error, onRetry }: {
+    edition: string; target: ValueTarget; current: CardValue | null; rawAnswer: CardValue | null; tcgplayer: Prices | null; error: string | null; onRetry: () => void;
 }) {
     const label = targetLabel(target), key = targetKey(target);
     let tcg: React.ReactNode;
     if (target.kind === "graded") tcg = <p className={styles.none}>TCGplayer doesn't price graded cards.</p>;
-    else if (!tcgplayer) tcg = <><div className={styles.placeholder} aria-hidden="true" /><p className={styles.basis}>Loading TCGplayer's prices…</p></>;
+    else if (!tcgplayer) tcg = <div className={styles.placeholder} role="img" aria-label="Loading TCGplayer's prices" />;
     else if (target.condition === "any") {
         const mixed = rawAnswer ? mixedPrice(tcgplayer, rawAnswer.mix) : null;
         const sorted = tcgplayer.map(row => row.price).sort((a, b) => a - b);
@@ -208,42 +249,40 @@ function Estimates({ edition, target, current, rawAnswer, tcgplayer, error, onRe
             : <p className={styles.none}>TCGplayer has no prices for this printing.</p>;
     } else {
         const row = tcgplayer.find(item => item.condition === target.condition);
-        tcg = row ? <><p className={styles.price} key={"t" + key} data-reveal>{money(row.price)}</p><p className={styles.basis}>Market price today</p></>
-            : <p className={styles.none}>TCGplayer has no {label} price for this printing.</p>;
+        tcg = row ? <p className={styles.price} key={"t" + key} data-reveal>{money(row.price)}</p>
+            : <p className={styles.none}>No {label} price</p>;
     }
     const estimate = current?.estimate;
     const sample = current && current.estimate.price !== null ? saleSample(current) : "";
-    return <div className={styles.estimates} aria-live="polite">
-        <div className={styles.estimate} data-source="ebay" data-estimated={estimate?.estimated || undefined} data-in-condition={estimate?.inCondition}>
-            <p className={styles.from}><SourceIcon source="ebay" />{estimate ? "eBay sales" : "Recent sales"} <span className={styles.what}>{[edition, label].filter(Boolean).join(" · ")}</span>{estimate?.estimated && <span className={styles.badge}>Estimated</span>}</p>
-            {error ? <div className={styles.problem} role="alert"><p>{error}</p><button type="button" className={styles.retry} onClick={onRetry}>Try again</button></div>
-                : !estimate ? <SalesLoading />
-                : estimate.price === null ? <div className={styles.thin}>
-                    <p className={styles.none}>Not enough {label} sales to price it</p>
-                    {target.kind === "graded" && <div className={styles.chips} role="group" aria-label="Nearby grades">
-                        {nearbyGrades(target).map(item => <button key={targetKey(item)} type="button" className={styles.chip} onClick={() => onPick(item)}>Try {targetLabel(item)}</button>)}
-                    </div>}
-                </div>
+    // Under our price these two are small, and what the eBay one rests on is in the list below. Any has no price of ours, so they lead.
+    const small = target.kind === "graded" || target.condition !== "any" || undefined;
+    return <div className={styles.estimates} data-small={small}>
+        <div className={styles.estimate} data-source="ebay" data-estimated={estimate?.estimated || undefined} data-in-condition={estimate?.inCondition} title={small && sample ? sample : undefined}>
+            <p className={styles.from}><SourceIcon source="ebay" />{estimate ? "eBay sales" : "Recent sales"} {!small && <><span className={styles.what}>{[edition, label].filter(Boolean).join(" · ")}</span>{estimate?.estimated && <span className={styles.badge}>Estimated</span>}</>}</p>
+            {error ? small ? <p className={styles.none}>Couldn’t load</p> : <div className={styles.problem} role="alert"><p>{error}</p><button type="button" className={styles.retry} onClick={onRetry}>Try again</button></div>
+                : !estimate ? small ? <div className={styles.placeholder} aria-hidden="true" /> : <SalesLoading />
+                : estimate.price === null ? <p className={styles.none}>{small ? "None to price from" : `Not enough ${label} sales to price it`}</p>
                 : <><p className={styles.price} key={"e" + key + current!.checkedAt} data-reveal>{money(estimate.price)}</p>
-                    <p className={styles.basis} title={current?.salesCoverage?.complete === false ? undefined : estimate.basis}>{sample}{target.kind === "raw" && target.condition !== "any" && estimate.inCondition < estimate.salesUsed ? `, ${estimate.inCondition.toLocaleString("en-US")} listed as ${target.condition}` : ""}</p></>}
+                    {!small && <p className={styles.basis} title={current?.salesCoverage?.complete === false ? undefined : estimate.basis}>{sample}</p>}</>}
         </div>
         <div className={styles.estimate} data-source="tcgplayer">
-            <p className={styles.from}><SourceIcon source="tcgplayer" />TCGplayer <span className={styles.what}>{[edition, label].filter(Boolean).join(" · ")}</span></p>
+            <p className={styles.from}><SourceIcon source="tcgplayer" />TCGplayer {!small && <span className={styles.what}>{[edition, label].filter(Boolean).join(" · ")}</span>}</p>
             {tcg}
         </div>
     </div>;
 }
 
 /** Condition chips for a raw card, then graded chips with the grade beside the chosen company. */
-function Choices({ target, onPick }: { target: ValueTarget; onPick: (target: ValueTarget) => void }) {
+function Choices({ target, mint, onPick, onMint }: { target: ValueTarget; mint: boolean; onPick: (target: ValueTarget) => void; onMint: () => void }) {
     const graded = target.kind === "graded" ? target : null;
     const grade = graded?.grade ?? "9";
     return <div className={styles.choices}>
         <div className={styles.chips} role="group" aria-label="Condition">
             <span className={styles.fieldLabel}>Condition</span>
-            {(["any", ...CONDITION_CODES] as const).map(condition => <button key={condition} type="button" className={styles.chip}
-                aria-pressed={target.kind === "raw" && target.condition === condition} aria-label={condition === "any" ? "Any condition" : CONDITION_NAMES[condition]}
-                onClick={() => onPick({ kind: "raw", condition })}>{condition === "any" ? "Any" : condition}</button>)}
+            {(["any", "Mint", ...CONDITION_CODES] as const).map(condition => <button key={condition} type="button" className={styles.chip}
+                aria-pressed={condition === "Mint" ? mint : !mint && target.kind === "raw" && target.condition === condition}
+                aria-label={condition === "any" ? "Any condition" : condition === "Mint" ? condition : CONDITION_NAMES[condition]}
+                onClick={() => condition === "Mint" ? onMint() : onPick({ kind: "raw", condition })}>{condition === "any" ? "Any" : condition}</button>)}
         </div>
         <div className={styles.chips} role="group" aria-label="Grading company">
             <span className={styles.fieldLabel}>Graded</span>
@@ -265,7 +304,7 @@ const READ_DAYS: Record<typeof RANGES[number], 90 | 180 | 365> = { 30: 90, 90: 1
  * or grade uses its own matching sales; Any condition uses PKMNPrices' daily medians of raw sales in every condition.
  * Auction vs Buy It Now: two eBay lines from the same checked sales, each priced the way the value is.
  * No line breaks: a day without a price keeps the last one. */
-function TrendGraph({ value, view, onView, mix, firstEdition, estimates }: { value: CardValue; view: ChartView; onView: (view: ChartView) => void; mix: CardValue["mix"] | null; firstEdition: boolean; estimates?: EstimateDay[] }) {
+function TrendGraph({ value, settling, view, onView, mix, firstEdition }: { value: CardValue; settling: boolean; view: ChartView; onView: (view: ChartView) => void; mix: CardValue["mix"] | null; firstEdition: boolean }) {
     // Opens on the shortest range that holds this selection's sales, so a slab that sold four months ago isn't an empty chart.
     const [range, setRange] = useState<typeof RANGES[number]>(() => fittingRange(value));
     const [volume, setVolume] = useState<DailyVolume[] | "failed" | null>(null);
@@ -326,12 +365,13 @@ function TrendGraph({ value, view, onView, mix, firstEdition, estimates }: { val
     const sourceStart = usual >= WINDOW_SALES ? fullEbay.find(point => salesIn14(point.date) * 2 >= usual)?.date ?? earliest : earliest;
     const ebayLine = fullEbay.filter(point => point.date >= sourceStart);
     const tcgLine = useMemo(() => histories && histories !== "failed" ? combineHistories(histories, shares, sourceStart, today) : [], [histories, shares, sourceStart, today]);
-    // A saved estimate can predate the source curves. Extend only the axis to show it.
-    const pokescoutLine = useMemo(() => estimates?.length ? estimateLine(estimates, rangeStart, today) : [], [estimates, rangeStart, today]);
+    // Drawn with the price above it, once the market price that counts with it is in.
+    const ours = settling ? null : value.pokescout;
+    const oursLine = useMemo(() => ours ? pokescoutLine(value.target, counted, ours, tcgLine, daysFrom(sourceStart, today)) : [], [value, counted, ours, tcgLine, sourceStart, today]);
     // Auctions and Buy It Now: the same counted sales, split by how they sold.
     const typeLines = useMemo(() => {
         const kinds = salesByType(counted);
-        const line = (sales: CheckedSale[]) => sales.length < TYPE_LINE_SALES ? [] : saleLine(sales, rangeStart, today).filter(point => point.count >= TYPE_LINE_SALES);
+        const line = (sales: CheckedSale[]) => sales.length < KIND_SALES ? [] : saleLine(sales, rangeStart, today).filter(point => point.count >= KIND_SALES);
         return { auction: line(kinds.auction), fixed: line(kinds.fixed) };
     }, [counted, rangeStart, today]);
     // How often it sells is counted over the days the saved sales reach back, which can be far fewer than the price's window.
@@ -342,11 +382,10 @@ function TrendGraph({ value, view, onView, mix, firstEdition, estimates }: { val
     const series: { id: "ebay" | "tcgplayer" | "pokescout" | "auction"; name: string; line: DailyPrice[]; look: string | undefined }[] = (comparing
         ? [{ id: "ebay" as const, name: "Buy It Now", line: typeLines.fixed, look: styles.ebayLine }, { id: "auction" as const, name: "Auction", line: typeLines.auction, look: styles.auctionLine }]
         : [{ id: "tcgplayer" as const, name: "TCGplayer", line: tcgLine, look: styles.line }, { id: "ebay" as const, name: "eBay sold", line: ebayLine, look: styles.ebayLine },
-            { id: "pokescout" as const, name: "Pokescout", line: pokescoutLine, look: styles.pokescoutLine }]).filter(item => item.line.length);
-    const start = comparing ? series.map(item => item.line[0]!.date).sort()[0] ?? rangeStart
-        : pokescoutLine[0] && pokescoutLine[0].date < sourceStart ? pokescoutLine[0].date : sourceStart;
+            { id: "pokescout" as const, name: "Pokescout", line: oursLine, look: styles.pokescoutLine }]).filter(item => item.line.length);
+    const start = comparing ? series.map(item => item.line[0]!.date).sort()[0] ?? rangeStart : sourceStart;
     const spanDays = Math.round((Date.parse(today) - Date.parse(start)) / DAY_MS);
-    const single = !comparing && pokescoutLine.length === 1 ? pokescoutLine[0] : undefined;
+    const single = !comparing && oursLine.length === 1 ? oursLine[0] : undefined;
     const prices = series.flatMap(item => item.line.map(point => point.price));
     const [graphRef, width] = useWidth();
     const [selectedDay, setHover] = useState<string | null>(null);
@@ -391,7 +430,7 @@ function TrendGraph({ value, view, onView, mix, firstEdition, estimates }: { val
     const sorted = [...prices].sort((a, b) => a - b);
     const low = sorted[Math.floor(sorted.length * 0.02)]!, high = sorted[Math.ceil(sorted.length * 0.98) - 1]!;
     // A short history can be less than 2% of the combined series. Always include the estimate in the scale.
-    const daily = comparing ? [] : pokescoutLine.map(point => point.price);
+    const daily = comparing ? [] : oursLine.map(point => point.price);
     const [yMin, yMax, ticks] = niceScale(Math.max(0, Math.min(low, ...daily) * 0.9), Math.max(high, ...daily) * 1.1 || 1);
     const y = (price: number) => pad.top + plotH - (Math.min(Math.max(price, yMin), yMax) - yMin) / (yMax - yMin) * plotH;
     const path = (piece: DailyPrice[]) => piece.map(point => `${x(point.date)},${y(point.price)}`).join(" ");
@@ -413,16 +452,16 @@ function TrendGraph({ value, view, onView, mix, firstEdition, estimates }: { val
         setHover(isoDay(next));
     };
     const on = <T extends DailyPrice>(line: T[]) => hover ? line.find(point => point.date === hover) : undefined;
-    const tcgOn = on(tcgLine), ebayOn = on(ebayLine), estimateOn = on(pokescoutLine), fixedOn = on(typeLines.fixed), auctionOn = on(typeLines.auction);
+    const tcgOn = on(tcgLine), ebayOn = on(ebayLine), oursOn = on(oursLine), fixedOn = on(typeLines.fixed), auctionOn = on(typeLines.auction);
     const soldOn = allDays.find(day => day.date === hover)?.sales ?? 0;
     const soldText = noVolume || (hover && hover < sourceStart) ? "Sales volume unavailable" : `${soldOn} sold ${specific ? `as ${what}` : "raw, every condition"}`;
     const behind = (point: LinePoint) => point.latest ? `last ${point.count.toLocaleString("en-US")} sales` : `${point.count.toLocaleString("en-US")} ${point.count === 1 ? "sale" : "sales"}${point.window ? ` over ${point.window} days` : " so far"}`;
     const reading = hover && [`${dayLabel(hover)}, ${what}`, ...comparing
         ? [fixedOn && `Buy It Now ${money(fixedOn.price)}, ${behind(fixedOn)}`, auctionOn && `Auction ${money(auctionOn.price)}, ${behind(auctionOn)}`]
-        : [estimates && (estimateOn ? `Pokescout estimate ${money(estimateOn.price)}, ${evidenceText(estimateOn, dayLabel)}` : "No Pokescout estimate yet"),
+        : [oursOn && `Pokescout ${money(oursOn.price)}, ${basisText(oursOn, dayLabel)}`,
             ebayOn && `eBay ${money(ebayOn.price)}, ${behind(ebayOn)}`, tcgOn && `${tcgName} ${money(tcgOn.price)}`, soldText]].filter(Boolean).join(". ");
     // A screen reader moves through the days like a slider and hears each day's reading.
-    const slider = (estimates || comparing) && { role: "slider", "aria-label": `${what} prices by day, since ${dayLabel(start)}`, "aria-valuemin": 0, "aria-valuemax": spanDays,
+    const slider = (ours || comparing) && { role: "slider", "aria-label": `${what} prices by day, since ${dayLabel(start)}`, "aria-valuemin": 0, "aria-valuemax": spanDays,
         "aria-valuenow": Math.round((Date.parse(hover ?? today) - Date.parse(start)) / DAY_MS), "aria-valuetext": reading || "Use the arrow keys to read each day",
         onFocus: () => setHover(day => day ?? today) };
     // Every line is named at its right end with its latest price, so no line needs a key or is told apart by color alone.
@@ -449,8 +488,7 @@ function TrendGraph({ value, view, onView, mix, firstEdition, estimates }: { val
                     {fixedOn && <span><i className={styles.keyEbay} /><b>Buy It Now {money(fixedOn.price)}</b><small>{behind(fixedOn)}</small></span>}
                     {auctionOn && <span><i className={styles.keyAuction} /><b>Auction {money(auctionOn.price)}</b><small>{behind(auctionOn)}</small></span>}
                 </> : <>
-                    {estimates && (estimateOn ? <span><i className={styles.keyPokescout} /><b>Pokescout estimate {money(estimateOn.price)}</b><small>{evidenceText(estimateOn, dayLabel)}</small></span>
-                        : <span><i />No Pokescout estimate yet</span>)}
+                    {oursOn && <span><i className={styles.keyPokescout} /><b>Pokescout {money(oursOn.price)}</b><small>{basisText(oursOn, dayLabel)}</small></span>}
                     {ebayOn && <span><i className={styles.keyEbay} />eBay {money(ebayOn.price)} <small>{behind(ebayOn)}</small></span>}
                     {tcgOn && <span><i className={styles.keyLine} />{tcgName} {money(tcgOn.price)}</span>}
                     <span><i />{soldText}</span>
@@ -458,8 +496,6 @@ function TrendGraph({ value, view, onView, mix, firstEdition, estimates }: { val
             </div>}
             <p className={styles.tipHint} data-hidden={hover ? true : undefined}>Touch the chart to read a day.</p>
         </div>
-        {!comparing && estimates && (single || !pokescoutLine.length) && <p className={styles.legend}><span>{single ? <><span className={styles.keyPokescout} />Pokescout estimate · {dayLabel(single.date)} · {money(single.price)}</>
-            : "No Pokescout estimate in this range"}</span></p>}
         {!comparing && histories === "failed" && <p className={styles.graphNote}>TCGplayer's price history couldn't load.</p>}
     </figure>;
 }

@@ -39,8 +39,8 @@
 @media (min-width: 80rem) { .header { flex-wrap: nowrap; } .nav { margin-left: var(--space-3); } .navButton { padding-inline: 14px; } }
 @media (min-width: 118.75rem) { .nav { margin-left: var(--space-5); } .navButton { padding-inline: 16px; } }
 /* Find a card widens once there is room for its summary rail; the other pages keep their own width. */
-@media (min-width: 73.75rem) { .shell:is([data-page="search"], [data-page="flip"], [data-page="movers"], [data-page="auctions"]) .main { max-width: 82.5rem; } }
-@media (min-width: 118.75rem) { .shell:is([data-page="search"], [data-page="flip"], [data-page="movers"], [data-page="auctions"]) .main { max-width: 117.5rem; padding-inline: 64px; } }
+@media (min-width: 73.75rem) { .shell:is([data-page="search"], [data-page="value"], [data-page="flip"], [data-page="movers"], [data-page="auctions"]) .main { max-width: 82.5rem; } }
+@media (min-width: 118.75rem) { .shell:is([data-page="search"], [data-page="value"], [data-page="flip"], [data-page="movers"], [data-page="auctions"]) .main { max-width: 117.5rem; padding-inline: 64px; } }
 .drawerSection { display: grid; gap: var(--space-3); }
 .drawerSection h3 { font-size: var(--text-sm); color: var(--quiet-action); }
 .drawerSection + .drawerSection { margin-top: var(--space-5); padding-top: var(--space-5); border-top: 1px solid var(--border-soft); }

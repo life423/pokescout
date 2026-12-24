@@ -152,7 +152,7 @@ async function readCardValue(input: { catalogId: string; finish?: string; firstE
                 if (!line.trim()) continue;
                 const event = JSON.parse(line);
                 if (!primary && event.value) { primary = event.value as CardValue; onPrimary?.(primary); }
-                else if (primary && Array.isArray(event.sold)) return { ...primary, sold: event.sold };
+                else if (primary && Array.isArray(event.sold)) return { ...primary, sold: event.sold, ...event.pokescout !== undefined && { pokescout: event.pokescout } };
             }
             if (chunk.done) break;
         }

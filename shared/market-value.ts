@@ -109,7 +109,23 @@ export interface SoldSummary {
 export type EstimateDay = { date: string; price: number } &
     ({ evidence: "sales"; salesUsed?: number; lastSale?: string; limited?: boolean } | { evidence: "offers"; offers: number });
 
+/** Pokescout's own price for one condition or grade (pokescout-price.ts). */
+export interface PokescoutPrice {
+    price: number;
+    /** What it rests on: Buy It Now sales alone, every counted sale, or only the market price when nothing has sold. */
+    basis: "buy-it-now" | "all-sales" | "market";
+    salesUsed: number;
+    lastSale: string | null;
+    estimated: boolean;
+    /** What it goes for at auction, once enough auctions have closed. */
+    auction: { price: number; sales: number } | null;
+    /** The day's TCGplayer-side market price that counted as one more sale. */
+    market: number | null;
+}
+
 export interface CardValue {
+    /** Absent for any condition, and null when nothing has sold and no market price is known. */
+    pokescout?: PokescoutPrice | null;
     pokescoutDays?: EstimateDay[];
     sold?: SoldSummary[];
     printing: CardPrinting;
