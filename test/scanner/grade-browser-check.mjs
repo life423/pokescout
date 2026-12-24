@@ -60,7 +60,7 @@ test("grade page: the photo guide opens the camera at a step, notes go with the 
     const steps = page.locator("ol").getByRole("listitem");
     assert.equal(await steps.count(), 7);
     await page.getByText("0 of 7 taken").waitFor();
-    assert.ok(await page.getByRole("button", { name: "Grade my card" }).isDisabled(), "grading waits for the front and back");
+    assert.ok(await page.getByRole("button", { name: "Grade my card" }).first().isDisabled(), "grading waits for the front and back");
     await page.getByText("Add the front and back to grade").waitFor();
     await page.getByRole("button", { name: /^2\. Back, needed: take it/ }).waitFor();
     // Notes: a chip adds its line once, typing adds more, and the count follows.
@@ -92,17 +92,17 @@ test("grade page: the photo guide opens the camera at a step, notes go with the 
     await page.getByRole("button", { name: "Send 3 photos" }).click();
 
     await page.getByText("3 of 7 taken").waitFor();
-    await page.getByRole("button", { name: /^1\. Front, needed: taken, retake it/ }).waitFor();
+    await page.getByRole("button", { name: /^1\. Front: taken, retake it/ }).waitFor();
     await page.getByText("3 photos ready").waitFor();
     await audit(page, "2-partway");
-    // "Continue the guide" opens at the first step still open, keeping every photo.
-    await page.getByRole("button", { name: "Continue the guide" }).click();
+    // "Add more photos" opens at the first step still open, keeping every photo.
+    await page.getByRole("button", { name: "Add more photos" }).click();
     await page.getByText("Front top right corner · 4 of 7").waitFor();
     await page.keyboard.press("Escape");
     await page.getByRole("heading", { name: "3 photos ready" }).waitFor();
     await page.getByRole("button", { name: "Send 3 photos" }).click();
 
-    await page.getByRole("button", { name: "Grade my card" }).click();
+    await page.getByRole("button", { name: "Grade my card" }).first().click();
     const graded = await page.evaluate(() => window.__graded);
     assert.deepEqual(graded.photos.sort(), ["back", "corner-top-left", "front"]);
     assert.match(graded.notes, /damage or dirt\?\nMore scratching/);

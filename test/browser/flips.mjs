@@ -91,7 +91,17 @@ test("Flip a card searches, opens cards, tries prices, keeps goals and fits ever
     await dialog.getByLabel("Make at least").fill("a lot");
     await dialog.getByRole("button", { name: "Save" }).click();
     await dialog.getByText("Enter an amount like $20").waitFor();
+    // Taxes and fees are folded away, and open by themselves when one needs fixing.
+    const fee = dialog.getByLabel("eBay fee");
+    assert.equal(await fee.isVisible(), false);
+    await dialog.getByText("Taxes, fees and postage").click();
+    const rate = await fee.inputValue();
+    await fee.fill("a lot");
+    await dialog.getByText("Taxes, fees and postage").click();
     await dialog.getByLabel("Make at least").fill("$30");
+    await dialog.getByRole("button", { name: "Save" }).click();
+    await dialog.getByText("Enter a percent from 0 to 99").waitFor();
+    await fee.fill(rate);
     await dialog.getByRole("button", { name: "Save" }).click();
     await heading("3 flips in Delta Reign");
     await open("?view=flip&q=Delta+Reign");

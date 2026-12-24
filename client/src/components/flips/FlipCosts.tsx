@@ -18,6 +18,7 @@ const MONEY: readonly Field[] = ["profit", "raw", "graded"];
 export function FlipCosts({ settings, onSave }: { settings: FlipSettings; onSave: (settings: FlipSettings) => void }) {
     const [draft, setDraft] = useState(() => draftOf(settings));
     const [checked, setChecked] = useState(false);
+    const [costsOpen, setCostsOpen] = useState(false);
     const id = useId();
     const value = (name: Field) => MONEY.includes(name) ? parseDollars(draft[name]) : parsePercent(draft[name]);
     const field = (name: Field, label: string, hint?: string) => {
@@ -33,6 +34,8 @@ export function FlipCosts({ settings, onSave }: { settings: FlipSettings; onSave
         const [profit, goal, tax, fee, buyerTax, raw, graded, promoted] = (["profit", "return", "tax", "fee", "buyerTax", "raw", "graded", "promoted"] as const).map(value);
         if (profit === null || goal === null || tax === null || fee === null || buyerTax === null || raw === null || graded === null || promoted === null) {
             setChecked(true);
+            // A value that needs fixing is never left folded away.
+            if ([tax, fee, buyerTax, raw, graded, promoted].includes(null)) setCostsOpen(true);
             const form = event.currentTarget;
             requestAnimationFrame(() => form.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus());
             return;
@@ -48,6 +51,8 @@ export function FlipCosts({ settings, onSave }: { settings: FlipSettings; onSave
         {field("return", "Return at least", "Profit as a share of what you pay")}
         <div className={styles.waits}><span id={`${id}-wait`}>Sold within</span>
             <div className={styles.segment} role="group" aria-labelledby={`${id}-wait`}>{WAITS.map(days => <button key={days} type="button" aria-pressed={draft.days === days} onClick={() => setDraft({ ...draft, days })}>{wait(days)}</button>)}</div></div>
+        <details className={styles.costs} open={costsOpen} onToggle={event => setCostsOpen(event.currentTarget.open)}>
+        <summary><span>Taxes, fees and postage<small>{draft.fee} eBay fee, plus tax and postage. Most people can leave these.</small></span></summary>
         <h3>When you buy</h3>
         {field("tax", "Sales tax")}
         <h3>When you sell</h3>
@@ -56,6 +61,7 @@ export function FlipCosts({ settings, onSave }: { settings: FlipSettings; onSave
         {field("raw", "Send a raw card")}
         {field("graded", "Send a slab")}
         {field("promoted", "Promoted listing")}
+        </details>
         <div className={styles.actions}><button type="submit" className={styles.primary}>Save</button>
             <button type="button" className={styles.secondary} onClick={() => { setChecked(false); setDraft(draftOf(FLIP_DEFAULTS)); }}>Reset</button></div>
     </form>;

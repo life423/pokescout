@@ -34,7 +34,7 @@ export const GUIDE_STEPS: readonly ShotKind[] = STEPS.map(step => step.kind);
  * small drawing of which part to shoot, and a thumbnail with Retake once taken. On a phone the
  * steps open the guided camera; on a computer they open the file picker, and photos can be dropped.
  */
-export function PhotoGuide({ photos, camera, onStep, onStart, onUpload, onFiles, onRemove, generic }: {
+export function PhotoGuide({ photos, camera, onStep, onStart, onUpload, onFiles, onRemove, onGrade, gradeNote, generic }: {
     generic?: ReadonlySet<ShotKind>;
     /** Taken photos by step, as image URLs. */
     photos: Partial<Record<ShotKind, string>>;
@@ -44,6 +44,10 @@ export function PhotoGuide({ photos, camera, onStep, onStart, onUpload, onFiles,
     onStep: (kind: ShotKind) => void;
     /** The main button: start (or continue) the guided camera on a phone, choose photos on a computer. */
     onStart: () => void;
+    /** Given once the front and back are ready: grading becomes the main button, and more photos the second. */
+    onGrade?: () => void;
+    /** What grading uses, e.g. "4 photo grades left". */
+    gradeNote?: string | null;
     /** Phone only: pick from the library instead. */
     onUpload: () => void;
     /** Photos dropped or pasted on the guide, in no particular order; the page decides where they go. */
@@ -61,12 +65,18 @@ export function PhotoGuide({ photos, camera, onStep, onStart, onUpload, onFiles,
             <h2 id="photo-guide-title">Photo guide</h2>
             <span className={styles.count} aria-live="polite">{taken} of {STEPS.length} taken</span>
         </div>
-        <p className={styles.minimum}><strong>Minimum: front and back.</strong> The other {STEPS.length - 2} make the grade more accurate.</p>
+        {!onGrade && <p className={styles.minimum}><strong>Minimum: front and back.</strong> The other {STEPS.length - 2} make the grade more accurate.</p>}
         <div className={styles.progress} aria-hidden="true">{STEPS.map(step => <i key={step.kind} data-done={photos[step.kind] ? true : undefined} />)}</div>
         <div className={styles.buttons}>
-            <button type="button" className={styles.primary} onClick={onStart}>{camera ? taken ? "Continue the guide" : "Start the photo guide" : "Choose photos"}</button>
-            {camera && <button type="button" className={styles.secondary} onClick={onUpload}>Upload instead</button>}
+            {onGrade ? <>
+                <button type="button" className={styles.primary} onClick={onGrade}>Grade my card</button>
+                {taken < STEPS.length && <button type="button" className={styles.secondary} onClick={onStart}>Add more photos</button>}
+            </> : <>
+                <button type="button" className={styles.primary} onClick={onStart}>{camera ? taken ? "Continue the guide" : "Start the photo guide" : "Choose photos"}</button>
+                {camera && <button type="button" className={styles.secondary} onClick={onUpload}>Upload instead</button>}
+            </>}
         </div>
+        {onGrade && gradeNote && <p className={styles.gradeNote}>{gradeNote}</p>}
         {GROUPS.map(group => {
             const steps = STEPS.filter(group.kinds);
             const mixed = steps.some(step => generic?.has(step.kind));
@@ -78,10 +88,10 @@ export function PhotoGuide({ photos, camera, onStep, onStart, onUpload, onFiles,
                         const extra = generic?.has(step.kind) ? "Close-up " + (index - 1) : null;
                         return <li key={step.kind}>
                             <button type="button" className={styles.step} data-done={photo ? true : undefined} onClick={() => onStep(step.kind)}
-                                aria-label={`${index + 1}. ${extra ?? step.spoken}${step.required ? ", needed" : ""}: ${photo ? "taken, retake it" : camera ? "take it" : "add it"}`}>
+                                aria-label={`${index + 1}. ${extra ?? step.spoken}${step.required && !photo ? ", needed" : ""}: ${photo ? "taken, retake it" : camera ? "take it" : "add it"}`}>
                                 {photo ? <img className={styles.thumb} src={photo} alt="" /> : <span className={styles.diagram} data-part={extra ? undefined : DIAGRAM[step.kind]} aria-hidden="true" />}
                                 <span>
-                                    <span className={styles.stepName}>{index + 1}. {extra ?? (mixed ? step.spoken : step.title)}{step.required && <span className={styles.need}>Needed</span>}</span>
+                                    <span className={styles.stepName}>{index + 1}. {extra ?? (mixed ? step.spoken : step.title)}{step.required && !photo && <span className={styles.need}>Needed</span>}</span>
                                     <span className={styles.stepHow}>{extra ? "Show the same detail clearly" : HOW[step.kind]}</span>
                                 </span>
                                 <span className={styles.stepAction} data-ok={photo ? true : undefined}>{photo ? <><CheckIcon />Retake</> : camera ? "Take" : "Add"}</span>

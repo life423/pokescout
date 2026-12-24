@@ -160,7 +160,7 @@ test("Grade requires both sides and keeps notes through the result and owner his
     });
     await page.getByRole("heading", { name: "Grade a card" }).waitFor();
     const button = name => page.getByRole("button", { name });
-    const grade = button("Grade my card");
+    const grade = button("Grade my card").first();
     assert.ok(await grade.isDisabled());
     await audit("setup");
     const chooser = async (button, file) => {

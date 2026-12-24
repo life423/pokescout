@@ -73,6 +73,19 @@ test("Movers card details open in place: one at a time, close by row, button, Es
     const statsBox = await region.locator("dl").boundingBox();
     assert.ok(chartBox.x < statsBox.x && Math.abs(chartBox.y - statsBox.y) < 120, "three columns on desktop");
 
+    // Pointing at the chart, or the arrow keys, read a day; it goes back to today afterwards.
+    const plot = region.getByRole("img").last(), reading = region.locator("figure p");
+    assert.match(await reading.innerText(), /^\$71\.00 today$/);
+    const area = await plot.boundingBox();
+    await page.mouse.move(area.x + 1, area.y + 20);
+    assert.match(await reading.innerText(), /^\$41\.00 on Nov 21$/);
+    await page.mouse.move(area.x + 1, area.y - 200);
+    assert.match(await reading.innerText(), /^\$71\.00 today$/);
+    await plot.press("ArrowLeft");
+    assert.match(await reading.innerText(), /^\$\d+\.\d\d on Dec \d+$/);
+    await plot.press("End");
+    assert.match(await reading.innerText(), /today$/);
+
     // The change switch moves the line and the shaded part of the chart.
     await region.getByRole("button", { name: "30 days" }).click();
     assert.match(await region.innerText(), /−12%[\s\S]*in 30 days/);

@@ -61,6 +61,11 @@
 .plot { position: relative; height: 130px; margin-left: 46px; }
 .plot svg { display: block; width: 100%; height: 100%; overflow: visible; }
 .yLabels span { position: absolute; right: calc(100% + 8px); transform: translateY(-50%); font-size: .6875rem; color: var(--text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.plot svg { touch-action: pan-y; cursor: crosshair; }
+.plot svg:focus-visible { outline: 2px solid var(--focus); outline-offset: 4px; border-radius: 4px; }
+.reading { margin: 0 0 var(--space-3); color: var(--text-soft); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
+.reading strong { color: var(--text); font-size: 1.25rem; }
+.guide { stroke: var(--text-soft); stroke-width: 1.5; }
 .gridLine { stroke: var(--border); stroke-width: 1; }
 .shade { fill: color-mix(in oklch, var(--line) 9%, transparent); }
 .area { fill: color-mix(in oklch, var(--line) 14%, transparent); }

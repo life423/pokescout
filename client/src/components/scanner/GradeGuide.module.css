@@ -23,6 +23,8 @@
 .minimum { margin: var(--space-2) 0 var(--space-3); padding: var(--space-2) var(--space-3); border-left: 3px solid var(--foil-cyan); border-radius: 6px; background: var(--surface-panel); color: var(--text-soft); font-size: var(--text-sm); }
 .minimum strong { color: var(--text); }
 .progress { display: flex; gap: 4px; margin-bottom: var(--space-3); }
+.cardHead + .progress { margin-top: var(--space-3); }
+.gradeNote { margin: var(--space-2) 0 var(--space-4); color: var(--text-muted); font-size: var(--text-sm); text-align: center; }
 .progress i { flex: 1; height: 4px; border-radius: var(--radius-pill); background: var(--surface-raised); }
 .progress i[data-done] { background: var(--foil-cyan); }
 

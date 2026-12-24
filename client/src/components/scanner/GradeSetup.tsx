@@ -42,7 +42,8 @@ export function GradeSetup({ photos, camera, notes, onNotes, onStep, onStart, on
             </div>
             {myGrades}
         </div>
-        <PhotoGuide photos={photos} generic={generic} camera={camera} onStep={onStep} onStart={onStart} onUpload={onUpload} onFiles={onFiles} onRemove={busy ? undefined : onRemove} />
+        <PhotoGuide photos={photos} generic={generic} camera={camera} onStep={onStep} onStart={onStart} onUpload={onUpload} onFiles={onFiles} onRemove={busy ? undefined : onRemove}
+            onGrade={ready && !grading && !busy ? onGrade : undefined} gradeNote={allowance} />
         <div className={styles.side}>
             <GradeNotes value={notes} onChange={onNotes} />
             <section className={`${styles.card} ${styles.go}`}>

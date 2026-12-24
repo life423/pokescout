@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type KeyboardEvent, type PointerEvent } from "react";
 import type { MoverRow, MoverWindow } from "../../../../shared/movers/types.ts";
 import { centralDay } from "../../central-day.ts";
 import { cardName, dollars, money, percent, WINDOW_LABELS } from "./format.ts";
@@ -33,9 +33,10 @@ function niceStep(span: number, lines: number): number {
     return ([1, 2, 5, 10].find(m => m * power >= raw) ?? 10) * power;
 }
 
-/** The 30-day price line. Known days are joined; the last `shade` days are shaded. */
+/** The 30-day price line. Known days are joined; the last `shade` days are shaded. A touch, the mouse or the arrow keys read a day. */
 function PriceChart({ history, shade, up }: { history: NonNullable<MoverRow["history"]>; shade: number; up: boolean }) {
     const points = history.prices.map((price, i) => price === null ? null : { i, price }).filter((p): p is { i: number; price: number } => p !== null);
+    const [read, setRead] = useState<number | null>(null);
     if (points.length < 2) return null;
     const last = history.prices.length - 1;
     const values = points.map(p => p.price);
@@ -54,18 +55,33 @@ function PriceChart({ history, shade, up }: { history: NonNullable<MoverRow["his
     const dates = [0, 10, 20, last].map(i => ({ i, text: i === last ? "Today" : dayText(addDays(history.start, i)) }));
     const summary = `Near Mint price from ${money(first.price)} on ${dayText(addDays(history.start, first.i))} to ${money(today.price)} today; low ${money(lo)}, high ${money(hi)}.`;
     const shadeFrom = x(Math.max(0, last - shade));
+    // A day without a price reads as the nearest one that has it.
+    const follow = (event: PointerEvent<SVGSVGElement>) => {
+        const box = event.currentTarget.getBoundingClientRect(), day = (event.clientX - box.left) / box.width * last;
+        setRead(points.reduce((best, p) => Math.abs(p.i - day) < Math.abs(best.i - day) ? p : best).i);
+    };
+    const shown = points.find(p => p.i === read) ?? today;
+    const move = (event: KeyboardEvent<SVGSVGElement>) => {
+        const at = points.indexOf(shown), to = { ArrowLeft: at - 1, ArrowRight: at + 1, Home: 0, End: points.length - 1 }[event.key];
+        if (to === undefined) return;
+        event.preventDefault();
+        setRead(points[Math.min(points.length - 1, Math.max(0, to))]!.i);
+    };
     return <figure className={styles.chart} data-up={up}>
+        <p className={styles.reading} aria-live="polite"><strong>{money(shown.price)}</strong> {shown.i === last ? "today" : `on ${dayText(addDays(history.start, shown.i))}`}</p>
         <div className={styles.plot}>
             <div className={styles.yLabels} aria-hidden="true">
                 {grid.map(v => <span key={v} style={{ top: `${(y(v) / H) * 100}%` }}>{money(v).replace(/\.00$/, "")}</span>)}
             </div>
-            <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img" aria-label={summary}>
+            <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img" tabIndex={0} aria-label={summary + " Use the arrow keys to read each day."}
+                onPointerMove={follow} onPointerDown={follow} onPointerLeave={event => { if (event.pointerType === "mouse") setRead(null); }} onKeyDown={move} onBlur={() => setRead(null)}>
                 <rect className={styles.shade} x={shadeFrom} y={0} width={W - shadeFrom} height={H} />
                 {grid.map(v => <line key={v} className={styles.gridLine} x1={0} x2={W} y1={y(v)} y2={y(v)} vectorEffect="non-scaling-stroke" />)}
                 <polygon className={styles.area} points={area} />
+                {shown !== today && <line className={styles.guide} x1={x(shown.i)} x2={x(shown.i)} y1={0} y2={H} vectorEffect="non-scaling-stroke" />}
                 <polyline className={styles.line} points={line} vectorEffect="non-scaling-stroke" />
             </svg>
-            <span className={styles.dot} aria-hidden="true" style={{ left: `${(x(today.i) / W) * 100}%`, top: `${(y(today.price) / H) * 100}%` }} />
+            <span className={styles.dot} aria-hidden="true" style={{ left: `${(x(shown.i) / W) * 100}%`, top: `${(y(shown.price) / H) * 100}%` }} />
         </div>
         <div className={styles.dates} aria-hidden="true">{dates.map(d => <span key={d.i}>{d.text}</span>)}</div>
     </figure>;
