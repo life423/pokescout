@@ -33,9 +33,9 @@ async function main([table, folder, from, to]: string[]) {
     const files = privateFiles("history");
     let records = 0;
     for (const { path: stored } of recordset) {
-        const bytes = await files.get(stored);
-        if (!bytes) throw Error(`Missing history file ${stored}.`);
-        for (const line of await historyLines(bytes)) { out.write(`${line}\n`); records++; }
+        const found = await files.get(stored);
+        if (!found) throw Error(`Missing history file ${stored}.`);
+        for (const line of await historyLines(found.bytes)) { out.write(`${line}\n`); records++; }
     }
     out.end();
     await finished(out);

@@ -7,7 +7,9 @@ ALTER TABLE media.photo_files ADD blob_path varchar(90) NULL;
 GO
 ALTER TABLE media.photo_files WITH NOCHECK ADD CONSTRAINT ck_media_photo_digest CHECK
     (image_bytes IS NULL OR (image_sha = LOWER(CONVERT(char(64), HASHBYTES('SHA2_256', image_bytes), 2)) AND DATALENGTH(image_bytes) > 0));
-ALTER TABLE media.photo_files ADD CONSTRAINT ck_media_photo_kept CHECK (image_bytes IS NOT NULL OR blob_path IS NOT NULL);
+-- An emptied row must name a file made from its own hash.
+ALTER TABLE media.photo_files WITH NOCHECK ADD CONSTRAINT ck_media_photo_kept CHECK
+    (image_bytes IS NOT NULL OR (blob_path IS NOT NULL AND blob_path LIKE 'media/' + image_sha + '.%'));
 GO
 -- The size rule on training photos was created without a name.
 DECLARE @drop nvarchar(max) = N'';
@@ -18,7 +20,8 @@ ALTER TABLE training.card_photos ALTER COLUMN jpeg varbinary(max) NULL;
 ALTER TABLE training.card_photos ADD blob_path varchar(90) NULL;
 GO
 ALTER TABLE training.card_photos WITH NOCHECK ADD CONSTRAINT ck_training_photo_size CHECK (jpeg IS NULL OR DATALENGTH(jpeg) > 0);
-ALTER TABLE training.card_photos ADD CONSTRAINT ck_training_photo_kept CHECK (jpeg IS NOT NULL OR blob_path IS NOT NULL);
+ALTER TABLE training.card_photos WITH NOCHECK ADD CONSTRAINT ck_training_photo_kept CHECK
+    (jpeg IS NOT NULL OR (blob_path IS NOT NULL AND blob_path LIKE 'training/' + image_sha + '.%'));
 GO
 -- Older search history moves into checked, compressed files. A row leaves its table only
 -- after its file has been read back. Sellers are listed so a deletion request reaches the files.
@@ -37,3 +40,5 @@ CREATE TABLE dbo.history_sellers (
     path varchar(120) NOT NULL,
     PRIMARY KEY (seller_key, path)
 );
+-- The other history tables are already in time order.
+CREATE INDEX ix_assessment_time ON dbo.shared_assessments(recorded_at);

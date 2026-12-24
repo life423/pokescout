@@ -8,7 +8,7 @@ export const isPhotoPath = (value: unknown, hash: string) =>
     typeof value === "string" && new RegExp(`^(?:media|training)/${hash}\\.[a-z0-9]{2,5}$`).test(value);
 
 export type FetchPhoto = (path: string) => Promise<Buffer | null>;
-export const fetchPhoto: FetchPhoto = path => privateFiles("photos").get(path);
+export const fetchPhoto: FetchPhoto = async path => (await privateFiles("photos").get(path))?.bytes ?? null;
 
 /** The original bytes of one stored photo, checked against its hash. */
 export async function openPhoto(path: string | null | undefined, hash: string, load: FetchPhoto = fetchPhoto) {

@@ -63,8 +63,8 @@ export function matchingFronts(want:Request, rows:readonly Entry[]) {
 export async function reviewedSource(pool:sql.ConnectionPool, hash:string, load?:FetchPhoto) {
     if (!isHash(hash)) throw Error("Invalid source hash.");
     const result = await pool.request().input("hash", sql.Char(64),hash)
-        .query<{path:string|null}>(`SELECT blob_path AS path FROM training.card_photos WHERE side='front' AND image_sha=@hash
-            UNION ALL SELECT f.blob_path FROM media.photo_files f WHERE f.image_sha=@hash AND EXISTS (
+        .query<{path:string|null}>(`SELECT blob_path AS path FROM training.card_photos WHERE side='front' AND image_sha=@hash AND blob_path IS NOT NULL
+            UNION ALL SELECT f.blob_path FROM media.photo_files f WHERE f.image_sha=@hash AND f.blob_path IS NOT NULL AND EXISTS (
                 SELECT 1 FROM media.photo_sources s WHERE s.image_sha=f.image_sha AND s.side='front'
                 AND s.collection IN ('camera','camera-crop','camera-check','single-export','pair-export','grading-tcg'))`);
     return openPhoto(result.recordset[0]?.path, hash, load);
