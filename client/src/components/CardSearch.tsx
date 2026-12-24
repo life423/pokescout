@@ -96,8 +96,9 @@ function CatalogArtwork({ card, edition, finish, pulled = false }: { card: Catal
         {pulled && <span className={styles.sparks} aria-hidden="true">{Array.from({ length: 12 }, (_, index) => <i key={index} style={{ "--k": index } as CSSProperties} />)}</span>}
         <div>{image ? <img key={image} src={image} width="245" height="337" alt={`${card.name}, ${card.set} ${card.number} — catalog reference`} decoding="async" referrerPolicy="no-referrer" onError={onError} />
             : <span className={styles.cardTile} aria-label={`${card.name}, ${card.set} ${card.number}`}><strong>{card.name}</strong><small>{card.set}</small><small className={styles.number}>{card.number}</small></span>}</div>
-        {image && <figcaption>{isLibraryImage(image)
-            ? card.referenceImage?.made ? "Made from the 1st Edition scan" : <span className={styles.checkedScan}><span aria-hidden="true">✓</span> Verified scan</span>
+        {/* A picture we made gets no caption: it must not claim to be a verified scan. */}
+        {image && !(isLibraryImage(image) && card.referenceImage?.made) && <figcaption>{isLibraryImage(image)
+            ? <span className={styles.checkedScan}><span aria-hidden="true">✓</span> Verified scan</span>
             : caption}</figcaption>}
     </figure>;
 }
