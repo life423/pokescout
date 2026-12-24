@@ -345,7 +345,7 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
             const criteria = { name: "Raichu", number: "14/102", set: "Base Set", edition: "unlimited",
                 finish: "holo", grader: "raw", condition: "any", year: 1999, grade: "", minPrice: null, maxPrice: null };
             const id = "v1|123456789012|0", checkedAt = new Date().toISOString(), searchId = "offline";
-            const listing = { id, title: "Raichu 14/102", condition: "Ungraded", images: [], reasons: [],
+            const listing = { id, title: "Raichu 14/102", condition: "Ungraded", image: "/client/public/favorites/base1-4.png", images: [], reasons: [],
                 match: "candidate", price: 19.99, shipping: 0, total: 19.99, checkedAt, detailStatus: "refreshed" };
             const data = { searchId, shippingDestination: "12345", query: "Raichu", searched: 595,
                 detailChecks: 158, verified: [], candidates: [listing], checkedAt };
@@ -412,6 +412,7 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
                             controller.error(new TypeError("network error"));
                             return;
                         }
+                        if (!timedOut) Object.entries(outcome.reviews).forEach(([listingId, entry], i) => send({ type: "reviewed", listingId, entry, completed: i + 1 }));
                         send({ type: "outcome", outcome }); controller.close();
                     };
                 } })));
@@ -475,6 +476,10 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
             await page.close();
             continue;
         }
+        // A search that ended early still crowns its pick, and says how many listings it never reached.
+        const beat = page.getByRole("region", { name: "Cards to beat" });
+        await beat.getByText("✓ Best deal").waitFor({ timeout: 3000 });
+        await beat.getByText("547 not checked").waitFor({ timeout: 3000 });
         await page.locator("main").getByText(/Seller’s condition is “Heavily played \(Poor\)”/).first().waitFor({ timeout: 3000 });
         if (width === 2560) {
             // The area far to the left of the actual article must stay the same

@@ -11,17 +11,17 @@ import styles from "./CardsToBeat.module.css";
 const money = (value: number) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: value % 1 ? 2 : 0 }).format(value);
 /** Copies shown behind the leader. One more is drawn invisibly, so a copy pushed off the back fades out. */
 const BEHIND = 3;
-/** With more copies than this waiting to land, they all take their places at once instead of falling behind the search. */
+/** With more copies than this waiting to land, only new leaders still fly; the rest join their stacks at once, so the table keeps up with the search. */
 const MAX_WAITING = 3;
 const keyOf = (copy: Copy) => `${copy.spot}:${copy.id}`;
 
 function Price({ value }: { value: number }) {
     const shown = useRolling(value, 500);
-    return <strong className={styles.price}>{Math.abs(shown - value) < .005 ? money(value) : money(Math.round(shown))}</strong>;
+    return <strong className={styles.price}>{money(Math.abs(shown - value) < .005 ? value : value < 20 ? Math.round(shown * 100) / 100 : Math.round(shown))}</strong>;
 }
 
-/** Copies take their places one at a time. arriving is the one in flight: its picture is in the stack, its price is not in the words yet. */
-function useLandings(copies: Copy[], section: React.RefObject<HTMLElement | null>) {
+/** Copies take their places one at a time, or together with the next new leader when many are waiting. arriving is the one in flight: its picture is in the stack, its price is not in the words yet. */
+function useLandings(copies: Copy[], spots: number, section: React.RefObject<HTMLElement | null>) {
     // Whatever is here on the first render is already in place.
     const [placed, setPlaced] = useState<ReadonlySet<string>>(() => new Set(copies.map(keyOf)));
     const [arriving, setArriving] = useState<string | null>(null);
@@ -32,11 +32,12 @@ function useLandings(copies: Copy[], section: React.RefObject<HTMLElement | null
     useLayoutEffect(() => {
         if (gone) { setArriving(null); return; }
         if (arriving !== null || !waiting.length) return;
-        const together = waiting.length > MAX_WAITING || reducedMotion() || document.hidden;
-        const next = together ? waiting : waiting.slice(0, 1);
-        batch.current = together ? next : [];
-        setPlaced(new Set([...placed, ...next]));
-        if (!together) setArriving(next[0]!);
+        const still = reducedMotion() || document.hidden, busy = waiting.length > MAX_WAITING;
+        const leaders = new Set(stackCopies(copies, spots).map(stack => stack[0] && keyOf(stack[0])));
+        const flying = still ? undefined : busy ? waiting.find(key => leaders.has(key)) : waiting[0];
+        batch.current = still ? waiting : busy ? waiting.filter(key => !leaders.has(key)) : [];
+        setPlaced(new Set([...placed, ...batch.current, ...flying ? [flying] : []]));
+        if (flying) setArriving(flying);
     }, [waiting.join("|"), arriving, gone]);
 
     useLayoutEffect(() => {
@@ -54,6 +55,9 @@ function useLandings(copies: Copy[], section: React.RefObject<HTMLElement | null
 }
 const card = (section: HTMLElement | null, key: string) => section?.querySelector<HTMLElement>(`[data-copy="${CSS.escape(key)}"]`) ?? null;
 
+/** Where a copy starts when its photo has already moved past the end of the photo row, relative to its spot. */
+const fromRowEnd = (row: DOMRect, box: DOMRect) => ({ x: row.right - 44 - box.left - box.width / 2, y: row.top + row.height / 2 - box.top - box.height / 2, scale: 44 / box.width });
+
 /** Lifts the checked photo out of the row above and sets it down on its spot: on top when it leads, else around the back. */
 function fly(section: HTMLElement | null, key: string) {
     const target = card(section, key);
@@ -61,14 +65,14 @@ function fly(section: HTMLElement | null, key: string) {
     const box = target.parentElement!.getBoundingClientRect(), leads = target.dataset.lead !== undefined;
     const row = section.parentElement?.querySelector<HTMLElement>("[data-inspection-row]"), edge = row?.getBoundingClientRect();
     const source = row?.querySelector<HTMLElement>(`[data-photo-id="${CSS.escape(key.slice(key.indexOf(":") + 1))}"] img`), from = source?.getBoundingClientRect();
-    // A photo that is off screen, or faded out at the end of the row, drops in from just above its spot instead.
+    // A photo that has moved past the end of the row starts from where the row fades out. With no row on screen, the copy drops in from just above its spot.
     const seen = from && edge && from.width > 0 && from.left >= edge.left && from.right < edge.left + edge.width * .92 && from.bottom > 0 && from.top < innerHeight;
     const start = seen ? { x: from.left + from.width / 2 - box.left - box.width / 2, y: from.top + from.height / 2 - box.top - box.height / 2, scale: from.width / box.width }
-        : { x: 0, y: -box.height * .6, scale: .9 };
+        : edge && edge.bottom > 0 && edge.top < innerHeight ? fromRowEnd(edge, box) : { x: 0, y: -box.height * .6, scale: .9 };
     const at = (x: number, y: number) => `${x}px ${y}px`, tilt = start.x > 0 ? -5 : 5;
-    const lift: Keyframe[] = [{ translate: at(start.x, start.y), scale: start.scale, rotate: "0deg", opacity: seen ? 1 : 0, zIndex: 20, easing: "ease-out" },
-        { offset: .16, translate: at(start.x, start.y - 10), scale: start.scale * 1.08, rotate: `${tilt / 2}deg`, opacity: 1, zIndex: 20, easing: "cubic-bezier(.5,0,.2,1)" }];
-    const over = { translate: at(14, -box.height * .52), scale: .96, rotate: "7deg" };
+    const lift: Keyframe[] = [{ translate: at(start.x, start.y), scale: start.scale, rotate: "0deg", opacity: seen ? 1 : 0, filter: "none", zIndex: 20, easing: "ease-out" },
+        { offset: .16, translate: at(start.x, start.y - 10), scale: start.scale * 1.08, rotate: `${tilt / 2}deg`, opacity: 1, filter: "none", zIndex: 20, easing: "cubic-bezier(.5,0,.2,1)" }];
+    const over = { translate: at(14, -box.height * .52), scale: .96, rotate: "7deg", filter: "none" };
     const flight = target.animate(leads
         ? [...lift, { offset: .8, translate: "0px -6px", scale: 1.06, rotate: `${tilt / 4}deg`, zIndex: 20, easing: "cubic-bezier(.3,0,.3,1)" }, { zIndex: 20 }]
         // Not the cheapest: it rises over the stack, passes behind it and drops into place.
@@ -78,13 +82,14 @@ function fly(section: HTMLElement | null, key: string) {
     return { card: flight, source: dim };
 }
 
-/** left: what is still unchecked while the search runs; leave it out once the search is complete and bestId names its winner. */
-export function CardsToBeat({ spots, listings, photos, left, bestId }: {
-    spots: Spot[]; listings: PricedListing[]; photos: CheckedPhoto[]; left?: Left; bestId?: string | null;
+/** left: what is still unchecked while the search runs; leave it out once the search is over and bestId names its winner.
+ * unchecked: listings a finished search never reached. */
+export function CardsToBeat({ spots, listings, photos, left, bestId, unchecked = 0 }: {
+    spots: Spot[]; listings: PricedListing[]; photos: CheckedPhoto[]; left?: Left; bestId?: string | null; unchecked?: number;
 }) {
     const section = useRef<HTMLElement>(null);
     const copies = useMemo(() => keptCopies(photos, listings, spots), [photos, listings, spots]);
-    const { placed, arriving } = useLandings(copies, section);
+    const { placed, arriving } = useLandings(copies, spots.length, section);
     const winner = left ? null : bestId;
     const stacks = stackCopies(copies.filter(copy => placed.has(keyOf(copy))), spots.length, winner);
     const landed = stacks.map(stack => stack.filter(copy => keyOf(copy) !== arriving));
@@ -94,7 +99,7 @@ export function CardsToBeat({ spots, listings, photos, left, bestId }: {
     return <section ref={section} className={styles.section} data-finished={!left || undefined} aria-label="Cards to beat">
         <div className={styles.head}>
             <h4>Cards to beat</h4>
-            <p>{!left ? unquoted ? "+ ship means shipping is unknown" : "Prices include shipping"
+            <p>{!left ? unchecked > 0 ? `${unchecked.toLocaleString("en-US")} not checked` : unquoted ? "+ ship means shipping is unknown" : "Prices include shipping"
                 : left.count > 0 ? <><CardBack className={styles.miniBack} />{left.count.toLocaleString("en-US")} {left.label}</> : "Picking the best deal"}</p>
         </div>
         <div className={styles.table}>

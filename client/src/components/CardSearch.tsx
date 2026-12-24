@@ -856,9 +856,9 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
                 <span className={styles.choiceGo} aria-hidden="true">Select →</span>
             </button>)}</div>
         </section>}
-        {/* The deal is called only once the search finishes; then the rail crowns it. */}
-        {!busy && freshResults && displayedCompletion === "complete" && recommendations[0] && checkedPhotos.length > 0 && pricedListings.length > 1 &&
-            <div className={styles.finishedSpots}><CardsToBeat spots={spots} listings={pricedListings} photos={checkedPhotos} bestId={recommendations[0].listing.id} /></div>}
+        {/* The deal is called only once the search is over, on the same terms as the listing below it. */}
+        {freshResults && displayedCompletion && !pickProvisional && recommendations[0] && checkedPhotos.length > 0 && pricedListings.length > 1 &&
+            <div className={styles.finishedSpots}><CardsToBeat spots={spots} listings={pricedListings} photos={checkedPhotos} bestId={recommendations[0].listing.id} unchecked={Math.max(0, plannedChecks - identifiedCount)} /></div>}
         {!busy && freshResults && (completion === "partial" && canContinue && (graded || !dealEvaluation?.recommendations.length) || searchStopped) && workflow.current && <button type="button" className={`${styles.textButton} ${styles.nextStep}`} onClick={() => void continueWorkflow()}>Finish checking</button>}
         {searchStopped && <p className={styles.notice} role="status">Search stopped. Completed analysis is retained; continue or start a new search.</p>}
         {limitNote && <p className={styles.limitNote} role="status">{limitNote}</p>}

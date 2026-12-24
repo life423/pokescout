@@ -109,12 +109,13 @@ test("Find keeps a collector's condition and lands only newly kept photos on the
         assert.equal(await flights(), 0);
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
         await capture("landed");
-        // Many verdicts in one frame take their places together instead of queueing flights.
+        // Many verdicts in one frame: only the new leaders fly, and the rest take their places with the first of them.
         if (width === 1440) {
             await page.emulateMedia({ reducedMotion: "no-preference" });
             await update(["pass", "pass", "fail", "pass", "pass", "pass", "pass"]);
+            await page.locator('[data-copy^="0:"]').nth(4).waitFor();
+            assert.equal(await flights(), 1);
             await page.getByText("$12", { exact: true }).waitFor();
-            assert.equal(await flights(), 0);
             assert.equal(await page.locator('[data-copy^="0:"]').count(), 5);
         }
         assert.deepEqual(errors, []);
