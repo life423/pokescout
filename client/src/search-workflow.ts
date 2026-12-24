@@ -100,10 +100,28 @@ function photoGap(review: ListingReview): string {
     const hidden = (area: string) => review.conditionAssessment?.findings?.some(item => item.area === area && item.severity === "unassessable");
     return hidden("corners") && hidden("edges") ? "Edges hidden" : "Wear hidden in photos";
 }
+/** The server's full reason for setting a slab aside before its label read, as the short label under its photo. */
+const SCREENED_LABELS: [RegExp, string][] = [
+    [/anniversary logo/i, "Anniversary reprint"], [/not printed in English|isn't in English/i, "Not in English"],
+    [/^The label shows grade (\d+(?:\.\d)?)/, "Grade $1"], [/^The label shows (\S{1,8})\./, "$1 slab"],
+    [/ungraded card/i, "Not graded"], [/not show a single card/i, "Not a single card"],
+    [/^The title names .*different product/i, "Different product"], [/feedback/i, "Seller under 95%"],
+    [/^The card is numbered|different card/i, "Different card"], [/no longer available/i, "No longer for sale"],
+    [/quote shipping/i, "Can't ship to you"], [/price range/i, "Outside your price range"],
+];
+function screenedNote(reason = ""): string {
+    for (const [pattern, label] of SCREENED_LABELS) {
+        const match = pattern.exec(reason);
+        if (match) return label.replace("$1", match[1] ?? "");
+    }
+    return "Doesn't fit your search";
+}
 /** Display only: the progress strip's state and its calm one-line reason for one checked listing. */
 export function photoCheckNote(entry: ReviewEntry): { verdict: "pass" | "fail" | "unchecked"; note: string; condition?: string; findings?: Partial<Record<InspectedArea, string>> } {
     const review = entry.result;
     if (entry.otherCard && !review) return { verdict: "fail", note: /isn't in English/.test(entry.error ?? "") ? "Not in English" : "Different card" };
+    // A slab Find set aside on purpose was decided, not skipped.
+    if (entry.screened && !review) return { verdict: "fail", note: screenedNote(entry.error) };
     if (entry.unresolvedStage || !review || review.analysisOutcome === "invalid-response" || review.analysisOutcome === "no-usable-photos") return { verdict: "unchecked", note: "Skipped" };
     if (review.conditionStatus === "not-required") {
         const label = review.slabLabel;

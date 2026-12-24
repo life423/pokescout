@@ -3,6 +3,8 @@ import test from "node:test";
 import { checkCounts, photoCheckNote } from "../../client/src/search-workflow.ts";
 import { CONDITION_OUTSIDE_SEARCH } from "../../shared/listing-review.ts";
 import type { ListingReview } from "../../shared/listing-review.ts";
+import { parseCardSearch } from "../../server/search/card-search.ts";
+import { judgePhotoCheck, type PhotoCheckReading } from "../../server/search/graded/photo-check.ts";
 
 const review = (fields: Partial<ListingReview>) => ({ result: { analysisOutcome: "assessed", verdict: "likely-match", ...fields } as ListingReview });
 
@@ -66,4 +68,32 @@ test("full checks are counted among the copies that still match", () => {
     assert.deepEqual(checkCounts([copy({ reviewStage: "identity" }), copy({ reviewStage: "condition" }),
         copy({ reviewStage: "condition", identityTriage: "rejected" }), copy({ reviewStage: "condition", printingStatus: "conflicting" }),
         copy({ reviewStage: "condition", analysisOutcome: "invalid-response" })]), { matched: 2, assessed: 1 });
+});
+
+test("a slab set aside before its label read says why, never Skipped", () => {
+    const criteria = parseCardSearch({ name: "Growlithe", number: "28/102", set: "Base Set", grader: "PSA", grade: "9", edition: "any", finish: "any" } as Parameters<typeof parseCardSearch>[0]);
+    const seen: PhotoCheckReading = { holder: "slab", grader: "PSA", grade: "9", language: "english", anniversaryLogo: "absent", collectorNumber: "28/102" };
+    const note = (change: Partial<PhotoCheckReading>) => {
+        const { plausible, reason } = judgePhotoCheck({ ...seen, ...change }, criteria);
+        assert.equal(plausible, false);
+        const shown = photoCheckNote({ error: reason, screened: true, offerChecked: false });
+        assert.equal(shown.verdict, "fail");
+        return shown.note;
+    };
+    assert.equal(note({ grade: "MINT 7" }), "Grade 7");
+    assert.equal(note({ grader: "CGC" }), "CGC slab");
+    assert.equal(note({ holder: "raw" }), "Not graded");
+    assert.equal(note({ holder: "not-a-card" }), "Not a single card");
+    assert.equal(note({ language: "japanese" }), "Not in English");
+    assert.equal(note({ anniversaryLogo: "present" }), "Anniversary reprint");
+    assert.equal(note({ collectorNumber: "58/102" }), "Different card");
+    const screened = (error: string) => photoCheckNote({ error, screened: true, offerChecked: false }).note;
+    assert.equal(screened("The title names Topps, a different product."), "Different product");
+    assert.equal(screened("The seller's feedback is below 95% positive."), "Seller under 95%");
+    assert.equal(screened("This listing is no longer available."), "No longer for sale");
+    assert.equal(screened("The seller doesn't quote shipping to your address."), "Can't ship to you");
+    assert.equal(screened("The delivered price is outside your price range."), "Outside your price range");
+    assert.equal(screened("This offer can't be bought as listed."), "Doesn't fit your search");
+    // A check that failed is still not a verdict on the copy.
+    assert.equal(photoCheckNote({ error: "This listing could not be checked.", offerChecked: false }).verdict, "unchecked");
 });
