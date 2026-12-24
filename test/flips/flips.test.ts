@@ -29,6 +29,8 @@ const item = (title: string, price = 50, extra: Partial<FlipItem> = {}): FlipIte
     price: { value: String(price), currency: "USD" }, buyingOptions: ["FIXED_PRICE"], ...extra });
 const card = (name: string, number: string, set: string, extra: Partial<CardPrinting> = {}, guide: FlipPrinting["guide"] = { NM: 100, LP: 80 }): FlipPrinting => ({
     printing: { catalogId: "pkmnprices-7", cardId: 7, name, number, set, finish: "holo", edition: null, variant: "Holofoil", image: null, ...extra }, guide });
+/** A photo check that found the card's number in the first photo. */
+const FRONT = { photos: [{ index: 1, url: "https://i.ebayimg.com/images/g/made-up/s-l500.jpg" }], observations: [{ field: "number", value: "1/200", source: "photo", photoIndex: 1 }] };
 const match = (titles: string[], printings: FlipPrinting[], target: Parameters<typeof matchListings>[2] = { kind: "raw" }) => {
     const items = titles.map(title => item(title));
     const found = new Map(matchListings(items, printings, target, NOW, () => 0).map(row => [row.listing.itemId, row]));
@@ -188,7 +190,7 @@ test("a set's name in a title counts only as whole words", () => {
 test("the worse of the seller's condition and the photos counts", async () => {
     assert.deepEqual(["Near mint or better: Comparable to a fresh pack", "Lightly played (Excellent)", "Moderately played (Very good)", "Heavily played (Poor)", "Ungraded", null].map(sellerCondition), ["NM", "LP", "MP", "HP", null, null]);
     const check = async (cardCondition: string | null) => (await checkPhotos(card("Pikachu", "1/200", "Test Set").printing, { kind: "raw" }, "v1|200000000001|0", SEARCH, undefined, {
-        review: async () => ({ conditionAssessment: { condition: "lightly-played" } }) as never, details: async () => ({ cardCondition, price: 50, shipping: 5 }) as never, passes: () => true }))?.condition;
+        review: async () => ({ ...FRONT, conditionAssessment: { condition: "lightly-played" } }) as never, details: async () => ({ cardCondition, price: 50, shipping: 5 }) as never, passes: () => true, number: async () => "1/200" }))?.condition;
     assert.deepEqual([await check("Moderately played (Very good)"), await check("Near mint or better"), await check(null)], ["MP", "LP", "LP"]);
 });
 
@@ -198,8 +200,8 @@ test("a card with one foil finish isn't turned away over which foil the photos s
     assert.deepEqual([flags("Holofoil"), flags("Holofoil", "Reverse Holofoil"), flags("Holofoil", "Normal"), flags("Normal"), flags("Holofoil", "Cosmos Foil")], [[true], [false, false], [false, false], [false], [false]]);
     const asked: string[] = [];
     const check = async (seen: string, onlyFoil?: true) => await checkPhotos({ ...card("Pikachu", "1/200", "Test Set").printing, ...(onlyFoil && { onlyFoil }) }, { kind: "raw" }, "v1|200000000001|0", SEARCH, undefined, {
-        review: async ({ criteria }) => { asked.push(criteria.finish!); return { observations: [{ field: "finish", value: seen }], identityStatus: criteria.finish === "any" || criteria.finish === seen ? "confirmed" : "conflicting", conditionAssessment: { condition: "lightly-played" } } as never; },
-        details: async () => ({ price: 50, shipping: 5, cardCondition: null }) as never, passes: () => true }) !== null;
+        review: async ({ criteria }) => { asked.push(criteria.finish!); return { ...FRONT, observations: [...FRONT.observations, { field: "finish", value: seen }], identityStatus: criteria.finish === "any" || criteria.finish === seen ? "confirmed" : "conflicting", conditionAssessment: { condition: "lightly-played" } } as never; },
+        details: async () => ({ price: 50, shipping: 5, cardCondition: null }) as never, passes: () => true, number: async () => "1/200" }) !== null;
     assert.deepEqual([await check("reverse-holo", true), await check("non-holo", true), await check("reverse-holo"), await check("holo")], [true, false, false, true]);
     assert.deepEqual([...new Set(asked)], ["any", "holo"]);
 });
@@ -297,7 +299,7 @@ test("a card that can't be looked up is left out and the search says it's partia
 
 test("photos that couldn't be read are an error, not a verdict on the copy", async () => {
     const check = (result: object) => checkPhotos(card("Pikachu", "1/200", "Test Set").printing, { kind: "raw" }, "v1|200000000001|0", SEARCH, undefined, {
-        review: async () => result as never, details: async () => ({ cardCondition: null, price: 50, shipping: 5 }) as never, passes: () => false });
+        review: async () => result as never, details: async () => ({ cardCondition: null, price: 50, shipping: 5 }) as never, passes: () => false, number: async () => "1/200" });
     await assert.rejects(check({ analysisOutcome: "invalid-response" }));
     await assert.rejects(check({ analysisOutcome: "no-usable-photos", photoCoverage: { failed: 2 } }));
     assert.equal(await check({ analysisOutcome: "no-usable-photos", photoCoverage: { failed: 0 } }), null);

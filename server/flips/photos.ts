@@ -1,4 +1,5 @@
 import { conditionCode, type ConditionCode } from "../../shared/photo-grade.ts";
+import { compareCardNumbers } from "../../shared/card-number.ts";
 import { isTwoEditionSet } from "../../shared/catalog-photo.ts";
 import type { CardSearchRequest } from "../../shared/card-search.ts";
 import { getListingDetails, type ListingDetails } from "../ebay/listings.ts";
@@ -10,6 +11,7 @@ import { normalizeObservedFinish } from "../search/identity-values.ts";
 import { listingSourceFingerprint } from "../search/listing-source.ts";
 import { printedName } from "../identity/catalog-name.ts";
 import type { FlipKind, FoilPrinting } from "./match.ts";
+import { printedNumber } from "./number.ts";
 
 // Find's own photo checks on a would-be flip: is it this card, and what condition do the photos
 // show? A title can promise more than the card delivers, and a flip bought on that loses money.
@@ -19,8 +21,10 @@ export interface PhotoDependencies {
     review(input: { criteria: CardSearchRequest; listingId: string; searchId: string; mode: "initial" | "deep" }, signal?: AbortSignal): Promise<ListingReview>;
     details(id: string, options: { maxAgeHours: number; signal?: AbortSignal }): Promise<ListingDetails>;
     passes: typeof passesPhotoChecks;
+    /** The number on the card in one photo, read without the seller's words. */
+    number: typeof printedNumber;
 }
-const LIVE: PhotoDependencies = { review: reviewListing, details: getListingDetails, passes: passesPhotoChecks };
+const LIVE: PhotoDependencies = { review: reviewListing, details: getListingDetails, passes: passesPhotoChecks, number: printedNumber };
 
 /** The seller's own grade for a raw card, from eBay's condition choices ("Lightly played (Excellent)"). */
 export function sellerCondition(text: string | null): ConditionCode | null {
@@ -53,7 +57,7 @@ export function withKnownAnswers(review: ListingReview, listing: ListingDetails,
 }
 
 /** The copy's condition and current price from its photos and full listing, whichever of them says it's in worse shape, or null when it shouldn't be bought as this card. */
-export async function checkPhotos(printing: FoilPrinting, target: FlipKind, listingId: string, searchId: string, signal?: AbortSignal, { review, details, passes }: PhotoDependencies = LIVE): Promise<PhotoCheck | null> {
+export async function checkPhotos(printing: FoilPrinting, target: FlipKind, listingId: string, searchId: string, signal?: AbortSignal, { review, details, passes, number }: PhotoDependencies = LIVE): Promise<PhotoCheck | null> {
     const criteria = flipCriteria(printing, target), input = { criteria, listingId, searchId };
     const ruledOut = (result: ListingReview) => result.preflightExcluded || result.identityTriage === "rejected" || result.identityStatus === "conflicting" ||
         // A copy without foil is still another card.
@@ -71,6 +75,10 @@ export async function checkPhotos(printing: FoilPrinting, target: FlipKind, list
     const assessment = target.kind === "raw" ? result.conditionAssessment : null;
     const seen = assessment ? conditionCode(assessment.condition) : null, said = sellerCondition(listing.cardCondition);
     if (target.kind === "raw" && !seen) return null;
+    // Last, because it costs a photo read: the same card under another number can be worth far less.
+    const front = result.observations?.find(({ field, source, photoIndex }) => field === "number" && source === "photo" && photoIndex)?.photoIndex;
+    const photo = result.photos?.find(({ index }) => index === front)?.url;
+    if (target.kind === "raw" && (!photo || compareCardNumbers(await number(photo, signal), printing.number) !== true)) return null;
     const condition = seen && WORST_FIRST.find(code => code === seen || code === said)!;
     return { condition, itemCents: Math.round(listing.price * 100), shippingCents: listing.shipping === null ? null : Math.round(listing.shipping * 100) };
 }
