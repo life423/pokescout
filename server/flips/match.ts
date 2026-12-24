@@ -6,7 +6,7 @@ import type { ConditionCode } from "../../shared/photo-grade.ts";
 import { setKey, setSearchNames } from "../../shared/sets.ts";
 import { canonicalCatalogName } from "../identity/catalog-name.ts";
 import { excludedTitle, wrongForm } from "../search/card-search.ts";
-import { checkSales, namesNumber } from "../value/clean.ts";
+import { checkSales, namesNumber, namesReprint } from "../value/clean.ts";
 import { namesCard, titleEdition } from "../value/printing.ts";
 
 // Which exact card and condition each listing is, from its title alone. The rules that decide
@@ -41,7 +41,6 @@ const REPRINT = /\b(?:celebrations?|ccc|classic collection|anniversary|25th|worl
 
 /** The seller is pointing at a flaw the title won't name. */
 const WARNING = /\b(?:please read|must read|(?:see|read) (?:desc\w*|photos?|pics?|pictures?|notes?)|as[\s-]is|flaws?|flawed|scratch\w*|dent(?:s|ed)?|bends?|stain\w*|whitening)\b/i;
-const BASE_SET_2 = /\bbase\s*set\s*(?:2|ii|two)\b(?!\s*\/)/i;
 /** Novelty copies of famous cards, sold under the real card's number. */
 const NOVELTY = /\b(?:gold(?:en)?[\s-]*(?:foil|metal|plated|card)|24k|metal|novelty|fan[\s-]?made)\b/i;
 // Spellings the sale rules miss.
@@ -73,7 +72,7 @@ function editionFits(title: string, edition: CardPrinting["edition"]): boolean {
 function originalFits(title: string, set: string): boolean {
     if (REPRINT.test(title) && !REPRINT.test(set)) return false;
     if (setKey(set) !== "base set") return true;
-    return !BASE_SET_2.test(title) && /\b(?:base|1999|wotc|wizards|unlimited|shadowless|1st)\b/i.test(title);
+    return !namesReprint(title, set) && /\b(?:base|1999|wotc|wizards|unlimited|shadowless|1st)\b/i.test(title);
 }
 function finishFits(title: string, finish: CardPrinting["finish"]): boolean {
     const reverse = /\brev(?:erse)?\b/i.test(title), plain = /\bnon[\s-]?(?:holo|foil)/i.test(title);

@@ -66,6 +66,9 @@ test("titles state conditions plainly, and hedges count as the lower one", () =>
 test("not the card: another number, slabs (words between grader and grade too), lots, trimmed and special printings", () => {
     const check = (title: string, extra: Partial<SoldSale> = {}, read?: TitleRead) => identityProblem(sale(300, "2026-12-17", { title, ...extra }), printing, raw("NM"), read);
     assert.equal(check("Charizard 11/102 Base Set Holo"), "wrong-card");
+    // Base Set 2 reprints share the name and are worth far less; "Base 4/102" is still the first set.
+    for (const title of ["Pokemon Charizard Holo Base Set II 4", "2000 Pokemon Game Base II #4 Charizard Holo", "Charizard Base 2 #4 Holo"]) assert.equal(check(title), "wrong-card", title);
+    assert.equal(check("Charizard Base 4/102 Holo"), null);
     assert.equal(check("ACE Graded Charizard 4/102 Base Set"), "graded-as-raw");
     assert.equal(check("Charizard 4/102 PSA 9 Mint"), "graded-as-raw");
     assert.equal(check("Charizard 4/102 Base Set Holo Rare English 1999 PSA EX 5"), "graded-as-raw");

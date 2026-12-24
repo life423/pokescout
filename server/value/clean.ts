@@ -1,4 +1,5 @@
 import { compareCardNumbers } from "../../shared/card-number.ts";
+import { setKey } from "../../shared/sets.ts";
 import type { CardPrinting, CheckedSale, DropReason, SoldSale, ValueTarget } from "../../shared/market-value.ts";
 import { titleCondition, type TitleRead } from "./condition.ts";
 import { decidePrintings } from "./printing.ts";
@@ -24,6 +25,12 @@ const SEALED = /\b(?:booster|blister|long|foil|sealed|art)\s+pack\b|\bpack\s+(?:
 const SPECIAL = /\b(?:error|misprint|miscut|mis[\s-]?cut|black dot|4th print|fourth print|1999[\s-]2000|uk print|stamped|stamp|prerelease|pre[\s-]release|staff|test print|no symbol|crystal)\b/i;
 const LANGUAGE = /\b(?:japanese|japan|jpn|jp|korean|kor|chinese|german|deutsch|french|fran[cç]ais|italian|italiano|spanish|espa[nñ]ol|portuguese|thai|indonesian)\b/i;
 
+/** "Base Set 2", "Base 2" and "BASE II" name the 2000 reprint of the first set, whose cards share names and sometimes numbers with it.
+ * "Base 2/102" is a card number. */
+const BASE_SET_2 = /\bbase\s*(?:set\s*)?(?:2|ii|two)\b(?!\s*\/)/i;
+/** A title that names the reprint, when the card is from the first set. */
+export const namesReprint = (title: string, set: string) => /^base set(?! ?2)\b/.test(setKey(set)) && BASE_SET_2.test(title);
+
 function nameWords(printing: CardPrinting) { return `${printing.name} ${printing.set}`.toLowerCase(); }
 
 /** Filter 1, the card itself (its printing aside, which printing.ts decides): null when the sale is this card at this grade. */
@@ -33,6 +40,7 @@ export function identityProblem(sale: SoldSale, printing: CardPrinting, target: 
     const numbers = title.match(/\b[a-z]*\d+[a-z]*\s*\/\s*[a-z]*\d+[a-z]*\b/ig) ?? [];
     if (numbers.some(number => compareCardNumbers(number, printing.number) === false)) return "wrong-card";
     if (printing.finish !== "reverse-holo" && /\breverse\b/i.test(title)) return "wrong-card";
+    if (namesReprint(title, printing.set)) return "wrong-card";
     if (LANGUAGE.test(title)) return "other-language";
     if (LOT.test(title) || read?.lot) return "lot";
     if (ALTERED.test(title) || read?.altered) return "altered";
