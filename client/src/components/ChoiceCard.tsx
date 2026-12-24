@@ -15,9 +15,9 @@ function zoomed({ x, y, zoom }: Spot, shape: number): CSSProperties {
 export const scanSources = (url: string) => /^https:\/\/assets\.tcgdex\.net\/.*\/low\.webp$/.test(url) ? [url.replace("/low.webp", "/high.webp"), url] : [...new Set([largeBackupScan(url), url])];
 
 /** One card in a choice: the outline is there from the start and the picture fades in over it, so nothing moves.
- * `crop` shows only the part every edition shares, `lens` magnifies the mark that tells an edition, `shine` draws a finish. */
-export function ChoiceCard({ sources, crop, lens, shine, mark, onMissing }: {
-    sources: readonly string[]; crop?: Spot; lens?: Spot & { side: "left" | "right" }; shine?: "holo" | "reverse-holo"; mark?: "stamp" | "shadow"; onMissing?: () => void;
+ * `crop` shows only the part every edition shares, `shine` draws a finish. */
+export function ChoiceCard({ sources, crop, shine, mark, onMissing }: {
+    sources: readonly string[]; crop?: Spot; shine?: "holo" | "reverse-holo"; mark?: "stamp" | "shadow"; onMissing?: () => void;
 }) {
     const list = sources.flatMap(scanSources), key = list.join(" ");
     const [state, setState] = useState({ key, index: 0, loaded: false });
@@ -30,6 +30,5 @@ export function ChoiceCard({ sources, crop, lens, shine, mark, onMissing }: {
         <span className={styles.outline}>{mark === "stamp" && <i>1</i>}</span>
         <span className={styles.picture}>{picture(crop && zoomed(crop, RATIO))}</span>
         {shine && <span className={styles.shine} data-finish={shine} />}
-        {lens && src && <span className={styles.lens} data-side={lens.side} style={{ top: `${Math.min(62, lens.y * 100 - 5)}%` }}>{picture(zoomed(lens, 1))}</span>}
     </span>;
 }
