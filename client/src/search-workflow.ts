@@ -1,6 +1,7 @@
 import type { SearchListing } from "../../shared/card-search.ts";
 import { CONDITION_OUTSIDE_SEARCH, PRICE_OUTSIDE_SEARCH, type ConditionAssessment, type ListingReview } from "../../shared/listing-review.ts";
 import type { InspectedArea } from "./search-progress-view.ts";
+import { plainText } from "../../shared/text.ts";
 import type { SearchPlan } from "../../shared/search-plan.ts";
 import { excludedReview, type ReviewEntry } from "../../shared/search-pipeline.ts";
 
@@ -100,6 +101,15 @@ function photoGap(review: ListingReview): string {
     const hidden = (area: string) => review.conditionAssessment?.findings?.some(item => item.area === area && item.severity === "unassessable");
     return hidden("corners") && hidden("edges") ? "Edges hidden" : "Wear hidden in photos";
 }
+const NAME_FILLER = new Set(("pokemon tcg trading card game single wotc wizards nintendo english psa cgc bgs base set holo holofoil foil non rare common uncommon " +
+    "1st first edition ed shadowless unlimited gem mint mt nm graded slab the").split(" "));
+/** Whether the seller names another card. "Pokemon Growlithe" and "Growlithe 28/102" both name Growlithe; "Dark Raichu" isn't Raichu. */
+export function differsFromName(claim: string, identified: string): boolean {
+    const name = plainText(identified), words = ` ${plainText(claim)} `;
+    if (!name || !words.includes(` ${name} `)) return true;
+    return words.replace(` ${name} `, " ").split(" ").some(word => word && !NAME_FILLER.has(word) && !/^\d+$/.test(word));
+}
+
 /** The server's full reason for setting a slab aside before its label read, as the short label under its photo. */
 const SCREENED_LABELS: [RegExp, string][] = [
     [/anniversary logo/i, "Anniversary reprint"], [/not printed in English|isn't in English/i, "Not in English"],

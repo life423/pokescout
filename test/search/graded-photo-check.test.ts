@@ -43,6 +43,16 @@ test("a grader or grade misread on the lead photo is unsure when the title claim
     assert.equal(judgePhotoCheck(reading({ collectorNumber: "2/130" }), target, "Blastoise PSA 9").plausible, false);
 });
 
+test("a slab taken for a bare card at an angle goes to the full label read when its title claims the requested slab", () => {
+    const title = "Blastoise 2/102 Base Set PSA 9";
+    for (const change of [{ holder: "raw" }, { holder: "not-a-card" }, { collectorNumber: "7/102" }] as const) {
+        assert.equal(judgePhotoCheck(reading(change), target, title).plausible, true, JSON.stringify(change));
+        assert.equal(judgePhotoCheck(reading(change), target, "Blastoise Base Set").plausible, false, JSON.stringify(change));
+    }
+    // A German copy stays out whatever its title says.
+    assert.equal(judgePhotoCheck(reading({ language: "other" }), target, title).plausible, false);
+});
+
 test("the photo check reads an 800 px eBay rendition and skips listings without a usable photo", async () => {
     assert.equal(photoCheckImageUrl("https://i.ebayimg.com/images/g/abc/s-l1600.jpg"), "https://i.ebayimg.com/images/g/abc/s-l800.jpg");
     assert.equal(photoCheckImageUrl("https://example.com/s-l1600.jpg"), null);

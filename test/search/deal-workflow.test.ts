@@ -1320,6 +1320,24 @@ test("an unsure label reading that could make the picks gets one second look; a 
     assert.deepEqual(result.evaluation?.recommendations.map(p => p.total), [100, 120, 130]);
 });
 
+test("a label check that errors or gives no usable answer is asked again once, and a wrong copy still isn't", async () => {
+    const f = gradedFixture([100, 110, 120, 130, 140]);
+    const read = f.services.review;
+    const looks: string[] = [];
+    f.services.review = async (row, criteria, mode, signal, secondLook) => {
+        if (secondLook) { looks.push(`${row.id}:${secondLook}`); return read(row, criteria, mode, signal); }
+        if (row.id === f.ids[0]) throw new Error("The photo download timed out.");
+        const review = await read(row, criteria, mode, signal);
+        if (row.id !== f.ids[1]) return review;
+        const { slabLabel: _, ...rest } = review;
+        return { ...rest, eligibleForComparison: false, analysisOutcome: "invalid-response" };
+    };
+    const result = await runDealWorkflow(f.data, f.target, f.services, f.events, new AbortController().signal);
+    assert.deepEqual(looks.sort(), [`${f.ids[0]}:label`, `${f.ids[1]}:label`].sort());
+    assert.equal(result.status, "complete", result.note);
+    assert.deepEqual(result.evaluation?.recommendations.map(p => p.total), [100, 110, 120]);
+});
+
 test("second looks stop at the per-search limit even when they stay unsure", async () => {
     const f = gradedFixture([100, 110, 120, 130, 140, 150]);
     const read = f.services.review;

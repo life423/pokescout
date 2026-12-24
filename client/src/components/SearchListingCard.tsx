@@ -7,7 +7,7 @@ import { SellerPhotoGallery, sellerPhotoIdentity, sellerPhotoUrls, type PhotoVie
 import styles from "./SearchListingCard.module.css";
 import { useBack } from "../back.ts";
 import { sellerConditionClass, sellerWarningText } from "../../../shared/condition-wording.ts";
-import { sellerFeedbackNote, SEVERITY_LABEL } from "../search-workflow.ts";
+import { differsFromName, sellerFeedbackNote, SEVERITY_LABEL } from "../search-workflow.ts";
 import { excludedReview } from "../../../shared/search-pipeline.ts";
 import { canonicalBaseSet2 } from "../../../shared/sets.ts";
 import { plainText } from "../../../shared/text.ts";
@@ -249,10 +249,11 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
     const identity = identityConfirmed && report?.sourceFingerprint && report.sourceFingerprint === listing.sourceFingerprint
         ? report.resolvedIdentity?.filter(item => ["photo", "catalog"].includes(item.source)) ?? [] : [];
     const corrections = identity.filter(item => item.sellerCorrections.some(quote => {
-        if (item.field !== "set") return true;
-        // A quote can include the entire title. Compare the set claim itself when available.
-        const claims = report?.observations.filter(o => o.field === "set" && o.source !== "photo" && o.evidence === quote) ?? [];
-        return claims.length ? claims.some(o => differsFromSet(o.value, item.value)) : differsFromSet(quote, item.value);
+        const differs = item.field === "set" ? differsFromSet : item.field === "name" ? differsFromName : null;
+        if (!differs) return true;
+        // A quote can include the entire title. Compare the claim itself when available.
+        const claims = report?.observations.filter(o => o.field === item.field && o.source !== "photo" && o.evidence === quote) ?? [];
+        return claims.length ? claims.some(o => differs(o.value, item.value)) : differs(quote, item.value);
     }));
     const correctedIdentity = corrections.length ? identity : [];
     const photographedCard = (["name", "number", "set", "finish", "edition"] as const).flatMap(field => {

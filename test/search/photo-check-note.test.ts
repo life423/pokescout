@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { checkCounts, photoCheckNote } from "../../client/src/search-workflow.ts";
+import { checkCounts, differsFromName, photoCheckNote } from "../../client/src/search-workflow.ts";
 import { CONDITION_OUTSIDE_SEARCH } from "../../shared/listing-review.ts";
 import type { ListingReview } from "../../shared/listing-review.ts";
 import { parseCardSearch } from "../../server/search/card-search.ts";
@@ -96,4 +96,10 @@ test("a slab set aside before its label read says why, never Skipped", () => {
     assert.equal(screened("This offer can't be bought as listed."), "Doesn't fit your search");
     // A check that failed is still not a verdict on the copy.
     assert.equal(photoCheckNote({ error: "This listing could not be checked.", offerChecked: false }).verdict, "unchecked");
+});
+
+test("extra words around the card's name are not another card", () => {
+    for (const claim of ["Growlithe", "Pokemon Growlithe", "Growlithe 28/102", "1999 Pokémon Growlithe 1st Edition PSA 9"]) assert.equal(differsFromName(claim, "Growlithe"), false, claim);
+    for (const [claim, name] of [["Arcanine", "Growlithe"], ["Fukano", "Growlithe"], ["Dark Raichu", "Raichu"], ["Raichu", "Dark Raichu"], ["Mewtwo EX", "Mewtwo"]] as const)
+        assert.equal(differsFromName(claim, name), true, claim);
 });
