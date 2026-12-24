@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { fetchCardPrices, fetchCardValue, fetchConditionHistory, fetchSaleVolume, type CardPrices, type CardValue, type DailyPrice, type DailyVolume, type ValueTarget } from "../api";
-import { mixedPrice, pricesLookWrong, targetLabel, type CheckedSale, type ConditionSales, type SalesWindow } from "../../../shared/market-value.ts";
+import { mixedPrice, targetLabel, type CheckedSale, type ConditionSales, type SalesWindow, wrongPrices } from "../../../shared/market-value.ts";
 import { centralDay } from "../central-day.ts";
 import { priceOn } from "../../../shared/sale-price.ts";
 import { CONDITION_CODES, CONDITION_NAMES, type ConditionCode } from "../../../shared/photo-grade.ts";
@@ -247,7 +247,7 @@ function Estimates({ edition, target, current, rawAnswer, tcgplayer, error, onRe
         const mixed = rawAnswer ? mixedPrice(tcgplayer, rawAnswer.mix) : null;
         const sorted = tcgplayer.map(row => row.price).sort((a, b) => a - b);
         tcg = mixed !== null ? <><p className={styles.price} key={"t" + key} data-reveal>{money(mixed)}</p>
-                <p className={styles.basis} title={mixText(rawAnswer!.mix)}>{pricesLookWrong(tcgplayer) ? "One of TCGplayer's prices for this card looks wrong" : "Market price for the same condition mix"}</p></>
+                <p className={styles.basis} title={mixText(rawAnswer!.mix)}>{wrongPrices(tcgplayer).some(condition => rawAnswer!.mix[condition]) ? "One of TCGplayer's prices for this card looks wrong" : "Market price for the same condition mix"}</p></>
             : sorted.length && sorted[0] === sorted.at(-1) ? <><p className={styles.price}>{money(sorted[0]!)}</p>
                 <p className={styles.basis}>Market price · {tcgplayer.length === 1 ? CONDITION_NAMES[tcgplayer[0]!.condition] : "All listed conditions"}</p></>
             : sorted.length ? <><p className={styles.price} key="t-range">{money(sorted[0]!)} – {money(sorted.at(-1)!)}</p>
@@ -255,7 +255,8 @@ function Estimates({ edition, target, current, rawAnswer, tcgplayer, error, onRe
             : <p className={styles.none}>TCGplayer has no prices for this printing.</p>;
     } else {
         const row = tcgplayer.find(item => item.condition === target.condition);
-        tcg = row ? <p className={styles.price} key={"t" + key} data-reveal>{money(row.price)}</p>
+        tcg = row ? <><p className={styles.price} key={"t" + key} data-reveal>{money(row.price)}</p>
+                {wrongPrices(tcgplayer).includes(row.condition) && <p className={styles.basis}>This price looks wrong</p>}</>
             : <p className={styles.none}>No {label} price</p>;
     }
     const estimate = current?.estimate;
@@ -470,6 +471,7 @@ function TrendGraph({ value, settling, view, onView, mix, firstEdition }: { valu
     const slider = (value.pokescout || comparing) && { role: "slider", "aria-label": `${what} prices by day, since ${dayLabel(start)}`, "aria-valuemin": 0, "aria-valuemax": spanDays,
         "aria-valuenow": Math.round((Date.parse(hover ?? today) - Date.parse(start)) / DAY_MS), "aria-valuetext": reading || "Use the arrow keys to read each day",
         onFocus: () => setHover(day => day ?? today) };
+    // A price beyond the scale is drawn at its edge, so an arrow says the line really ends further out.
     // Every line is named at its right end with its latest price, so no line needs a key or is told apart by color alone.
     const ends = spreadLabels(series.map(({ id, name, line }) => ({ id, name, price: line.at(-1)!.price, y: y(line.at(-1)!.price) })), 34, pad.top + 8, pad.top + plotH - 8);
 
@@ -483,7 +485,7 @@ function TrendGraph({ value, settling, view, onView, mix, firstEdition }: { valu
                     <text className={styles.axis} x={pad.left - 8} y={y(tick) + 4} textAnchor="end">{axisMoney(tick)}</text></g>)}
                 {series.map(item => item.line.length > 1 && <polyline key={item.id} className={item.look} points={path(item.line)} />)}
                 {single && <circle className={styles.pokescoutPoint} cx={x(single.date)} cy={y(single.price)} r={4} />}
-                {ends.map(end => <text key={end.id} className={styles.lineName} data-line={end.id} y={end.y - 3}><tspan x={W - pad.right + 8}>{end.name}</tspan><tspan x={W - pad.right + 8} dy={15}>{dollars(end.price)}</tspan></text>)}
+                {ends.map(end => <text key={end.id} className={styles.lineName} data-line={end.id} y={end.y - 3}><tspan x={W - pad.right + 8}>{end.name}</tspan><tspan x={W - pad.right + 8} dy={15}>{end.price > yMax ? "↑ " : end.price < yMin ? "↓ " : ""}{dollars(end.price)}</tspan></text>)}
                 {hover && <line className={styles.guide} x1={x(hover)} x2={x(hover)} y1={pad.top} y2={pad.top + plotH} />}
                 {dates.map((date, index) => <text key={date} className={styles.axis} x={x(date)} y={H - 6} textAnchor={dates.length === 1 ? "middle" : index === 0 ? "start" : index === dates.length - 1 ? "end" : "middle"}>{dayLabel(date)}</text>)}
             </svg>}
@@ -592,6 +594,7 @@ function Sources({ value, tcgplayer, tcgSales }: { value: CardValue; tcgplayer: 
     const [tab, setTab] = useState<"tcgplayer" | "ebay">("ebay");
     const counted = value.sales.filter(sale => sale.counted);
     const what = targetLabel(value.target);
+    const wrong = wrongPrices(tcgplayer);
     const asOf = tcgplayer.map(row => row.asOf).filter(Boolean).sort().at(-1);
     return <section className={styles.sources} aria-label="Sources">
         <h3 className={styles.sourcesTitle}>Sources</h3>
@@ -611,7 +614,7 @@ function Sources({ value, tcgplayer, tcgSales }: { value: CardValue; tcgplayer: 
                 {tcgplayer.length ? <>
                     <p className={styles.sourceNote} role="status">{tcgSales === "loading" ? "Loading sale totals…" : tcgSales ? "Market price, then sale totals. TCGplayer's individual sales aren't available." : "Sale totals aren't available for this card right now."}</p>
                     <ul className={styles.sales}>{tcgplayer.map(row => <li key={row.condition} className={`${styles.sale} ${styles.conditionRow}`} data-totals={tcgSales !== null || undefined} data-current={value.target.kind === "raw" && row.condition === value.target.condition || undefined}>
-                        <span className={styles.conditionName}>{CONDITION_NAMES[row.condition]}</span>
+                        <span className={styles.conditionName}>{CONDITION_NAMES[row.condition]}{wrong.includes(row.condition) && <small>Looks wrong</small>}</span>
                         <span className={styles.salePrice}>{money(row.price)}</span>
                         {tcgSales === "loading" ? [7, 30].map(days => <span key={days} className={styles.totalWait} aria-hidden="true" />)
                             : tcgSales?.find(item => item.condition === row.condition)?.windows.map(window => <SaleTotal key={window.days} window={window} />)}

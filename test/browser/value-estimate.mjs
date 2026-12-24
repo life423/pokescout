@@ -164,6 +164,25 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
         await page.close();
     });
 
+    await t.test("a TCGplayer price that looks wrong is marked wherever it shows, and the chart says when it runs off the scale", async () => {
+        const { page } = await open("wrong-price");
+        const tile = page.locator("div[data-source=tcgplayer]"), choose = name => page.getByRole("button", { name, exact: true }).click();
+        const end = page.locator("text[data-line=tcgplayer]");
+        assert.match(await tile.innerText(), /This price looks wrong/);
+        assert.match(await end.textContent(), /^TCGplayer↑ \$/);
+        assert.doesNotMatch(await page.locator("text[data-line=pokescout]").textContent(), /[↑↓]/);
+        await page.getByRole("tab", { name: "TCGplayer" }).click();
+        assert.equal(await page.getByRole("tabpanel").getByText("Looks wrong").count(), 2);
+        await choose("Any condition");
+        await tile.getByText("One of TCGplayer's prices for this card looks wrong").waitFor();
+        await choose("Moderately Played");
+        await page.getByText("Price over time · Moderately Played").waitFor();
+        await end.waitFor();
+        assert.doesNotMatch(await tile.innerText(), /looks wrong/);
+        assert.doesNotMatch(await end.textContent(), /[↑↓]/);
+        await page.close();
+    });
+
     await t.test("our price waits for the market price that counts with it, so it never changes in view", async () => {
         const { page } = await open("stream");
         const ours = page.locator("[class*=ours]").first();

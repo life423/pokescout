@@ -31,12 +31,14 @@ const streamed = caseName?.startsWith("stream");
 const saleDays = CASES[caseName] ?? (streamed ? CASES.sparse : CASES.full);
 
 const printing = { catalogId: "synthetic", name: "Sample Dragon", set: "Synthetic Set", number: "1/100", finish: "holo", edition: null, image: null };
-const tcgplayer = ["NM", "LP", "MP", "HP", "DMG"].map(condition => ({ condition, price: (trend(0) + 28) * FACTOR[condition], asOf: TODAY }));
+/** One case has a Near Mint and Lightly Played market price ten times too high, from today. */
+const wrongBy = condition => caseName === "wrong-price" && (condition === "NM" || condition === "LP") ? 10 : 1;
+const tcgplayer = ["NM", "LP", "MP", "HP", "DMG"].map(condition => ({ condition, price: (trend(0) + 28) * FACTOR[condition] * wrongBy(condition), asOf: TODAY }));
 function value(target) {
     const factor = target.kind === "raw" ? FACTOR[target.condition] : 2.4;
     const sales = saleDays.map((back, i) => ({ id: i, counted: true, condition: target.condition === "any" ? "LP" : target.condition, conditionFrom: "title", title: "Synthetic sale " + (i + 1),
         price: Math.round((trend(back) + (i * 7 % 11 - 5) * 3) * factor * (saleTypeOf(i) === "auction" ? .8 : 1) * 100) / 100, soldOn: dayAgo(back), saleType: saleTypeOf(i), url: null }));
-    const market = target.kind === "raw" && target.condition !== "any" ? tcgplayer.find(row => row.condition === target.condition).price : null;
+    const market = target.kind === "raw" && target.condition !== "any" ? tcgplayer.find(row => row.condition === target.condition).price / wrongBy(target.condition) : null;
     return { printing, pokescout: pokescoutPrice(target, sales, TODAY, market), tcgplayer: target.kind === "raw" ? tcgplayer : [], target, sales, anyConditionSaleIds: [], conditions: [], mix: { LP: 1 }, notes: [], checkedAt: TODAY + "T12:00:00Z",
         estimate: { price: trend(0) * factor, estimated: sales.length < 10, basis: "", salesUsed: sales.length, inCondition: sales.length, windowDays: caseName === "short-sample" ? 180 : 90 },
         ...caseName === "short-sample" ? { salesCoverage: { sampled: 120, complete: false } } : {} };
@@ -51,7 +53,7 @@ function valueStream(target) {
 }
 const answers = {
     "/api/value/prices": () => ({ printing, tcgplayer }),
-    "/api/value/history": query => ({ days: history(query.get("condition"), Number(query.get("days"))) }),
+    "/api/value/history": query => ({ days: history(query.get("condition"), Number(query.get("days"))).map(day => day.date === TODAY ? { ...day, price: day.price * wrongBy(query.get("condition")) } : day) }),
     "/api/value/volume": () => ({ days: saleDays.map(back => ({ date: dayAgo(back), sales: 1 + back % 4, median: trend(back) * FACTOR.any })) }),
     "/api/value": (_, body) => value(body.target),
 };
