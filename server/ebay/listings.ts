@@ -161,8 +161,9 @@ export function shippingQuote(item: Pick<EbayItem, "shippingOptions">, zip: stri
         if (option.shippingCostType === "CALCULATED" && (!echoed || !/\d/.test(echoed))) {
             dropped?.("calculated-no-echo"); continue;
         }
-        if (echoed && !zip) { dropped?.("postal-no-zip"); continue; }
-        if (echoed && zip && (echoed.length !== 5 || ![...echoed].every((digit, i) => digit === "*" || digit === zip[i]))) {
+        // A flat or free rate is the same for every US ZIP, so only a calculated quote has to be for ours.
+        if (option.shippingCostType !== "FIXED" && echoed && !zip) { dropped?.("postal-no-zip"); continue; }
+        if (option.shippingCostType !== "FIXED" && echoed && zip && (echoed.length !== 5 || ![...echoed].every((digit, i) => digit === "*" || digit === zip[i]))) {
             dropped?.("postal-mismatch", echoed[0] === "*" ? undefined : echoed[0] === zip[0]);
             continue;
         }

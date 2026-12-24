@@ -265,7 +265,7 @@ test("a generic card-back name becomes unconfirmed while real printed-name confl
         let reads = 0;
         const result = await createListingReviewer({ ready: async () => {}, now: () => new Date(at), details: async () => details,
             images: async urls => [{ url: urls[0]!, dataUrl: "data:image/jpeg;base64,fixture" }], read: async () => { reads++; return output; } })(input);
-        assert.equal(reads, 1, "initial triage never buys a separate escalation for an unusable reading");
+        assert.equal(reads, 2, "an unusable first look is asked again once, and no more");
         assert.equal(result.verdict, "unclear"); assert.equal(result.eligibleForComparison, false);
         assert.equal(result.observations.some(row => row.field === "name" && row.relation === "conflicts"), false);
     }
@@ -297,7 +297,7 @@ test("back-only finish evidence is discarded while explicit front finish evidenc
     let reads = 0;
     const result = await createListingReviewer({ ready: async () => {}, now: () => new Date(at), details: async () => details,
         images: async urls => [{ url: urls[0]!, dataUrl: "data:image/jpeg;base64,fixture" }], read: async () => { reads++; return output; } })(input);
-    assert.equal(reads, 1, "initial triage leaves unsupported finish evidence unresolved without another paid call");
+    assert.equal(reads, 2, "unsupported finish evidence is asked again once, then left open");
     assert.equal(result.analysisOutcome, "invalid-response"); assert.equal(result.eligibleForComparison, false);
     assert.equal(result.observations.some(row => row.field === "finish" && row.source === "photo"), false);
     const front = withFinish("Front artwork has a clearly matte non-foil surface; the card back is also shown.");
@@ -329,7 +329,7 @@ test("unavailable photos and incompatible refreshed listing do not spend AI", as
     assert.equal(ai, 0); assert.equal(downloads, 1);
 });
 
-test("invalid accepted initial readings remain unresolved without regenerating accepted work or inventing photo evidence", async () => {
+test("a first look that stays invalid after one more try is left open without inventing photo evidence", async () => {
     for (const output of [null, { observations: [], issues: [] }]) {
         let reads = 0;
         const schemas: string[] = [];
@@ -338,7 +338,7 @@ test("invalid accepted initial readings remain unresolved without regenerating a
             images: async urls => [{ url: urls[0]!, dataUrl: "data:image/jpeg;base64,fixture" }],
             read: async request => { reads++; schemas.push(request.schemaName); return output; },
         })(input);
-        assert.equal(reads, 1); assert.deepEqual(schemas, ["listing_identity_reading_v2"]);
+        assert.equal(reads, 2); assert.deepEqual(new Set(schemas), new Set(["listing_identity_reading_v2"]));
         assert.equal(JSON.stringify(output), accepted, "accepted evidence stays unchanged");
         assert.equal(result.verdict, "unclear");
         assert.equal(result.eligibleForComparison, false);

@@ -64,7 +64,7 @@ test("Browse quotes shipping by destination and separates unknown shipping from 
     assert.deepEqual(calls, [null, firstLocation, secondLocation, extendedLocation].map(location => ["details", location]));
 });
 
-import { getFinalistDetails, rememberSearchSummaries, recoverFinalistQuote, searchSummaryDetails } from "../../server/ebay/listings.ts";
+import { shippingQuote, getFinalistDetails, rememberSearchSummaries, recoverFinalistQuote, searchSummaryDetails } from "../../server/ebay/listings.ts";
 import { listingSourceFingerprint } from "../../server/search/listing-source.ts";
 import { pageQuoteStats } from "../../server/search/card-search.ts";
 
@@ -154,4 +154,14 @@ test("shipping counters distinguish masked, mismatched and unconfirmed calculate
     }));
     assert.deepEqual(pageQuoteStats(items, "10001"), { summaries: 5, priced: 2, unpriced: 3,
         dropped: { "postal-mismatch-different-first": 1, "calculated-no-echo": 2 } });
+});
+
+test("a flat rate stands whatever ZIP eBay names, while a calculated quote must be for ours", () => {
+    const quote = (shippingCostType: string, postalCode?: string, country = "US") => shippingQuote({ shippingOptions: [{ shippingCostType,
+        shippingCost: { value: "4.50", currency: "USD" }, shipToLocationUsedForEstimate: { country, postalCode } }] }, "10001");
+    assert.equal(quote("FIXED", "90001"), 4.5);
+    assert.equal(quote("FIXED"), 4.5);
+    assert.equal(quote("FIXED", "90001", "CA"), null);
+    assert.equal(quote("CALCULATED", "90001"), null);
+    assert.equal(quote("CALCULATED", "10001"), 4.5);
 });

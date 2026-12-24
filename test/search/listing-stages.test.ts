@@ -620,7 +620,7 @@ test("a failed combined response preserves accepted triage and is asked again at
         else await assert.rejects(reviewer({ ...local, mode: "deep" }, controller.signal));
         const saved = await readReviewContext(local.searchId, details.id);
         assert.equal(saved?.review.identityStatus, initial.identityStatus); assert.equal(saved?.review.conditionAssessment?.grade, null);
-        assert.equal(calls, 2);
+        assert.equal(calls, failure === "invalid" ? 3 : 2);
     }
 });
 
