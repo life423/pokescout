@@ -31,12 +31,16 @@
     display: flex;
     flex-direction: column;
     width: min(24rem, 88vw);
-    padding-top: env(safe-area-inset-top);
+    padding-top: var(--status-inset, env(safe-area-inset-top));
     padding-bottom: env(safe-area-inset-bottom);
     background: var(--surface);
     border-left: 1px solid var(--border);
     transform: translateX(100%);
     transition: transform var(--dur-base) var(--ease-out), box-shadow var(--dur-base) var(--ease-out);
+}
+
+.panel[data-wide] {
+    width: min(64rem, 100vw);
 }
 
 .open .panel {

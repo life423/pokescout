@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState, type CSSProperties, type PointerEvent } from "react";
-import { compare, isBeaten, keptCopies, money, stackCopies, type Copy } from "../cards-to-beat.ts";
+import { compare, copyLabel, isBeaten, keptCopies, money, stackCopies, type Copy } from "../cards-to-beat.ts";
 import { Price, keyOf, takeoff, useLandings, type Fly } from "../card-landing.tsx";
 import { fallBack, largerPhoto } from "../listing-photo.ts";
 import { BeatStatus } from "./BeatStatus.tsx";
@@ -8,11 +8,13 @@ import styles from "./CardRing.module.css";
 
 // Cards to beat on a phone: the same stacks, on a ring. The one in front is large enough to see. When a cheaper copy takes
 // the top of a stack the ring turns to it; a swipe or a tap on a price turns it by hand, and it then stays put until the
-// search has its winner.
+// search has its winner. A tap on the front card opens its listing.
 const SHORT: Record<string, string> = { "Near mint or better": "NM+", "Near mint": "NM", "Lightly played": "LP", "Moderately played": "MP", "Heavily played": "HP", "Heavy wear": "Heavy" };
 /** Copies drawn in each stack. */
 const DRAWN = 5;
 const SWIPE_PX = 28;
+/** A finger that moved this far was not tapping, even when it came back. */
+const TAP_PX = 10;
 
 /** The copy in flight is drawn over the ring, and lands where its stack rests once the ring has turned. */
 const fly: Fly = (section, target, id) => {
@@ -31,7 +33,7 @@ const fly: Fly = (section, target, id) => {
     return { card, source };
 };
 
-export function CardRing({ spots, listings, photos, left, bestId, unchecked = 0 }: CardsToBeatProps) {
+export function CardRing({ spots, listings, photos, left, bestId, unchecked = 0, onOpen }: CardsToBeatProps) {
     const section = useRef<HTMLElement>(null), count = spots.length;
     const copies = useMemo(() => keptCopies(photos, listings, spots), [photos, listings, spots]);
     const { placed, arriving } = useLandings(copies, count, section, fly);
@@ -53,6 +55,8 @@ export function CardRing({ spots, listings, photos, left, bestId, unchecked = 0 
 
     // A finger on the front card tilts it and moves the light across the foil.
     const swipe = useRef<number | null>(null);
+    // The copy under the finger as it came down, so one landing mid-tap is never opened in its place. Null once the finger moves.
+    const pressed = useRef<{ id?: string; x: number; y: number } | null>(null);
     const light = (event: PointerEvent<HTMLElement>) => {
         const box = event.currentTarget.getBoundingClientRect(), x = (event.clientX - box.left) / box.width, y = (event.clientY - box.top) / box.height;
         for (const [name, value] of [["--tilt-x", `${(.5 - y) * 16}deg`], ["--tilt-y", `${(x - .5) * 30}deg`], ["--light-x", `${x * 100}%`], ["--light-y", `${y * 100}%`], ["--lit", "1"]] as const) event.currentTarget.style.setProperty(name, value);
@@ -61,18 +65,20 @@ export function CardRing({ spots, listings, photos, left, bestId, unchecked = 0 
 
     const lead = landed[front]![0], size = landed[front]!.length, won = crowned !== undefined && lead === crowned;
     const gap = lead && crowned && !won ? compare(lead, crowned) : null;
+    const open = (id: string) => { turnTo(front); onOpen?.(id); };
     return <section ref={section} className={styles.ring} aria-label="Cards to beat">
         <div className={styles.head}>
             <h4>Cards to beat</h4>
             <p><BeatStatus left={left} unchecked={unchecked} unquoted={landed.some(stack => stack[0]?.delivered === false)} back={styles.back} /></p>
         </div>
-        <div className={styles.stage} data-stage data-pair={count === 2 || undefined} aria-hidden="true" onPointerDown={event => { swipe.current = event.clientX; light(event); }} onPointerMove={light} onPointerLeave={settle} onPointerCancel={settle}
+        <div className={styles.stage} data-stage data-pair={count === 2 || undefined} onPointerDown={event => { swipe.current = event.clientX; pressed.current = { id: lead?.id, x: event.clientX, y: event.clientY }; light(event); }}
+            onPointerMove={event => { const from = pressed.current; if (from && Math.hypot(event.clientX - from.x, event.clientY - from.y) > TAP_PX) pressed.current = null; light(event); }} onPointerLeave={settle} onPointerCancel={settle}
             onPointerUp={event => {
                 const moved = swipe.current === null ? 0 : event.clientX - swipe.current;
                 if (Math.abs(moved) > SWIPE_PX) turnTo(front + (moved < 0 ? 1 : -1));
                 settle(event);
             }}>
-            {spots.map(({ name }, spot) => <div key={name} className={styles.seat} data-seat={seat(spot)} data-won={crowned?.spot === spot || undefined}>
+            {spots.map(({ name }, spot) => <div key={name} className={styles.seat} aria-hidden="true" data-seat={seat(spot)} data-won={crowned?.spot === spot || undefined}>
                 <div className={styles.stack}>
                     {!landed[spot]!.length && <span className={styles.empty} />}
                     {landed[spot]!.slice(0, DRAWN).map((copy, i) => <Photo key={copy.id} copy={copy} lead={i === 0} style={{ "--i": i } as CSSProperties} />)}
@@ -80,6 +86,8 @@ export function CardRing({ spots, listings, photos, left, bestId, unchecked = 0 
                 </div>
             </div>)}
             {flying && <><span className={styles.seat} data-rest data-seat={seat(flying.spot)} /><Photo copy={flying} lead={leads} className={styles.flight} /></>}
+            {/* A key press has no finger behind it, so it opens whatever is in front. */}
+            {lead && onOpen && <button type="button" className={styles.open} aria-label={copyLabel(spots[front]!, lead)} onClick={event => { const id = event.detail === 0 ? lead.id : pressed.current?.id; if (id) open(id); }} />}
         </div>
         <div className={styles.now}>
             <p>{lead && <Price key={front} value={lead.price} />}<span>{spots[front]!.name}</span></p>

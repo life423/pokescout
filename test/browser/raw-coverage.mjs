@@ -256,10 +256,11 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
     for (const [width, timedOut, disconnect, stop] of [[412, true, false, "manual"], [412, true, false, "server"],
         [360, false], [820, false, true], [1440, false, true], [2560, false], [360, true], [390, false, true]]) {
         const page = await browser.newPage({ viewport: { width, height: 800 }, hasTouch: width < 1000 });
-        const errors = [], stopRequests = [];
+        const errors = [], stopRequests = [], galleryRequests = [];
         page.on("pageerror", error => errors.push(error.message));
         await page.route("**/*", async route => {
             const url = new URL(route.request().url());
+            if (url.hostname === "i.ebayimg.com") return route.fulfill({ path: "client/public/favorites/base1-4.png" });
             if (url.origin !== new URL(origin).origin) return route.abort();
             if (url.pathname === "/") return route.fulfill({ contentType: "text/html",
                 body: '<meta name="viewport" content="width=device-width,initial-scale=1"><div id="root"></div>' });
@@ -267,6 +268,7 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
                 stopRequests.push(route.request().postDataJSON().searchId);
                 return route.fulfill({ status: 204 });
             }
+            if (url.pathname === "/api/card-search/details") galleryRequests.push(route.request().postDataJSON().listingId);
             if (url.pathname.startsWith("/api/")) return route.fulfill({ json: { zip: "12345", costUsd: 0 } });
             return route.continue();
         });
@@ -349,7 +351,7 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
             const criteria = { name: "Raichu", number: "14/102", set: "Base Set", edition: "unlimited",
                 finish: "holo", grader: "raw", condition: "any", year: 1999, grade: "", minPrice: null, maxPrice: null };
             const id = "v1|123456789012|0", checkedAt = new Date().toISOString(), searchId = "offline";
-            const listing = { id, title: "Raichu 14/102", condition: "Ungraded", image: "/client/public/favorites/base1-4.png", images: [], reasons: [],
+            const listing = { id, title: "Raichu 14/102", condition: "Ungraded", image: "/client/public/favorites/base1-4.png", images: ["https://i.ebayimg.com/images/g/fixture/s-l500.jpg"], reasons: [],
                 match: "candidate", price: 19.99, shipping: 0, total: 19.99, checkedAt, detailStatus: "refreshed" };
             const data = { searchId, shippingDestination: "12345", query: "Raichu", searched: 595,
                 detailChecks: 158, verified: [], candidates: [listing], checkedAt };
@@ -410,6 +412,7 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
                         window.finishFixture = () => { send({ type: "stopped" }); controller.close(); };
                         return;
                     }
+                    window.reviewFixture = () => Object.entries(outcome.reviews).forEach(([listingId, entry], i) => send({ type: "reviewed", listingId, entry, completed: i + 1 }));
                     window.finishFixture = () => {
                         if (disconnect) {
                             disconnect = false;
@@ -451,7 +454,21 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
         }
         await page.getByText(/0 of 549 listings checked/).first().waitFor({ timeout: 3000 });
         assert.equal(await page.locator("#card-name").inputValue(), "Raichu Base Set 14/102 1999 Unlimited Holo", "a reattached search names its card");
-        await page.evaluate(() => window.finishFixture());
+        if (!timedOut && !disconnect) {
+            // Opened while the search runs, a listing leaves eBay's calls to the search; the rest of its photos load once it is over.
+            await page.evaluate(() => window.reviewFixture());
+            const early = page.getByRole("dialog", { name: "Listing details" });
+            await page.getByRole("button", { name: "Open the listing: Moderately played, $19.99" }).press("Enter", { timeout: 3000 });
+            await early.getByRole("article").waitFor({ timeout: 3000 });
+            await page.waitForTimeout(300);
+            assert.deepEqual(galleryRequests, []);
+            await page.evaluate(() => window.finishFixture());
+            await early.getByText("Best pick").waitFor({ timeout: 3000 });
+            await page.waitForTimeout(300);
+            assert.deepEqual(galleryRequests, ["v1|123456789012|0"]);
+            await page.keyboard.press("Escape");
+            await early.waitFor({ state: "detached", timeout: 3000 });
+        } else await page.evaluate(() => window.finishFixture());
         if (disconnect) {
             const alert = page.getByRole("alert");
             await alert.waitFor({ timeout: 3000 });
@@ -484,6 +501,24 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
         const beat = page.getByRole("region", { name: "Cards to beat" });
         await beat.getByText("✓ Best deal").waitFor({ timeout: 3000 });
         await beat.getByText("547 not checked").waitFor({ timeout: 3000 });
+        // The front card opens its own listing over the page: by touch and the app's Back on a phone, by keyboard on larger screens.
+        const front = beat.getByRole("button", { name: "Open the listing: Moderately played, $19.99" }), details = page.getByRole("dialog", { name: "Listing details" });
+        await front.scrollIntoViewIfNeeded();
+        if (width < 500) await front.tap(); else await front.press("Enter");
+        await details.getByRole("article", { name: /Raichu 14\/102/ }).waitFor({ timeout: 3000 });
+        await details.getByRole("heading", { name: "Seller photos" }).waitFor({ timeout: 3000 });
+        assert.deepEqual(await details.evaluate(el => [el.scrollWidth <= el.clientWidth, el.getBoundingClientRect().width <= innerWidth, document.documentElement.scrollWidth <= innerWidth]), [true, true, true], width + ": the listing fits");
+        assert.equal(await details.locator("article").getAttribute("id"), null, "the listing in the results is the only one with its id");
+        await page.waitForTimeout(300);
+        if (process.env.POKESCOUT_UI_AUDIT === "1") await page.screenshot({ path: "output/front-card-listing-" + width + ".png" });
+        const leave = () => width < 500 ? page.evaluate(() => window.__pokescoutBack()) : page.keyboard.press("Escape");
+        await details.getByRole("button", { name: /Enlarge seller photo/ }).click({ timeout: 3000 });
+        const enlarged = page.locator("dialog[open]");
+        await enlarged.waitFor({ timeout: 3000 });
+        await leave(); await enlarged.waitFor({ state: "detached", timeout: 3000 });
+        assert.equal(await details.count(), 1, "leaving a photo stays on its listing");
+        await leave(); await details.waitFor({ state: "detached", timeout: 3000 });
+        assert.ok(await front.evaluate(button => document.activeElement === button), width + ": back on the card that was opened");
         await page.locator("main").getByText(/Seller’s condition is “Heavily played \(Poor\)”/).first().waitFor({ timeout: 3000 });
         if (width === 2560) {
             // The area far to the left of the actual article must stay the same

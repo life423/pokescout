@@ -49,6 +49,8 @@ interface Props {
     rank?: number;
     pickTotal?: number | null;
     pickGrade?: number | null;
+    /** Set when the card fills a panel of its own: it is always open, and hiding its details closes the panel. */
+    onClose?: () => void;
 }
 
 const money = (value: number | null) => value === null ? "Not quoted" : new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(value);
@@ -214,17 +216,17 @@ function Certificate({ label, cert }: { label: NonNullable<ListingReview["slabLa
     </p>;
 }
 
-export function SearchListingCard({ listing, discovery = false, review, recommendation = null, alternative, provisional, reveal = false, whyThisPick, explanation, onAsk, chatDisabled = false, chatDisabledReason, onRefineSearch, compact = false, rank, pickTotal = null, pickGrade = null }: Props) {
-    const [expanded, setExpanded] = useState(false);
+export function SearchListingCard({ listing, discovery = false, review, recommendation = null, alternative, provisional, reveal = false, whyThisPick, explanation, onAsk, chatDisabled = false, chatDisabledReason, onRefineSearch, compact = false, rank, pickTotal = null, pickGrade = null, onClose }: Props) {
+    const [expanded, setExpanded] = useState(Boolean(onClose));
     const rowToggle = useRef<HTMLButtonElement>(null);
     const restoreFocus = useRef(false);
     useEffect(() => {
         if (restoreFocus.current) rowToggle.current?.focus();
         restoreFocus.current = false;
     }, [expanded]);
-    const [detailsVisited, setDetailsVisited] = useState(false);
+    const [detailsVisited, setDetailsVisited] = useState(Boolean(onClose));
     // The panel mounts closed, then opens a frame later so its height can ease open.
-    const [shown, setShown] = useState(false);
+    const [shown, setShown] = useState(Boolean(onClose));
     const thumbButton = useRef<HTMLButtonElement>(null);
     const galleryBox = useRef<HTMLDivElement>(null);
     const flightStart = useRef<DOMRect | null>(null);
@@ -337,6 +339,7 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
     const guarantee = report?.refreshedTerms?.authenticityGuarantee;
     const feedbackNote = sellerFeedbackNote(seller);
     const toggle = () => {
+        if (onClose) { onClose(); return; }
         restoreFocus.current = compact === true;
         if (!expanded) {
             flightStart.current = thumbButton.current?.getBoundingClientRect() ?? null;
@@ -345,7 +348,9 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
         }
         setExpanded(value => !value);
     };
-    useBack(expanded, toggle, rowToggle);
+    useBack(expanded && !onClose, toggle, rowToggle);
+    const canLoad = Boolean(onClose && review?.onLoadDetails);
+    useEffect(() => { if (canLoad) review?.onLoadDetails?.(); }, [canLoad, listing.id]);
     useEffect(() => {
         let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(() => setShown(expanded)); });
         return () => cancelAnimationFrame(frame);
@@ -422,7 +427,7 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
             </button>
         </article>;
     }
-    return <article id={listingDomId(listing.id)} tabIndex={-1} className={`${styles.card} ${topPick ? styles.best : ""} ${foil.sheen}`} data-reveal={reveal || undefined} data-play={reveal || undefined} data-expanded={expanded} data-why={explained ? true : undefined}
+    return <article id={onClose ? undefined : listingDomId(listing.id)} tabIndex={-1} className={`${styles.card} ${topPick ? styles.best : ""} ${foil.sheen}`} data-reveal={reveal || undefined} data-play={reveal || undefined} data-expanded={expanded} data-why={explained ? true : undefined}
         aria-labelledby={explained ? `${headlineId} ${titleId} ${totalId}` : shownBadge ? `${badgeId} ${titleId} ${totalId}` : titleId}>
         {outcome && !shownBadge && !explained && <div className={`${styles.outcome} ${styles[outcome.tone]}`} role="status" aria-atomic="true">
             {review?.loading ? <span className={styles.spinner} aria-hidden="true" /> : showBest && outcome.tone === "positive" ? <StatusIcon tone="deal" /> : null}
@@ -438,7 +443,8 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
                     {topPick && <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M3 8l4.5 4L12 5l4.5 7L21 8l-2 11H5L3 8Z" /></svg>}
                     <span>{topPick ? "Best pick" : headlineCount ? headlineCount[1] : explained.headline}</span>
                 </p> : <p className={styles.kind}>{discovery ? "CURRENT LISTING" : "BUY IT NOW"}</p>}
-                <h3 id={titleId}><button ref={rowToggle} type="button" className={styles.titleButton} onClick={toggle} aria-expanded={expanded} aria-controls={panelId}>{displayTitle}</button></h3>
+                <h3 id={titleId}>{onClose ? <span className={styles.titleText}>{displayTitle}</span>
+                    : <button ref={rowToggle} type="button" className={styles.titleButton} onClick={toggle} aria-expanded={expanded} aria-controls={panelId}>{displayTitle}</button>}</h3>
                 {explained && assessment?.condition && <><p className={styles.conditionHeadline}>{conditionLabel}</p>{gradeLine}</>}
                 {photographedCard && <p className={styles.identityCorrection}>Photo identification differs from the listing’s {correctionSummary}.</p>}
                 {/* The seller's eBay label is shown for reference only; condition comes from the photos. */}

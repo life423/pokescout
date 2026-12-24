@@ -10,6 +10,8 @@
 /* With two stacks the second always waits on the right, so the pair is centered rather than the front card. */
 .stage[data-pair] { translate: -32px 0; }
 .stage > * { pointer-events: none; }
+.stage > .open { position: absolute; z-index: 10; top: 14px; left: 50%; width: var(--card); aspect-ratio: 138 / 188; margin-left: calc(var(--card) / -2); padding: 0; border: 0; border-radius: 9px; background: none; pointer-events: auto; cursor: pointer; touch-action: pan-y; -webkit-tap-highlight-color: transparent; }
+.open:focus-visible { outline: 2px solid var(--focus); outline-offset: 5px; }
 .seat, .flight { position: absolute; top: 14px; left: 50%; width: var(--card); aspect-ratio: 138 / 188; margin-left: calc(var(--card) / -2); }
 .seat { transform-style: preserve-3d; transition: transform 620ms cubic-bezier(.3, .9, .25, 1), filter 620ms; }
 .seat[data-seat="0"] { z-index: 5; transform: translateZ(20px); }
@@ -55,5 +57,5 @@
 
 /* The smallest phones: the count goes under the title, and the ring draws in. */
 @media (max-width: 23rem) { .head { flex-direction: column; align-items: flex-start; } .head p { min-height: 26px; text-align: left; } }
-@media (max-width: 22rem) { .ring { --card: 124px; --beside: 84px; } .seat, .flight { top: 22px; } }
+@media (max-width: 22rem) { .ring { --card: 124px; --beside: 84px; } .seat, .flight, .stage > .open { top: 22px; } }
 @media (prefers-reduced-motion: reduce) { .seat, .stack, .stack img, .foil, .prices button { transition: none; } .seat[data-won] .stack, .seat[data-won] .foil { animation: none; } }

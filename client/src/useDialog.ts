@@ -27,6 +27,8 @@ export function useDialog(open: boolean, panel: RefObject<HTMLElement | null>, o
         if (!mode.current) element.querySelector<HTMLElement>("button")?.focus({ preventScroll: true });
         const onKey = (event: KeyboardEvent) => {
             if (dialogs.at(-1)?.element !== element) return;
+            // A photo enlarged from inside the panel closes itself first.
+            if (event.target instanceof Element && event.target.closest("dialog[open]")) return;
             if (event.key === "Escape") { event.preventDefault(); close.current(); }
             if (!mode.current || event.key !== "Tab") return;
             const items = [...(panel.current?.querySelectorAll<HTMLElement>('button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), summary, [tabindex="0"]') ?? [])].filter((element) => element.getClientRects().length > 0);

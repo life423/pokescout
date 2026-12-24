@@ -26,6 +26,9 @@ const SPOTS: Record<RawConditionFilter, Spot[]> = {
 export const searchSpots = (condition: string | undefined, slab?: string | null): Spot[] =>
     slab ? [{ name: slab, conditions: null }] : SPOTS[condition as RawConditionFilter] ?? SPOTS.any;
 
+/** Names the button that opens a leader's listing. */
+export const copyLabel = ({ name }: Spot, { price, delivered }: Copy) => `Open the listing: ${name}, ${money(price)}${delivered ? "" : " plus shipping"}`;
+
 /** Kept copies whose condition is known, oldest check first. */
 export function keptCopies(photos: CheckedPhoto[], listings: PricedListing[], spots: Spot[]): Copy[] {
     const priced = new Map(listings.map(listing => [listing.id, listing]));

@@ -164,6 +164,8 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
     const [searchBuild, setSearchBuild] = useState<string>();
     const [searchCost, setSearchCost] = useState<{ costUsd: number; ebayCalls: number | null } | null>(null);
     const [revealId, setRevealId] = useState<string | null>(null);
+    // The listing opened from Cards to beat.
+    const [openId, setOpenId] = useState<string | null>(null);
     const wasBusy = useRef(false);
     const [autoReviewNote, setAutoReviewNote] = useState("");
     const statusPanel = useRef<HTMLDivElement>(null);
@@ -309,7 +311,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
     const peek = useCardPeek(gate?.signedOut || !boxText ? null : { name: wantedCard.name, set: wantedCard.set, number: wantedCard.number }, showsCard);
     function clearReviews() {
         // Auctions found for the last card, filters or ZIP never stay under changed ones.
-        auctions.reset();
+        auctions.reset(); setOpenId(null);
         setSearchCost(null); setSearchBuild(undefined);
         rememberSearch(null); setResumeId(null);
         chatRequests.current.forEach(request => request.abort()); chatRequests.current.clear(); setDealEvaluation(null);
@@ -770,6 +772,19 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
     const coverSet = shown.set || filledSet, anyEdition = shown.edition === "any" || !isTwoEditionSet(coverSet);
     // A chosen edition shows only a photo known to be that edition.
     const covers = busy || result ? [] : anyEdition ? coverImages(cardSets.picks, coverSet, shown.number) : (peek.card?.photos[shown.edition as "unlimited"] ?? []).slice(0, 1);
+    // What a listing's card shows, in the results and when it is opened from Cards to beat.
+    const copyCard = (listing: Listing) => ({ listing, review: reviewControls(listing), onRefineSearch: refineSearch,
+        onAsk: (question: string, history: ListingChatMessage[]) => askAboutListing(listing, question, history),
+        chatDisabled: !freshResults || !listingChatReady(listing, reviewStates[listing.id], busy) });
+    const pickCard = (index: number) => {
+        const { listing, label, reason, alternative } = recommendations[index]!;
+        return { ...copyCard(listing), provisional: pickProvisional, recommendation: label, alternative, whyThisPick: reason, explanation: explanations.get(listing.id), chatDisabledReason: "Waiting for this listing’s current details." };
+    };
+    const otherCard = (listing: Listing) => ({ ...copyCard(listing), discovery: result?.mode === "discovery", recommendation: null, chatDisabledReason: "Chat becomes available after automatic photo identification." });
+    const openPick = recommendations.findIndex(item => item.listing.id === openId);
+    const openListing = result && [...result.verified, ...result.candidates].find(item => item.id === openId);
+    const openCard = openPick >= 0 ? pickCard(openPick) : openListing ? otherCard(openListing) : null;
+    const closeListing = () => setOpenId(null);
     const showSummary = !busy && Boolean(result && displayedCompletion && freshResults);
     const photoChecked = Object.values(reviewStates).filter(entry => entry.result?.photos.length).length;
     // Once a search starts the heading folds away, so the search box and progress sit at the top at every width.
@@ -778,7 +793,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
     const statusBlock = <>
         <div ref={statusPanel} data-state={busy ? "running" : displayedCompletion ?? undefined} className={busy ? styles.progressShell : styles.completionPanel} {...(!busy && { role: "status", "aria-live": "polite", "aria-atomic": true })}>
             {busy ? <SearchProgress graded={graded} stage={phase} found={result?.searched ?? 0} planned={plannedChecks} identified={identifiedCount}
-                matched={matchedCount} assessed={assessedCount} photos={checkedPhotos} listings={pricedListings} spots={spots} hasPicks={showingProgressPicks} onStop={cancel} />
+                matched={matchedCount} assessed={assessedCount} photos={checkedPhotos} listings={pricedListings} spots={spots} hasPicks={showingProgressPicks} onStop={cancel} onOpen={setOpenId} />
                 : result && displayedCompletion && freshResults ? <>
                     <div className={styles.summaryCard}>
                         {selectedArt && <StockPhoto {...selectedArt} where="find" alt="" />}
@@ -901,7 +916,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
         </section>}
         {/* The deal is called only once the search is over, on the same terms as the listing below it. */}
         {freshResults && displayedCompletion && !pickProvisional && recommendations[0] && checkedPhotos.length > 0 && pricedListings.length > 1 &&
-            <div className={styles.finishedSpots}><CardsToBeat spots={spots} listings={pricedListings} photos={checkedPhotos} bestId={recommendations[0].listing.id} unchecked={Math.max(0, plannedChecks - identifiedCount)} /></div>}
+            <div className={styles.finishedSpots}><CardsToBeat spots={spots} listings={pricedListings} photos={checkedPhotos} bestId={recommendations[0].listing.id} unchecked={Math.max(0, plannedChecks - identifiedCount)} onOpen={setOpenId} /></div>}
         {!busy && freshResults && (completion === "partial" && canContinue && (graded || !dealEvaluation?.recommendations.length) || searchStopped) && workflow.current && <button type="button" className={`${styles.textButton} ${styles.nextStep}`} onClick={() => void continueWorkflow()}>Finish checking</button>}
         {searchStopped && <p className={styles.notice} role="status">Search stopped. Completed analysis is retained; continue or start a new search.</p>}
         {limitNote && <p className={styles.limitNote} role="status">{limitNote}</p>}
@@ -926,9 +941,9 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
                 {!busy && priceOnlyCount > 0 && <p>We checked prices and shipping for {priceOnlyCount} other {priceOnlyCount === 1 ? "listing" : "listings"} without reviewing the photos.</p>}
             </details>
             {!ranked?.recommendations.length && result.mode !== "discovery" && form.finish === "any" && <button type="button" className={`${styles.textButton} ${styles.nextStep}`} onClick={() => focusOption("finish")}>Choose a finish to narrow the comparison</button>}
-            <LiveRanking live={busy && graded} className={styles.otherListings} label={busy || completion !== "complete" ? graded ? "Verified copies" : "Copies that passed" : "Your best deals"}>{recommendations.map(({ listing, label, reason, alternative }, index) => <ListingCard key={listing.id} listing={listing}
+            <LiveRanking live={busy && graded} className={styles.otherListings} label={busy || completion !== "complete" ? graded ? "Verified copies" : "Copies that passed" : "Your best deals"}>{recommendations.map(({ listing }, index) => <ListingCard key={listing.id} {...pickCard(index)}
                 compact={index > 0 && !busy && freshResults} rank={index + 1} pickTotal={recommendations[0]?.listing.total ?? null}
-                pickGrade={reviewStates[recommendations[0]?.listing.id ?? ""]?.result?.conditionAssessment?.grade ?? null} reveal={revealId === listing.id} provisional={pickProvisional} recommendation={label} alternative={alternative} whyThisPick={reason} explanation={explanations.get(listing.id)} review={reviewControls(listing)} onRefineSearch={refineSearch} onAsk={(question, history) => askAboutListing(listing, question, history)} chatDisabled={!freshResults || !listingChatReady(listing, reviewStates[listing.id], busy)} chatDisabledReason="Waiting for this listing’s current details." />)}</LiveRanking>
+                pickGrade={reviewStates[recommendations[0]?.listing.id ?? ""]?.result?.conditionAssessment?.grade ?? null} reveal={revealId === listing.id} />)}</LiveRanking>
             {freshResults && recommendations.length > 0 && !!dealEvaluation?.marketComparisons.length && <details className={styles.searchCoverage}>
                 <summary>Recent sales for this printing</summary>
                 <p>{graded ? "Sales are grouped by printing, grading company and grade. Sale prices may exclude shipping." : "Ungraded sales are separate from graded sales. A photo estimate is not a certified grade."}</p>
@@ -940,7 +955,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
                     <ul>{comparison.sales.slice(0, 3).map(sale => <li key={sale.id}><a href={sale.url} target="_blank" rel="noopener noreferrer">{money(sale.price)} · {new Date(sale.soldAt).toLocaleDateString()} · {sale.title}</a></li>)}</ul>
                 </section>)}
             </details>}
-            {!busy && remaining.length > 0 && <div className={styles.candidates}><button type="button" className={styles.candidateToggle} aria-expanded={candidatesOpen} aria-controls="candidate-listings" onClick={() => setCandidatesOpen(!candidatesOpen)}><span>{remaining.length} other checked {remaining.length === 1 ? "copy" : "copies"}</span><span aria-hidden="true">{candidatesOpen ? "−" : "+"}</span></button>{candidatesOpen && <div id="candidate-listings" className={styles.otherListings}>{remaining.slice(0, shownCandidates).map(item => <ListingCard key={item.id} listing={item} discovery={result.mode === "discovery"} recommendation={null} review={reviewControls(item)} onRefineSearch={refineSearch} onAsk={(question, history) => askAboutListing(item, question, history)} chatDisabled={!freshResults || !listingChatReady(item, reviewStates[item.id], busy)} chatDisabledReason="Chat becomes available after automatic photo identification." />)}</div>}</div>}
+            {!busy && remaining.length > 0 && <div className={styles.candidates}><button type="button" className={styles.candidateToggle} aria-expanded={candidatesOpen} aria-controls="candidate-listings" onClick={() => setCandidatesOpen(!candidatesOpen)}><span>{remaining.length} other checked {remaining.length === 1 ? "copy" : "copies"}</span><span aria-hidden="true">{candidatesOpen ? "−" : "+"}</span></button>{candidatesOpen && <div id="candidate-listings" className={styles.otherListings}>{remaining.slice(0, shownCandidates).map(item => <ListingCard key={item.id} {...otherCard(item)} />)}</div>}</div>}
             {!busy && graded && setAside.length > 0 && <details className={styles.searchCoverage}><summary>{setAside.length} {setAside.length === 1 ? "listing" : "listings"} set aside</summary><p>These listings lacked a usable label, did not match the printing or fell outside your search settings.</p><ul>{setAside.map(item => <li key={item.id}><a href={item.url} target="_blank" rel="noopener noreferrer">{item.title}</a>{reviewStates[item.id]?.result?.warnings[0] && <p>{reviewStates[item.id]!.result!.warnings[0]}</p>}</li>)}</ul></details>}
             {!busy && !incompleteRaw && !recommendations.length && !remaining.length && <div className={styles.noResults}><span className={styles.noResultsIcon}><SearchIcon /></span><p>{graded ? "Try the card name with its set and printed number." : result.priceRange ? "Try widening the price range or changing the condition to see more listings." : "Check the selected printing and condition, or search a shorter card name."}</p><button type="button" className={`${styles.textButton} ${styles.nextStep}`} onClick={() => searchField.current?.focus()}>Edit the search</button></div>}
             {candidatesOpen && remaining.length > shownCandidates && <button type="button" className={styles.textButton} onClick={() => setShownCandidates(value => value + 6)}>Show more listings ({shownCandidates} of {remaining.length} shown)</button>}
@@ -951,6 +966,11 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
         {!result && !busy && !plan && <FavoriteCards onChoose={chooseFavorite} onValue={gate?.signedOut ? undefined : setFavoriteValue} />}
         <Drawer open={favoriteValue !== null} onClose={() => setFavoriteValue(null)} title={favoriteValue ? `${favoriteValue.name} · ${favoriteValue.set} ${favoriteValue.number}` : ""}>
             {favoriteValue && <CardValueLookup card={favoriteValue} finish={favoriteValue.finish as "holo"} />}
+        </Drawer>
+        <Drawer wide open={openCard !== null} onClose={closeListing} title="Listing details">
+            {/* The rest of the seller's photos cost an eBay call, so they wait until the search no longer needs its calls. */}
+            {openCard && <ListingCard key={openCard.listing.id} {...openCard} review={{ ...openCard.review, ...(busy && { onLoadDetails: undefined }) }}
+                onRefineSearch={field => { closeListing(); refineSearch(field); }} onClose={closeListing} />}
         </Drawer>
         <details className={styles.searchCoverage}><summary>{graded ? "About graded cards" : "About condition estimates"}</summary>{graded ? <p>We read the grading company and grade from the same label, then check the card, set, number, edition and finish. We compare matching copies by price plus shipping. A certificate number is optional. Photos cannot prove authenticity.</p> : <p>Condition and estimated grades describe what is visible in seller photos. They are not professional grades or authentication, and hidden wear can affect the actual condition. Certified slab grades are shown separately. Recommended copies receive automatic identity and condition checks before the final deal comparison.</p>}</details>
         <p className={styles.footnote}>Independent collector’s tool. Not affiliated with Pokémon or eBay. No purchases or bids are placed here.</p>

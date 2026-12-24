@@ -79,9 +79,9 @@ function useLensPhoto(photos: CheckedPhoto[]) {
 }
 
 /** hasPicks: copies that passed are already shown below; nothing is called a deal until every listing is checked. */
-export function SearchProgress({ graded, stage, found, planned, identified, matched, assessed, photos, listings, spots, hasPicks = false, onStop }: {
+export function SearchProgress({ graded, stage, found, planned, identified, matched, assessed, photos, listings, spots, hasPicks = false, onStop, onOpen }: {
     graded: boolean; stage: SearchStage; found: number; planned: number; identified: number; matched: number; assessed: number; photos: CheckedPhoto[];
-    listings: PricedListing[]; spots: Spot[]; hasPicks?: boolean; onStop: () => void;
+    listings: PricedListing[]; spots: Spot[]; hasPicks?: boolean; onStop: () => void; onOpen?: (id: string) => void;
 }) {
     const current = STAGE_INDEX[stage];
     const progressCount = checkedCount(stage, planned, identified, matched, assessed, graded);
@@ -166,7 +166,7 @@ export function SearchProgress({ graded, stage, found, planned, identified, matc
             </div>
             {lensPhoto && <InspectionLens photo={lensPhoto} reviewing={reviewing} src={largerPhoto(lensPhoto.image)} onError={image => fallBack(image, lensPhoto.image)} />}
         </div>}
-        {!hasPicks && listings.length > 1 && photos.length > 0 && <CardsToBeat spots={spots} listings={listings} photos={photos}
+        {!hasPicks && listings.length > 1 && photos.length > 0 && <CardsToBeat spots={spots} listings={listings} photos={photos} onOpen={onOpen}
             left={leftToCheck({ planned, identified, matched, assessed, graded, choosing: stage === "refreshing" || stage === "comparing" })} />}
         {preview && <span className={styles.preview} data-below={hasPicks || undefined} style={{ left: preview.left, top: preview.top }} aria-hidden="true">
             <img src={preview.image} alt="" referrerPolicy="no-referrer" decoding="async" onError={event => fallBack(event.currentTarget, preview.original)} />

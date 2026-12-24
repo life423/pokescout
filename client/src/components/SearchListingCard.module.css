@@ -20,6 +20,7 @@
 .kind { color: var(--text-muted); font-size: .6875rem; font-weight: 600; letter-spacing: .09em; }
 .info h3 { margin: var(--space-1) 0 0; }
 .titleButton { display: block; width: 100%; min-height: var(--tap); padding: var(--space-1) 0; text-align: left; background: none; color: var(--text); border: 0; font-size: var(--text-md); font-weight: 600; line-height: 1.45; overflow-wrap: anywhere; cursor: pointer; }
+.titleText { display: block; font-size: var(--text-md); font-weight: 600; line-height: 1.45; overflow-wrap: anywhere; }
 .titleButton:hover { color: var(--text); text-decoration: underline; text-underline-offset: 4px; }
 .identityCorrection { margin-top: var(--space-2); color: var(--text-muted); font-size: var(--text-sm); line-height: 1.55; }
 .condition { font-size: var(--text-sm); margin-top: var(--space-1); }

@@ -145,8 +145,9 @@ test("on a phone the ring turns to a new leader, to a tap and to a swipe, and ru
         // kept: which cards have passed. Two more are always ruled out.
         const photos = kept => [...cards.map(([condition], i) => ({ id: "v" + i, image, look: "condition", ...kept.includes(i) ? { verdict: "pass", condition } : { verdict: "busy" } })),
             ...["Different card", "Different printing"].map((note, i) => ({ id: "x" + i, image, look: "identity", verdict: "fail", note }))];
-        window.search = kept => root.render(React.createElement(SearchProgress, { stage: "assessing", graded: false, found: 8, planned: 8, identified: 8, matched: 6, assessed: kept.length, photos: photos(kept), listings, spots, onStop() {} }));
-        window.finish = bestId => root.render(React.createElement(CardsToBeat, { spots, listings, photos: photos([0, 1, 2, 3, 4, 5]), bestId }));
+        window.opened = []; const open = id => window.opened.push(id);
+        window.search = kept => root.render(React.createElement(SearchProgress, { stage: "assessing", graded: false, found: 8, planned: 8, identified: 8, matched: 6, assessed: kept.length, photos: photos(kept), listings, spots, onStop() {}, onOpen: open }));
+        window.finish = bestId => root.render(React.createElement(CardsToBeat, { spots, listings, photos: photos([0, 1, 2, 3, 4, 5]), bestId, onOpen: open }));
     });
     const front = page.locator('[aria-label="Cards to beat"] button[aria-pressed="true"]');
     const facing = async (name, step) => { try { await page.waitForFunction(name => document.querySelector('[aria-label="Cards to beat"] button[aria-pressed="true"]')?.ariaLabel.startsWith(name) && !document.getAnimations().some(a => a.id === "card-landing"), name); } catch { assert.fail(`${step}: expected ${name}, got ${await front.getAttribute("aria-label")}`); } };
@@ -162,6 +163,21 @@ test("on a phone the ring turns to a new leader, to a tap and to a swipe, and ru
     await swipe(-90); await facing("Lightly played", "swipe left");
     await swipe(90); await swipe(90); await facing("Heavy wear", "swipe right wraps round");
     await swipe(10); await facing("Heavy wear", "a nudge is not a swipe");
+    // A swipe that ends on the card it began on, by mouse or by finger, never opens it. A tap or a key press does.
+    const middle = { x: stage.x + stage.width / 2, y: stage.y + 100 }, touch = await page.context().newCDPSession(page);
+    const drag = async path => {
+        await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [middle] });
+        for (const by of path) await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: middle.x + by, y: middle.y }] });
+        await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    };
+    await drag([-15, -30, -45]); await facing("Near mint or better", "finger swipe left");
+    await drag([15, 30, 45]); await facing("Heavy wear", "finger swipe right");
+    await drag([20, 40, 20, 0]); await facing("Heavy wear", "there and back");
+    await page.waitForTimeout(400);
+    assert.deepEqual(await page.evaluate(() => window.opened), [], "swipes open nothing");
+    const card = page.getByRole("button", { name: "Open the listing: Heavy wear, $30" });
+    await card.tap(); await card.press("Enter"); await card.click();
+    assert.deepEqual(await page.evaluate(() => window.opened.splice(0)), ["v5", "v5", "v5"]);
 
     const count = page.getByRole("button", { name: /ruled out/ }), list = page.getByRole("list", { name: "Listings ruled out" }), top = () => page.locator("[data-stage]").evaluate(el => el.getBoundingClientRect().top);
     await count.waitFor();
@@ -176,6 +192,8 @@ test("on a phone the ring turns to a new leader, to a tap and to a swipe, and ru
 
     await page.evaluate(() => window.finish("v2")); await facing("Lightly played, $50, best deal", "the winner comes to the front");
     await page.getByRole("button", { name: /^Heavy wear/ }).tap(); await facing("Heavy wear", "other stacks can still be looked at");
+    await card.tap();
+    assert.deepEqual(await page.evaluate(() => window.opened), ["v5"], "still opens once the search is over");
     await page.getByText("$20 less, more worn").waitFor();
     assert.deepEqual(errors, []);
 });

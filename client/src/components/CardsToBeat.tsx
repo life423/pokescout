@@ -1,5 +1,5 @@
 import { useMemo, useRef, type CSSProperties } from "react";
-import { compare, isBeaten, keptCopies, stackCopies, type Copy, type Left, type Spot } from "../cards-to-beat.ts";
+import { compare, copyLabel, isBeaten, keptCopies, stackCopies, type Copy, type Left, type Spot } from "../cards-to-beat.ts";
 import type { CheckedPhoto, PricedListing } from "../search-progress-view.ts";
 import { fallBack, largerPhoto } from "../listing-photo.ts";
 import { usePhone } from "../phone.ts";
@@ -31,8 +31,8 @@ const fly: Fly = (section, target, id) => {
 };
 
 /** left: what is still unchecked while the search runs; leave it out once the search is over and bestId names its winner.
- * unchecked: listings a finished search never reached. */
-export interface CardsToBeatProps { spots: Spot[]; listings: PricedListing[]; photos: CheckedPhoto[]; left?: Left; bestId?: string | null; unchecked?: number }
+ * unchecked: listings a finished search never reached. onOpen: shows the listing of the copy that was tapped. */
+export interface CardsToBeatProps { spots: Spot[]; listings: PricedListing[]; photos: CheckedPhoto[]; left?: Left; bestId?: string | null; unchecked?: number; onOpen?: (id: string) => void }
 
 /** Phones have no room for several stacks side by side, so there they turn on a ring. */
 export function CardsToBeat(props: CardsToBeatProps) {
@@ -40,7 +40,7 @@ export function CardsToBeat(props: CardsToBeatProps) {
     return phone && props.spots.length > 1 ? <CardRing {...props} /> : <SpotRow {...props} />;
 }
 
-function SpotRow({ spots, listings, photos, left, bestId, unchecked = 0 }: CardsToBeatProps) {
+function SpotRow({ spots, listings, photos, left, bestId, unchecked = 0, onOpen }: CardsToBeatProps) {
     const section = useRef<HTMLElement>(null);
     const copies = useMemo(() => keptCopies(photos, listings, spots), [photos, listings, spots]);
     const { placed, arriving } = useLandings(copies, spots.length, section, fly);
@@ -83,6 +83,7 @@ function SpotRow({ spots, listings, photos, left, bestId, unchecked = 0 }: Cards
                                 <span className={styles.count}>{count === 1 ? "1 copy" : <><span className={styles.wide}>{won ? "Best" : "Cheapest"} of {count}</span><span className={styles.narrow}>{count} copies</span></>}</span>
                                 {beaten ? <span key="beaten" className={styles.note}>A better card costs less</span> : !won && <Note lead={lead} crowned={crowned} />}
                             </> : <span className={styles.count}>None {left ? "yet" : "found"}</span>}</div>
+                            {lead && onOpen && <button type="button" className={styles.open} aria-label={copyLabel(spots[index]!, lead)} onClick={() => onOpen(lead.id)} />}
                         </article>
                     </li>;
                 })}
