@@ -74,6 +74,24 @@ test("eBay copies open for six hours; after that the entry opens as its summary,
     assert.equal((await at(500).get("me", looked.entry.id))!.listingsExpired, false);
 });
 
+test("old eBay copies are deleted after six hours: only those, and the search itself stays", async () => {
+    const directory = await temp(), read = Date.parse("2026-12-23T18:00:00Z"), hour = 60 * 60_000;
+    const at = (hours: number) => pastSearches(directory, undefined, undefined, () => read + hours * hour);
+    await at(0).save("me", flip(1));
+    await at(0).save("you", flip(2, { searchedAt: new Date(read + 3 * hour).toISOString() }));
+    await at(0).save("me", valueRecord(value(), new Date(read)));
+    assert.equal(await at(5.99).dropOldCopies(), 0);
+    assert.equal(await at(6).dropOldCopies(), 2);
+    // Asked with an early clock, so a copy that was only hidden would show.
+    const opened = async (owner: string, n: number) => (await at(1).get(owner, uuid(n)))!;
+    const copies = ({ search }: Awaited<ReturnType<typeof opened>>) => search.kind === "flip" && search.market.cards[0]!.listings.length;
+    assert.equal(copies(await opened("me", 1)), 0);
+    assert.equal((await opened("me", 1)).entry.name, "Delta Reign");
+    assert.equal(copies(await opened("you", 2)), 2);
+    assert.equal((await at(6).list("me")).length, 2);
+    assert.equal(await pastSearches(path.join(directory, "none"), undefined).dropOldCopies(), 0);
+});
+
 test("an auction search keeps what was asked and how many there were, never the auctions", async () => {
     const store = pastSearches(await temp(), undefined), saved: Promise<void>[] = [];
     let stopped: null | "interrupted" = null;
