@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { useBack } from "../back.ts";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { entryState, pushEntry } from "../back.ts";
 import { fetchPhotoGradeAllowance, gradeCardPhotos, savePhotoGradeCorrection, type PhotoGradeAllowance, type PhotoGradeResult } from "../api";
 import { canScanCards, imageFiles } from "../photo-capture.ts";
 import { CONDITION_CODES, CONDITION_NAMES, limitingArea, type AreaSeverity, type ConditionCode, type PhotoProblem } from "../../../shared/photo-grade.ts";
@@ -52,8 +52,25 @@ export function PhotoGrader({ active = true }: { active?: boolean }) {
     const [result, setResult] = useState<PhotoGradeResult | null>(null);
     /** The result on screen was opened from My grades, so Back returns there. */
     const [saved, setSaved] = useState(false);
-    useBack(active && phase === "history", () => setPhase(result && !saved ? "result" : "setup"));
-    useBack(active && phase === "result" && saved, () => setPhase("history"));
+    const phaseRef = useRef(phase), resultRef = useRef(result), savedRef = useRef(saved);
+    phaseRef.current = phase; resultRef.current = result; savedRef.current = saved;
+    // My grades and a saved grade are browser history steps too, so Back works in browsers as well as Android.
+    // Coming back to this page shows the step its entry names, so the screen and the way back always agree.
+    useLayoutEffect(() => {
+        if (!active) return;
+        const back = () => {
+            const state = entryState();
+            if (state.view && state.view !== "grade") return;
+            if (state.gradeView === "history") setPhase("history");
+            // A refresh or a newer grade replaced the saved one, so its step has nothing to show: go on to the list.
+            else if (state.gradeView === "saved") { if (savedRef.current && resultRef.current) setPhase("result"); else window.history.back(); }
+            else if (phaseRef.current === "history" || phaseRef.current === "result" && savedRef.current)
+                setPhase(resultRef.current && !savedRef.current ? "result" : "setup");
+        };
+        window.addEventListener("popstate", back);
+        back();
+        return () => window.removeEventListener("popstate", back);
+    }, [active]);
     const [preview, setPreview] = useState<string | null>(null);
     const [camera, setCamera] = useState<ShotKind | null>(null);
     // A new object each time, so repeating the same message brings it back into view.
@@ -147,7 +164,10 @@ export function PhotoGrader({ active = true }: { active?: boolean }) {
     }
     function reset() {
         abort.current?.abort();
-        setShots({}); setRejected(undefined); setUnresolved(undefined); setNotes(""); setPreview(null); setCamera(null); setError(null); setResult(null); setPhase("setup");
+        // Starting over leaves My grades and the saved grade behind, so Back doesn't walk through them again.
+        const { gradeView } = entryState();
+        if (gradeView) window.history.go(gradeView === "saved" ? -2 : -1);
+        setShots({}); setRejected(undefined); setUnresolved(undefined); setNotes(""); setPreview(null); setCamera(null); setError(null); setResult(null); setSaved(false); setPhase("setup");
     }
     async function grade(current: Shots) {
         const front = current.front?.image.dataUrl, back = current.back?.image.dataUrl;
@@ -172,8 +192,13 @@ export function PhotoGrader({ active = true }: { active?: boolean }) {
             if (!controller.signal.aborted) { setError(e instanceof Error ? e.message : "Try grading again."); setPhase("setup"); }
         } finally { if (abort.current === controller) abort.current = null; }
     }
-    const mine = () => setPhase("history");
+    const mine = () => {
+        if (phase === "result" && saved && entryState().gradeView === "saved") { window.history.back(); return; }
+        if (entryState().gradeView !== "history") pushEntry(window.location.href, { gradeView: "history" });
+        setPhase("history");
+    };
     if (phase === "history") return <GradeHistory onNew={reset} onOpen={(opened, url) => {
+        pushEntry(window.location.href, { gradeView: "saved" });
         setResult(opened); setSaved(true); setPreview(url); setPhase("result");
     }} />;
     if (phase === "grading") return <div className={styles.grader}><Grading photo={photos.front} count={ordered.length}
