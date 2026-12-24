@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { agreeingNotes, sellerCeiling, sellerCondition, withinSellerCeiling, withoutConditionSpecifics, withoutConditionWording } from "../shared/condition-wording.ts";
+import { agreeingNotes, sellerCeiling, sellerConditionClass, withinSellerCeiling, withoutConditionSpecifics, withoutConditionWording } from "../shared/condition-wording.ts";
 
 test("condition words leave the title, card identity stays", () => {
     assert.equal(withoutConditionWording("Charizard ex 199/165 151 NM/M Pack Fresh"), "Charizard ex 199/165 151");
@@ -15,11 +15,11 @@ test("condition item specifics are dropped, others stay", () => {
 });
 
 test("seller labels map to display classes only", () => {
-    assert.equal(sellerCondition("Near mint or better"), "near-mint");
-    assert.equal(sellerCondition("Mint"), "mint");
-    assert.equal(sellerCondition("Lightly played (Excellent)"), "lightly-played");
-    assert.equal(sellerCondition("Heavily played (Poor)"), "heavily-played");
-    assert.equal(sellerCondition(null), null);
+    assert.equal(sellerConditionClass("Near mint or better"), "near-mint");
+    assert.equal(sellerConditionClass("Mint"), "mint");
+    assert.equal(sellerConditionClass("Lightly played (Excellent)"), "lightly-played");
+    assert.equal(sellerConditionClass("Heavily played (Poor)"), "heavily-played");
+    assert.equal(sellerConditionClass(null), null);
 });
 
 test("only a plain Heavily played or Damaged sets a ceiling", () => {
