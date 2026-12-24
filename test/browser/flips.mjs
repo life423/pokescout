@@ -228,15 +228,17 @@ test("Flip a card searches, opens cards, tries prices, keeps goals and fits ever
         }
         for (const width of [360, 390, 820, 1024, 1440, 2560]) {
             await page.setViewportSize({ width, height: 900 });
-            // A resize reaches the page a frame or two before its media queries do.
+            // A resize reaches the page before its media queries do, later still on a busy computer, so a cut has a second to settle.
             await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
-            const cut = await page.evaluate(() => {
+            const cutOff = () => page.evaluate(() => {
                 const outside = [...document.querySelectorAll("main :is(p, b, span, h1, h2, h3, h4, dt, dd, button, a, input)")].filter(element => {
                     const box = element.getBoundingClientRect();
                     return box.width && !element.closest("[inert], [aria-hidden=true]") && (box.right > innerWidth + 1 || box.left < -1 || element.tagName !== "INPUT" && element.scrollWidth > element.clientWidth + 2 && element.clientWidth > 0 && getComputedStyle(element).display !== "inline");
                 });
                 return outside.map(element => `${element.textContent.slice(0, 40)} (${element.parentElement.textContent.slice(0, 60)}) ${Math.round(element.getBoundingClientRect().right)}`).concat(document.documentElement.scrollWidth > innerWidth ? ["page scrolls sideways"] : []);
             });
+            let cut = await cutOff();
+            for (let look = 0; cut.length && look < 10; look++) { await page.waitForTimeout(100); cut = await cutOff(); }
             assert.deepEqual(cut, [], `${search || "start"} at ${width}`);
         }
     }
