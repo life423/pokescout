@@ -113,7 +113,7 @@ test("a search reads the most valuable cards first, one eBay call each with room
     assert.equal(calls.browse[0], "45/200");
     assert.ok(!calls.browse.includes("23/200"));
     assert.equal(calls.priced.length, PRICED_CARDS);
-    assert.deepEqual(context, { searchId: SEARCH, creditCap: FLIP_CREDIT_CAP, browseMode: "interactive-card-search" });
+    assert.deepEqual(context, { searchId: SEARCH, creditCap: FLIP_CREDIT_CAP, feature: "flip", browseMode: "interactive-card-search" });
     assert.equal(ai, SEARCH, "title reads are recorded under the search");
     assert.equal(result.cards.length, 22);
     assert.equal(result.partial, undefined);
