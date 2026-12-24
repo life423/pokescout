@@ -47,6 +47,20 @@ test("Flip a card searches, opens cards, tries prices, keeps goals and fits ever
     await page.getByRole("button", { name: "All flips" }).click();
     await fresh.waitFor();
 
+    // On a laptop start screen the tall Fees popover stays inside the viewport instead of clipping off the bottom.
+    await page.setViewportSize({ width: 1280, height: 850 });
+    await open();
+    await page.getByRole("group", { name: "What counts as a flip" }).getByRole("button", { name: "Fees" }).click();
+    const feesPanel = page.getByRole("group", { name: "Taxes, fees and postage" });
+    await feesPanel.waitFor();
+    const feesBox = await feesPanel.boundingBox();
+    assert.ok(feesBox && feesBox.y >= 0 && feesBox.y + feesBox.height <= 850, `Fees popover clipped: ${JSON.stringify(feesBox)}`);
+    await feesPanel.getByLabel("Promoted listing").scrollIntoViewIfNeeded();
+    assert.equal(await feesPanel.getByLabel("Promoted listing").isVisible(), true);
+    await page.keyboard.press("Escape");
+    await feesPanel.waitFor({ state: "detached" });
+    await page.setViewportSize({ width: 1440, height: 900 });
+
     // No card in mind: start from what sells fastest, then check the next batch.
     await open();
     await page.getByRole("button", { name: "Check fast-selling cards", exact: true }).click();
@@ -55,7 +69,13 @@ test("Flip a card searches, opens cards, tries prices, keeps goals and fits ever
     await page.waitForURL(/q=Popular\+cards\+2/);
 
     await open();
+    // An empty box says what it needs, until something is typed.
+    const needed = page.getByText("Type a set or a card first.");
+    await page.getByRole("button", { name: "Find flips" }).click({ force: true });
+    await needed.waitFor();
+    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("name")), "flip-search");
     await page.getByLabel("Set or card name").fill("Delta Reign");
+    assert.equal(await needed.count(), 0);
     await page.getByRole("button", { name: "Find flips" }).click();
     await heading("7 flips in Delta Reign");
     await page.getByText("Sample prices.").waitFor();
@@ -93,6 +113,7 @@ test("Flip a card searches, opens cards, tries prices, keeps goals and fits ever
     const profit = page.getByLabel("Make at least, another amount");
     await profit.fill("a lot");
     assert.equal(await profit.getAttribute("aria-invalid"), "true");
+    await page.getByText("Enter an amount like $20.").waitFor();
     await heading("7 flips in Delta Reign");
     await profit.fill("$30");
     await heading("3 flips in Delta Reign");
@@ -222,7 +243,8 @@ test("Flip a card searches, opens cards, tries prices, keeps goals and fits ever
         if (search && await box.count()) {
             const before = await box.inputValue();
             await box.fill("mew");
-            await page.waitForTimeout(150);
+            // The color fades in, slower on a busy computer.
+            for (let tries = 0; tries < 20 && (await filled()).length !== 1; tries++) await page.waitForTimeout(50);
             assert.deepEqual(await filled(), ["Find flips"], search);
             await box.fill(before);
         }

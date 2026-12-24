@@ -24,12 +24,12 @@ export interface GoalsProps {
 
 /** The choices for one goal, with a box for any other amount. */
 function Amounts({ name, options, value, show, parse, onPick }: { name: string; options: readonly number[]; value: number; show: (value: number) => string; parse: (text: string) => number | null; onPick: (value: number) => void }) {
-    const entry = useEntry(value, parse, onPick), other = !options.includes(value);
-    return <div className={styles.options} role="group" aria-label={name}>
+    const entry = useEntry(value, parse, onPick), other = !options.includes(value), id = useId();
+    return <><div className={styles.options} role="group" aria-label={name}>
         {options.map(option => <button key={option} type="button" aria-pressed={option === value} onClick={() => { entry.clear(); onPick(option); }}>{show(option)}+</button>)}
-        <input name={name} aria-label={`${name}, another amount`} placeholder="Other" inputMode="decimal" autoComplete="off" value={entry.text ?? (other ? show(value) : "")} aria-invalid={entry.bad || undefined} data-chosen={other || undefined}
+        <input name={name} aria-label={`${name}, another amount`} placeholder="Other" inputMode="decimal" autoComplete="off" value={entry.text ?? (other ? show(value) : "")} aria-invalid={entry.bad || undefined} aria-describedby={entry.bad ? id : undefined} data-chosen={other || undefined}
             onChange={event => entry.type(event.target.value)} onBlur={entry.leave} />
-    </div>;
+    </div>{entry.bad && <p id={id} className={styles.wrong} role="alert">Enter an amount like {show(options[1]!)}.</p>}</>;
 }
 type Targets = FlipSettings["targets"];
 type Change = (change: Partial<Targets>) => void;
@@ -55,20 +55,36 @@ export function Pop({ label, title, className = styles.word, wide = false, child
         if (!open) return;
         const outside = (event: Event) => { if (!spot.current?.contains(event.target as Node)) setOpen(false); };
         const escape = (event: KeyboardEvent) => { if (event.key === "Escape") { setOpen(false); spot.current?.querySelector("button")?.focus(); } };
-        // Near the right edge the panel slides left until it fits.
+        // Keep the panel inside the viewport: flip above when there's more room there, cap height to scroll, and slide left near the right edge.
         const place = () => {
-            const element = panel.current;
-            if (!element) return;
+            const element = panel.current, anchor = spot.current;
+            if (!element || !anchor) return;
             element.style.translate = "";
-            const { left, right } = element.getBoundingClientRect(), edge = 16, over = right - (document.documentElement.clientWidth - edge);
+            element.style.top = "";
+            element.style.bottom = "";
+            element.style.maxHeight = "";
+            const trigger = anchor.getBoundingClientRect(), edge = 16, gap = 8;
+            const below = window.innerHeight - trigger.bottom - gap - edge;
+            const above = trigger.top - gap - edge;
+            const natural = element.scrollHeight;
+            if (natural > below && above > below) {
+                element.style.top = "auto";
+                element.style.bottom = `calc(100% + ${gap}px)`;
+                if (natural > above) element.style.maxHeight = `${Math.max(120, Math.floor(above))}px`;
+            } else if (natural > below) {
+                element.style.maxHeight = `${Math.max(120, Math.floor(below))}px`;
+            }
+            const { left, right } = element.getBoundingClientRect(), over = right - (document.documentElement.clientWidth - edge);
             if (over > 0) element.style.translate = `${-Math.min(over, left - edge)}px`;
         };
         place();
+        const resized = new ResizeObserver(place);
+        if (panel.current) resized.observe(panel.current);
         window.addEventListener("resize", place);
         document.addEventListener("pointerdown", outside);
         document.addEventListener("focusin", outside);
         document.addEventListener("keydown", escape);
-        return () => { window.removeEventListener("resize", place); document.removeEventListener("pointerdown", outside); document.removeEventListener("focusin", outside); document.removeEventListener("keydown", escape); };
+        return () => { resized.disconnect(); window.removeEventListener("resize", place); document.removeEventListener("pointerdown", outside); document.removeEventListener("focusin", outside); document.removeEventListener("keydown", escape); };
     }, [open]);
     return <span ref={spot} className={styles.spot}>
         <button type="button" className={className} aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setOpen(!open)}>{label}</button>

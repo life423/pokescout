@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { cardLine, displayName, filterGrades, renameTitle, type SavedGrade } from "../../shared/collection/saved-grade.ts";
-import { addNoteLine, cleanNoteAnswers } from "../../shared/scanner/grade-notes.ts";
+import { addNoteLine, cleanNoteAnswers, toggleNoteLine } from "../../shared/scanner/grade-notes.ts";
 
 const grade = (id: string, name: string, psa: number | null, gradedAt: string, extra: Partial<SavedGrade> = {}): SavedGrade => ({
     id, gradedAt, title: null, card: { name, number: "2/102", set: "Base Set" }, psa, cgc: psa, condition: "NM", thumbnailUrl: null, notes: null, answers: [], ...extra,
@@ -35,6 +35,13 @@ test("my grades: names and renames", () => {
     assert.deepEqual(renameTitle(list[0]!, ""), { ok: true, title: null });
     assert.deepEqual(renameTitle(list[0]!, "Blastoise"), { ok: true, title: null });
     assert.equal(renameTitle(list[0]!, "x".repeat(81)).ok, false);
+});
+
+test("grade notes: tapping a chip again takes its line out and leaves the rest", () => {
+    assert.equal(toggleNoteLine("", "Damage or dirt?"), "Damage or dirt?");
+    assert.equal(toggleNoteLine("Bent corner\nDamage or dirt?\nSmall dent", "Damage or dirt?"), "Bent corner\nSmall dent");
+    assert.equal(toggleNoteLine("Damage or dirt?", "Damage or dirt?"), "");
+    assert.equal(toggleNoteLine("Top edge. Damage or dirt?", "Damage or dirt?"), "Top edge.");
 });
 
 test("grade notes: chips add a line once, and grader answers are cleaned", () => {

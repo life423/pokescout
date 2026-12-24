@@ -43,7 +43,7 @@ test("Large screens show every page in the bar with no menu; smaller ones keep t
     const place = () => page.locator("header nav").evaluateAll(navs => navs.map(nav => Math.round(nav.getBoundingClientRect().x)));
     const before = await place();
     assert.equal(await menu.count(), 0);
-    for (const [bar, name] of [[pages, "Check value"], [pages, "Flip a card"], [pages, "Movers"], [pages, "Grade a card"], [pages, "Sniper"], [tools, "History"], [tools, "Training photos"], [tools, "Admin"], [pages, "Find a card"]]) {
+    for (const [bar, name] of [[pages, "Check value"], [pages, "Flip a card"], [pages, "Movers"], [pages, "Grade a card"], [pages, "Sniper"], [tools, "History"], [tools, "Admin"], [pages, "Find a card"]]) {
         await bar.getByRole("button", { name, exact: true }).click();
         await bar.locator('[aria-current="page"]', { hasText: name }).waitFor();
         assert.equal(await page.locator('header [aria-current="page"]').count(), 1, name);
@@ -87,13 +87,27 @@ test("Large screens show every page in the bar with no menu; smaller ones keep t
         }
     }
 
+    // Resizing from phone width back across breakpoints keeps the active pill centered on its tab.
+    await page.setViewportSize({ width: 390, height: 900 });
+    await pages.getByRole("button", { name: "Value" }).click();
+    for (const width of [820, 1280, 1440, 900, 1280]) {
+        await page.setViewportSize({ width, height: 900 });
+        await page.waitForFunction(() => {
+            const nav = document.querySelector('nav[aria-label="Workspace"]');
+            const pill = nav?.firstElementChild, active = nav?.querySelector('[aria-current="page"]');
+            if (!pill || !active) return false;
+            const a = pill.getBoundingClientRect(), b = active.getBoundingClientRect();
+            return Math.abs(a.left - b.left) <= 1.5 && Math.abs(a.width - b.width) <= 1.5;
+        });
+    }
+
     // Laptops: hovering or tabbing to an icon shows its name.
     await page.setViewportSize({ width: 1440, height: 900 });
     const admin = tools.getByRole("button", { name: "Admin", exact: true }), name = admin.locator("span");
     await admin.hover();
     await page.waitForFunction(span => getComputedStyle(span).opacity === "1", await name.elementHandle());
     await page.mouse.move(400, 600);
-    await tools.getByRole("button", { name: "Training photos" }).focus();
+    await tools.getByRole("button", { name: "History" }).focus();
     await page.keyboard.press("Tab");
     await page.waitForFunction(span => getComputedStyle(span).opacity === "1", await name.elementHandle());
 

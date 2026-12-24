@@ -222,6 +222,26 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
         await page.close();
     });
 
+    await t.test("TCGplayer's price waits for the newer report, then the tile, the tab and the end of the line all show it", async () => {
+        const { page } = await open("stream");
+        const tile = page.locator("div[data-source=tcgplayer]"), row = page.getByRole("tabpanel").locator("li[data-current]");
+        await page.locator('polyline[class*="ebayLine"]').waitFor();
+        await page.getByRole("tab", { name: "TCGplayer" }).click();
+        await tile.getByRole("img", { name: "Loading TCGplayer's prices" }).waitFor();
+        for (const place of [tile, row]) assert.doesNotMatch(await place.innerText(), /\$/);
+        await page.evaluate(() => window.finish());
+        await tile.getByText("$").waitFor();
+        const [price] = (await tile.innerText()).match(/\$[\d.]+/);
+        assert.ok((await row.innerText()).includes(price), await row.innerText());
+        const chart = page.getByRole("slider", { name: /Lightly Played prices/ });
+        await chart.press("End");
+        assert.ok((await chart.getAttribute("aria-valuetext")).includes("TCGplayer Lightly Played " + price), await chart.getAttribute("aria-valuetext"));
+        // Another condition's prices came in the same answer, so its tile doesn't wait again.
+        await page.getByRole("button", { name: "Near Mint", exact: true }).click();
+        await tile.getByText("$").waitFor();
+        await page.close();
+    });
+
     await t.test("a short sample's pace is counted over the days it reaches back, not the whole price window", async () => {
         const { page } = await open("short-sample");
         assert.equal(await page.locator("figure > p").first().innerText(), "Sells about 4 times a week. Last sold yesterday.");

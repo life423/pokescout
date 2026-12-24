@@ -62,8 +62,7 @@ export function ReviewScreen({ state, dispatch, grade, onClose, onSend }: { stat
                     <label className={styles.reviewNotes}>Notes for the grader
                         <textarea value={grade.notes} maxLength={MAX_NOTES_LENGTH} rows={2} placeholder="Optional" onChange={e => grade.onNotes(e.target.value)} />
                     </label>
-                    <p className={styles.disclosure}>{grade.allowance && <strong>{grade.allowance}</strong>}
-                        Photos you grade are kept to improve Pokescout's grading.</p>
+                    {grade.allowance && <p className={styles.allowance}>{grade.allowance}</p>}
                 </>}
                 <div className={styles.actions}>
                     {tipStep && !missing && <button type="button" className={styles.secondary} onClick={() => dispatch({ type: "retake", kind: tipStep.kind })}>Retake {grade ? tipStep.shortLabel.toLowerCase() : "it"}</button>}

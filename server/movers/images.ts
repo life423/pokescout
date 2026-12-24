@@ -13,6 +13,7 @@ import { printingPhoto, type PhotoEdition } from "../../shared/catalog-photo.ts"
 import { rowEdition } from "../../shared/movers/photo.ts";
 export { rowEdition };
 import { isBackupImage, nameWords, tcgdexImageLookup, type BackupLookup } from "./tcgdex-images.ts";
+import { deadPictureScan } from "../search/backup-scans.ts";
 import { MOVER_DIRECTIONS, MOVER_WINDOWS, listKey, type MoverRow, type MoversSnapshot } from "../../shared/movers/types.ts";
 
 // Card pictures for the Movers lists: PKMNPrices first, TCGdex as the backup
@@ -156,7 +157,7 @@ function forgetOldChecks(document: ImageCacheDocument) {
 function pictureFor(row: MoverRow, entry: ImageEntry | undefined): string | null {
     const edition = rowEdition(row);
     const fits = (url: string | null | undefined, shows: string | undefined) => url && (!edition || shows === edition) ? url : null;
-    return verifiedPhoto(row) ?? fits(entry?.url, entry?.edition) ?? fits(entry?.backup?.url, entry?.backup?.edition);
+    return verifiedPhoto(row) ?? fits(entry?.url, entry?.edition) ?? fits(deadPictureScan(entry?.backup?.url ?? undefined)?.large ?? entry?.backup?.url, entry?.backup?.edition);
 }
 
 export async function resolveMoverImages(snapshot: MoversSnapshot, options: {

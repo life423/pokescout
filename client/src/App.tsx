@@ -77,7 +77,7 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
         for (const name of ["view", "q", "card"]) url.searchParams.delete(name);
         if (flip) { url.searchParams.set("view", "flip"); url.searchParams.set("q", flip); }
         // A card opened from Check value's own start screen is a step too, so Back returns to that screen.
-        if (next !== view || leavesFlip || value && value !== valueSearch.value) pushEntry(url, { view: next, value, card, printing, target, movers: undefined, past: undefined });
+        if (next !== view || leavesFlip || value && value !== valueSearch.value) pushEntry(url, { view: next, value, card, printing, target, movers: undefined, past: undefined, gradeView: undefined });
         else if (value !== valueSearch.value) window.history.replaceState({ ...entryState(), value, card, printing, target }, "", url);
         if (next === "value" && next === view && !value) setValueStart(count => count + 1);
         if (leavesFlip) setFlipStart(count => count + 1);
@@ -163,13 +163,12 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
     const leave = () => { void signOut().then(setAccount); };
     const history: MenuItem = { label: "History", current: page === "history", onSelect: () => openPage("history") };
     const tools: MenuItem[] = [
-        ...account?.isAdmin ? [{ label: "Training photos", current: page === "training", onSelect: () => openPage("training") },
-            { label: "Admin", current: page === "admin", onSelect: () => openPage("admin") }] : [],
+        ...account?.isAdmin ? [{ label: "Admin", current: page === "admin", onSelect: () => openPage("admin") }] : [],
         { label: "Settings", onSelect: () => setSettingsOpen(true) }];
 
     return <div className={styles.shell} data-page={page}>
         {account && !signedOut && <ReplayBanner />}
-        <header className={styles.header}><a className={styles.brand} href="/" aria-label="Pokescout home">
+        <header className={styles.header}><a className={styles.brand} href="/" aria-label="Pokescout home" onClick={event => { if (event.metaKey || event.ctrlKey || event.shiftKey) return; event.preventDefault(); openPage("search"); }}>
             <h1 className={styles.title}>Pokescout</h1>
         </a>
         {account && !signedOut && <>
@@ -211,6 +210,7 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
                     flip: query => openPage("flip", {}, query),
                     grade: () => openPage("grade") }} />}
                 {page === "admin" && <AdminPanel onChange={refreshAccount} />}
+                {/* The owner's labeling tool, in no menu: it opens at ?view=training on the computer that holds the photos. */}
                 {page === "training" && <TrainingReview />}
                 {page === "auctions" && <SnipesPage allowSandbox={!!account?.isAdmin} returnNotice={ebayReturnNotice} />}
                 </PageBoundary>

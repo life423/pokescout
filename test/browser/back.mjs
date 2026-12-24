@@ -120,7 +120,43 @@ test("Back closes what's open, then goes back a page, and photos taken for a gra
     await page.getByRole("button", { name: /Poliwag/ }).first().waitFor();
     assert.equal(await back(), true);
     await taken.first().waitFor(); await on("Grade");
+    // Browser Back steps through My grades and a saved grade the same way.
+    await page.getByRole("button", { name: "My grades" }).click();
+    await page.getByRole("button", { name: /Poliwag/ }).first().click();
+    await page.getByText("Why this grade", { exact: true }).waitFor();
+    await page.goBack();
+    await page.getByRole("button", { name: /Poliwag/ }).first().waitFor();
+    await page.goBack();
+    await taken.first().waitFor(); await on("Grade");
     assert.equal(await back(), true); await on("Value");
+
+    // A refresh with a saved grade open returns to the list, and starting over there leaves nothing extra to go back through.
+    await tab("Grade").click(); await on("Grade");
+    await page.getByRole("button", { name: "My grades" }).click();
+    await page.getByRole("button", { name: /Poliwag/ }).first().click();
+    await page.getByText("Why this grade", { exact: true }).waitFor();
+    await start(); await on("Grade");
+    await page.getByRole("button", { name: /Poliwag/ }).first().waitFor();
+    await page.waitForFunction(() => history.state.gradeView === "history");
+    await page.getByRole("button", { name: /Poliwag/ }).first().click();
+    await page.getByRole("button", { name: "Grade another card" }).click();
+    await page.getByRole("button", { name: "My grades" }).waitFor();
+    await page.waitForFunction(() => !history.state.gradeView);
+    await page.goBack(); await on("Value");
+
+    // Leaving My grades for another page and tapping Grade again starts at the photos, so starting over never leaves Grade.
+    await tab("Grade").click(); await on("Grade");
+    await page.getByRole("button", { name: "My grades" }).click();
+    await page.getByRole("button", { name: /Poliwag/ }).first().waitFor();
+    await tab("Value").click(); await on("Value");
+    await tab("Grade").click(); await on("Grade");
+    await page.getByRole("button", { name: "My grades" }).click();
+    await page.getByRole("button", { name: /Poliwag/ }).first().click();
+    await page.getByRole("button", { name: "Grade another card" }).click();
+    await page.getByRole("button", { name: "My grades" }).waitFor();
+    await page.waitForFunction(() => !history.state.gradeView);
+    await on("Grade");
+    await page.goBack(); await on("Value");
 
     // A refresh stays on the page, with the same way back.
     await start(); await on("Value");

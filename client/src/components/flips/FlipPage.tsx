@@ -47,7 +47,7 @@ export function FlipPage({ load = loadFlips }: {
     load?: (query: string, signal: AbortSignal, options?: LoadOptions) => Promise<FlipMarket>;
 }) {
     const [place, setPlace] = useState(placeInUrl);
-    const [text, setText] = useState(place.query);
+    const [text, setText] = useState(place.query), [empty, setEmpty] = useState(false);
     const [result, setResult] = useState<Load>({ state: "loading" });
     const [attempt, setAttempt] = useState(0);
     /** The next load reads eBay again instead of taking the server's recent answer. */
@@ -142,7 +142,7 @@ export function FlipPage({ load = loadFlips }: {
     }, [atStart, load]);
     const freshEntries = useMemo(() => fresh ? inConditions(fresh, conditions).cards.map(card => cardFlips(card, settings)) : [], [fresh, conditions, settings]);
 
-    const show = useCallback((next: Place) => { setPlace(next); setText(next.query); }, []);
+    const show = useCallback((next: Place) => { setPlace(next); setText(next.query); setEmpty(false); }, []);
     useEffect(() => {
         const back = () => {
             const next = placeInUrl(), from = opened.current;
@@ -200,11 +200,11 @@ export function FlipPage({ load = loadFlips }: {
 
     /** The search in the box is the one on the page, so its button steps back and the page's own next step stands out. */
     const typed = text.trim(), current = Boolean(place.query) && typed === place.query, typing = Boolean(place.query && typed) && !current;
-    const tools = <div className={styles.tools}><form className={styles.search} role="search" onSubmit={(event: FormEvent) => { event.preventDefault(); search(text); }}>
+    const tools = <div className={styles.tools}><form className={styles.search} role="search" onSubmit={(event: FormEvent) => { event.preventDefault(); setEmpty(!typed); if (typed) search(text); else event.currentTarget.querySelector("input")?.focus(); }}>
         <Icon name="search" size={22} />
-        <input type="search" name="flip-search" value={text} onChange={event => setText(event.target.value)} placeholder="Set or card name" aria-label="Set or card name" autoComplete="off" enterKeyHint="search" maxLength={200} />
+        <input type="search" name="flip-search" value={text} onChange={event => { setText(event.target.value); setEmpty(false); }} aria-describedby={empty ? "flip-search-empty" : undefined} placeholder="Set or card name" aria-label="Set or card name" autoComplete="off" enterKeyHint="search" maxLength={200} />
         <button type="submit" className={place.query && !typing ? styles.secondary : styles.primary} aria-disabled={!typed || Boolean(run) && current}>Find flips</button>
-    </form><FlipGoals {...goals} /></div>;
+    </form>{empty && <p id="flip-search-empty" className={styles.wrong} role="alert">Type a set or a card first.</p>}<FlipGoals {...goals} /></div>;
 
     const sets = <ul className={styles.sets}>{SETS.map(({ name, query, art }) => <li key={name}><button type="button" onClick={() => search(query)}>
         <span className={styles.fan} aria-hidden="true">{art.map(id => <img key={id} src={`/favorites/${id}.png`} alt="" decoding="async" />)}</span>

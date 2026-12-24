@@ -2,6 +2,7 @@ import { type CardSearchRequest, matchesRawCondition } from "../../shared/card-s
 import { heavyPlayWord, listedAsDamaged, sellerConditionClass } from "../../shared/condition-wording.ts";
 import { anyCondition, supportedReview } from "../../shared/deals.ts";
 import type { ConditionAssessment, ListingReview } from "../../shared/listing-review.ts";
+import { MAX_CLOSE_UPS } from "../../shared/photo-grade.ts";
 import { aiSpendingFailure, SearchCostLimitError } from "../ai/spending.ts";
 import { withAiUsageContext } from "../ai/usage-context.ts";
 import { sellerDisclosesCardCrease, sellerDisclosesCardInk, sellerDisclosesCardPeel, sellerDisclosesCardTape, sellerDisclosesDamagedCondition,
@@ -86,8 +87,6 @@ function sides(review: ListingReview): [number, number] {
     return front === back ? [1, 2] : [front, back];
 }
 
-/** At most this many of a listing's other photos go along as close-ups when its front and back weren't enough. */
-const EXTRA_PHOTOS = 4;
 /** The photos to send when the grader couldn't use a copy's front and back: another view of the side it asked for, the two sides
  * swapped, or the same two with the listing's other photos. Null when the listing has nothing more to show. */
 export function otherPhotos(review: ListingReview, [front, back]: [number, number], retake: { problems: string[]; role: string } | null): [number, number, ...number[]] | null {
@@ -98,21 +97,27 @@ export function otherPhotos(review: ListingReview, [front, back]: [number, numbe
         if (other !== undefined) return retake.role === "front" ? [other, back] : [front, other];
     }
     if (wrongSide) return [back, front];
-    return rest.length ? [front, back, ...rest.slice(0, EXTRA_PHOTOS)] : null;
+    return rest.length ? [front, back, ...rest.slice(0, MAX_CLOSE_UPS)] : null;
 }
+
+/** A copy graded this high is near mint, so all its photos are looked at before it is called one. */
+const NEAR_MINT_GRADE = 7;
 
 /** The same finished check with the strong grade in place of the first one. */
 export function withStrongGrade(review: ListingReview, criteria: CardSearchRequest, graded: ConditionAssessment, photos: readonly number[]): ListingReview {
     const conditionAssessment = { ...graded, findings: graded.findings.map(item => ({ ...item, photoIndices: item.photoIndices.map(index => photos[index - 1]!) })) };
-    const settle = (assessment: ConditionAssessment) => normalizeSavedCondition(criteria, { ...anyCondition(review), conditionAssessment: assessment, photoAssessment: undefined, strongGrade: true });
-    const settled = settle(conditionAssessment);
-    // A Mint grade is dropped when the notes show any trace of wear. The copy is still a clean one, so it counts as near mint.
-    return !settled.conditionAssessment?.grade && (graded.grade ?? 0) >= 9 ? settle({ ...conditionAssessment, condition: "near-mint", grade: 8, cgcGrade: 8.5 }) : settled;
+    return normalizeSavedCondition(criteria, { ...anyCondition(review), conditionAssessment, photoAssessment: undefined, strongGrade: true });
 }
 
+const usable = (result: Awaited<ReturnType<typeof gradeListingPhotos>> | null) => result?.status === "graded" && result.assessment ? result.assessment : null;
+/** The photos in which a check saw wear. */
+const wornPhotos = (assessment: ConditionAssessment | null | undefined) => [...new Set((assessment?.findings ?? [])
+    .filter(item => !["none-visible", "unassessable"].includes(item.severity)).flatMap(item => item.photoIndices))];
 const look = { images: loadListingImages, grade: gradeListingPhotos };
 /** What the strong grader makes of a checked copy's full-size front and back, and the photos it was sent. When those can't be
- * graded, the copy's other photos get one try. `assessment` is missing when no grade came back. */
+ * graded, the copy's other photos get one try. All the photos are looked at when the two sides look near
+ * mint, or better than the first check found with photos the grader wasn't sent: a crease or a scratch often shows only in a
+ * close-up, and a mark seen in a single photo passes for a reflection. A better grade that never saw them doesn't count. `assessment` is missing when no grade came back. */
 export async function strongLook(review: ListingReview, searchId: string, signal: AbortSignal, deps: typeof look = look): Promise<{ assessment?: ConditionAssessment; photos: readonly number[]; status: string; problems?: string[] }> {
     const { listingId } = review;
     const load = async (photos: readonly number[]) => {
@@ -122,15 +127,33 @@ export async function strongLook(review: ListingReview, searchId: string, signal
     const ask = async (images: string[] | null) => images && withProviderContext({ searchId, listingId }, () =>
         withAiUsageContext({ searchId, listingId, rawSearch: true }, () => deps.grade(images, { signal })));
     const pair = sides(review);
+    /** Every photo the grader has looked at, a blurry one it turned down included. */
+    const sent = new Set<number>(pair);
     let photos: readonly number[] = pair, images = await load(photos);
     // Another photo may show the corners that a cropped front and back leave out.
     const wider = images && await cornersHidden(images) ? otherPhotos(review, pair, null) : null;
-    if (wider) { photos = wider; images = await load(photos); }
+    if (wider) { photos = wider; wider.forEach(index => sent.add(index)); images = await load(photos); }
     let result = await ask(images);
     if (!wider && (result?.status === "retake" || result?.status === "ungradable")) {
         const more = otherPhotos(review, pair, result.retake);
-        if (more) { photos = more; images = await load(photos); result = await ask(images); }
+        if (more) { photos = more; more.forEach(index => sent.add(index)); images = await load(photos); result = await ask(images); }
     }
+    const before = review.photoAssessment ?? review.conditionAssessment, worn = wornPhotos(before);
+    /** A better grade than the first check's, given without all the photos in which that check saw wear. */
+    const unseen = () => (usable(result)?.grade ?? 0) > (before?.grade ?? 10) && worn.some(index => !sent.has(index));
+    const closeUps = [...new Set([...worn, ...review.photos.map(photo => photo.index)])].filter(index => !photos.includes(index)).slice(0, MAX_CLOSE_UPS);
+    if (photos.length === 2 && closeUps.length && ((usable(result)?.grade ?? 0) >= NEAR_MINT_GRADE || unseen())) {
+        try {
+            const all = [...photos, ...closeUps], views = await load(all), second = await ask(views);
+            if (usable(second)) { photos = all; all.forEach(index => sent.add(index)); images = views; result = second; }
+        } catch (error) {
+            // The first grade is paid for and still stands. Only broken accounting stops the work; a cost limit stops the next copy.
+            signal.throwIfAborted();
+            if (aiSpendingFailure(error)?.code === "AI_ACCOUNTING") throw error;
+            console.warn("strong-grade-close-ups-failed", { searchId, listingId, error: error instanceof Error ? error.name : "unknown" });
+        }
+    }
+    if (unseen()) return { photos, status: "unseen-wear" };
     if (result?.status !== "graded" || !result.assessment) return { photos, status: result?.status ?? "no-photo", problems: result?.retake?.problems };
     return { photos, status: "graded", assessment: images && await cornersHidden(images) ? withoutCorners(result.assessment) : result.assessment };
 }
