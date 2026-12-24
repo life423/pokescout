@@ -1557,3 +1557,27 @@ test("a raw second opinion cannot dispatch a Browse call reserved for final pric
     await withProviderContext({ searchId }, browse);
     assert.equal(dispatched, 21);
 });
+
+test("a delivery cost found after the full check makes the same reading comparable without another paid check", async () => {
+    const cache = analysisCache(), local = { ...input, searchId: "0a3e726a-0323-442a-bd36-e57d5bed6015" };
+    let shipping: number | null = null, clock = Date.parse("2026-11-27T18:00:00.000Z");
+    const reviewer = createListingReviewer({ ...base, ...receiptStore(), ...cache, save: saveReviewContext, readSaved: readReviewContext,
+        now: () => new Date(clock += 1_000), details: async () => ({ ...details, shipping }) });
+    assert.equal((await reviewer({ ...local, mode: "initial" })).identityTriage, "plausible");
+    const waiting = await reviewer({ ...local, mode: "deep" });
+    assert.equal(waiting.conditionAssessment?.grade, 8);
+    assert.equal(waiting.awaitingDelivery, true);
+    assert.equal(waiting.eligibleForComparison, false);
+    const paid = cache.calls.length;
+    shipping = 4;
+    const settled = await reviewer({ ...local, mode: "deep" });
+    assert.equal(cache.calls.length, paid);
+    assert.equal(settled.eligibleForComparison, true);
+    assert.equal(settled.awaitingDelivery, undefined);
+    assert.equal(settled.refreshedTerms?.total, 29);
+    assert.equal(settled.conditionAssessment?.grade, 8);
+    assert.deepEqual(settled.remainingQuestions?.filter(question => /delivery/i.test(question)), []);
+    const saved = await readReviewContext(local.searchId, details.id);
+    assert.equal(saved?.review.eligibleForComparison, true, "the comparison reads the saved review");
+    assert.equal(saved?.review.refreshedTerms?.total, 29);
+});

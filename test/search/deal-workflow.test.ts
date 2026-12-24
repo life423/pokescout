@@ -19,6 +19,7 @@ import { rankSlabs } from "../../server/search/graded/rank.ts";
 import { parseCardSearch, runCardSearch, searchByCardNumber, type SearchItem } from "../../server/search/card-search.ts";
 import { runGradedSelection } from "../../server/search/graded/run.ts";
 import { planGradedWork } from "../../shared/graded-queue.ts";
+import { DELIVERY_LOOKUP_CAP } from "../../server/ebay/search-budget.ts";
 import { createAiSpendingGuard, SearchCostLimitError } from "../../server/ai/spending.ts";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -42,7 +43,8 @@ function identity(row: SearchListing, identified: CatalogChoice, criteria: CardS
         reviewStatus: "complete", printingAssessment: clearStampArea(), printingStatus: "not-required", summary: "Synthetic workflow evidence", observations: [], warnings: [], remainingQuestions: [], unresolvedFields: [],
         photos: row.images!.map((url, index) => ({ url, index: index + 1 })), limitations: "Offline fixture", reviewedPhotoCount: 2, availablePhotoCount: 2,
         photoCoverage: { attempted: 2, failed: 0, omitted: 0, duplicates: 0 }, identifiedCard: identified,
-        resolvedCriteria: { ...criteria, name: identified.name, set: identified.set, number: identified.number, finish: identified.finishes[0] }, eligibleForComparison: deep,
+        resolvedCriteria: { ...criteria, name: identified.name, set: identified.set, number: identified.number, finish: identified.finishes[0] }, eligibleForComparison: deep && row.total != null,
+        ...(deep && row.total == null && { awaitingDelivery: true }),
         ...(deep && { conditionAssessment: { condition: "near-mint" as const, grade: 8, cgcGrade: 8.5, summary: "Minor wear in the fixture", confidence: "high" as const,
             coverage: { front: true, back: true, surface: true }, findings: [{ area: "surface" as const, severity: "minor" as const, detail: "Minor wear", photoIndices: [1] }] } }),
         refreshedTerms: { price: row.price, shipping: row.shipping, total: row.total, shippingDestination: zip, checkedAt: at, availability: "ACTIVE" } };
@@ -1318,23 +1320,82 @@ test("five cheaper good copies do not exclude offers within the 20% band", async
     assert.deepEqual(totals.slice(0, 5).filter(id => deep.includes(id)).length, 5, "the cheapest copies are checked first");
 });
 
-test("photo-qualified unknown shipping reaches assessment only with a confirmed in-range total", async () => {
-    for (const total of [104, null, 115]) {
-        const f = harness();
-        const row = f.rows[0]!;
-        row.total = row.shipping = null;
-        const review = f.services.review;
-        f.services.review = async (...args) => ({ ...await review(...args), availablePhotoCount: 2 });
-        const probes: string[] = [];
-        f.services.recover = async (id, fingerprint) => {
-            probes.push(fingerprint);
-            return total == null ? null : { price: 101, shipping: total - 101, total, shippingDestination: zip, checkedAt: at, availability: "ACTIVE" };
-        };
-        await runDealWorkflow(f.data, { ...exact(card()), maxPrice: 110 }, f.services, f.events, new AbortController().signal);
-        assert.deepEqual(probes, [row.sourceFingerprint]);
-        assert.equal(f.calls.some(call => call.stage === "deep"), total === 104);
-        assert.equal(f.completed[row.id]?.result?.refreshedTerms?.total, total);
+/** Copies eBay returned without a delivery cost. A lookup adds `delivery` dollars, or finds nothing. */
+function undelivered(f: ReturnType<typeof harness>, delivery: number | null = 5, rows = f.rows) {
+    const lookups: string[] = [];
+    for (const row of rows) row.shipping = row.total = null;
+    f.services.recover = async (id, fingerprint) => {
+        const row = f.rows.find(item => item.id === id)!;
+        assert.equal(fingerprint, row.sourceFingerprint);
+        lookups.push(id);
+        return delivery == null ? null : { price: row.price, shipping: delivery, total: row.price! + delivery, shippingDestination: zip, checkedAt: at, availability: "ACTIVE" };
+    };
+    return lookups;
+}
+/** Give one copy its own grade in every full check. */
+function graded(f: ReturnType<typeof harness>, grade: (row: SearchListing) => number) {
+    const read = f.services.review;
+    f.services.review = async (...args) => {
+        const report = await read(...args), value = grade(args[0]);
+        if (report.conditionAssessment) Object.assign(report.conditionAssessment, { grade: value, cgcGrade: value, condition: value >= 7 ? "near-mint" : "heavily-played" });
+        return report;
+    };
+}
+
+test("a copy with no delivery cost is graded from its photos, then compared only with a confirmed in-range total", async () => {
+    for (const [delivery, compared] of [[3, true], [null, false], [14, false]] as const) {
+        const f = harness(), lookups = undelivered(f, delivery), row = f.rows[0]!;
+        const outcome = await runDealWorkflow(f.data, { ...exact(card()), maxPrice: 110 }, f.services, f.events, new AbortController().signal);
+        assert.equal(f.calls.some(call => call.stage === "deep"), true);
+        assert.deepEqual(lookups, [row.id]);
+        assert.equal(f.calls.some(call => call.stage === "compare"), compared);
+        assert.deepEqual(outcome.evaluation?.recommendations.map(pick => pick.total) ?? [], compared ? [104] : []);
     }
+});
+
+for (const late of [false, true]) test("every copy without a delivery cost gets a photo check, and the cleanest get the lookups" + (late ? ", late pages included" : ""), async () => {
+    // Dark Raichu 83/82, December 23: 120 of 291 copies were never looked at, the two near mint ones included.
+    const f = harness(Array.from({ length: 60 }, () => card()));
+    const lookups = undelivered(f), clean = f.rows.slice(-2).map(row => row.id);
+    graded(f, row => clean.includes(row.id) ? 8 : 4);
+    const first = { ...f.data, candidates: f.rows.slice(0, 40), identityCandidateIds: f.rows.slice(0, 40).map(row => row.id) };
+    async function* later() { await new Promise<void>(resolve => setImmediate(resolve)); yield f.data; }
+    let compared: string[] = [];
+    const compare = f.services.compare;
+    f.services.compare = (criteria, ids, signal) => { compared = ids; return compare(criteria, ids, signal); };
+    await runDealWorkflow(late ? first : f.data, exact(card()), f.services, f.events, new AbortController().signal,
+        { workers: RAW_REVIEW_WORKERS, incoming: late ? later() : undefined });
+    assert.equal(new Set(f.calls.filter(call => call.stage === "initial").map(call => call.id)).size, 60);
+    for (const id of clean) assert.ok(lookups.slice(0, 4).includes(id) && compared.includes(id), "the most expensive copies are the cleanest");
+    // Fifty-eight equal copies: once five delivered ones are cheaper, another lookup cannot change the picks.
+    assert.ok(lookups.length <= 12, `${lookups.length} lookups`);
+    assert.equal(new Set(lookups).size, lookups.length);
+});
+
+test("a search never asks for more delivery lookups than its limit, even when none succeeds", async () => {
+    const f = harness(Array.from({ length: 30 }, () => card()));
+    const lookups = undelivered(f, null);
+    await runDealWorkflow(f.data, exact(card()), f.services, f.events, new AbortController().signal);
+    assert.equal(lookups.length, DELIVERY_LOOKUP_CAP);
+    assert.equal(new Set(lookups).size, DELIVERY_LOOKUP_CAP);
+});
+
+test("a copy that five delivered copies already beat spends no lookup", async () => {
+    const f = harness(Array.from({ length: 6 }, () => card()));
+    const lookups = undelivered(f, 5, f.rows.slice(-1));
+    await runDealWorkflow(f.data, exact(card()), f.services, f.events, new AbortController().signal);
+    assert.deepEqual(lookups, []);
+});
+
+test("choosing a printing keeps its copies that have no delivery cost", async () => {
+    const other = card({ catalogId: "neo4-1", name: "Shining Magikarp", number: "1/105", set: "Neo Destiny" });
+    const f = harness([card(), other, card()]), lookups = undelivered(f, 5, f.rows.slice(1));
+    const first = await runDealWorkflow(f.data, broad, f.services, f.events, new AbortController().signal);
+    assert.equal(first.status, "needs-selection");
+    assert.deepEqual(lookups, [], "no lookup before the printing is known");
+    const selected = first.groups.find(group => group.card.catalogId === "neo3-66")!;
+    await runDealWorkflow(f.data, broad, f.services, f.events, new AbortController().signal, { selected, seed: first.reviews });
+    assert.deepEqual(lookups, [f.rows[2]!.id]);
 });
 
 test("one cheap outlier cannot suppress a $24.50 floor or its $25.75 delivered offer", () => {
@@ -1345,39 +1406,15 @@ test("one cheap outlier cannot suppress a $24.50 floor or its $25.75 delivered o
     assert.equal(rawPriceCeilingReached({ ...listing(6), total: 31 }, rows, reviews, target), true);
 });
 
-for (const [count, name] of [[6, "prioritize clean titles over disclosed creases"], [11, "replace rejected identities from standby"]] as const)
-    test("unquoted probes " + name, async () => {
-        const f = harness(Array.from({ length: count }, () => card()));
-        const target = f.rows.at(-1)!;
-        for (const row of f.rows) {
-            row.shipping = row.total = null;
-            if (count === 6 && row !== target) row.title += " CREASED";
-        }
-        const read = f.services.review;
-        f.services.review = async (...args) => {
-            const report = await read(...args);
-            if (count === 11 && args[0].id !== target.id) report.identityTriage = "rejected";
-            return { ...report, availablePhotoCount: 2 };
-        };
-        const probes: string[] = [];
-        f.services.recover = async id => { probes.push(id); return null; };
-        await runDealWorkflow(f.data, exact(card()), f.services, f.events, new AbortController().signal);
-        assert.equal(probes[0], target.id);
-        assert.ok(probes.length <= 5);
-    });
-
-test("wrong-printing probes cannot grow without bound or trigger any shipping requests", async () => {
-    const f = harness(Array.from({ length: 30 }, () => card()));
-    for (const row of f.rows) row.shipping = row.total = null;
+test("copies of the wrong printing are looked at once and never spend a delivery lookup", async () => {
+    const f = harness(Array.from({ length: 30 }, () => card())), lookups = undelivered(f);
     const read = f.services.review;
-    f.services.review = async (...args) => ({ ...await read(...args), availablePhotoCount: 2, identityTriage: "rejected" });
-    let quotes = 0;
-    f.services.recover = async () => { quotes++; return null; };
+    f.services.review = async (...args) => ({ ...await read(...args), identityTriage: "rejected" });
     await runDealWorkflow(f.data, exact(card()), f.services, f.events, new AbortController().signal);
-    const probes = f.calls.filter(call => call.stage === "initial");
-    assert.equal(probes.length, 15);
-    assert.equal(new Set(probes.map(call => call.id)).size, 15);
-    assert.equal(quotes, 0);
+    const looks = f.calls.filter(call => call.stage === "initial").map(call => call.id);
+    assert.equal(looks.length, 30);
+    assert.equal(new Set(looks).size, 30);
+    assert.deepEqual(lookups, []);
 });
 
 for (const issue of ["surface hidden by holder", "offer sold", "price increased"] as const)
@@ -1433,103 +1470,6 @@ test("raw edition hints ignore contradictory claims and never override price bou
     }
 });
 
-for (const late of [false, true]) {
-    test("1st Edition gets a shipping check ahead of richer generic galleries " + (late ? "on a late page" : "at opening"), async () => {
-        const eevee = card({ name: "Eevee", number: "51/64", set: "Jungle", finishes: ["non-holo"] });
-        const f = harness(Array.from({ length: 12 }, () => eevee));
-        const target = f.rows.at(-1)!;
-        for (const row of f.rows) {
-            row.title = "Eevee Jungle 51/64 " + (row === target ? "1st Edition" : "Unlimited");
-            row.shipping = row.total = null;
-            if (row !== target && (!late || row === f.rows.at(-2)))
-                row.images = Array.from({ length: 8 }, (_, n) => row.image + "?n=" + n);
-        }
-        const quotes: string[] = [];
-        f.services.recover = async id => { quotes.push(id); return null; };
-        // In the late case four initial checks finish before the final page
-        // introduces both a rich generic gallery and the requested edition.
-        const first = late ? { ...f.data, candidates: f.rows.slice(0, -2), identityCandidateIds: f.rows.slice(0, -2).map(row => row.id) } : f.data;
-        async function* later() { await new Promise<void>(resolve => setImmediate(resolve)); yield f.data; }
-        const outcome = await runDealWorkflow(first, { ...exact(eevee), edition: "first-edition" }, f.services, f.events,
-            new AbortController().signal, { workers: 1, incoming: late ? later() : undefined });
-        assert.equal(quotes.length, 5);
-        assert.equal(quotes[late ? 4 : 0], target.id);
-        assert.equal(outcome.evaluation, null, "a matching title never substitutes for a quote");
-    });
-}
-
-test("Ditto holo quotes favor compatible titles over explicit non-holo titles without discarding either", async () => {
-    const ditto = card({ name: "Ditto", set: "Fossil", number: "3/62", catalogId: "base3-3" });
-    const f = harness(Array.from({ length: 6 }, () => ditto));
-    const target = f.rows.at(-1)!;
-    for (const [i, row] of f.rows.entries()) {
-        row.shipping = row.total = null;
-        row.title = "Vintage Pokemon TCG Ditto 3/62 Fossil " + (row === target ? "Holo" : ["Non Holo", "non-holo", "nonholo", "Non Holofoil", "Non-Holographic"][i]);
-    }
-    const read = f.services.review;
-    f.services.review = async (...args) => ({ ...await read(...args), availablePhotoCount: 2 });
-    const probes: string[] = [];
-    f.services.recover = async id => { probes.push(id); return null; };
-    await runDealWorkflow(f.data, exact(ditto), f.services, f.events, new AbortController().signal);
-    assert.equal(probes.includes(target.id), true, "the matching holo missed its shipping check");
-    assert.equal(probes.length, 5);
-});
-
-for (const suspect of ["Pichu 39/108 Neo Genesis", "Japanese Pichu No. 172 Neo Genesis"]) {
-    test("Pichu reserves scarce shipping reads for matching titles before " + suspect, async () => {
-        const pichu = card({ name: "Pichu", set: "Neo Genesis", number: "12/111", catalogId: "neo1-12" });
-        const f = harness(Array.from({ length: 6 }, () => pichu));
-        const target = f.rows[5]!;
-        for (const [i, row] of f.rows.entries()) {
-            row.title = i === 0 ? suspect : "Pichu 012/111 Neo Genesis Unlimited Holo";
-            row.price = [7, 38, 46, 54, 60, 65][i]!;
-            row.shipping = row.total = null;
-            if (i >= 4) row.images = Array.from({ length: i === 4 ? 15 : 12 }, (_, j) => row.image + "?n=" + j);
-        }
-        const read = f.services.review;
-        f.services.review = async (...args) => ({ ...await read(...args), availablePhotoCount: args[0].images!.length });
-        const quotes: string[] = [];
-        f.services.recover = async id => {
-            quotes.push(id);
-            return id === target.id ? { price: 65, shipping: 8.95, total: 73.95, availability: "ACTIVE", shippingDestination: zip, checkedAt: at } : null;
-        };
-        await runDealWorkflow(f.data, exact(pichu), f.services, f.events, new AbortController().signal);
-        assert.equal(quotes.length, 5);
-        assert.ok(f.calls.some(call => call.stage === "deep" && call.id === target.id), "expected condition review of the $73.95 copy");
-        assert.ok(!quotes.includes(f.rows[0]!.id));
-    });
-}
-
-test("a late two-photo copy just below a well photographed Pichu cannot crowd it out of the five quotes", async () => {
-    const pichu = card({ name: "Pichu", set: "Neo Genesis", number: "12/111", catalogId: "neo1-12" });
-    const f = harness(Array.from({ length: 7 }, () => pichu));
-    for (const [i, row] of f.rows.entries()) {
-        row.title = "Pichu 012/111 Neo Genesis Unlimited Holo";
-        row.price = [38, 46, 54.74, 60, 65, 99, 63.86][i]!;
-        row.shipping = row.total = null;
-        row.images = Array.from({ length: [2, 3, 3, 15, 12, 17, 2][i]! }, (_, j) => row.image + "?n=" + j);
-    }
-    const target = f.rows[4]!, late = f.rows[6]!;
-    const quotes: string[] = [];
-    const read = f.services.review;
-    f.services.review = async (...args) => {
-        const report = await read(...args);
-        if (args[0] === f.rows[0]) report.identityTriage = "rejected";
-        return { ...report, availablePhotoCount: args[0].images!.length };
-    };
-    f.services.recover = async id => {
-        quotes.push(id);
-        return id === target.id ? { price: 65, shipping: 8.95, total: 73.95, availability: "ACTIVE", shippingDestination: zip, checkedAt: at } : null;
-    };
-    const first = { ...f.data, candidates: f.rows.slice(0, -1), identityCandidateIds: f.rows.slice(0, -1).map(row => row.id) };
-    async function* later() { await new Promise<void>(resolve => setImmediate(resolve)); yield f.data; }
-    await runDealWorkflow(first, exact(pichu), f.services, f.events, new AbortController().signal, { workers: 22, incoming: later() });
-    assert.equal(quotes.length, 5);
-    assert.ok(quotes.includes(f.rows[1]!.id), "the cheaper matching copy still gets a quote");
-    assert.ok(!quotes.includes(late.id), "the two-photo listing should not displace the 12-photo listing");
-    assert.ok(f.calls.some(call => call.stage === "deep" && call.id === target.id), "the $73.95 copy reaches condition review");
-});
-
 test("an incorrect title alone cannot prevent a photographed Pichu from recovering shipping", async () => {
     const pichu = card({ name: "Pichu", set: "Neo Genesis", number: "12/111", catalogId: "neo1-12" });
     const f = harness([pichu]);
@@ -1542,63 +1482,6 @@ test("an incorrect title alone cannot prevent a photographed Pichu from recoveri
     await runDealWorkflow(f.data, exact(pichu), f.services, f.events, new AbortController().signal);
     assert.ok(f.calls.some(call => call.stage === "deep" && call.id === row.id));
 });
-
-test("Dragonite with 17 photos gets a chance beside the cheapest unknown shipping copies", async () => {
-    const dragonite = card({ name: "Dragonite", set: "Fossil", number: "04/62", catalogId: "base3-4" });
-    const f = harness(Array.from({ length: 14 }, () => dragonite));
-    const target = f.rows.at(-1)!;
-    for (const [i, row] of f.rows.entries()) {
-        row.title = "Dragonite 4/62 Fossil Unlimited Holo";
-        row.price = i === 13 ? 58 : 7 + i * 4;
-        row.total = row.shipping = null;
-        row.images = Array.from({ length: row === target ? 17 : 2 }, (_, n) => row.image + "?n=" + n);
-    }
-    const read = f.services.review;
-    f.services.review = async (...args) => ({ ...await read(...args), availablePhotoCount: args[0].images!.length });
-    const probes: string[] = [];
-    f.services.recover = async id => { probes.push(id); return null; };
-    await runDealWorkflow(f.data, exact(dragonite), f.services, f.events, new AbortController().signal);
-    assert.equal(probes.length, 5);
-    assert.equal(probes.includes(f.rows[0]!.id), true);
-    assert.equal(probes.includes(target.id), true);
-});
-
-for (const scenario of ["slow gallery", "late gallery", "rejected gallery"] as const)
-    test("shipping recovery protects queue priority across parallel reviews: " + scenario, async () => {
-        const f = harness(Array.from({ length: 10 }, () => card()));
-        const target = f.rows.at(-1)!;
-        const priced = f.rows[0]!;
-        for (const row of f.rows.slice(1)) {
-            row.shipping = row.total = null;
-            row.title = "Shining Magikarp 66/64 Neo Revelation Holo";
-        }
-        target.images = Array.from({ length: 8 }, (_, i) => target.image + "?n=" + i);
-        const quotes: string[] = [];
-        const read = f.services.review;
-        const nextTurn = () => new Promise<void>(resolve => setImmediate(resolve));
-        f.services.review = async (...args) => {
-            const report = await read(...args);
-            if (args[0].id === target.id) {
-                // Finish after all immediately resolved photo checks, independent of wall clock.
-                await nextTurn();
-                if (scenario === "rejected gallery") report.identityTriage = "rejected";
-            }
-            return { ...report, availablePhotoCount: args[0].images!.length };
-        };
-        f.services.recover = async id => { quotes.push(id); return null; };
-        async function* later() { await nextTurn(); yield f.data; }
-        const late = scenario === "late gallery";
-        const first = late ? { ...f.data, candidates: f.rows.slice(0, -1), identityCandidateIds: f.rows.slice(0, -1).map(row => row.id) } : f.data;
-        await runDealWorkflow(first, exact(card()), f.services, f.events, new AbortController().signal,
-            { workers: 22, incoming: late ? later() : undefined });
-        assert.equal(quotes.length, 5);
-        assert.equal(new Set(quotes).size, 5);
-        assert.equal(quotes.includes(target.id), scenario !== "rejected gallery", scenario);
-        assert.equal(quotes.includes(f.rows[1]!.id), true, "cheapest eligible copy retained");
-        assert.equal(f.calls.some(c => c.id === priced.id && c.stage === "deep"), true, "priced review completed");
-        assert.equal(f.calls.filter(c => c.stage === "initial" && c.id !== priced.id).length,
-            scenario === "rejected gallery" ? 6 : 5, "stop photo checks once all quotes are allocated");
-    });
 
 test("an unresolved Dark Arbok edge mark cannot defer another copy", () => {
     const criteria = exact(card());

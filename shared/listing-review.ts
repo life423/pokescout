@@ -135,6 +135,8 @@ export interface ListingReview {
     unresolvedFields?: IdentityField[];
     /** AI-supported comparison only; never authentication or a verified deal. */
     eligibleForComparison?: boolean;
+    /** Everything about this copy checks out except that eBay gave no delivery cost for it. */
+    awaitingDelivery?: boolean;
     /** Authoritative refreshed quote; null totals must not fall back to old prices. */
     refreshedTerms?: {
         price: number | null;

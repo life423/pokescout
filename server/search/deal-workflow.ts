@@ -1,14 +1,15 @@
-import { unresolvedEdgeMark, listedAsDamaged, sellerDisclosesCardCrease, sellerDisclosesCardTape, sellerDisclosesCardInk, sellerDisclosesCardPeel } from "../ebay/card-damage.ts";
+import { unresolvedEdgeMark } from "../ebay/card-damage.ts";
 import type { CardSearchRequest, CardSearchResponse, SearchListing } from "../../shared/card-search.ts";
 import type { ListingReview, ListingReviewMode, ListingOfferRefresh } from "../../shared/listing-review.ts";
-import { supportedReview, type DealEvaluation } from "../../shared/deals.ts";
+import { conditionOrder, supportedReview, withDelivery, type DealEvaluation } from "../../shared/deals.ts";
 import { SearchRequestFailure, UnresolvedPhotoCheck } from "../../shared/search-failure.ts";
 import { applyListingSnapshot, applyOfferRefresh, autoReviewListings, groupIdentifiedPrintings, plausibleIdentity, rankOffers, reviewCandidates,
     type PrintingGroup, type ReviewEntry, type WorkflowOutcome, type WorkflowPhase, type WorkflowStatus } from "../../shared/search-pipeline.ts";
 import { usesGradedQueue, type GradedEvent, type GradedOutcome } from "../../shared/graded-queue.ts";
 import { replaySavedAiOnly } from "../lib/dev-replay.ts";
 import { plainText } from "../../shared/text.ts";
-import { foreignLanguageTitle, numberInTitle, titleNumberConflict } from "./listing-title.ts";
+import { foreignLanguageTitle } from "./listing-title.ts";
+import { DELIVERY_LOOKUP_CAP } from "../ebay/search-budget.ts";
 
 /** A ceiling needs five cheaper, genuinely near-mint assessed copies. */
 export const PRICE_CEILING_COPIES = 5, PRICE_CEILING_GRADE = 7;
@@ -75,6 +76,17 @@ function byTotal(a: SearchListing, b: SearchListing) {
         (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 }
 
+/** What a copy costs at the least: delivery that eBay hasn't quoted can only add to the item price. */
+const atLeast = (row: SearchListing): SearchListing => row.total == null && row.price != null ? { ...row, total: row.price } : row;
+const byLowestCost = (a: SearchListing, b: SearchListing) => byTotal(atLeast(a), atLeast(b));
+
+/** Cheaper, and no worse on either grade, the condition or how well the card can be seen. */
+function outdoes(a: { cost: number; review: ListingReview }, b: { cost: number; review: ListingReview }): boolean {
+    const [x, y] = [a.review.conditionAssessment!, b.review.conditionAssessment!];
+    return a.cost < b.cost && x.grade! >= y.grade! && (x.cgcGrade ?? 0) >= (y.cgcGrade ?? 0) && conditionOrder[x.condition!] >= conditionOrder[y.condition!] &&
+        (x.coverage.surface || !y.coverage.surface) && (!a.review.backBorderRisk || !!b.review.backBorderRisk);
+}
+
 // Broad discovery also brings back titles without the requested edition.
 // Give explicit early-print titles a head start without treating them as proof.
 function editionHint(row: SearchListing, criteria: CardSearchRequest): boolean {
@@ -113,24 +125,6 @@ function orderByPrinting(rows: SearchListing[], criteria: CardSearchRequest): Se
     // Within the existing three matching slots, keep one for a missing
     // or mislabeled edition. The fourth still explores other titles.
     return interleave(interleave(declared, relevant, 2), other, 3);
-}
-
-// A small item-price difference is weak evidence before shipping is known.
-// Keep the existing exact-match slots, preferring fuller photos within each
-// 5% band. Anchor each band at its lowest price so near ties cannot cascade.
-function prioritizeQuoteGalleries(rows: SearchListing[], eligible: (row: SearchListing) => boolean) {
-    const slots = rows.flatMap((row, i) => eligible(row) ? [i] : []);
-    const at = (i: number) => rows[slots[i]!]!;
-    const cents = (i: number) => Math.round(at(i).price! * 100);
-    for (let start = 0; start < slots.length;) {
-        let end = start + 1;
-        while (end < slots.length && cents(end) * 100 <= cents(start) * 105) end++;
-        const band = slots.slice(start, end).map(slot => rows[slot]!);
-        const detailed = (row: SearchListing) => Number(row.images!.length >= 6);
-        band.sort((a, b) => detailed(b) - detailed(a));
-        band.forEach((row, i) => { rows[slots[start + i]!] = row; });
-        start = end;
-    }
 }
 
 /** Maximum reviews one search can keep in flight. */
@@ -270,10 +264,57 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
     let extraReviewId: string | undefined;
     const ceilingReached = (listing: SearchListing) => {
         // Saved-answer replay asks what the recording asked, before the ceiling existed.
-        return listing.id !== extraReviewId && !replaySavedAiOnly() && rawPriceCeilingReached(listing, all, reviews, criteria);
+        return listing.id !== extraReviewId && !replaySavedAiOnly() && rawPriceCeilingReached(atLeast(listing), all, reviews, criteria);
+    };
+    const looksUpDelivery = () => Boolean(services.recover && data.shippingDestination && criteria.set && criteria.number);
+    /** Matching copies eBay gave no delivery cost for. Their photos are checked like any other copy's,
+     * at the item price, and only those good enough to be a pick spend a delivery lookup. */
+    const awaitingDelivery = (rows: SearchListing[]) => !looksUpDelivery() ? [] : rows.filter(row => {
+        const entry = reviews[row.id], review = entry?.result, terms = review?.refreshedTerms;
+        return Boolean(review && terms && !entry!.unresolvedStage && !failedListings.has(row.id) &&
+            review.sourceFingerprint && (!row.sourceFingerprint || row.sourceFingerprint === review.sourceFingerprint) &&
+            terms.availability === "ACTIVE" && terms.shippingDestination === data.shippingDestination && terms.shipping == null &&
+            terms.price != null && terms.price > 0 && (criteria.maxPrice == null || terms.price <= criteria.maxPrice) &&
+            (review.availablePhotoCount ?? 0) >= 2 && (review.awaitingDelivery || plausibleIdentity(review)));
+    });
+    const lookUpDelivery = async () => {
+        const known = (row: SearchListing) => ({ row, review: reviews[row.id]!.result!, cost: reviews[row.id]!.result!.refreshedTerms!.total! });
+        const tried = new Set<string>();
+        while (metrics.attempted < DELIVERY_LOOKUP_CAP && !reviewTimedOut) {
+            signal.throwIfAborted();
+            const waiting = awaitingDelivery(all).filter(row => reviews[row.id]!.result!.awaitingDelivery && (!selectedCandidates || selectedCandidates.has(row.id))).map(row => {
+                const review = reviews[row.id]!.result!, terms = review.refreshedTerms!;
+                return { row, cost: terms.price!, review: withDelivery(review, { ...terms, shipping: 0, total: terms.price }) };
+            }).filter(({ review }) => supportedReview(review, criteria, true));
+            const delivered = rankOffers(data, reviews, criteria, false).provisional
+                .filter(row => supportedReview(reviews[row.id]!.result!, criteria, true)).map(known);
+            const next = waiting.filter(({ row }) => !tried.has(row.id)).flatMap(offer => {
+                // Delivery only adds to the item price, so five delivered copies that are
+                // cheaper and at least as good already keep this one out of the picks.
+                if (delivered.filter(other => outdoes(other, offer)).length >= 5) return [];
+                return [{ ...offer, beaten: [...delivered, ...waiting].filter(other => other.row.id !== offer.row.id && outdoes(other, offer)).length }];
+            }).sort((a, b) => a.beaten - b.beaten || a.cost - b.cost || (a.row.id < b.row.id ? -1 : 1))
+                .slice(0, Math.min(4, DELIVERY_LOOKUP_CAP - metrics.attempted));
+            if (!next.length) return;
+            await Promise.all(next.map(async ({ row, review }) => {
+                tried.add(row.id); metrics.attempted++;
+                try {
+                    const live = await services.recover!(row.id, review.sourceFingerprint!, signal);
+                    signal.throwIfAborted();
+                    if (!live || live.availability !== "ACTIVE" || live.price !== review.refreshedTerms!.price ||
+                        live.shippingDestination !== data.shippingDestination || live.shipping == null || live.total == null) return;
+                    metrics.recovered++;
+                    // The finished photo check is reused; this saves it with the delivered price.
+                    const report = trackAssessmentOutcome(await reviewPhoto({ ...row, price: live.price, shipping: live.shipping, total: live.total }, "deep"));
+                    reviews[row.id] = { result: report };
+                    if (report.listingSnapshot) { data = applyListingSnapshot(data, report.listingSnapshot); all = [...data.verified, ...data.candidates]; }
+                    events.reviewed(row.id, reviews[row.id]!, metrics.recovered);
+                } catch (error) { failed(row, error, metrics.recovered); }
+            }));
+        }
     };
     const assess = async (queue: SearchListing[], quiet = false) => {
-        const pending = [...queue].sort(byTotal).filter(listing => {
+        const pending = [...queue].sort(byLowestCost).filter(listing => {
             if (failedListings.has(listing.id) || reviews[listing.id]?.unresolvedStage ||
                 options.restored && options.seed?.[listing.id]?.result?.mode === "deep") return false;
             if (attemptedConditions.has(JSON.stringify([listing.id, criteria]))) return false;
@@ -298,18 +339,6 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
     // last page arrives; condition work can overlap triage for a known target.
     const pipeline = async () => {
         const identities: SearchListing[] = [], conditions: SearchListing[] = [], seen = new Set<string>();
-        const standby: SearchListing[] = [];
-        let rejectedProbes = 0, pendingProbes = 0;
-        let detailedProbeStarted = false;
-        let detailedId: string | undefined;
-        const quoteLimit = 5;
-        // A conflicting title is a weaker use of scarce quotes, never proof of the printing.
-        const quoteConflict = (row: SearchListing) => (criteria.finish === "holo" &&
-            /\bnon[\s-]*holo(?:foil|graphic)?\b/i.test(row.title)) ||
-            foreignLanguageTitle(row.title) || titleNumberConflict(numberInTitle(row.title), criteria.number ?? "");
-        const disclosed = (row: SearchListing) => listedAsDamaged(row.title) ||
-            [sellerDisclosesCardCrease, sellerDisclosesCardTape, sellerDisclosesCardInk, sellerDisclosesCardPeel]
-                .some(check => check([row.title]));
         let producerDone = !options.incoming, active = 0, completed = 0, nextCondition = false, fatal: unknown, assessmentStarted = false;
         let decideBroadening = options.decideBroadening;
         const considerBroadPage = () => {
@@ -319,7 +348,6 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
             decideBroadening(!criteria.set || !criteria.number || qualifying.length < 5);
             decideBroadening = undefined;
         };
-        const quoteAvailable = () => metrics.attempted + pendingProbes < quoteLimit - (producerDone ? 0 : 1);
         const waiters = new Set<() => void>();
         const wake = () => { for (const notify of waiters) notify(); waiters.clear(); };
         wakeForTimeLimit = wake;
@@ -335,42 +363,9 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
             // Reorder only waiting work when another page arrives. Keep both title groups in price order.
             if (seen.size > prior && criteria.set && criteria.number) identities.splice(0, identities.length, ...prioritizeRawListings(identities, criteria));
             if (seen.size > prior) {
-                if (services.recover && data.shippingDestination && criteria.set && criteria.number) {
-                    const regular = identities.filter(row => row.total != null);
-                    const unknown = identities.concat(standby.splice(0)).filter(row => row.total == null && row.price != null && row.price > 0 &&
-                        (criteria.maxPrice == null || row.price <= criteria.maxPrice) && (row.images?.length ?? 0) >= 2);
-                    const conflicts = new Set(unknown.filter(quoteConflict));
-                    const candidates = prioritizeRawListings(unknown, criteria)
-                        .sort((a,b) => Number(conflicts.has(a)) - Number(conflicts.has(b)) || Number(disclosed(a)) - Number(disclosed(b)));
-                    const number = criteria.number.match(/^0*(\d+)\s*\/\s*0*(\d+)$/);
-                    const exact = (row: SearchListing) => !!number && !conflicts.has(row) && !disclosed(row) &&
-                        matchesPrintingTitle(row, criteria, number);
-                    // Each edition group is price sorted independently. A rich
-                    // generic gallery must not take a declared edition's slot.
-                    const declared = new Set(candidates.filter(row => editionHint(row, criteria) && exact(row)));
-                    if (declared.size) prioritizeQuoteGalleries(candidates, row => declared.has(row));
-                    prioritizeQuoteGalleries(candidates, row => !declared.has(row) && exact(row));
-                    // Also allow one detailed gallery from outside the opening price band.
-                    if (number && !detailedProbeStarted && candidates.length > quoteLimit - metrics.attempted - pendingProbes) {
-                        const rich = candidates.slice(0, 20).filter(row => (row.images?.length ?? 0) >= 6 && exact(row))
-                            .sort((a,b) => b.images!.length - a.images!.length)[0];
-                        const index = rich ? candidates.indexOf(rich) : -1;
-                        detailedId = rich?.id;
-                        // The last late-page quote may be the first chance at
-                        // the selected edition. Preserve its place at the front.
-                        const protectFirst = rich && !declared.has(rich) && declared.has(candidates[0]!);
-                        const position = Math.max(protectFirst ? 1 : 0, 2 - metrics.unpriced);
-                        if (index > position) candidates.splice(position, 0, ...candidates.splice(index, 1));
-                    }
-                    const opening = candidates.splice(0, Math.max(0, 10 - metrics.unpriced));
-                    standby.push(...candidates.slice(0, 5));
-                    // At most ten identity probes and one in six opening slots.
-                    // Quotes require actual photo evidence, even at a low asking price.
-                    identities.length = 0;
-                    identities.push(...regular);
-                    for (const [n, row] of opening.entries())
-                        identities.splice(Math.min(identities.length, 5 + n * 6), 0, row);
-                }
+                // A copy with no delivery cost needs two photos and a usable item price to become a pick.
+                if (looksUpDelivery()) identities.splice(0, identities.length, ...identities.filter(row => row.total != null ||
+                    row.price != null && row.price > 0 && (criteria.maxPrice == null || row.price <= criteria.maxPrice) && (row.images?.length ?? 0) >= 2));
                 const first = identities.slice(0, 20);
                 console.info("raw-queue", { added: seen.size - prior, first: first.length, priced: first.filter(row => row.total != null).length });
             }
@@ -385,29 +380,14 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         })();
         const worker = async () => {
             while (!signal.aborted && !fatal && !reviewLimited && !reviewTimedOut) {
-                // Only replace rejected probes after ordinary work drains. Limit
-                // replacements even if every photo is the wrong printing.
-                if (producerDone && !active && !conditions.length && !identities.length && standby.length &&
-                    metrics.attempted < quoteLimit && metrics.unpriced < 10 + Math.min(5, rejectedProbes))
-                    identities.push(standby.shift()!);
-                // Reserve before awaiting photo identity. Otherwise a later, faster review
-                // can consume the last quote. Leave one opening for incoming pages.
-                const recoverable = !!(services.recover && data.shippingDestination && criteria.set && criteria.number);
-                const full = recoverable && !quoteAvailable();
-                const index = full ? identities.findIndex(row => row.total != null) : identities.length ? 0 : -1;
-                const condition = conditions.length > 0 && (nextCondition || index < 0);
-                const listing = condition ? conditions.shift() : index < 0 ? undefined : identities.splice(index, 1)[0];
+                const condition = conditions.length > 0 && (nextCondition || !identities.length);
+                const listing = condition ? conditions.shift() : identities.shift();
                 if (!listing) {
                     if (!active) considerBroadPage();
                     if (producerDone && !active) break;
                     await new Promise<void>(resolve => waiters.add(resolve)); continue;
                 }
                 nextCondition = !condition; active++;
-                let reserved = !condition && recoverable && listing.total == null;
-                if (reserved) {
-                    pendingProbes++;
-                    if (listing.id === detailedId) detailedProbeStarted = true;
-                }
                 try {
                     if (condition) {
                         if ((!criteria.set || !criteria.number) && groupIdentifiedPrintings(reviews, criteria).length > 1) continue;
@@ -430,38 +410,19 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
                         let report = reuse ? saved : await reviewPhoto(listing, "initial");
                         signal.throwIfAborted();
                         if (report.listingId !== listing.id) throw new Error("The photo check returned a different listing.");
-                        if (!reuse && listing.total == null && !plausibleIdentity(report)) rejectedProbes++;
                         const terms = report.refreshedTerms;
                         if (terms && terms.shipping == null) {
                             if (terms.shippingDestination !== data.shippingDestination) metrics.changedDestination++;
                             else metrics.missing++;
-                            const floor = terms.price;
-                            if (services.recover && !reviewTimedOut && !reviewLimited && (reserved || quoteAvailable()) &&
-                                data.shippingDestination && data.shippingDestination === terms.shippingDestination &&
-                                criteria.set && criteria.number && report.sourceFingerprint && plausibleIdentity(report) &&
-                                (report.availablePhotoCount ?? 0) >= 2 && terms.availability === "ACTIVE" &&
-                                floor != null && floor > 0 && (criteria.maxPrice == null || floor <= criteria.maxPrice) &&
-                                !ceilingReached({ ...listing, total: floor })) {
-                                if (reserved) { pendingProbes--; reserved = false; }
-                                metrics.attempted++;
-                                const live = await services.recover(listing.id, report.sourceFingerprint, signal);
-                                signal.throwIfAborted();
-                                if (live && live.availability === "ACTIVE" && live.price === floor && live.shippingDestination === data.shippingDestination &&
-                                    live.shipping != null && live.total != null) {
-                                    metrics.recovered++;
-                                    report = { ...report, refreshedTerms: live };
-                                }
-                            }
                         }
                         trackAssessmentOutcome(report); reviews[listing.id] = { result: report };
                         if (report.listingSnapshot) { data = applyListingSnapshot(data, report.listingSnapshot); all = [...data.verified, ...data.candidates]; }
                         events.reviewed(listing.id, reviews[listing.id]!, ++completed);
                         if ((criteria.set && criteria.number || groupIdentifiedPrintings(reviews, criteria).length <= 1))
-                        { conditions.push(...rankOffers({ ...data, verified: [], candidates: [listing] }, reviews, criteria, false).provisional); conditions.sort(byTotal); }
+                        { conditions.push(...rankOffers({ ...data, verified: [], candidates: [listing] }, reviews, criteria, false).provisional, ...awaitingDelivery([listing])); conditions.sort(byLowestCost); }
                     }
                 } catch (error) { try { failed(listing, error, completed); } catch (error) { fatal = error; } }
                 finally {
-                    if (reserved) pendingProbes--;
                     active--;
                     // On a crowded or misleading focused page, open broad discovery after
                     // one worker-pool's worth of first looks, while review is still running.
@@ -614,18 +575,20 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
             // are left out: in a Shining Magikarp test all 274 such copies were
             // confirmed as the other printing, at a cent per full review.
             const elsewhere = new Set(groups.filter(group => group.key !== selected.key).flatMap(group => group.listingIds));
-            const plausible = rankOffers(data, reviews, criteria, false).provisional.filter(listing =>
-                reviews[listing.id]?.result?.identityAnalysis !== "full-photo-assessment" && !elsewhere.has(listing.id));
+            const plausible = rankOffers(data, reviews, criteria, false).provisional;
             criteria = selected.criteria;
-            selectedCandidates = new Set([...selected.listingIds, ...plausible.map(listing => listing.id)]);
+            const pending = [...plausible, ...awaitingDelivery(all)].filter(listing =>
+                reviews[listing.id]?.result?.identityAnalysis !== "full-photo-assessment" && !elsewhere.has(listing.id));
+            selectedCandidates = new Set([...selected.listingIds, ...pending.map(listing => listing.id)]);
             events.resolved(selected);
             // Reconcile saved independent observations against the selected version.
             // The server reuses the identity receipt; choosing a version is not a
             // reason to purchase another image reading.
             await identify(all.filter(listing => selected.listingIds.includes(listing.id) &&
                 reviews[listing.id]?.result?.identityAnalysis === "full-photo-assessment"), true);
-            await assess(plausible);
+            await assess(pending);
         }
+        await lookUpDelivery();
         signal.throwIfAborted();
         const finalists = rankOffers(data, reviews, criteria, false).provisional.filter(listing => !selectedCandidates || selectedCandidates.has(listing.id));
         const noConditionMatch = "The reviewed listings did not meet your condition and photo-evidence requirements.";

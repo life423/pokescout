@@ -554,8 +554,8 @@ function validRecovery(held: ListingDetails, live: ListingDetails, zip: string |
         Number.isFinite(live.shipping) && live.shipping >= 0 && listingSourceFingerprint(live) === listingSourceFingerprint(held);
 }
 
-/** Only invoked by the raw workflow after photo triage. Persist attempts before
- * dispatch so retries, workers and continuations share the same five slots. */
+/** Only invoked by the raw workflow after a copy's condition check. Persist attempts before
+ * dispatch so retries, workers and continuations share the same lookups. */
 export async function recoverFinalistQuote(id: string, fingerprint: string, signal: AbortSignal) {
     const scope = summaryScope(), zip = configuredShippingZip();
     if (!scope || !zip || replayIgnoresCacheAge()) return null;

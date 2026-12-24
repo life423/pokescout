@@ -140,6 +140,16 @@ export function supportedReview(review: ListingReview, criteria: CardSearchReque
         (!final || fullCoverage) && Boolean(review.sourceFingerprint) && supportedQuality(review, criteria) !== null;
 }
 
+export const DELIVERY_UNKNOWN = "Delivery cost is not confirmed for your destination.";
+/** The same finished photo check once delivery is known, when that was all it lacked. */
+export function withDelivery(review: ListingReview, terms: NonNullable<ListingReview["refreshedTerms"]>): ListingReview {
+    if (!review.awaitingDelivery || terms.total === null) return review;
+    const { awaitingDelivery: _, ...rest } = review;
+    const open = (questions: string[]) => questions.filter(question => question !== DELIVERY_UNKNOWN);
+    return { ...rest, refreshedTerms: terms, eligibleForComparison: true, warnings: open(review.warnings),
+        ...(review.remainingQuestions && { remainingQuestions: open(review.remainingQuestions) }) };
+}
+
 /** A decision is obsolete after any change to assessed quality, identity or money. */
 export function dealEvidenceKey(review: ListingReview): string {
     const terms = review.refreshedTerms;

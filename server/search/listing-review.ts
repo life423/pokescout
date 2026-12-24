@@ -30,6 +30,7 @@ import { withoutConditionSpecifics, withoutConditionWording } from "../../shared
 import { FULL_PRINTING_SCHEMA, PRINTING_SCHEMA, validatePrintingAssessment, printingGateForSet, unknownPrinting, observedBaseSetEdition, rawBaseSetEdition, copyrightPrint, anniversaryMarkState, editionStamps } from "./listing-printing.ts";
 import { readReviewContext, repeatsWithheldReview, saveReviewContext, withheldFullReview, type ReviewPhotoEvidence } from "./review-context.ts";
 import { normalizedPhoto } from "../../shared/listing-evidence.ts";
+import { DELIVERY_UNKNOWN, withDelivery } from "../../shared/deals.ts";
 import { cents, money } from "../../shared/money.ts";
 import { resolveObservedIdentity, normalizeObservedEdition } from "./observed-catalog.ts";
 import { labelEdition, psaBaseSetLabel, SLAB_LABEL_INSTRUCTIONS, SLAB_STATUSES, type SlabStatus } from "./graded/label-read.ts";
@@ -682,21 +683,23 @@ export function reconcileListingReading(reading: Extraction, details: ListingDet
     const verdict = conflict ? "conflicting-evidence" : !blocked && criteria.set && criteria.number && !missing.length && photoIdentity ? "likely-match" : "unclear";
     const refreshedTerms = currentTerms(details, at, destination);
     if (refreshedTerms.price === null) warnings.push("A usable Buy It Now price is missing.");
-    if (refreshedTerms.shipping === null) warnings.push("Delivery cost is not confirmed for your destination.");
+    if (refreshedTerms.shipping === null) warnings.push(DELIVERY_UNKNOWN);
     if (refreshedTerms.total !== null && (criteria.minPrice !== null && cents(refreshedTerms.total) < cents(criteria.minPrice) ||
         criteria.maxPrice !== null && cents(refreshedTerms.total) > cents(criteria.maxPrice))) warnings.push("The refreshed total is outside your selected price range.");
     const remainingQuestions = [...new Set(warnings)];
     // A disclosed stock photo can identify a seller-stated offer. It cannot
     // authenticate the pictured copy; that caveat stays visible in the result.
     const comparisonBlockers = remainingQuestions.filter(question => question !== issueText["stock-photo"] && !(question === issueText["unclear-photos"] && photoIdentity && !missing.length));
-    const eligibleForComparison = verdict === "likely-match" && comparisonBlockers.length === 0 && refreshedTerms.availability === "ACTIVE" && refreshedTerms.total !== null;
+    const suitable = verdict === "likely-match" && refreshedTerms.availability === "ACTIVE";
+    const eligibleForComparison = suitable && comparisonBlockers.length === 0 && refreshedTerms.total !== null;
+    const awaitingDelivery = suitable && refreshedTerms.price !== null && refreshedTerms.shipping === null && comparisonBlockers.every(question => question === DELIVERY_UNKNOWN);
     return { listingId: details.id, checkedAt: at, verdict,
         summary: verdict === "likely-match" ? eligibleForComparison ? "The seller photos support the selected card and its current offer."
                 : "The readable evidence supports the selected card. Other listing details still need review."
             : verdict === "conflicting-evidence" ? "Some evidence conflicts with the selected card or another source. Treat this listing as unresolved."
                 : "The available evidence does not establish every requested card detail.",
         observations, warnings: remainingQuestions, remainingQuestions, resolvedQuestions, resolvedIdentity, unresolvedFields: [...new Set([...missing as IdentityField[], ...fieldConflicts])],
-        eligibleForComparison, refreshedTerms, photos, limitations: LIMITATIONS, printingAssessment: reading.printingAssessment,
+        eligibleForComparison, ...(awaitingDelivery && { awaitingDelivery }), refreshedTerms, photos, limitations: LIMITATIONS, printingAssessment: reading.printingAssessment,
         printingStatus: printing ? printing.conflict ? "conflicting" : printing.supported ? "supported" : "unresolved" : "not-required" };
 }
 
@@ -1081,6 +1084,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                     ...(identifiedCard && { identifiedCard }),
                     ...(identityConfirmed && identifiedCard && { resolvedCriteria }),
                     eligibleForComparison: Boolean(reviewStage === "condition" && result.eligibleForComparison && complete),
+                    awaitingDelivery: reviewStage === "condition" && result.awaitingDelivery && complete || undefined,
                     needsFullReview: !result.preflightExcluded && resultMode !== "deep" && analysisOutcome === "assessed" && result.verdict !== "conflicting-evidence" };
                 observe(() => listingRows(details, review, photoEvidence?.photos ?? [], TEXT_MODEL, searchId));
                 const saved = analysisOutcome === "assessed" ? await dependencies.save(searchId, criteria, review, photoEvidence) : review;
@@ -1309,7 +1313,11 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 if ((!selectedAfterPlausibleTriage && (identityTriage === "rejected" || prior.identityTriage === "rejected")) || prior.conditionConcerns?.length) return prior;
                 if (prior.identityAnalysis === "full-photo-assessment" && prior.mode === "deep" && prior.reviewStage === "condition" &&
                     prior.reviewStatus === "complete" && typeof prior.conditionAssessment?.cgcGrade === "number" &&
-                    variantStampState(prior.printingAssessment, prior.photos) === "absent") return prior;
+                    variantStampState(prior.printingAssessment, prior.photos) === "absent") {
+                    // A delivery cost found since the check makes the same finished reading comparable.
+                    const settled = withDelivery(prior, freshTerms);
+                    return settled === prior ? prior : dependencies.save(searchId, criteria, { ...settled, checkedAt: at, listingSnapshot }, photoEvidence);
+                }
                 // One photo cannot show both sides of the card. A copy whose back is
                 // not shown is never recommended, so the paid condition check is skipped.
                 if (images.length < 2) return finish({ ...priorIdentity, summary: "Only one seller photo is available, so the back of the card is not shown. No condition check was run.",

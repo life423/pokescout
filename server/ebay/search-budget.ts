@@ -19,6 +19,8 @@ export class EbaySearchBudgetError extends EbayBudgetError {}
  * decision). A raw search needs about 3 result pages plus finalist re-reads. Nothing exceeds
  * it: the call that would be the 31st is refused before it is sent. */
 export const EBAY_SEARCH_CALL_CAP = 30;
+/** Delivery lookups one search may spend on graded copies that eBay returned without a delivery cost. */
+export const DELIVERY_LOOKUP_CAP = 14;
 export class EbaySearchCapError extends EbaySearchBudgetError {
     constructor() {
         super(`This search reached its limit of ${EBAY_SEARCH_CALL_CAP} eBay calls. It finished with the listings it already has.`, "QUOTA");
@@ -51,7 +53,7 @@ export function createSearchBrowseBudget({ directory }: { directory: string }) {
             throw new EbaySearchBudgetError("The eBay per-search request accounting is invalid. No Browse request was sent.");
         }
         const attempts = ledger.recoveries;
-        if (attempts !== undefined && (!Array.isArray(attempts) || attempts.length > Math.min(5, Number(ledger.used)) ||
+        if (attempts !== undefined && (!Array.isArray(attempts) || attempts.length > Math.min(DELIVERY_LOOKUP_CAP, Number(ledger.used)) ||
             attempts.some(key => typeof key !== "string" || !/^[a-f0-9]{64}$/.test(key))))
             throw new EbaySearchBudgetError("Invalid quote accounting. No request was sent.");
         return { version: 3, searchId: id, used: ledger.used as number, ...(Array.isArray(attempts) && { recoveries: attempts as string[] }) };
@@ -80,7 +82,7 @@ export function createSearchBrowseBudget({ directory }: { directory: string }) {
                             const key = createHash("sha256").update(recoveryId).digest("hex");
                             const attempts = ledger.recoveries ?? [];
                             // Keep ten calls available for final checks and replacements.
-                            if (!capped || attempts.includes(key) || attempts.length >= 5 || ledger.used >= EBAY_SEARCH_CALL_CAP - 10)
+                            if (!capped || attempts.includes(key) || attempts.length >= DELIVERY_LOOKUP_CAP || ledger.used >= EBAY_SEARCH_CALL_CAP - 10)
                                 throw new EbaySearchBudgetError("Optional shipping lookup unavailable.", "QUOTA");
                             ledger.recoveries = [...attempts, key];
                         }
