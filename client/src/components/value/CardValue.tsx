@@ -5,7 +5,7 @@ import { centralDay } from "../../central-day.ts";
 import { priceOn } from "../../../../shared/sale-price.ts";
 import { CONDITION_CODES, CONDITION_NAMES, type ConditionCode } from "../../../../shared/photo-grade.ts";
 import { ESTIMATED_BELOW, KIND_SALES, salesByType } from "../../../../shared/pokescout-price.ts";
-import { endOn, basisText, pokescoutLine, spreadLabels } from "./pokescout-estimate.ts";
+import { endOn, basisText, nearbyText, pokescoutLine, spreadLabels } from "./pokescout-estimate.ts";
 import { rollingMedian, WINDOW_SALES, type LinePoint } from "./sale-line.ts";
 import { dollars, paceSentence, saleSample, dotSentence, typeSentence } from "./sale-sentences.ts";
 import { KIND_NAMES, placeDots, type SaleKind } from "./sale-dots.ts";
@@ -226,7 +226,7 @@ function SalesLoading() {
         <span className={styles.activity} aria-hidden="true" />
     </div>;
 }
-const PRICE_WHAT = { "buy-it-now": "Buy It Now, today", "all-sales": "On eBay, today", market: "Market price, today" } as const;
+const PRICE_WHAT = { "buy-it-now": "Buy It Now, today", "all-sales": "On eBay, today", market: "Market price, today", nearby: "From nearby conditions, today" } as const;
 /** Our own price, first and largest. */
 function OurPrice({ edition, target, mint, current, settling, error, onRetry, onPick, inStore, onInStore }: {
     edition: string; target: ValueTarget; mint: boolean; current: CardValue | null; settling: boolean; error: string | null; onRetry: () => void; onPick: (target: ValueTarget) => void;
@@ -238,8 +238,8 @@ function OurPrice({ edition, target, mint, current, settling, error, onRetry, on
     // With nothing to price this condition from, the two that sell most are one tap away.
     const sold = target.kind === "raw" ? (current?.conditions ?? []).flatMap(({ condition, salesUsed }) => condition !== "any" && condition !== target.condition && salesUsed > 0 ? [{ condition, salesUsed }] : [])
         .sort((a, b) => b.salesUsed - a.salesUsed).slice(0, 2) : [];
-    // The market price can move a price with few sales past all of them, so it's named beside them.
-    const withMarket = !!ours && ours.market !== null && ours.salesUsed < ESTIMATED_BELOW.raw;
+    // What counts as one more sale can move a price with few of them past them all, so it's named beside them.
+    const beside = !ours || ours.salesUsed >= ESTIMATED_BELOW.raw ? "" : ours.nearby ? "nearby conditions" : ours.market !== null ? "TCGplayer's price" : "";
     const body = mint ? <>
             <p className={styles.wait}>No Mint price yet</p>
             <p className={styles.basis}>It will come only from sold copies whose photos we graded Mint.</p>
@@ -262,7 +262,8 @@ function OurPrice({ edition, target, mint, current, settling, error, onRetry, on
                 <div><p className={`${styles.price} ${styles.big}`} data-long={ours.price >= 100 || undefined} key={targetKey(target) + current.checkedAt} data-reveal>{money(ours.price)}</p><p className={styles.kind}>{PRICE_WHAT[ours.basis]}</p></div>
                 {ours.auction && <div className={styles.auction}><p className={styles.auctionPrice}>{money(ours.auction.price)}</p><p className={styles.kind}><span className={styles.keyAuction} />At auction</p></div>}
             </div>
-            <p className={styles.basis} title={ours.market === null ? undefined : "TCGplayer's market price counts as one more sale"}>{ours.lastSale ? "From " : ""}{basisText(ours, dayLabel, withMarket)}</p>
+            {ours.basis === "nearby" ? <p className={styles.basis}>No recent {targetLabel(target)} sales. Worked out from {nearbyText(ours.nearby!)}.</p>
+                : <p className={styles.basis} title={ours.nearby ? `Counting as one more sale: a price worked out from ${nearbyText(ours.nearby)}` : ours.market === null ? undefined : "TCGplayer's market price counts as one more sale"}>{ours.lastSale ? "From " : ""}{basisText(ours, dayLabel, beside)}</p>}
             {(target.kind === "raw" || target.qualifier === null) && <button type="button" className={styles.inStore} aria-expanded={inStore} onClick={onInStore}>In a store?</button>}
         </>;
     return <div className={styles.ours}>

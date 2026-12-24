@@ -103,6 +103,17 @@ test("more sales are the Any condition evidence for the same printing, never ext
     assert.deepEqual(value.anyConditionSaleIds, [3, 2, 1]);
 });
 
+test("a condition with no sales of its own is priced from the ones beside it, never from TCGplayer's own figure", async () => {
+    const source = fakeListings(2, "2026-12-18"), detail = fixture("charizard-base-detail.json");
+    const get = async (path: string) => path.includes("/listings/ebay?") ? source.get(path) : detail;
+    const read: typeof readTitles = async sales => ({ reads: new Map(sales.map(sale => [sale.id, { condition: "LP", confidence: 1, graded: false, lot: false, altered: false, edition: null }] as const)), failed: false });
+    const lookup = (condition: "NM" | "LP") => valueCard({ catalogId: "pkmnprices-12927", target: { kind: "raw", condition }, today: "2026-12-18" }, undefined,
+        { get, sales: createSalesStore({ get, store: memory(), now: () => Date.parse("2026-12-18T12:00:00Z"), keep: async () => true }), read, label: async () => null, log: async () => {} });
+    const [nm, lp] = [(await lookup("NM")).pokescout!, (await lookup("LP")).pokescout!];
+    assert.deepEqual([nm.basis, nm.salesUsed, nm.market, nm.nearby!.from.map(item => item.condition)], ["nearby", 0, null, ["LP"]]);
+    assert.ok(Math.abs(nm.price - lp.price / .68) < lp.price * .05, `${nm.price} from ${lp.price}`);
+});
+
 test("targets: conditions, graders, half grades and qualifier tiers", () => {
     assert.deepEqual(parseTarget({ kind: "raw", condition: "LP" }), { kind: "raw", condition: "LP" });
     assert.deepEqual(parseTarget({ kind: "raw", condition: "any" }), { kind: "raw", condition: "any" });
