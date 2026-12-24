@@ -45,9 +45,10 @@ test("the CLI can load exactly one approved front from offline storage by digest
     const bytes=Buffer.from("front");
     const hash=createHash("sha256").update(bytes).digest("hex");
     const pool={request(){return{input(_name,_type,val){assert.equal(val,hash);return this;},async query(q){
-        assert.match(q,/side\s*=\s*'front'/); return {recordset:[{jpeg:Buffer.from("different")}]};
+        assert.match(q,/side\s*=\s*'front'/); return {recordset:[{path:`training/${hash}.jpg`}]};
     }}}};
-    await assert.rejects(reviewedSource(pool,hash),/hash/);
+    assert.deepEqual(await reviewedSource(pool,hash,async path=>{assert.equal(path,`training/${hash}.jpg`);return bytes;}),bytes);
+    await assert.rejects(reviewedSource(pool,hash,async()=>Buffer.from("different")),/hash/);
     await assert.rejects(reviewedSource(pool,""),/hash/);
 });
 

@@ -24,6 +24,7 @@
     "handoff": "node scripts/handoff.mjs",
     "data:migrate": "node --import tsx scripts/migrate-local-data.mjs",
     "android": "npm --prefix mobile run android",
+    "photos": "node --import tsx scripts/photos.ts",
     "cards:intake": "node --import tsx scripts/card-intake.ts",
     "answerkey:snapshots": "node --import tsx scripts/answer-key/build-snapshots.ts",
     "answerkey:labels": "node --import tsx scripts/answer-key/draft-labels.ts",

@@ -1,7 +1,7 @@
-import { createHash } from "node:crypto";
 import sql from "mssql";
 import { compareCardNumbers } from "../shared/card-number.ts";
 import { moverCardName } from "../shared/movers/photo.ts";
+import { isHash, openPhoto, type FetchPhoto } from "./photo-store.ts";
 
 // This file belongs only to the operator CLI. No images or private record keys
 // are sent to the running app, and a candidate is never an approval.
@@ -60,16 +60,14 @@ export function matchingFronts(want:Request, rows:readonly Entry[]) {
     return [...matches].sort();
 }
 
-export async function reviewedSource(pool:sql.ConnectionPool, hash:string) {
-    if (!/^[a-f0-9]{64}$/.test(hash)) throw Error("Invalid source hash.");
+export async function reviewedSource(pool:sql.ConnectionPool, hash:string, load?:FetchPhoto) {
+    if (!isHash(hash)) throw Error("Invalid source hash.");
     const result = await pool.request().input("hash", sql.Char(64),hash)
-        .query<{jpeg:Buffer}>(`SELECT jpeg FROM training.card_photos WHERE side='front' AND image_sha=@hash
-            UNION ALL SELECT f.image_bytes FROM media.photo_files f WHERE f.image_sha=@hash AND EXISTS (
+        .query<{path:string|null}>(`SELECT blob_path AS path FROM training.card_photos WHERE side='front' AND image_sha=@hash
+            UNION ALL SELECT f.blob_path FROM media.photo_files f WHERE f.image_sha=@hash AND EXISTS (
                 SELECT 1 FROM media.photo_sources s WHERE s.image_sha=f.image_sha AND s.side='front'
                 AND s.collection IN ('camera','camera-crop','camera-check','single-export','pair-export','grading-tcg'))`);
-    const bytes = result.recordset[0]?.jpeg;
-    if (!bytes || createHash("sha256").update(bytes).digest("hex") !== hash) throw Error("Front hash mismatch.");
-    return bytes;
+    return openPhoto(result.recordset[0]?.path, hash, load);
 }
 
 export async function reviewQueue(pool:sql.ConnectionPool) {
