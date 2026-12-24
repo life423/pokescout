@@ -71,14 +71,15 @@ async function stage(local: sql.ConnectionPool, table: Table, rows: Row[]) {
     }
 }
 /** Read in time order, a page at a time, from shortly before the newest row already here. Ties keep rows
-    saved at the same moment on one page, so only the time index is needed and nothing is sorted. */
+    saved at the same moment on one page, so only the time index is needed and nothing is sorted.
+    `t.` orders by the saved time itself, not by its copy as text. */
 async function readNew(live: sql.ConnectionPool, local: sql.ConnectionPool, table: Table) {
     const { recordset: [last] } = await local.request().query<{ at: Date | null }>(`SELECT MAX(recorded_at) at FROM ${table.name}`);
     let from = last?.at ? new Date(last.at.getTime() - OVERLAP_MS).toISOString().slice(0, -1) : "2000-01-01", count = 0;
     for (;;) {
         const { recordset } = await live.request().input("from", sql.VarChar(40), from).query<Row>(`
-            DECLARE @at datetime2(3)=@from; SELECT TOP (${PAGE}) WITH TIES ${selected(table)} FROM ${table.name}
-            WHERE recorded_at>@at ORDER BY recorded_at`);
+            DECLARE @at datetime2(3)=@from; SELECT TOP (${PAGE}) WITH TIES ${selected(table)} FROM ${table.name} t
+            WHERE t.recorded_at>@at ORDER BY t.recorded_at`);
         await stage(local, table, recordset);
         count += recordset.length;
         if (recordset.length < PAGE) return count;

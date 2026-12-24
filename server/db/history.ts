@@ -39,7 +39,7 @@ export async function archivePage(pool: sql.ConnectionPool, files: PrivateFiles,
     if (!tables.includes(table)) throw Error("Unknown history table.");
     const { recordset } = await pool.request().input("before", sql.DateTime2(3), before).input("page", sql.Int, page).query<HistoryRow>(`
         SELECT TOP (@page) WITH TIES row_key, CONVERT(varchar(33),recorded_at,126) recorded_at, search_id, item_id, seller_key, payload
-        FROM dbo.${table} WHERE recorded_at < @before ORDER BY recorded_at`); // Any other order would sort the whole table for each page.
+        FROM dbo.${table} t WHERE t.recorded_at < @before ORDER BY t.recorded_at`); // Not the text copy: that would sort the whole table for each page.
     if (!recordset.length) return 0;
     const day = recordset[0]!.recorded_at.slice(0, 10);
     const rows = recordset.filter(row => row.recorded_at.startsWith(day));
