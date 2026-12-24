@@ -9,15 +9,18 @@ import { closePool, getPool } from "../server/db/pool.ts";
 import { privateFiles, type PrivateFiles } from "../server/storage/private-files.ts";
 
 // A SQL Server copy of the live database on this computer. It has the same tables, so the same
-// queries work, and it keeps search records after they leave the live database.
+// queries work. Rows stay here after they leave the live database, except those of eBay sellers and
+// grades that had to be deleted.
 //   npm run local-db -- refresh                      copies what is new from the live database
 //   npm run local-db -- check                        compares every copied table with the live one
 //   npm run local-db -- "SELECT TOP 5 * FROM dbo.search_runs"      or the name of a .sql file
 // Refreshing only ever reads the live database. Tables of your own belong in the `work` schema,
 // which a refresh never touches.
 
-// These only gain rows, or save one again with a new time. Rows that left the live database stay here.
+// Large tables where a new or changed row always gets a new time, so only recent rows are read.
 const GROWING = new Set(["dbo.listing_verdicts", "dbo.search_decisions", "dbo.shared_assessments", "dbo.ai_costs"]);
+// The live database's own list of moved files, kept exactly as it is there.
+const MIRRORED = new Set(["dbo.history_files", "dbo.history_sellers"]);
 // Listing copies that must expire, and the live app's own work lists.
 const SKIPPED = new Set(["dbo.saved_search_copies", "dbo.cost_jobs", "dbo.schema_version"]);
 // Photos stay in files, found by blob_path.
@@ -87,15 +90,22 @@ async function readNew(live: sql.ConnectionPool, local: sql.ConnectionPool, tabl
         await new Promise(resolve => setTimeout(resolve, 200)); // The live database is small: leave room for searches.
     }
 }
-function replace(table: Table) {
+function save(table: Table) {
     const identity = table.columns.some(c => c.identity), same = table.columns.filter(c => c.key).map(c => `old.[${c.name}]=new.[${c.name}]`).join(" AND ");
-    if (GROWING.has(table.name) && !same) throw Error(`${table.name} has no key.`);
+    if (!same) throw Error(`${table.name} has no key.`);
     return `SET XACT_ABORT ON; BEGIN TRANSACTION;
-        ${GROWING.has(table.name) ? `DELETE old FROM ${table.name} old JOIN ${staging(table)} new ON ${same};` : `DELETE ${table.name};`}
+        ${MIRRORED.has(table.name) ? `DELETE ${table.name};` : `DELETE old FROM ${table.name} old JOIN ${staging(table)} new ON ${same};`}
+        ${table.name === "dbo.search_runs" /* A newer save of a search can replace its key. */ ? `DELETE old FROM ${table.name} old JOIN ${staging(table)} new ON old.search_id=new.search_id;` : ""}
         ${identity ? `SET IDENTITY_INSERT ${table.name} ON;` : ""}
         INSERT ${table.name} (${names(table)}) SELECT ${names(table)} FROM ${staging(table)};
         ${identity ? `SET IDENTITY_INSERT ${table.name} OFF;` : ""}
         DROP TABLE ${staging(table)}; COMMIT;`;
+}
+async function readAll(live: sql.ConnectionPool, local: sql.ConnectionPool, table: Table) {
+    const { recordset } = await live.request().query<Row>(`SELECT ${selected(table)} FROM ${table.name} WHERE 1=1${photoRows(table)}`);
+    await local.request().query(emptyStaging(table));
+    await stage(local, table, recordset);
+    return recordset.length;
 }
 /** Search records the live database has already moved to files. */
 async function loadFiles(local: sql.ConnectionPool, tables: Table[], files: PrivateFiles) {
@@ -133,28 +143,16 @@ export async function refresh(live: sql.ConnectionPool, local: sql.ConnectionPoo
     await local.request().batch(`IF OBJECT_ID('refresh.loaded_files') IS NULL CREATE TABLE refresh.loaded_files (path varchar(120) PRIMARY KEY);
         IF OBJECT_ID('refresh.runs') IS NULL CREATE TABLE refresh.runs (finished_at datetime2(0) NOT NULL DEFAULT SYSUTCDATETIME());`);
     const tables = await describe(local);
-    const held: string[] = [];
     for (const table of tables) {
         await local.request().query(emptyStaging(table));
-        let count: number;
-        if (GROWING.has(table.name)) count = await readNew(live, local, table);
-        else {
-            const { recordset } = await live.request().query<Row>(`SELECT ${selected(table)} FROM ${table.name} WHERE 1=1${photoRows(table)}`);
-            count = recordset.length;
-            const { recordset: [{ had }] } = await local.request().query(`SELECT COUNT(*) had FROM ${table.name}`);
-            // A table that suddenly lost most of its rows is more likely a mistake than news.
-            if (had > 100 && count < had / 2) { held.push(`${table.name} (${had} here, ${count} live)`); continue; }
-            await stage(local, table, recordset);
-        }
-        await local.request().query(replace(table));
-        log(`${table.name}: ${count} rows copied`);
+        const count = GROWING.has(table.name) ? await readNew(live, local, table) : await readAll(live, local, table);
+        await local.request().query(save(table));
+        log(`${table.name}: ${count} rows read`);
     }
     // Read after the tables, so a row that moved to a file in the meantime is still picked up.
     const history = tables.find(table => table.name === "dbo.history_files")!;
-    const { recordset: moved } = await live.request().query<Row>(`SELECT ${selected(history)} FROM dbo.history_files`);
-    await local.request().query(emptyStaging(history));
-    await stage(local, history, moved);
-    await local.request().query(replace(history));
+    await readAll(live, local, history);
+    await local.request().query(save(history));
     const loaded = await loadFiles(local, tables, files);
     // Deleted sellers and grades leave this copy too, and are read last for the same reason.
     for (const [name, key] of [["dbo.seller_erasure", "fingerprint"], ["dbo.grade_erasure", "grade_key"]] as const) {
@@ -163,22 +161,28 @@ export async function refresh(live: sql.ConnectionPool, local: sql.ConnectionPoo
             : tables.filter(t => t.name !== "dbo.history_sellers" && t.columns.some(c => c.name === "seller_key")).map(t => `DELETE ${t.name} WHERE seller_key IN (SELECT value FROM OPENJSON(@gone))`);
         await local.request().input("gone", sql.NVarChar(sql.MAX), JSON.stringify(recordset.map(row => row.gone))).query(statements.join(";\n"));
     }
-    if (held.length) throw Error(`Kept the copies already here, because the live tables shrank by more than half: ${held.join(", ")}. The rest is up to date.`);
     await local.request().query("INSERT refresh.runs DEFAULT VALUES");
     return { tables: tables.length, files: loaded };
 }
 
-/** Same rows and same contents in both places. Growing tables compare the live rows older than an hour. */
+/** Every live row must be here with the same contents. Growing tables compare the live rows older than an hour. */
 export async function check(live: sql.ConnectionPool, local: sql.ConnectionPool) {
     const before = new Date(Date.now() - OVERLAP_MS).toISOString().slice(0, -1), results = [];
     for (const table of await describe(local)) {
-        const growing = GROWING.has(table.name);
-        const from = growing ? (await live.request().query<{ first: string | null }>(`SELECT CONVERT(varchar(40),MIN(recorded_at),126) first FROM ${table.name}`)).recordset[0]!.first ?? before : "2000-01-01";
+        if (!GROWING.has(table.name)) {
+            const rows = await readAll(live, local, table);
+            const { recordset: [{ different }] } = await local.request().query(`SELECT COUNT(*) different FROM (SELECT ${names(table)} FROM ${staging(table)} EXCEPT SELECT ${names(table)} FROM ${table.name}) d; DROP TABLE ${staging(table)};`);
+            results.push({ table: table.name, live: rows, same: different === 0 });
+            continue;
+        }
+        const from = (await live.request().query<{ first: string | null }>(`SELECT CONVERT(varchar(40),MIN(recorded_at),126) first FROM ${table.name}`)).recordset[0]!.first ?? before;
+        // BINARY_CHECKSUM stops partway through long text, so that is hashed first.
+        const contents = table.columns.map(c => c.declared.endsWith("(max)") ? `HASHBYTES('SHA2_256',[${c.name}])` : `[${c.name}]`).join(",");
         const ask = async (pool: sql.ConnectionPool) => (await pool.request().input("from", sql.VarChar(40), from).input("before", sql.VarChar(40), before)
-            .query<{ rows: number; sum: number | null }>(`SELECT COUNT(*) rows, CHECKSUM_AGG(BINARY_CHECKSUM(${names(table)})) sum FROM ${table.name}
-                WHERE ${growing ? "recorded_at>=CONVERT(datetime2(3),@from) AND recorded_at<CONVERT(datetime2(3),@before)" : "1=1"}${photoRows(table)}`)).recordset[0]!;
+            .query<{ rows: number; sum: number | null }>(`SELECT COUNT(*) rows, CHECKSUM_AGG(BINARY_CHECKSUM(${contents})) sum FROM ${table.name}
+                WHERE recorded_at>=CONVERT(datetime2(3),@from) AND recorded_at<CONVERT(datetime2(3),@before)`)).recordset[0]!;
         const there = await ask(live), here = await ask(local);
-        results.push({ table: table.name, live: there.rows, here: here.rows, same: there.rows === here.rows && there.sum === here.sum });
+        results.push({ table: table.name, live: there.rows, same: there.rows === here.rows && there.sum === here.sum });
     }
     return results;
 }
