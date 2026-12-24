@@ -5,7 +5,8 @@ import { Drawer } from "./components/Drawer";
 import { ShippingDestination } from "./components/ShippingDestination";
 import { CardSearch, type SearchGate } from "./components/CardSearch";
 import { SignIn } from "./components/SignIn";
-import { AccountMenu } from "./components/AccountMenu";
+import { AccountMenu, type MenuItem } from "./components/AccountMenu";
+import { HeaderLinks } from "./components/HeaderLinks";
 import { ReplayBanner } from "./components/ReplayBanner";
 import { PhotoGrader } from "./components/PhotoGrader";
 import { ValueLookup } from "./components/ValueLookup";
@@ -14,6 +15,7 @@ import { valueQuery } from "./components/movers/format.ts";
 import { TrainingReview } from "./components/TrainingReview";
 import { entryState, pushEntry, type EntryState } from "./back.ts";
 import { watchKeyboard } from "./keyboard.ts";
+import { useWide } from "./phone.ts";
 import { fetchAccount, signOut, type AccountState } from "./api";
 import styles from "./App.module.css";
 
@@ -27,6 +29,8 @@ const PAGES = [
     { view: "flip", label: "Flip a card", short: "Flip", icon: <><path d="M4 9h13l-3.5-3.5" /><path d="M20 15H7l3.5 3.5" /></> },
     { view: "movers", label: "Movers", short: "Movers", icon: <><path d="M3 17l6-6 4 4 8-8" /><path d="M15 7h6v6" /></> },
     { view: "grade", label: "Grade a card", short: "Grade", icon: <><rect x="3" y="6.5" width="18" height="13" rx="2.5" /><path d="M8.5 6.5 10 4h4l1.5 2.5" /><circle cx="12" cy="13" r="3.5" /></> },
+    // Only where the bar has room; elsewhere Sniper is in the menu.
+    { view: "auctions", label: "Sniper", short: "Sniper", icon: <><circle cx="12" cy="12" r="7.5" /><path d="M12 2v5M12 17v5M2 12h5M17 12h5" /></> },
 ] as const;
 const VIEWS = ["search", "value", "flip", "movers", "grade", "auctions", "admin", "training"] as const;
 type View = typeof VIEWS[number];
@@ -89,7 +93,8 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
     // A page this visitor can't open (a ?view= link while signed out, Admin for others) shows Find a card instead of a blank page.
     // Real flip searches are switched on per account by the server; development shows the page on sample prices without it.
     const canFlip = import.meta.env.DEV || Boolean(account?.flips);
-    const pages = PAGES.filter(item => item.view !== "flip" || canFlip);
+    const wide = useWide();
+    const pages = PAGES.filter(item => item.view === "flip" ? canFlip : item.view === "auctions" ? wide : true);
     const barred = (view === "admin" || view === "training") && !account?.isAdmin || view === "flip" && !canFlip;
     const page = signedOut || barred ? "search" : view;
     // Once opened, the grader stays, so switching pages never loses the photos taken for a grade.
@@ -112,7 +117,7 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
         resized.observe(nav);
         return () => resized.disconnect();
         // The nav only exists once the account has loaded.
-    }, [page, account === null]);
+    }, [page, account === null, wide]);
     useEffect(() => { if (account?.account) setResumeQuery(query => query ?? takePendingSearch()); }, [account?.account]);
 
     useEffect(() => { if (barred && account && !signedOut) setView("search"); }, [barred, account, signedOut]);
@@ -135,13 +140,20 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
         hint: signedOut ? "One free search every day" : null,
     } : undefined;
 
+    const balance = account ? balanceText(account.searches) : null;
+    const leave = () => { void signOut().then(setAccount); };
+    const tools: MenuItem[] = [
+        ...account?.isAdmin ? [{ label: "Training photos", current: page === "training", onSelect: () => openPage("training") },
+            { label: "Admin", current: page === "admin", onSelect: () => openPage("admin") }] : [],
+        { label: "Settings", onSelect: () => setSettingsOpen(true) }];
+
     return <div className={styles.shell} data-page={page}>
         {account && !signedOut && <ReplayBanner />}
         <header className={styles.header}><a className={styles.brand} href="/" aria-label="Pokescout home">
             <h1 className={styles.title}>Pokescout</h1>
         </a>
         {account && !signedOut && <>
-            {/* The three everyday pages: a top nav on wide screens, a bottom tab bar on phones. */}
+            {/* The everyday pages: a top nav on wide screens, a bottom tab bar on phones. */}
             <nav ref={navRef} className={styles.nav} aria-label="Workspace" data-section={pages.some(item => item.view === page) ? page : undefined}>
                 <span className={styles.navIndicator} aria-hidden="true" />
                 {pages.map(item => <button key={item.view} type="button" className={styles.navButton} aria-current={page === item.view ? "page" : undefined}
@@ -149,12 +161,9 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
                     <span className={styles.navPill}><svg className={styles.navIcon} viewBox="0 0 24 24" aria-hidden="true">{item.icon}</svg></span><span className={styles.navLong}>{item.label}</span><span className={styles.navShort}>{item.short}</span>
                 </button>)}
             </nav>
-            {account.account && <AccountMenu account={account.account} balanceLine={balanceText(account.searches)}
-                items={[{ label: "Sniper", current: page === "auctions", onSelect: () => openPage("auctions") },
-                    ...account.isAdmin ? [{ label: "Training photos", current: page === "training", onSelect: () => openPage("training") },
-                        { label: "Admin", current: page === "admin", onSelect: () => openPage("admin") }] : [],
-                    { label: "Settings", onSelect: () => setSettingsOpen(true) }]}
-                onSignOut={() => { void signOut().then(setAccount); }} />}
+            {account.account && (wide ? <HeaderLinks items={[...tools, { label: "Sign out", onSelect: leave }]} />
+                : <AccountMenu account={account.account} balanceLine={balance} onSignOut={leave}
+                    items={[{ label: "Sniper", current: page === "auctions", onSelect: () => openPage("auctions") }, ...tools]} />)}
         </>}</header>
         <main className={styles.main}>
             {/* Signed out, the only thing on the page is sign-in: every API call needs the owner's session. */}
@@ -182,6 +191,8 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
         </main>
         {account && !signedOut && <Drawer open={settingsOpen} onClose={() => setSettingsOpen(false)} title="Settings">
             <section className={styles.drawerSection}><h3>Delivery destination</h3><ShippingDestination busy={false} onSaved={() => {}} /></section>
+            {/* The menu says this elsewhere; the wide bar has no menu. */}
+            {wide && account.account && <section className={styles.drawerSection}><h3>Signed in</h3><p className={styles.signedIn}>{account.account.email}{balance && <span>{balance}</span>}</p></section>}
         </Drawer>}
     </div>;
 }

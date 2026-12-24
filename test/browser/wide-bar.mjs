@@ -1,0 +1,97 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { chromium } from "playwright-core";
+import { fixtureServer } from "./fixture-server.mjs";
+
+test("Large screens show every page in the bar with no menu; smaller ones keep the menu", async t => {
+    const server = await fixtureServer(t);
+    const browser = await chromium.launch({ channel: "chrome" });
+    t.after(() => browser.close());
+    // The Sniper page sends 127.0.0.1 to localhost, for eBay's sign-in return.
+    const origin = server.resolvedUrls.local[0].replace("127.0.0.1", "localhost");
+    const page = await browser.newPage({ viewport: { width: 2560, height: 1300 }, reducedMotion: "reduce" });
+    page.setDefaultTimeout(5000);
+    const errors = [];
+    page.on("pageerror", error => errors.push(error.message));
+    let isAdmin = true, signedOut = false;
+    await page.route("**/*", route => {
+        const url = new URL(route.request().url());
+        if (url.origin !== new URL(origin).origin) return route.abort();
+        if (url.pathname === "/") return route.fulfill({ contentType: "text/html", body: '<meta name="viewport" content="width=device-width,initial-scale=1"><main id="root"></main>' });
+        if (url.pathname === "/api/account") return route.fulfill({ json: { signInRequired: true, isAdmin, flips: true, available: true, searches: { unlimited: true, freeToday: false, paid: 0, nextFreeAt: "" },
+            account: signedOut ? null : { email: "tester@example.com", name: "Tester", picture: null } } });
+        if (url.pathname === "/api/account/sign-out") { signedOut = true; return route.fulfill({ json: { signInRequired: true, available: true, account: null, searches: null } }); }
+        if (url.pathname === "/api/shipping-destination") return route.fulfill({ json: { zip: "12345" } });
+        if (url.pathname.startsWith("/api/")) return route.fulfill({ status: 503, json: { error: "Not in this test." } });
+        return route.continue();
+    });
+    const start = async () => {
+        await page.goto(origin);
+        await page.evaluate(async () => {
+            const { React, createRoot } = await import("/test/browser/raw-fixture.jsx");
+            const { App } = await import("/client/src/App.tsx");
+            await import("/client/src/styles/tokens.css"); await import("/client/src/styles/base.css");
+            createRoot(document.getElementById("root")).render(React.createElement(App));
+        });
+        await pages.waitFor();
+    };
+    const pages = page.getByRole("navigation", { name: "Workspace" }), tools = page.getByRole("navigation", { name: "Tools and account" });
+    const menu = page.getByRole("button", { name: "Menu", exact: true });
+    await start();
+
+    // Every page opens in one click, is marked as the current one, and never moves the bar.
+    const place = () => page.locator("header nav").evaluateAll(navs => navs.map(nav => Math.round(nav.getBoundingClientRect().x)));
+    const before = await place();
+    assert.equal(await menu.count(), 0);
+    for (const [bar, name] of [[pages, "Check value"], [pages, "Flip a card"], [pages, "Movers"], [pages, "Grade a card"], [pages, "Sniper"], [tools, "Training photos"], [tools, "Admin"], [pages, "Find a card"]]) {
+        await bar.getByRole("button", { name, exact: true }).click();
+        await bar.locator('[aria-current="page"]', { hasText: name }).waitFor();
+        assert.equal(await page.locator('header [aria-current="page"]').count(), 1, name);
+        assert.deepEqual(await place(), before, `${name} moved the bar`);
+    }
+    await tools.getByRole("button", { name: "Settings" }).click();
+    const drawer = page.getByRole("dialog", { name: "Settings" });
+    await drawer.getByText("tester@example.com").waitFor();
+    await page.keyboard.press("Escape");
+    await drawer.waitFor({ state: "hidden" });
+
+    await page.mouse.move(400, 700);
+    await page.evaluate(() => document.activeElement.blur());
+
+    // The bar stays on one line and inside the window at every width, and the menu takes over below it.
+    for (const width of [2560, 1920, 1900, 1899, 1440, 1366, 1280, 1279, 1180, 1024, 820, 641, 390, 360]) {
+        await page.setViewportSize({ width, height: 900 });
+        const wide = width >= 1280;
+        await (wide ? tools : menu).waitFor();
+        assert.equal(await menu.count(), wide ? 0 : 1, `menu at ${width}`);
+        assert.equal(await pages.getByRole("button", { name: "Sniper" }).count(), wide ? 1 : 0, `Sniper at ${width}`);
+        const { overflow, height } = await page.evaluate(() => ({ overflow: document.documentElement.scrollWidth - innerWidth, height: document.querySelector("header").offsetHeight }));
+        assert.ok(overflow <= 0, `sideways scroll at ${width}`);
+        assert.ok(height <= 100, `the header wraps at ${width} (${height}px)`);
+        if (wide) {
+            await page.waitForFunction(shown => [...document.querySelectorAll('nav[aria-label="Tools and account"] span')].every(span => getComputedStyle(span).opacity === shown), width >= 1900 ? "1" : "0");
+            const boxes = await page.locator("header > *").evaluateAll(items => items.map(item => item.getBoundingClientRect()).map(({ left, right }) => ({ left, right })));
+            for (let i = 1; i < boxes.length; i++) assert.ok(boxes[i].left >= boxes[i - 1].right, `the bar overlaps at ${width}`);
+        }
+    }
+
+    // Laptops: hovering or tabbing to an icon shows its name.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const admin = tools.getByRole("button", { name: "Admin", exact: true }), name = admin.locator("span");
+    await admin.hover();
+    await page.waitForFunction(span => getComputedStyle(span).opacity === "1", await name.elementHandle());
+    await page.mouse.move(400, 600);
+    await tools.getByRole("button", { name: "Training photos" }).focus();
+    await page.keyboard.press("Tab");
+    await page.waitForFunction(span => getComputedStyle(span).opacity === "1", await name.elementHandle());
+
+    await tools.getByRole("button", { name: "Sign out" }).click();
+    await page.getByRole("heading", { name: "Sign in to Pokescout" }).waitFor();
+    assert.equal(await tools.count(), 0);
+
+    // Someone who isn't the owner never sees the owner's tools.
+    isAdmin = false; signedOut = false;
+    await start();
+    assert.deepEqual(await tools.getByRole("button").allTextContents(), ["Settings", "Sign out"]);
+    assert.deepEqual(errors, []);
+});

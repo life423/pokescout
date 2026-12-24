@@ -23,6 +23,8 @@
 .navButton { white-space: nowrap; }
 /* Tablets: four long labels don't fit beside the brand, so the nav uses the short ones. */
 @media (min-width: 40.0625rem) and (max-width: 60rem) { .navLong { display: none; } .navShort { display: inline; } .navButton { padding-inline: 12px; } }
+/* Just wider than a phone, the names alone keep the bar on one line. */
+@media (min-width: 40.0625rem) and (max-width: 46rem) { .navPill { display: none; } }
 /* A finger leaves its last tap "hovered", which kept a page's button bright after Back. */
 @media (hover: hover) { .navButton:hover { color: var(--text); } }
 .navButton[aria-current] { color: var(--accent); font-weight: 700; }
@@ -30,11 +32,20 @@
 @keyframes navSettle { from { transform: scale(.92); } }
 @media (prefers-reduced-motion: reduce) { .navIndicator { transition: none; } .navButton[aria-current] .navIcon { animation: none; } }
 .main { width: 100%; max-width: 75rem; margin-inline: auto; padding: var(--space-5) 32px calc(var(--space-7) + env(safe-area-inset-bottom)); }
+/* The header keeps one width on every page, so the bar never shifts as you move between them. */
+@media (min-width: 73.75rem) { .header { max-width: 82.5rem; } }
+@media (min-width: 118.75rem) { .header { max-width: 117.5rem; padding-inline: 64px; } }
+/* Every page is in the bar (useWide in phone.ts): pages on the left, tools and account on the right. */
+@media (min-width: 80rem) { .header { flex-wrap: nowrap; } .nav { margin-left: var(--space-3); } .navButton { padding-inline: 14px; } }
+@media (min-width: 118.75rem) { .nav { margin-left: var(--space-5); } .navButton { padding-inline: 16px; } }
 /* Find a card widens once there is room for its summary rail; the other pages keep their own width. */
-@media (min-width: 73.75rem) { .shell:is([data-page="search"], [data-page="flip"], [data-page="movers"], [data-page="auctions"]) :is(.header, .main) { max-width: 82.5rem; } }
-@media (min-width: 118.75rem) { .shell:is([data-page="search"], [data-page="flip"], [data-page="movers"], [data-page="auctions"]) :is(.header, .main) { max-width: 117.5rem; padding-inline: 64px; } }
+@media (min-width: 73.75rem) { .shell:is([data-page="search"], [data-page="flip"], [data-page="movers"], [data-page="auctions"]) .main { max-width: 82.5rem; } }
+@media (min-width: 118.75rem) { .shell:is([data-page="search"], [data-page="flip"], [data-page="movers"], [data-page="auctions"]) .main { max-width: 117.5rem; padding-inline: 64px; } }
 .drawerSection { display: grid; gap: var(--space-3); }
 .drawerSection h3 { font-size: var(--text-sm); color: var(--quiet-action); }
+.drawerSection + .drawerSection { margin-top: var(--space-5); padding-top: var(--space-5); border-top: 1px solid var(--border-soft); }
+.signedIn { display: grid; overflow-wrap: anywhere; }
+.signedIn span { color: var(--text-muted); font-size: var(--text-sm); }
 @media (max-width: 40rem) {
     .header { flex-wrap: nowrap; padding: calc(var(--space-3) + env(safe-area-inset-top)) var(--space-4) var(--space-3); }
     .main { padding-inline: var(--space-4); padding-bottom: calc(var(--space-7) + 64px + env(safe-area-inset-bottom)); }
