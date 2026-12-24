@@ -92,9 +92,11 @@ export interface FlipInput {
 
 export interface OfferPlan { openCents: Cents; limitCents: Cents }
 
-/** eBay sellers rarely take less, and a lower opening reads as a lowball. */
-export const MAX_OFFER_DISCOUNT = 0.15;
+/** The furthest under asking an offer may go. Of 19 accepted offers with a known asking price, 10 were more than 15% under it. */
+export const MAX_OFFER_DISCOUNT = 0.25;
 const OPENING_DISCOUNT = 0.1;
+/** Where an offer opens when asking is over the limit. It only goes lower when the limit does, since a deep opening reads as a lowball. */
+const OVER_LIMIT_DISCOUNT = 0.15;
 
 /** Whole steps that grow with the price, so an offer looks deliberate. */
 const offerStep = (cents: Cents): Cents => cents < 5_000 ? 100 : cents < 20_000 ? 500 : cents < 100_000 ? 1_000 : 2_500;
@@ -105,9 +107,10 @@ export function offerPlan(askingCents: Cents, limitCents: Cents | null): OfferPl
     if (limitCents === null) return null;
     const floor = Math.ceil(askingCents * (100 - MAX_OFFER_DISCOUNT * 100) / 100);
     if (limitCents < floor) return null;
-    const target = askingCents <= limitCents ? Math.floor(askingCents * (100 - OPENING_DISCOUNT * 100) / 100) : floor;
+    const under = (discount: number) => Math.floor(askingCents * (100 - discount * 100) / 100);
+    const target = askingCents <= limitCents ? under(OPENING_DISCOUNT) : Math.max(floor, Math.min(limitCents, under(OVER_LIMIT_DISCOUNT)));
     const step = offerStep(target), down = target - target % step, up = down + step;
-    // Round down, or up when that would pass the 15%, or keep the exact cents when neither fits.
+    // Round down, or up when that would pass the furthest discount, or keep the exact cents when neither fits.
     const openCents = down >= floor ? down : up <= limitCents && up < askingCents ? up : floor;
     return openCents < askingCents ? { openCents, limitCents: Math.min(limitCents, askingCents) } : null;
 }

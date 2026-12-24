@@ -11,6 +11,7 @@ import { dollars, paceSentence, saleSample, typeSentence } from "./sale-sentence
 import styles from "./CardValue.module.css";
 import { EmptyPhoto } from "./EmptyPhoto.tsx";
 import { StockPhoto } from "./StockPhoto.tsx";
+import { StoreOffer } from "./shop/StoreOffer.tsx";
 
 // One card's value, laid out by Andrew's rules for this page:
 // - Pokescout's own price leads, in violet: what a copy sells for with Buy It Now, and what it goes for at auction beside it
@@ -72,6 +73,9 @@ export function CardValuePanel({ catalogId, finish, expectedEdition, firstEditio
     // Mint has no price of its own yet. Choosing it reads Near Mint, the closest price there is.
     const [mint, setMint] = useState(false);
     const pick = (next: ValueTarget) => { setMint(false); setTarget(next); };
+    // The in-store offer, opened from the Pokescout price. It stays open through a change of condition.
+    const [inStore, setInStore] = useState(false);
+    const closeStore = useCallback(() => setInStore(false), []);
     // Every selection's answer is kept, so going back to one is instant.
     const answers = useRef(new Map<string, CardValue>());
     const [, setVersion] = useState(0);
@@ -143,7 +147,9 @@ export function CardValuePanel({ catalogId, finish, expectedEdition, firstEditio
                 </div>
             </div>}
             <div className={styles.block} aria-live="polite">
-                <OurPrice edition={edition} target={target} mint={mint} current={current} settling={quotePending} error={error} onRetry={() => setAttempt(n => n + 1)} onPick={pick} />
+                <OurPrice edition={edition} target={target} mint={mint} current={current} settling={quotePending} error={error} onRetry={() => setAttempt(n => n + 1)} onPick={pick}
+                    inStore={inStore} onInStore={() => setInStore(open => !open)} />
+                {inStore && !mint && <StoreOffer target={target} pokescout={current ? current.pokescout ?? null : undefined} settling={quotePending} onPick={pick} onClose={closeStore} />}
                 {!mint && <Estimates edition={edition} target={target} current={current} rawAnswer={rawAnswer} tcgplayer={tcgplayer} error={error} onRetry={() => setAttempt(n => n + 1)} />}
             </div>
         {suggestions.length > 0 && <div className={styles.chips} role="group" aria-label="From your scan">
@@ -204,8 +210,9 @@ function SalesLoading() {
 }
 const PRICE_WHAT = { "buy-it-now": "Buy It Now, today", "all-sales": "On eBay, today", market: "Market price, today" } as const;
 /** Our own price, first and largest. */
-function OurPrice({ edition, target, mint, current, settling, error, onRetry, onPick }: {
+function OurPrice({ edition, target, mint, current, settling, error, onRetry, onPick, inStore, onInStore }: {
     edition: string; target: ValueTarget; mint: boolean; current: CardValue | null; settling: boolean; error: string | null; onRetry: () => void; onPick: (target: ValueTarget) => void;
+    inStore: boolean; onInStore: () => void;
 }) {
     // The sales arrive a moment before the market price that counts with them: wait for both, so the number never changes in view.
     const any = target.kind === "raw" && target.condition === "any", ours = settling ? undefined : current?.pokescout;
@@ -238,6 +245,7 @@ function OurPrice({ edition, target, mint, current, settling, error, onRetry, on
                 {ours.auction && <div className={styles.auction}><p className={styles.auctionPrice}>{money(ours.auction.price)}</p><p className={styles.kind}><span className={styles.keyAuction} />At auction</p></div>}
             </div>
             <p className={styles.basis} title={ours.market === null ? undefined : "TCGplayer's market price counts as one more sale"}>{ours.lastSale ? "From " : ""}{basisText(ours, dayLabel, withMarket)}</p>
+            {(target.kind === "raw" || target.qualifier === null) && <button type="button" className={styles.inStore} aria-expanded={inStore} onClick={onInStore}>In a store?</button>}
         </>;
     return <div className={styles.ours}>
         <p className={styles.oursHead}><span className={styles.keyPokescout} />Pokescout price {what && <span className={styles.what}>{what}</span>}{!mint && !error && ours?.estimated && <span className={styles.badge}>Estimated</span>}</p>

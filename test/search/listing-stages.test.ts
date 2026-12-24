@@ -1,4 +1,5 @@
 import { anyCondition } from "../../shared/deals.ts";
+import { DEFAULT_SHIPPING_ZIP } from "../../shared/shipping-zip.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import fs from "node:fs";
@@ -29,7 +30,7 @@ test.after(() => {
 });
 
 const details: ListingDetails = { id: "v1|120000000009|0", title: "1999 Mewtwo 10/102 Base Set Unlimited Holo", url: "https://www.ebay.com/itm/120000000009",
-    images: [1, 2, 3].map(index => `https://i.ebayimg.com/images/g/stage${index}/s-l1600.jpg`), price: 25, shipping: 4, shippingDestination: null,
+    images: [1, 2, 3].map(index => `https://i.ebayimg.com/images/g/stage${index}/s-l1600.jpg`), price: 25, shipping: 4, shippingDestination: DEFAULT_SHIPPING_ZIP,
     buyingOption: "FIXED_PRICE", bids: 0, endTime: null, seller: { username: "fixture", feedbackPercentage: 99.9, feedbackScore: 100 },
     condition: "Ungraded", cardCondition: null, conditionNotes: [], availability: "ACTIVE",
     aspects: { "Card Name": "Mewtwo", "Card Number": "10/102", Set: "Base Set", "Year Manufactured": "1999" } };
@@ -1187,10 +1188,10 @@ test("one readable slab view replaces all raw grading and comparison calls, with
     const reviewer = createListingReviewer({ ...base, ...common, ...receiptStore(), ...cache,
         images: async urls => urls.map(url => ({ url, dataUrl: "data:image/jpeg;base64,YWJj" })) });
     const refresh = createOfferRefresher(common);
-    const evaluator = createDealEvaluator({ ready: async () => {}, now: () => now, details: byId, destination: () => null,
+    const evaluator = createDealEvaluator({ ready: async () => {}, now: () => now, details: byId, destination: () => DEFAULT_SHIPPING_ZIP,
         select: async () => assert.fail("No AI ranking"), verify: async () => assert.fail("No second opinion"),
         market: async request => { assert.equal(request.grader, "PSA"); return []; } });
-    const result = await runDealWorkflow({ searchId, query: "Mewtwo PSA 9", checkedAt: now.toISOString(), shippingDestination: null,
+    const result = await runDealWorkflow({ searchId, query: "Mewtwo PSA 9", checkedAt: now.toISOString(), shippingDestination: DEFAULT_SHIPPING_ZIP,
         totalFound: rows.length, searched: rows.length, detailChecks: rows.length, identityCandidateIds: rows.map(row => row.id), excluded: 0, verified: [],
         candidates: rows.map(row => searchListingFromDetails(row, now.toISOString(), [])), best: null, notice: "" }, target, {
         graded(data, emit, signal) {
@@ -1492,7 +1493,7 @@ test("final graded offer pricing uses the fresh quote without accepting changed 
     const copy = { ...details, price: 400, shipping: 0, retrievedAt: now.toISOString(), condition: "Graded" };
     const target = parseCardSearch({ ...criteria, grader: "PSA", grade: "9", maxPrice: 430 });
     const review = await createListingReviewer({ ...base, details: async () => copy, read: async () => slabReading() })({ ...input, criteria: target });
-    const compare = (changes: Partial<ListingDetails>) => createDealEvaluator({ ready: async () => {}, destination: () => null,
+    const compare = (changes: Partial<ListingDetails>) => createDealEvaluator({ ready: async () => {}, destination: () => DEFAULT_SHIPPING_ZIP,
         now: () => now, context: async () => ({ version: 1, searchId: input.searchId, review, criteria: target }),
         details: async () => ({ ...copy, ...changes }), market: async () => [],
     })({ searchId: input.searchId, listingIds: [copy.id], criteria: target });

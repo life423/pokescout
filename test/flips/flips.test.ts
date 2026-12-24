@@ -16,7 +16,7 @@ import { resalePrices } from "../../server/flips/price.ts";
 import { flipsRouter } from "../../server/flips/router.ts";
 import { flipsEnabled } from "../../server/flips/enabled.ts";
 import { getAiUsageContext } from "../../server/ai/usage-context.ts";
-import { findFlips, FLIP_CREDIT_CAP, NEAREST_PRICED, startFlips, type FlipDependencies, type FlipSearch } from "../../server/flips/run.ts";
+import { findFlips, FLIP_CREDIT_CAP, mostAtGuide, NEAREST_PRICED, startFlips, type FlipDependencies, type FlipSearch } from "../../server/flips/run.ts";
 import { createFlipSearches, KEEP_SEARCH_MS } from "../../server/flips/saved.ts";
 import { mostPopular } from "../../server/movers/popular.ts";
 import { flipParameters, flipQuery, PHOTO_CHECKS, type FlipCandidate } from "../../server/flips/search.ts";
@@ -157,6 +157,24 @@ test("every would-be flip has its photos checked first: worse copies move down, 
         prices: async printing => ({ prices: { NM: { cents: printing.number === "2/200" ? 20_000 : 12_000, source: "pokescout", sales: 400, windowDays: 30 } }, image: null }) }).dependencies);
     assert.equal(asked.filter(number => number === "1/200").length, PHOTO_CHECKS / 2);
     assert.equal(shared.cards.find(entry => entry.number === "1/200")?.listings.length, PHOTO_CHECKS / 2);
+});
+
+test("copies worth their asking price get the photo checks before those that need an offer", async () => {
+    const checked: string[] = [], cents = (number: string) => number === "2/200" ? 40_000 : 12_000;
+    // The second card's copies promise far more, but only if a seller takes about 20% less.
+    const asking = Math.round(mostAtGuide(400)! / 100 * 1.25);
+    const { dependencies } = market(2, {
+        browse: async parameters => ({ itemSummaries: Array.from({ length: PHOTO_CHECKS }, () => /\(2\/200/.test(parameters.get("q")!) ? item("Pikachu 2/200 Test Set NM", asking, { buyingOptions: ["FIXED_PRICE", "BEST_OFFER"] }) : item("Pikachu 1/200 Test Set NM", 45)) }),
+        prices: async printing => ({ prices: { NM: { cents: cents(printing.number), source: "pokescout", sales: 400, windowDays: 30 } }, image: null }),
+        photos: async printing => { checked.push(printing.number); return null; } });
+    const catalog = await dependencies.catalog("test set");
+    catalog.cards[1]!.printings[0]!.guide = { NM: 400 };
+    await findFlips("test set", SEARCH, undefined, { ...dependencies, catalog: async () => catalog });
+    assert.deepEqual(checked, Array(PHOTO_CHECKS).fill("1/200"));
+    // Once the first card has nothing to buy, the offers get their turn.
+    checked.length = 0;
+    await findFlips("test set", SEARCH, undefined, { ...dependencies, catalog: async () => ({ ...catalog, cards: [catalog.cards[1]!] }) });
+    assert.deepEqual(checked, Array(PHOTO_CHECKS).fill("2/200"));
 });
 
 test("a copy with no stated condition is shown only once its seller and photos settle it", async () => {

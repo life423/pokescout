@@ -30,7 +30,7 @@ test("a saved record keeps its payload exactly, on one line", async () => {
 });
 test("rows are deleted only after their file reads back the same, one day at a time", async () => {
     const good = pool([row(1), row(2)]), files = memory();
-    assert.equal(await archivePage(good, files, "listing_verdicts", new Date()), 1);
+    assert.deepEqual(await archivePage(good, files, "listing_verdicts", new Date()), { moved: 1, until: row(1).recorded_at });
     assert.equal(good.queries.filter((q: string) => /DELETE target/.test(q)).length, 1);
     assert.match([...files.saved.keys()][0]!, /^listing_verdicts\/2026-12-21\/[a-f0-9-]{36}\.ndjson\.gz$/);
     for (const files of [memory(bytes => bytes.subarray(1)), { ...memory(), get: async () => null }]) {

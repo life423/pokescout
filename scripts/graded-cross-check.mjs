@@ -4,7 +4,7 @@
 // contact sheet for a person to judge. With --search it also marks which listings
 // the app's saved search fetched, so a missed copy shows whether eBay ever returned it.
 //   node scripts/graded-cross-check.mjs --name "Blastoise" --number 2/102 --set "Base Set" --year 1999 \
-//     --grader PSA --grade 9 --cutoff 966.94 [--zip 76133] [--search 033b5b47] [--out cross-check]
+//     --grader PSA --grade 9 --cutoff 966.94 [--zip 10001] [--search 033b5b47] [--out cross-check]
 // After judging the contact sheet, pass the genuine listing ids and the app's pick ids to score the search:
 //     ... --genuine 117571532884,920251341912,128244351176 --picks 117571532884,920251341912,128244351176
 import { createHash } from "node:crypto";
@@ -20,7 +20,7 @@ const env = Object.fromEntries((await fs.readFile(path.join(root, ".env"), "utf8
     .map(line => /^\s*([A-Z0-9_]+)\s*=\s*(.*)$/.exec(line)).filter(Boolean).map(([, key, value]) => [key, value.trim().replace(/^["']|["']$/g, "")]));
 const id = process.env.EBAY_CLIENT_ID ?? env.EBAY_CLIENT_ID, secret = process.env.EBAY_CLIENT_SECRET ?? env.EBAY_CLIENT_SECRET;
 if (!id || !secret) throw new Error("EBAY_CLIENT_ID and EBAY_CLIENT_SECRET are missing from .env.");
-const zip = arg.zip ?? "76133", cutoff = Number(arg.cutoff), slab = `${arg.grader} ${arg.grade}`;
+const zip = arg.zip ?? "10001", cutoff = Number(arg.cutoff), slab = `${arg.grader} ${arg.grade}`;
 
 const tokenResponse = await fetch("https://api.ebay.com/identity/v1/oauth2/token", { method: "POST",
     headers: { Authorization: `Basic ${Buffer.from(`${id}:${secret}`).toString("base64")}`, "Content-Type": "application/x-www-form-urlencoded" },

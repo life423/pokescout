@@ -19,7 +19,7 @@ import { startHistoryArchive } from "./db/history.ts";
 import { startDatabase, stopDatabase } from "./db/index.ts";
 import { catalogLibrary } from "./db/catalog-images.ts";
 import { reportPhotoGap } from "./search/catalog-photo-gap.ts";
-import { shippingDestinationRoutes, withShippingDestination } from "./ebay/shipping-destination.ts";
+import { requestDestination, shippingDestinationRoutes, withShippingDestination } from "./ebay/shipping-destination.ts";
 import { zipPlaceRoutes } from "./ebay/zip-places.ts";
 import { readSandboxBidding, readSniperQuote, sandboxBuyerId, sniperCapabilities, submitSandboxBid } from "./ebay/sniper.ts";
 import { createSnipes } from "./snipes/index.ts";
@@ -131,7 +131,7 @@ app.get("/api/dev/replay", async (_req, res) => {
 app.use("/api/shipping-destination", shippingDestinationRoutes());
 app.use("/api/zip", zipPlaceRoutes());
 app.use("/api", async (_req, res, next) => {
-    try { await withShippingDestination(next); }
+    try { await withShippingDestination(next, requestDestination(res)); }
     catch {
         res.status(503).json({ error: "Your shipping destination could not be read. Save your ZIP code in Settings.",
             code: "STORAGE_UNAVAILABLE", retryable: false, scope: "search" });

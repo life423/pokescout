@@ -16,7 +16,7 @@ const DRAWN = 4;
 /** The button for this stack says HP; this says what else is in it. */
 const FULL: Record<string, string> = { "Heavy wear": "HP or damaged" };
 const SWIPE_PX = 28;
-/** A finger that moved this far was not tapping, even when it came back. */
+/** A mouse that moved this far was dragging, even when it came back. For a finger the browser itself decides what was a tap. */
 const TAP_PX = 10;
 
 /** The copy in flight is drawn over the ring, and lands where its stack rests once the ring has turned. */
@@ -58,13 +58,15 @@ export function CardRing({ spots, listings, photos, left, bestId, unchecked = 0,
 
     // A finger on the front card tilts it and moves the light across the foil.
     const swipe = useRef<number | null>(null);
-    // The copy under the finger as it came down, so one landing mid-tap is never opened in its place. Null once the finger moves.
-    const pressed = useRef<{ id?: string; x: number; y: number } | null>(null);
+    // The copy under the finger as it came down, so one landing mid-tap is never opened in its place. Null once a mouse drags.
+    const pressed = useRef<{ id?: string; pointer: number; x: number; y: number } | null>(null);
     const light = (event: PointerEvent<HTMLElement>) => {
         const box = event.currentTarget.getBoundingClientRect(), x = (event.clientX - box.left) / box.width, y = (event.clientY - box.top) / box.height;
         for (const [name, value] of [["--tilt-x", `${(.5 - y) * 16}deg`], ["--tilt-y", `${(x - .5) * 30}deg`], ["--light-x", `${x * 100}%`], ["--light-y", `${y * 100}%`], ["--lit", "1"]] as const) event.currentTarget.style.setProperty(name, value);
     };
-    const settle = (event: PointerEvent<HTMLElement>) => { swipe.current = null; for (const name of ["--tilt-x", "--tilt-y", "--lit"]) event.currentTarget.style.removeProperty(name); };
+    // A mouse resting on the page can move or leave while a finger taps. Only the pointer that pressed has a say in its press.
+    const pressing = (event: PointerEvent<HTMLElement>) => event.pointerId === pressed.current?.pointer;
+    const settle = (event: PointerEvent<HTMLElement>) => { if (swipe.current !== null && pressed.current && !pressing(event)) return; swipe.current = null; for (const name of ["--tilt-x", "--tilt-y", "--lit"]) event.currentTarget.style.removeProperty(name); };
 
     const lead = landed[front]![0], size = landed[front]!.length, won = crowned !== undefined && lead === crowned;
     const gap = lead && crowned && !won ? compare(lead, crowned) : null;
@@ -75,8 +77,8 @@ export function CardRing({ spots, listings, photos, left, bestId, unchecked = 0,
             <h4>Cards to beat</h4>
             <p><BeatStatus left={left} unchecked={unchecked} unquoted={landed.some(stack => stack[0]?.delivered === false)} back={styles.back} /></p>
         </div>
-        <div className={styles.stage} data-stage data-pair={count === 2 || undefined} onPointerDown={event => { swipe.current = event.clientX; pressed.current = { id: lead?.id, x: event.clientX, y: event.clientY }; light(event); }}
-            onPointerMove={event => { const from = pressed.current; if (from && Math.hypot(event.clientX - from.x, event.clientY - from.y) > TAP_PX) pressed.current = null; light(event); }} onPointerLeave={settle} onPointerCancel={settle}
+        <div className={styles.stage} data-stage data-pair={count === 2 || undefined} onPointerDown={event => { swipe.current = event.clientX; pressed.current = { id: lead?.id, pointer: event.pointerId, x: event.clientX, y: event.clientY }; light(event); }}
+            onPointerMove={event => { const from = pressed.current; if (from && event.pointerType === "mouse" && pressing(event) && Math.hypot(event.clientX - from.x, event.clientY - from.y) > TAP_PX) pressed.current = null; light(event); }} onPointerLeave={settle} onPointerCancel={settle}
             onPointerUp={event => {
                 const moved = swipe.current === null ? 0 : event.clientX - swipe.current;
                 if (Math.abs(moved) > SWIPE_PX) turnTo(front + (moved < 0 ? 1 : -1));

@@ -22,6 +22,11 @@
 @container (max-width: 30rem) { .ours { padding: var(--space-4); } .art { width: 5rem; } }
 .oursHead { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); font-weight: 750; }
 .ours .what { color: var(--text-soft); }
+.inStore { justify-self: start; min-height: var(--tap); padding: 0 var(--space-4); border: 1px solid var(--border-control); border-radius: 999px; background: transparent;
+    color: var(--text-soft); font: inherit; font-weight: 650; cursor: pointer; }
+.inStore:hover { color: var(--text); background: var(--surface-hover); }
+.inStore[aria-expanded="true"] { border-color: var(--chosen); background: var(--chosen-fill); color: var(--text); }
+.inStore:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .ours .keyPokescout { width: 18px; height: 4px; margin: 0; }
 .prices { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: var(--space-3); }
 .ours .big { font-size: clamp(3rem, 2.4rem + 3cqi, 4.75rem); font-weight: 820; letter-spacing: -.045em; line-height: .95; }

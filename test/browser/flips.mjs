@@ -189,10 +189,10 @@ test("Flip a card searches, opens cards, tries prices, keeps goals and fits ever
     assert.deepEqual(await page.evaluate(() => window.loads.map(({ fresh = false, more = false }) => fresh ? "fresh" : more ? "more" : "saved")), ["saved", "more", "more", "fresh", "fresh"]);
     await open("?view=flip&q=McDonald's+Collection+2026");
     await heading(/so far$/);
-    // An empty search leads to no card or listing that would lose money, and "Keep looking" goes on until it finds a flip.
+    // An empty search leads to no card or listing that would lose money. Its own cards come first, then fast-selling ones until one is a flip.
     assert.equal(await page.locator('main a[href*="ebay"], main button[data-card]').count(), 0);
     await page.evaluate(() => { window.fail = true; });
-    await page.getByRole("button", { name: "Keep looking" }).click();
+    await page.getByRole("button", { name: "Check fast-selling cards" }).click();
     await page.getByText("That didn't finish. Try again in a minute.").waitFor();
     await page.evaluate(() => { window.fail = false; });
     await page.getByRole("button", { name: "Keep looking" }).click();
@@ -207,6 +207,24 @@ test("Flip a card searches, opens cards, tries prices, keeps goals and fits ever
 
     for (const search of ["", "?view=flip&q=Delta+Reign", "?view=flip&q=Delta+Reign&card=me6-141", "?view=flip&q=30th+Celebration", "?view=flip&q=McDonald's+Collection+2026", "?view=flip&q=kecleon", "?view=flip&q=McDonald's+Collection+2026&card=mcd26-9", "?view=flip&q=zzz"]) {
         await open(search);
+        // One filled button at a time: the page's next step, or Find flips once something new is typed.
+        const filled = () => page.evaluate(() => {
+            const main = document.querySelector("main"), probe = main.appendChild(document.createElement("i"));
+            probe.style.background = "var(--primary)";
+            const color = getComputedStyle(probe).backgroundColor;
+            probe.remove();
+            return [...main.querySelectorAll("button, a")].filter(element => element.getClientRects().length && getComputedStyle(element).backgroundColor === color).map(element => element.textContent);
+        });
+        await page.waitForTimeout(150);
+        assert.ok((await filled()).length <= 1, `${search || "start"}: ${await filled()}`);
+        const box = page.getByLabel("Set or card name");
+        if (search && await box.count()) {
+            const before = await box.inputValue();
+            await box.fill("mew");
+            await page.waitForTimeout(150);
+            assert.deepEqual(await filled(), ["Find flips"], search);
+            await box.fill(before);
+        }
         for (const width of [360, 390, 820, 1024, 1440, 2560]) {
             await page.setViewportSize({ width, height: 900 });
             // A resize reaches the page a frame or two before its media queries do.
@@ -294,6 +312,10 @@ test("a flip search shows its progress, lands flips as they pass, and can be sto
     await says("Reading what's for sale on eBay");
     await says("1,742 listings");
     await says("12 of 22 cards");
+    // Nothing is priced for the first half minute, so the bar says what it's waiting for.
+    await step({ stage: "prices", cards: 22, priced: 0 });
+    await says("Reading past sales of the likeliest cards");
+    await says("Can take 30 seconds");
     await step({ stage: "prices", cards: 22, priced: 3 });
     await says("3 of 8 priced");
     await step({ stage: "photos", cards: 22, underLimit: 3, toCheck: 3, checked: 1, flips: 1 });

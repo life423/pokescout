@@ -44,7 +44,7 @@ import { usesGradedQueue } from "../../../shared/graded-queue.ts";
 import { pendingSearch, rememberSearch, resumeLabel, SearchInterrupted, stopSearchRun, streamSearchRun, type SearchRunHandlers } from "../search-run.ts";
 import { type CardSearchRequest, type CardSearchResponse, type SearchListing } from "../../../shared/card-search.ts";
 import type { SearchPlan, CatalogChoice } from "../../../shared/search-plan.ts";
-import { validShippingZip } from "../../../shared/shipping-zip.ts";
+import { DEFAULT_SHIPPING_PLACE, validShippingZip, type ShippingZip } from "../../../shared/shipping-zip.ts";
 import type { ListingReviewMode } from "../../../shared/listing-review.ts";
 import type { DealEvaluation } from "../../../shared/deals.ts";
 import type { ListingChatMessage, ListingChatResponse } from "../../../shared/listing-chat.ts";
@@ -178,9 +178,9 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
     const [searchStopped, setSearchStopped] = useState(false);
     const [zip, setZip] = useState<string | null>(null);
     const [shippingError, setShippingError] = useState(false);
-    // Searching with no ZIP asks for one first ("search"); the pin chip opens the same prompt to change it ("edit").
-    const [zipPrompt, setZipPrompt] = useState<false | "search" | "edit">(false);
-    const skippedZip = useRef(false);
+    // Nobody has to enter a ZIP to search: a starting one is used, with a line asking for theirs.
+    const [zipIsDefault, setZipIsDefault] = useState(false);
+    const [zipPrompt, setZipPrompt] = useState(false);
     const [destinationChanged, setDestinationChanged] = useState(false);
     const [submitted, setSubmitted] = useState("");
     const [candidatesOpen, setCandidatesOpen] = useState(false);
@@ -251,25 +251,25 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
         const shipping = new AbortController();
         // A signed-out visitor has no delivery settings to read yet.
         if (gate?.signedOut) return () => { active = false; shipping.abort(); };
-        function acceptZip(value: string | null) {
+        function acceptZip({ zip: value, isDefault }: ShippingZip) {
             if (knownZip.current !== undefined && knownZip.current !== value) {
                 controller.current?.abort(); seq.current++; setBusy(false); setDestinationChanged(true);
                 clearReviews();
             }
-            knownZip.current = value; setZip(value); setShippingError(false);
+            knownZip.current = value; setZip(value); setZipIsDefault(!!isDefault); setShippingError(false);
         }
         async function loadZip() {
             const revision = ++shippingSequence;
             try {
                 const value = await fetchShippingDestination(shipping.signal);
                 if (!active || revision !== shippingSequence) return;
-                acceptZip(value.zip);
+                acceptZip(value);
             } catch { if (active && revision === shippingSequence) setShippingError(true); }
         }
         const saved = (event: Event) => {
             const destination = (event as CustomEvent<{ zip: string }>).detail?.zip;
             if (event.type === SHIPPING_DESTINATION_SAVED && validShippingZip(destination)) {
-                shippingSequence++; acceptZip(destination);
+                shippingSequence++; acceptZip({ zip: destination });
             } else void loadZip();
         };
         const storage = (event: StorageEvent) => { if (event.key === SHIPPING_DESTINATION_REVISION) void loadZip(); };
@@ -417,7 +417,6 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
         if (budgetError) { focusOption("price"); return; }
         if (searchForm.current && !searchForm.current.reportValidity()) return;
         if (gate?.signedOut) { gate.onSignInNeeded(input.name.trim()); return; }
-        if (!selection && knownZip.current === null && !shippingError && !skippedZip.current) { setZipPrompt("search"); return; }
         clearReviews(); setCompletion(null); setCanContinue(true); setPlannedChecks(0); setCheckedPhotos([]); setAutoReviewNote("");
         if (selectedCatalogId || plan?.choices.length === 1) setChoicesOpen(false);
         controller.current?.abort();
@@ -807,7 +806,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
                         <p>{result.detailChecks} detail checks{searchCost !== null && ` · ${searchCostText(searchCost.costUsd)}${searchCost.ebayCalls !== null ? ` · ${searchCost.ebayCalls.toLocaleString("en-US")} eBay ${searchCost.ebayCalls === 1 ? "call" : "calls"}` : ""}`}{searchBuild && ` · Build ${searchBuild}`}</p></div>}
                     <div className={styles.summaryActions}>
                         <button type="button" className={styles.quietButton} onClick={newSearch}>New search</button>
-                        {!gate?.signedOut && <button type="button" className={styles.quietButton} onClick={onShippingSettings}>{shippingError ? "Check shipping settings" : zip ? `Ships to ${zip} · Change` : "Add shipping ZIP"}</button>}
+                        {!gate?.signedOut && <button type="button" className={styles.quietButton} onClick={onShippingSettings}>{shippingError ? "Check shipping settings" : zip ? `Ships to ${zip} · ${zipIsDefault ? "Use your ZIP" : "Change"}` : "Add shipping ZIP"}</button>}
                     </div>
                 </> : null}
         </div>
@@ -840,16 +839,15 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
             </div></div>
             <div className={styles.terms}>
                 <button type="button" className={styles.term} aria-expanded={openOption === "type"} aria-controls="search-option-panel" onClick={event => openChoices("type", event.detail === 0)}><span>{listingType === "auction" ? "Auctions" : "Buy now"}</span></button>
-                {!gate?.signedOut && <button type="button" className={styles.term} aria-label={zip ? `Ships to ${zip}. Change ZIP` : "Add shipping ZIP"} onClick={() => shippingError ? onShippingSettings() : setZipPrompt("edit")}><span>{shippingError ? "Check ZIP" : zip ? `To ${zip}` : "Add ZIP"}</span></button>}
+                {!gate?.signedOut && <button type="button" className={styles.term} aria-label={zip ? `Ships to ${zip}. Change ZIP` : "Add shipping ZIP"} onClick={() => shippingError ? onShippingSettings() : setZipPrompt(true)}><span>{shippingError ? "Check ZIP" : zip ? `To ${zip}` : "Add ZIP"}</span></button>}
                 {gate?.hint && <span className={styles.balanceHint}>{gate.hint}</span>}
                 <span className={styles.termsEnd}>
                     {(form.name || result || plan) && <button type="button" className={styles.quietButton} onClick={newSearch}>New search</button>}
                     <button type="button" className={styles.quietButton} onClick={() => setEveryPrompt(!everyPrompt)} aria-label={everyPrompt ? "Hide details" : "Add a detail"}>{everyPrompt ? "Hide" : "+ Add"}</button>
                 </span>
             </div>
-        {zipPrompt && <ZipPrompt current={zip} onClose={() => setZipPrompt(false)}
-                onSaved={() => { const resume = zipPrompt === "search"; setZipPrompt(false); if (resume) void search(); }}
-                onSkip={zipPrompt === "search" ? () => { skippedZip.current = true; setZipPrompt(false); void search(); } : undefined} />}
+            {zipIsDefault && !gate?.signedOut && <p className={styles.zipNudge}>Shipping to {DEFAULT_SHIPPING_PLACE}. <button type="button" className={styles.quietButton} onClick={() => setZipPrompt(true)}>Use your ZIP</button></p>}
+        {zipPrompt && <ZipPrompt current={zip} isDefault={zipIsDefault} onClose={() => setZipPrompt(false)} />}
         </form>
         {plan && selectedCard && !choicesOpen && <section className={styles.yourCard} aria-labelledby="your-card-name">
             {/* The card's own art, blurred into a soft glow: each search gets its color from the card, not the palette. */}

@@ -182,6 +182,17 @@ test("on a phone the ring turns to a new leader, to a tap and to a swipe", async
     const card = page.getByRole("button", { name: "Open the listing: Heavy wear, $30" });
     await card.tap(); await card.press("Enter"); await card.click();
     assert.deepEqual(await page.evaluate(() => window.opened.splice(0)), ["v5", "v5", "v5"]);
+    // A mouse resting on the page never spoils a finger's tap, whether it moves before the finger lifts or just after.
+    await page.evaluate(() => { for (const type of ["pointerdown", "pointerup"]) document.addEventListener(type, event => {
+        if (event.pointerType === "touch") event.target.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerId: 1, pointerType: "mouse", clientX: event.clientX + 60, clientY: event.clientY }));
+    }); });
+    await card.tap();
+    await page.waitForFunction(() => window.opened.length === 1);
+    await page.waitForTimeout(400);
+    // Nor does a finger that drifts a little.
+    await drag([12]);
+    await page.waitForFunction(() => window.opened.length === 2);
+    assert.deepEqual(await page.evaluate(() => window.opened.splice(0)), ["v5", "v5"]);
 
     assert.equal(await page.getByText(/ruled out/).filter({ visible: true }).count(), 0, "a phone gives ruled-out copies no space of their own");
 

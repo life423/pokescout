@@ -1,10 +1,11 @@
-import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { findCardForValue, scanCardForValue, type CardFind, type CardScanResult } from "../api";
 import { canScanCards, liveCameraAvailable, photoFromFile, type CardPhoto } from "../photo-capture.ts";
 import { targetLabel } from "../../../shared/market-value.ts";
 import { suggestCards, type CardSuggestion } from "../../../shared/card-text.ts";
 import popular from "../popular-cards.json" with { type: "json" };
 import { closeKeyboard } from "../keyboard.ts";
+import { usePhone } from "../phone.ts";
 import { CameraCapture } from "./CameraCapture";
 import { CardValueLookup } from "./ScanValue";
 import { NEAR_MINT, type ValueSuggestion } from "./CardValue";
@@ -21,13 +22,15 @@ export { canScanCards };
 type Scan = { phase: "reading"; photo: CardPhoto } | { phase: "done"; photo: CardPhoto; result: CardScanResult } | { phase: "failed"; photo: CardPhoto | null; error: string };
 type Typed = { phase: "finding"; text: string } | { phase: "done"; text: string; result: CardFind; id: number } | { phase: "failed"; text: string; error: string; card?: ListedCard };
 
-/** initialQuery opens straight to that search, as when Movers opens a card; initialCard names the exact printing it means. */
-export function ValueLookup({ initialQuery, initialCard }: { initialQuery?: string; initialCard?: ListedCard } = {}) {
+/** initialQuery opens straight to that search, as when Movers opens a card; initialCard names the exact printing it means.
+ * `start` fills the page until a card is looked up. */
+export function ValueLookup({ initialQuery, initialCard, start }: { initialQuery?: string; initialCard?: ListedCard; start?: ReactNode } = {}) {
     const [text, setText] = useState(initialQuery ?? "");
     const [typed, setTyped] = useState<Typed | null>(null);
     const [camera, setCamera] = useState(false);
     const [scan, setScan] = useState<Scan | null>(null);
     const [scanner] = useState(canScanCards);
+    const phone = usePhone();
     const fileInput = useRef<HTMLInputElement>(null), cameraInput = useRef<HTMLInputElement>(null);
     const abort = useRef<AbortController | null>(null);
     const searches = useRef(0);
@@ -75,7 +78,7 @@ export function ValueLookup({ initialQuery, initialCard }: { initialQuery?: stri
     const reading = scanned?.reading;
     const found = typed?.phase === "done" ? typed.result : null;
     const scanSuggestions: ValueSuggestion[] = scanned?.target ? [{ label: `From photo · ${targetLabel(scanned.target)}`, target: scanned.target }] : [];
-    const idle = !typed && !scan;
+    const idle = !typed && !scan && !initialQuery;
     return <section className={styles.lookup} aria-labelledby="value-title">
         <input ref={fileInput} type="file" accept="image/*" hidden onChange={event => { void picked(event.target.files); event.target.value = ""; }} />
         <input ref={cameraInput} type="file" accept="image/*" capture="environment" hidden onChange={event => { void picked(event.target.files); event.target.value = ""; }} />
@@ -84,7 +87,7 @@ export function ValueLookup({ initialQuery, initialCard }: { initialQuery?: stri
 
         <header className={styles.intro}>
             <h2 id="value-title">Check a card's <span className={styles.gold}>value</span></h2>
-            <p className={styles.lede}>{scanner ? "Scan the card or type it to see our price, what copies recently sold for on eBay, and TCGplayer's price. The sales and prices come from PKMNPrices, a card price service."
+            <p className={styles.lede}>{scanner && phone ? "Scan it or type it to see what it's worth." : scanner ? "Scan the card or type it to see our price, what copies recently sold for on eBay, and TCGplayer's price. The sales and prices come from PKMNPrices, a card price service."
                 : "Type any card the way you'd say it: a name and set, a card number, even a nickname. You'll see our price, what copies recently sold for on eBay, and TCGplayer's price. The sales and prices come from PKMNPrices, a card price service."}</p>
         </header>
         <div className={styles.ways}>
@@ -119,7 +122,7 @@ export function ValueLookup({ initialQuery, initialCard }: { initialQuery?: stri
         {scanned && (scanned.options.length
             ? <CardValueLookup remember key={scanned.id} scanId={scanned.id} card={reading!} preset={scanned.options} suggestions={scanSuggestions} editionFromPhoto={reading!.firstEdition || reading!.shadowless !== null} />
             : <p className={styles.hint}>That card isn't in the price catalog. Try typing its name and set instead.</p>)}
-        {idle && <p className={styles.hint}>Want the full grade? <strong>Grade a card</strong> takes the front, back and close-ups.</p>}
+        {idle && start}
     </section>;
 }
 

@@ -193,7 +193,7 @@ test("the watch needs both settings, keeps going after a failure and stops at sh
 
 test("a copy that takes offers can ask for more and still get the full search", async () => {
     const limit = mostAtGuide(100)! / 100, offers = (id: number, number: string, price: number): FlipItem => ({ ...listing(id, number, price), buyingOptions: ["FIXED_PRICE", "BEST_OFFER"] });
-    const run = watch({}, [listing(1, "1/200", Math.floor(limit * 1.15)), offers(2, "2/200", Math.floor(limit * 1.15)), offers(3, "3/200", Math.ceil(limit * 1.2))]);
+    const run = watch({}, [listing(1, "1/200", Math.floor(limit * 1.15)), offers(2, "2/200", Math.floor(limit * 1.15)), offers(3, "3/200", Math.ceil(limit * 1.35))]);
     await checkNewListings(undefined, run.dependencies);
     assert.deepEqual(run.searched, [[2]]);
 });
