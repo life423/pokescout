@@ -57,13 +57,24 @@ test("daily spending is shared across sessions and processes, survives restart, 
 });
 
 test("the daily AI limit stays conservative for older or invalid configurations", () => {
-    assert.equal(dailyAiLimit({}), 30);
-    assert.equal(dailyAiLimit({ POKESCOUT_DAILY_AI_USD: "1000" }), 30);
-    assert.equal(dailyAiLimit({ POKESCOUT_FREE_DAILY_USD: "25" }), 3);
-    assert.equal(dailyAiLimit({ POKESCOUT_FREE_DAILY_USD: "1" }), 1);
-    assert.equal(dailyAiLimit({ POKESCOUT_DAILY_AI_USD: "2", POKESCOUT_FREE_DAILY_USD: "25" }), 2);
+    const usual = Date.parse("2026-12-22T18:00:00Z");
+    assert.equal(dailyAiLimit({}, usual), 30);
+    assert.equal(dailyAiLimit({ POKESCOUT_DAILY_AI_USD: "1000" }, usual), 30);
+    assert.equal(dailyAiLimit({ POKESCOUT_FREE_DAILY_USD: "25" }, usual), 3);
+    assert.equal(dailyAiLimit({ POKESCOUT_FREE_DAILY_USD: "1" }, usual), 1);
+    assert.equal(dailyAiLimit({ POKESCOUT_DAILY_AI_USD: "2", POKESCOUT_FREE_DAILY_USD: "25" }, usual), 2);
     for (const input of ["broken", "-1", "", "0", "Infinity"])
-        assert.equal(dailyAiLimit({ POKESCOUT_DAILY_AI_USD: input }), 0);
+        assert.equal(dailyAiLimit({ POKESCOUT_DAILY_AI_USD: input }, usual), 0);
+});
+
+test("a raised day ends by itself at midnight Central and never lifts a tighter setting", () => {
+    const during = Date.parse("2026-12-24T05:59:00Z"), after = Date.parse("2026-12-24T06:00:00Z"), before = Date.parse("2026-12-23T05:59:00Z");
+    for (const env of [{}, { POKESCOUT_DAILY_AI_USD: "30" }, { POKESCOUT_DAILY_AI_USD: "1000" }])
+        assert.deepEqual([before, during, after].map(at => dailyAiLimit(env, at)), [30, 80, 30]);
+    assert.equal(dailyAiLimit({ POKESCOUT_DAILY_AI_USD: "0" }, during), 0);
+    assert.equal(dailyAiLimit({ POKESCOUT_DAILY_AI_USD: "5" }, during), 5);
+    assert.equal(dailyAiLimit({ POKESCOUT_DAILY_AI_USD: "broken" }, during), 0);
+    assert.equal(dailyAiLimit({ POKESCOUT_FREE_DAILY_USD: "25" }, during), 3);
 });
 
 test("free and repeat searches use the same daily limit as reported in Admin", async t => {

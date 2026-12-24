@@ -4,13 +4,14 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { createAiSpendingGuard, reserveRawRequestUsd } from "../../server/ai/spending.ts";
+import { dailyAiLimit } from "../../server/accounts/provider-budget.ts";
 import type { Allocate } from "../../server/db/ai-budget.ts";
 
 const body = { model: "gpt-6-luna", max_output_tokens: 2000, service_tier: "default" };
 const request = (guard: ReturnType<typeof createAiSpendingGuard>) => guard.reserve(body, { searchId: randomUUID(), rawSearch: true }, "review");
 const directory = () => path.join(isolatedDataDir, randomUUID());
 const enable = (g: ReturnType<typeof createAiSpendingGuard>) => g.configure({ paused: false, perSearchCapUsd: null });
-const limit = 30e9;
+const limit = dailyAiLimit() * 1e9;
 const cost = Math.round(reserveRawRequestUsd(body) * 1e9);
 
 test("two independent ledgers race for one last global hold, with no restart or double-settlement credit", async () => {

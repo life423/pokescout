@@ -1,12 +1,22 @@
+import { centralDay } from "./balance.ts";
+
+const DAILY_USD = 30;
+/** Days Andrew asked for a higher ceiling, by Central date. Each one ends by itself at midnight.
+ * The database's own ceiling (schema 012) is $100. */
+const RAISED: Record<string, number> = { "2026-12-23": 80 };
+
 /** One hard daily ceiling for every Pokescout OpenAI caller. Legacy
- * settings can only tighten their former $3 ceiling. Zero pauses spending. */
-export function dailyAiLimit(env: NodeJS.ProcessEnv = process.env) {
+ * settings can only tighten their former $3 ceiling. Zero pauses spending, and a
+ * setting below the usual ceiling still holds on a raised day. */
+export function dailyAiLimit(env: NodeJS.ProcessEnv = process.env, at = Date.now()) {
+    const ceiling = RAISED[centralDay(at)] ?? DAILY_USD;
     const configured = env.POKESCOUT_DAILY_AI_USD;
     const raw = configured ?? env.POKESCOUT_FREE_DAILY_USD;
-    if (raw === undefined) return 30;
+    if (raw === undefined) return ceiling;
     const value = Number(raw);
     if (!Number.isFinite(value) || value < 0) return 0;
-    return configured === undefined ? Math.min(3, value) : Math.min(30, value);
+    if (configured === undefined) return Math.min(3, value);
+    return value < DAILY_USD ? value : ceiling;
 }
 /** POKESCOUT_AI_LIMITS=off lifts legacy stage ceilings for other work. The raw
  * search hard cap, shared daily budget and local pause switch still apply. */

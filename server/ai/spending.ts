@@ -372,11 +372,11 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now,
             const budgetDay = daily.day;
             const committed = money(daily.committedUsd + estimate);
             const deny = (): never => {
-                if (wait && current.heldUsd > 0 && money(daily.committedUsd - current.heldUsd + estimate) <= dailyAiLimit())
+                if (wait && current.heldUsd > 0 && money(daily.committedUsd - current.heldUsd + estimate) <= dailyAiLimit(process.env, now()))
                     throw new WaitForHolds();
                 throw new AiSearchAllowanceError("The daily AI budget is used up. Try again after midnight Central.");
             };
-            if (!Number.isFinite(committed) || committed > dailyAiLimit()) deny();
+            if (!Number.isFinite(committed) || committed > dailyAiLimit(process.env, now())) deny();
             const attemptId = randomUUID();
             const reservation: AiReservation = { searchId: context.searchId, attemptId, stage, budgetDay,
                 model: (body as { model: string }).model, ...(raw || stage === "prepare" ? { bounded: true } : {}) };
@@ -403,7 +403,7 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now,
             const daily = await dailyBudget(await book());
             const global = pool ? await pool.committed(daily.day).catch(unavailable) : 0;
             if (pool && centralDay(now()) !== daily.day) return accounting("The spending day changed. Please retry.");
-            return { ...daily, committedUsd: Math.max(global, daily.committedUsd), limitUsd: dailyAiLimit() };
+            return { ...daily, committedUsd: Math.max(global, daily.committedUsd), limitUsd: dailyAiLimit(process.env, now()) };
         },
         async status() {
             const value = await control();

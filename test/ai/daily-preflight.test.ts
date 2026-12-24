@@ -5,7 +5,10 @@ import path from "node:path";
 import { dailyPool } from "../../server/ai/daily-pool.ts";
 import { randomUUID } from "node:crypto";
 import { createAiSpendingGuard } from "../../server/ai/spending.ts";
+import { dailyAiLimit } from "../../server/accounts/provider-budget.ts";
 import type { Allocate } from "../../server/db/ai-budget.ts";
+
+const limit = dailyAiLimit() * 1e9;
 
 const chunk = 250_000_000;
 const body = { model: "gpt-6-luna", service_tier: "default", max_output_tokens: 2000 };
@@ -27,7 +30,7 @@ test("a cold script retries only the zero-need read, then reuses a funded alloca
     const calls: number[] = [];
     const { reserve } = await setup(async (_, need, cap) => {
         calls.push(need);
-        assert.equal(cap, 30e9);
+        assert.equal(cap, limit);
         if (calls.length === 1) throw Error("cold");
         return need ? { allocated: chunk, granted: chunk } : { allocated: 0, granted: 0 };
     });
@@ -159,10 +162,10 @@ test("an admission racing a new grant cannot subtract the new balance from an ol
     const started = gate(), release = gate();
     let reads = 0;
     const { guard, reserve } = await setup(async (_, need) => {
-        if (need) return { allocated: 30e9, granted: chunk };
+        if (need) return { allocated: limit, granted: chunk };
         reads++;
         if (reads === 2) { started.done(); await release.wait; }
-        return { allocated: reads >= 3 ? 30e9 : 0, granted: 0 };
+        return { allocated: reads >= 3 ? limit : 0, granted: 0 };
     });
     await guard.sharedDailyBudget();
     const admission = guard.sharedDailyBudget();
@@ -254,7 +257,7 @@ test("a slow cold connection can recover through a second read, with exactly one
 });
 
 test("two isolated guards cannot spend beyond the same last 25 cents across 120 requests", async () => {
-    let allocated = 30e9 - chunk;
+    let allocated = limit - chunk;
     const allocate: Allocate = async (_, need, cap) => {
         const grant = need && allocated + need <= cap ? Math.min(chunk, cap - allocated) : 0;
         allocated += grant;
@@ -264,7 +267,7 @@ test("two isolated guards cannot spend beyond the same last 25 cents across 120 
     const attempts = await Promise.allSettled(Array.from({ length: 120 }, (_, i) => (i % 2 ? a : b).reserve()));
     const accepted = attempts.filter(r => r.status === "fulfilled");
     assert.ok(accepted.length > 0 && accepted.length < 120);
-    assert.equal(allocated, 30e9);
+    assert.equal(allocated, limit);
     assert.ok(attempts.every(r => r.status === "fulfilled" || r.reason.code === "AI_BUDGET"));
     const summaries = await Promise.all([a.guard.summary(), b.guard.summary()]);
     assert.equal(summaries[0].attempts + summaries[1].attempts, accepted.length);
