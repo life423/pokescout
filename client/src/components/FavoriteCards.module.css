@@ -9,7 +9,7 @@
     padding: 0 var(--space-1);
     border: 0;
     background: none;
-    color: var(--link);
+    color: var(--section-find);
     cursor: pointer;
     font-size: var(--text-sm);
     font-weight: 600;
@@ -20,6 +20,9 @@
 .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-4); }
 .placeholder { height: 116px; background: var(--surface-panel); border-radius: var(--radius-card); }
 .card {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
     display: flex;
     align-items: center;
     gap: var(--space-4);
@@ -41,6 +44,9 @@
 .card small span::before { content: "· "; }
 .card img { flex: none; width: 64px; height: auto; aspect-ratio: 5 / 7; object-fit: contain; }
 .card img[hidden] { display: none; }
+/* Each tile is lit by its own card. Kept dim so the small set line stays at 4.5:1 or better over the brightest art. */
+.card .glow { position: absolute; z-index: -1; left: -12%; top: -60%; width: 75%; height: 220%; aspect-ratio: auto; object-fit: cover; opacity: .32;
+    filter: blur(34px) saturate(1.8) brightness(.75); pointer-events: none; mask-image: radial-gradient(closest-side, var(--text) 20%, transparent); }
 @media (max-width: 60rem) {
     .placeholder { height: 99px; }
     .card { gap: var(--space-3); }
@@ -53,7 +59,7 @@
     .card small span { display: block; }
     .card small span::before { content: none; }
 }
-/* Each favorite also opens its value. The tag sits in the tile's corner, apart from the search tap. */
+/* Each favorite also opens its value, in gold: the color of money and value. The tag sits in the tile's corner, apart from the search tap. */
 .tile { position: relative; min-width: 0; display: grid; }
 .tile > .card { width: 100%; padding-right: 4.5rem; }
 .value {
@@ -63,12 +69,12 @@
     transform: translateY(-50%);
     min-height: var(--tap);
     padding: 0 var(--space-3);
-    border: 1px solid var(--border-control);
+    border: 1px solid color-mix(in oklch, var(--section-value) 50%, transparent);
     border-radius: var(--radius-pill);
-    background: var(--surface);
-    color: var(--text);
+    background: color-mix(in oklch, var(--section-value) 9%, var(--surface));
+    color: var(--section-value);
     font-size: var(--text-sm);
     font-weight: 600;
     cursor: pointer;
 }
-.value:hover, .value:focus-visible { background: var(--surface-hover); border-color: var(--border-selected); }
+.value:hover, .value:focus-visible { background: color-mix(in oklch, var(--section-value) 18%, var(--surface)); border-color: var(--section-value); }

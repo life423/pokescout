@@ -30,6 +30,8 @@ export function FavoriteCards({ onChoose, onValue }: { onChoose: (card: Favorite
             {!cards.length && [1, 2, 3].map(i => <div key={i} className={styles.placeholder} aria-hidden="true" />)}
             {cards.map(card => <div key={card.id} className={styles.tile}>
                 <button type="button" className={styles.card} onClick={() => onChoose(card)}>
+                    <img className={styles.glow} src={`/favorites/${card.id}.png`} alt="" aria-hidden="true" loading="lazy" decoding="async"
+                        onError={event => { event.currentTarget.hidden = true; }} />
                     <img src={`/favorites/${card.id}.png`} width="250" height="350" alt="" loading="lazy" decoding="async"
                         onError={event => { event.currentTarget.hidden = true; }} />
                     <span>

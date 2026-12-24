@@ -24,7 +24,7 @@
 /* Under the box: what kind of listing, where it ships, and the way to more details. */
 .terms { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-4); padding: 0 var(--space-3) 0 var(--space-5); }
 .term { min-width: var(--tap); min-height: var(--tap); padding: 0; border: 0; background: none; color: var(--text-soft); font: inherit; font-size: var(--text-md); text-align: left; cursor: pointer; }
-.term > span { padding-bottom: 2px; border-bottom: 1px dashed var(--border-control); }
+.term > span { padding-bottom: 2px; border-bottom: 1px dashed color-mix(in oklch, var(--section-find) 70%, transparent); }
 .term:hover, .term[aria-expanded="true"] { color: var(--text); }
 .term[aria-expanded="true"] > span { border-bottom: 1px solid var(--section-find); }
 .termsEnd { margin-left: auto; display: inline-flex; flex-wrap: wrap; gap: 0 var(--space-5); }
