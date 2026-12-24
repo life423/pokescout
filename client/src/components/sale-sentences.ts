@@ -20,12 +20,17 @@ export function dotSentence(dots: { auction: number | null; fixed: number | null
     const drawn = kinds.filter(([count]) => count).map(([, kind]) => kind), missing = kinds.filter(([count]) => count === 0).map(([, kind]) => kind);
     return [drawn.length && `Each dot is one ${drawn.join(" or ")} sale.`, missing.length && `No ${missing.join(" or ")} sales in the last ${range}.`].filter(Boolean).join(" ");
 }
+/** Sales on this many different days say when a card started selling. */
+const STARTED_DAYS = 5;
 /** "Sells about twice a week. Last sold yesterday." from the sales over a stretch of days. */
 export function paceSentence(days: { date: string; sales: number }[], since: string, today: string, dayLabel: (date: string) => string): string {
     const seen = days.filter(day => day.sales > 0 && day.date >= since && day.date <= today), sales = seen.reduce((sum, day) => sum + day.sales, 0);
     const last = seen.map(day => day.date).sort().at(-1);
     if (!last) return "";
-    const span = Math.max(1, daysBetween(since, today)), ago = daysBetween(last, today);
+    // A new card's sales all sit in the last part of the stretch, so its pace is counted from the first one, not from months before it was sold.
+    const first = seen.map(day => day.date).sort()[0]!, stretch = daysBetween(since, today);
+    const started = seen.length >= STARTED_DAYS && daysBetween(first, today) * 2 < stretch;
+    const span = Math.max(1, started ? daysBetween(first, today) : stretch), ago = daysBetween(last, today);
     const times = (rate: number) => { const whole = Math.round(rate); return whole <= 1 ? "once" : whole === 2 ? "twice" : `${whole.toLocaleString("en-US")} times`; };
     const pace = sales < 3 ? `Sold ${times(sales)} in ${span} days` : sales / span >= 1.5 ? `Sells about ${times(sales / span)} a day`
         : sales / span * 7 >= 0.8 ? `Sells about ${times(sales / span * 7)} a week` : `Sells about ${times(sales / span * 30)} a month`;

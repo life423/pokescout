@@ -1518,6 +1518,21 @@ test("a copy sold as near mint gets its delivery cost and a strong grade, whatev
     assert.deepEqual([...outcome.evaluation!.evaluatedListingIds].sort(), f.rows.slice(38).map(row => row.id).sort());
 });
 
+test("copies with no delivery cost are checked last, and only those that could still change the picks", async () => {
+    const f = harness(Array.from({ length: 60 }, () => card())), criteria = exact(card());
+    f.rows.forEach((row, i) => { row.price = row.total = 100 + 3 * i; });
+    // One costs less than every other copy, the rest cost more than the cheapest graded one.
+    const cheap = f.rows[0]!, dear = f.rows.slice(30);
+    undelivered(f, 5, [cheap, ...dear]);
+    const asked = regraded(f, f.rows.map(() => ["lightly-played", 6]), criteria), review = f.services.review;
+    f.services.review = async (...args) => { await delay(1); return review(...args); };
+    const outcome = await runDealWorkflow(f.data, criteria, f.services, f.events, new AbortController().signal);
+    const deep = new Set(f.calls.filter(call => call.stage === "deep").map(call => call.id));
+    assert.equal(outcome.status, "complete");
+    assert.ok(asked.includes(cheap.id), "the cheapest copy is still graded");
+    assert.deepEqual(dear.filter(row => deep.has(row.id)).length, 0, "the dearer ones get no full check");
+});
+
 test("a copy that cheaper graded copies have settled spends no lookup", async () => {
     const f = harness(Array.from({ length: 21 }, () => card()));
     f.rows.forEach((row, i) => { row.price = row.total = 100 + i; });

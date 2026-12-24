@@ -2,6 +2,7 @@ import { useId, useState } from "react";
 import { FLIP_DEFAULTS, type FlipSettings } from "../../../../shared/calculators/market.ts";
 import type { FlipCosts as Costs } from "../../../../shared/calculators/costs.ts";
 import { dollars, parseDollars, parsePercent, percent } from "./format.ts";
+import { useEntry } from "./useEntry.ts";
 import styles from "./Flips.module.css";
 
 interface Field { name: string; label: string; hint?: string; money?: boolean; get: (costs: Costs) => number; set: (costs: Costs, value: number) => Costs }
@@ -18,21 +19,21 @@ const PARTS: { title: string; fields: Field[] }[] = [
     ] },
 ];
 
-/** Taxes, fees and postage. A good value counts as it's typed; leaving a box with a bad one brings back the last good one. */
+function CostField({ field: { label, hint, money, get, set }, costs, onChange }: { field: Field; costs: Costs; onChange: (costs: Costs) => void }) {
+    const id = useId(), entry = useEntry(get(costs), money ? parseDollars : parsePercent, value => onChange(set(costs, value)));
+    const help = entry.bad ? money ? "Enter an amount like $6" : "Enter a percent from 0 to 99" : hint;
+    return <div className={styles.setting} data-keyboard-top>
+        <label htmlFor={id}>{label}{help && <small id={`${id}-hint`} data-error={entry.bad || undefined}>{help}</small>}</label>
+        <input id={id} inputMode="decimal" autoComplete="off" value={entry.text ?? (money ? dollars : percent)(get(costs))} aria-invalid={entry.bad || undefined} aria-describedby={help ? `${id}-hint` : undefined}
+            onChange={event => entry.type(event.target.value)} onBlur={entry.leave} />
+    </div>;
+}
+
+/** Taxes, fees and postage. */
 export function FlipCosts({ costs, onChange }: { costs: Costs; onChange: (costs: FlipSettings["costs"]) => void }) {
-    const [typed, setTyped] = useState<{ name: string; text: string } | null>(null), id = useId();
-    const field = ({ name, label, hint, money, get, set }: Field) => {
-        const parse = money ? parseDollars : parsePercent, text = typed?.name === name ? typed.text : (money ? dollars : percent)(get(costs));
-        const bad = parse(text) === null, help = bad ? money ? "Enter an amount like $6" : "Enter a percent from 0 to 99" : hint;
-        return <div key={name} className={styles.setting} data-keyboard-top>
-            <label htmlFor={`${id}-${name}`}>{label}{help && <small id={`${id}-${name}-hint`} data-error={bad || undefined}>{help}</small>}</label>
-            <input id={`${id}-${name}`} inputMode="decimal" autoComplete="off" value={text} aria-invalid={bad || undefined} aria-describedby={help ? `${id}-${name}-hint` : undefined}
-                onChange={event => { setTyped({ name, text: event.target.value }); const value = parse(event.target.value); if (value !== null) onChange(set(costs, value)); }}
-                onBlur={() => setTyped(null)} />
-        </div>;
-    };
+    const [resets, setResets] = useState(0);
     return <div className={styles.settings}>
-        {PARTS.map(({ title, fields }) => <section key={title}><h3>{title}</h3>{fields.map(field)}</section>)}
-        {JSON.stringify(costs) !== JSON.stringify(FLIP_DEFAULTS.costs) && <button type="button" className={styles.link} onClick={() => { setTyped(null); onChange(FLIP_DEFAULTS.costs); }}>Use the usual costs</button>}
+        {PARTS.map(({ title, fields }) => <section key={title}><h3>{title}</h3>{fields.map(field => <CostField key={`${field.name}-${resets}`} field={field} costs={costs} onChange={onChange} />)}</section>)}
+        {JSON.stringify(costs) !== JSON.stringify(FLIP_DEFAULTS.costs) && <button type="button" className={styles.link} onClick={() => { setResets(resets + 1); onChange(FLIP_DEFAULTS.costs); }}>Use the usual costs</button>}
     </div>;
 }

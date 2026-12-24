@@ -243,7 +243,6 @@ function Result({ result, front, retakeName, onRetake, onAgain, onMyGrades }: {
             <button type="button" className={styles.quiet} onClick={onAgain}>Start over</button>
         </div>
     </div>;
-    const limiting = limitingArea(result.areas);
     return <div className={styles.result}>
         <div className={styles.hero}>
             {front && <GradePhoto className={styles.heroPhoto} src={front} alt="Your card" />}
@@ -259,27 +258,33 @@ function Result({ result, front, retakeName, onRetake, onAgain, onMyGrades }: {
         </div>
         <NotesAnswered answers={result.noteAnswers ?? []} />
         {result.card?.name && <ScanValue result={result} />}
-        <section className={styles.why} aria-labelledby="why-this-grade">
-            <h3 className={styles.whyTitle} id="why-this-grade">Why this grade</h3>
-            <p className={styles.summary}>{result.summary}</p>
-            <ul className={styles.areas}>
-                {result.areas.map(area => {
-                    const severity = area.severity ? SEVERITY[area.severity] : null;
-                    return <li key={area.area} className={styles.area} data-limiting={area.area === limiting || undefined}>
-                        <div className={styles.areaHead}><h4>{AREA_NAMES[area.area]}</h4>
-                            <span className={styles.severity} data-tone={severity?.tone ?? "unknown"}>{severity?.label ?? "No notes"}</span></div>
-                        {area.area === limiting && <p className={styles.limiting}>Holding it back</p>}
-                        {area.notes.length > 0 && <ul className={styles.notes}>{area.notes.map(note => <li key={note}>{note}</li>)}</ul>}
-                    </li>;
-                })}
-            </ul>
-        </section>
+        <GradeReasons result={result} />
         <p className={styles.fine}>Not an official PSA or CGC grade.{result.reused ? " These photos were graded before, so this one was free." : ""}
             {result.costUsd !== null && ` AI cost ${result.costUsd < 0.01 ? `${(result.costUsd * 100).toFixed(2)}¢` : `$${result.costUsd.toFixed(3)}`}.`}</p>
         {result.savedForTraining && <Training id={result.id} />}
         {result.savedToGrades === false && <p role="alert">Your grade is ready, but it couldn't be saved to My grades.</p>}
         <GradeResultActions onAgain={onAgain} onMyGrades={onMyGrades} saved={result.savedToGrades === true} />
     </div>;
+}
+
+/** Why it got this grade: the grader's summary, then each area of the card. */
+export function GradeReasons({ result }: { result: Pick<PhotoGradeResult, "summary" | "areas"> }) {
+    const limiting = limitingArea(result.areas);
+    return <section className={styles.why} aria-labelledby="why-this-grade">
+        <h3 className={styles.whyTitle} id="why-this-grade">Why this grade</h3>
+        <p className={styles.summary}>{result.summary}</p>
+        <ul className={styles.areas}>
+            {result.areas.map(area => {
+                const severity = area.severity ? SEVERITY[area.severity] : null;
+                return <li key={area.area} className={styles.area} data-limiting={area.area === limiting || undefined}>
+                    <div className={styles.areaHead}><h4>{AREA_NAMES[area.area]}</h4>
+                        <span className={styles.severity} data-tone={severity?.tone ?? "unknown"}>{severity?.label ?? "No notes"}</span></div>
+                    {area.area === limiting && <p className={styles.limiting}>Holding it back</p>}
+                    {area.notes.length > 0 && <ul className={styles.notes}>{area.notes.map(note => <li key={note}>{note}</li>)}</ul>}
+                </li>;
+            })}
+        </ul>
+    </section>;
 }
 
 function Grade({ company, value, main }: { company: string; value: string; main?: boolean }) {

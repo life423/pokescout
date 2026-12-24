@@ -33,6 +33,13 @@ test("how often a card sells reads as plain words at every pace", () => {
     assert.equal(pace(on(["2026-08-01", 9], ["2026-12-24", 9])), "", "sales outside the stretch say nothing");
 });
 
+test("a new card's pace is counted from its first sale", () => {
+    const kyogre: [string, number][] = [["2026-12-08", 1], ["2026-12-12", 1], ["2026-12-14", 1], ["2026-12-18", 4], ["2026-12-19", 1], ["2026-12-20", 2], ["2026-12-22", 4]];
+    assert.equal(pace(on(...kyogre), "2026-06-26"), "Sells about 7 times a week. Last sold yesterday.");
+    assert.equal(pace(on(["2026-12-20", 4], ["2026-12-21", 3], ["2026-12-22", 3])), "Sells about 3 times a month. Last sold yesterday.", "a few busy days don't make a pace");
+    assert.equal(pace(on(["2026-10-01", 1], ["2026-10-20", 1], ["2026-11-10", 1], ["2026-12-01", 1], ["2026-12-20", 1])), "Sells about twice a month. Last sold 2026-12-20.", "sales across the stretch use all of it");
+});
+
 test("an eBay price whose newest sale is over a month old gives that sale's date", () => {
     const sample = (complete: boolean, ...days: string[]) => saleSample({ checkedAt: `${TODAY}T15:00:00Z`, salesCoverage: { complete },
         estimate: { salesUsed: days.length, windowDays: 180 }, sales: days.map(soldOn => ({ soldOn, counted: true })) } as Parameters<typeof saleSample>[0]);
