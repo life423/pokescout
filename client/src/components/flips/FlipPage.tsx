@@ -13,7 +13,9 @@ import { loadFlips, type LoadOptions } from "./load.ts";
 import { readSettings, saveSettings } from "./settings.ts";
 import styles from "./Flips.module.css";
 
-const SETS = [
+/** Where to start without typing: the cards that sell most often, then the newest sets. */
+const STARTS = [
+    { name: "Fast-selling cards", query: POPULAR_QUERY, art: ["me6-141", "base1-4", "me55-157"] },
     { name: "Delta Reign", query: "Delta Reign", art: ["me6-136", "me6-138", "me6-117"] },
     { name: "30th Celebration", query: "30th Celebration", art: ["me55-154", "me55-152", "me55-149"] },
     { name: "Classic Collection", query: "30th Celebration: Classic Collection", art: ["me55c-203", "me55c-4", "me55c-58"] },
@@ -144,14 +146,13 @@ export function FlipPage({ load = loadFlips }: {
         {!place.query ? <>
             <section className={styles.intro}>
                 <h1>Buy it now.<br />Resell it for <span className={styles.gain}>more.</span></h1>
-                <p className={styles.lead}>See what to buy on eBay today, what it should resell for, and the most to pay. Start with the cards that sell most often, or pick a set or card.</p>
-                <button type="button" className={`${styles.primary} ${styles.start}`} onClick={() => search(POPULAR_QUERY)}>Check fast-selling cards</button>
+                <p className={styles.lead}>See what to buy on eBay today, what it should resell for, and the most to pay. Search a set or card, or start with one below.</p>
                 {box}
                 <Goals settings={settings} onChange={openGoals} />
             </section>
             {fresh?.watch && <NewFlips entries={freshEntries} watch={fresh.watch} onOpen={card => openCard(card, NEW_QUERY)} />}
-            <h3>Or start with a set</h3>
-            <ul className={styles.sets}>{SETS.map(({ name, query, art }) => <li key={name}><button type="button" onClick={() => search(query)}>
+            <h3>Or start here</h3>
+            <ul className={styles.sets}>{STARTS.map(({ name, query, art }) => <li key={name}><button type="button" onClick={() => search(query)}>
                 <span className={styles.fan} aria-hidden="true">{art.map(id => <img key={id} src={`/favorites/${id}.png`} alt="" decoding="async" />)}</span>
                 <b>{name}</b>
             </button></li>)}</ul>

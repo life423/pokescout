@@ -44,7 +44,6 @@
 /* Start */
 .intro { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; padding: clamp(8px, 2vw, 40px) 0 clamp(32px, 3vw, 48px); max-width: 62rem; }
 .intro h1 { font-size: clamp(2.375rem, 1.6rem + 3.2vw, 4.25rem); }
-.start { justify-self: start; min-height: 56px; padding: 0 30px; font-size: 1.0625rem; }
 .next { margin-top: 28px; }
 .checked { display: flex; flex-wrap: wrap; align-items: center; gap: 0 10px; margin: 0; color: var(--text-soft); font-size: .9375rem; }
 .titleRow + .checked { margin: -8px 0 clamp(14px, 1.6vw, 24px); }
@@ -54,14 +53,11 @@
 .empty .more { margin-top: 0; }
 .single { margin: 14px 0; }
 .single .more { margin-top: 0; }
-/* The start page has one main action; searching by name comes second. */
-.intro .search .primary { background: transparent; color: var(--text); box-shadow: inset 0 0 0 1px var(--border-control); }
-.intro .search .primary:hover { background: var(--surface-hover); }
 .fresh { margin-bottom: clamp(32px, 3vw, 48px); }
 .page .fresh h3 { font-size: 1.375rem; }
 .fresh .note { margin: 4px 0 14px; }
 .who > .listed { color: var(--section-flip); }
-.sets { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: clamp(12px, 1.6vw, 24px); }
+.sets { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: clamp(12px, 1.6vw, 24px); }
 .page .sets { margin-top: var(--space-4); }
 .sets button { width: 100%; height: 100%; padding: clamp(16px, 2vw, 28px) clamp(12px, 1.6vw, 24px) clamp(14px, 1.6vw, 22px); border: 0; border-radius: 20px; background: var(--layer-1); box-shadow: var(--elev-1); text-align: left; cursor: pointer; }
 .sets button:hover { background: var(--layer-2); box-shadow: var(--elev-2); }
@@ -252,6 +248,10 @@ i[data-part="keep"] { background: var(--deal); }
     .who > .tradeLine { display: block; color: var(--text-soft); }
     .tradeLine b { color: var(--text); }
     .sets { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    /* Five starts in two columns: the first takes a whole row, its cards beside its name. */
+    .sets li:first-child { grid-column: 1 / -1; }
+    .sets li:first-child button { display: flex; align-items: center; gap: 20px; padding-block: 14px 24px; }
+    .sets li:first-child .fan { flex: 0 0 44%; margin: 0; }
     .cardGrid { grid-template-columns: minmax(0, 1fr); gap: 14px; }
     .cardGrid > .panel { grid-column: 1; }
     .cardHead { grid-row: auto; display: flex; align-items: center; gap: 16px; }
