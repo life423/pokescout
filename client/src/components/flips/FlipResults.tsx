@@ -29,7 +29,7 @@ function Hero({ entry, onOpen }: { entry: CardFlips; onOpen: (id: string) => voi
             <p className={styles.sub}>{card.set} · {card.number} <Condition card={card} /></p>
         </div>
         <div className={styles.heroBody}>
-            <p className={styles.make}><b>Make {dollars(profitCents)}</b><span>{wholePercent(returnRate)} return on what you pay</span></p>
+            <p className={styles.make}><b>Make {dollars(profitCents)}</b><span>{wholePercent(returnRate)} return on what you pay{offer && ", if the seller accepts your offer"}</span></p>
             <div className={styles.trade}>
                 <p><small>{offer ? "Offer" : "Buy now for"}</small><b>{dollars(offer ? payCents : deliveredCents)}</b><span>{offer && shippingCents ? `plus ${dollars(shippingCents)} shipping` : shippingCents ? "shipping included" : "free shipping"}</span></p>
                 <Icon name="next" size={26} />
@@ -107,8 +107,8 @@ export function FlipResults({ market, entries, settings, conditions, elsewhere, 
     const flips = bestCards(entries, order);
     if (!flips.length) return <NoFlips market={market} settings={settings} conditions={conditions} elsewhere={elsewhere} {...carryOn} />;
     const { label, coverage } = market, rest = flips.slice(1), firstOffer = rest.findIndex(entry => entry.best!.verdict === "offer");
-    // The offers get their own heading, unless the best flip is an offer too and so is everything after it.
-    const split = firstOffer >= 0 && flips[0].best!.verdict === "buy" ? firstOffer : rest.length;
+    // The offers get their own heading, which says that each one depends on its seller.
+    const split = firstOffer >= 0 ? firstOffer : rest.length;
     const list = (from: number, to: number) => <ol className={styles.rows}>{rest.slice(from, to).map((entry, index) => <Row key={entry.card.id} entry={entry} rank={from + index + 2} onOpen={onOpen} />)}</ol>;
     return <>
         <Checked market={market} title={`${flips.length} flip${flips.length === 1 ? "" : "s"} in ${label}`} onAgain={carryOn.onAgain} />
@@ -120,7 +120,7 @@ export function FlipResults({ market, entries, settings, conditions, elsewhere, 
                 </div>
                 <Columns />
                 {split > 0 && list(0, split)}
-                {split < rest.length && <><div className={styles.group}><h4>Worth an offer</h4><p>Priced a little high, but the seller takes offers</p></div>{list(split, rest.length)}</>}
+                {split < rest.length && <><div className={styles.group}><h4>Worth an offer</h4><p>Too expensive at the asking price. Each one is a flip only if the seller accepts your offer.</p></div>{list(split, rest.length)}</>}
             </section>}
         </div>
         <More coverage={coverage} {...carryOn} />
