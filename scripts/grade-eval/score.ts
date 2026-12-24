@@ -1,7 +1,7 @@
 import type { ConditionCode, PhotoRole } from "../../shared/photo-grade.ts";
 import type { ConditionAssessment } from "../../shared/listing-review.ts";
 
-export interface Case { id: string; set?: string; split?: string; psa?: number; min?: number; max?: number; photos: { file: string; role: PhotoRole }[] }
+export interface Case { id: string; set?: string; split?: string; psa?: number; min?: number; max?: number; photos: { file: string; role: PhotoRole; /** Which corner a close-up shows, for the flaw list. */ view?: string }[] }
 export interface Outcome {
     id: string; status: string;
     /** The AI's own grade, before our limits, then the grade shown. */

@@ -34,7 +34,7 @@ const shared = createSharedWork();
 const publicListingDispatch = createSqlAiDispatch({ scope: () => "public-listing-analysis:v1" });
 
 interface TextRequest { prompt: string; instructions: string; schema: Record<string, unknown>; schemaName: string }
-interface VisualRequest extends TextRequest { images: string[] }
+export interface VisualRequest extends TextRequest { images: string[] }
 /** Preserve mini's original request keys. For Luna, avoid cache writes on one-off seller photos. */
 const promptCache = (step: string) => TEXT_MODEL === PREVIOUS_MODEL
     ? { prompt_cache_key: `pokescout:${step}` } : { prompt_cache_options: { mode: "explicit" } };
