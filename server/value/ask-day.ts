@@ -1,14 +1,9 @@
 import { CONDITION_CODES, type ConditionCode } from "../../shared/photo-grade.ts";
 import type { CardPrinting } from "../../shared/market-value.ts";
 import { currentOffers, resolved, utc, type ObservedAsk } from "./ask-evidence.ts";
-import type { MarketComparison } from "../../shared/deals.ts";
-import { compareCardNumbers } from "../../shared/card-number.ts";
-import { setKey } from "../../shared/sets.ts";
-import { sameCatalogName } from "../identity/catalog-name.ts";
 import { digest, type Observation } from "../db/observations.ts";
 import { SUMMARY_MAX_AGE_MS } from "../ebay/listings.ts";
 
-type ExactPrinting = Omit<CardPrinting, "image" | "cardId">;
 interface Run { mode: "market" | "copy"; printing: CardPrinting; condition: ConditionCode | "Mint" | "any";
     asOf: string | null; destination: string; asks: readonly ObservedAsk[] }
 export function summarizeAsks(run: Run) {
@@ -45,27 +40,15 @@ export function summarizeAsks(run: Run) {
         lowestDays:lowestDays >= 0 ? lowestDays : null,middleDays:waited.length ? middleOf(waited) : null,daysKnown:waited.length };
 }
 
-export type AskSummary = NonNullable<ReturnType<typeof summarizeAsks>>;
+/** How much of the search the row rests on: eBay's count of results, the listings we loaded, and those never looked at. */
+export interface AskSupply { found: number; loaded: number; unchecked: number }
+/** The search's own price limits. They cut off the market, so such a row never replaces a full day's row. */
+export interface AskLimits { min: number | null; max: number | null }
+export type AskSummary = NonNullable<ReturnType<typeof summarizeAsks>> & { supply?: AskSupply; limits?: AskLimits };
 
-// The catalog binding is already resolved during Find. It is available even if no sales
-// are returned. It never goes on the public search response.
-const bindings = new WeakMap<MarketComparison[], ExactPrinting[]>();
-export function rememberAskPrinting(result: MarketComparison[], p: ExactPrinting) {
-    const group = bindings.get(result) ?? [];
-    group.push(p);
-    bindings.set(result, group);
-}
-export function askPrinting(result: MarketComparison[], identity: MarketComparison["identity"]) {
-    const matches = bindings.get(result)?.filter(p => sameCatalogName(p.name, identity.name) && setKey(p.set) === setKey(identity.set) &&
-        compareCardNumbers(p.number, identity.number) === true && p.finish === identity.finish && p.edition === identity.edition);
-    if (matches?.length !== 1) return null;
-    const match = matches[0]!;
-    return { ...match, image: null, cardId: Number(match.catalogId.slice("pkmnprices-".length)) };
-}
-
-/** One row per printing, condition and UTC day. A later search the same day replaces it. */
+/** One row per printing, condition and UTC day, and per price range when the search set one. A later search the same day replaces it. */
 export function askDayObservation(row: AskSummary): Observation {
-    const { kind, version, day, printing: p, condition } = row;
+    const { kind, version, day, printing: p, condition, limits } = row;
     return { table: "value_snapshots", key: digest(JSON.stringify([kind, version, p.catalogId, p.set, p.number, p.variant,
-        p.finish, p.edition, condition, day])), data: { ...row } };
+        p.finish, p.edition, condition, day, ...(limits ? [limits.min, limits.max] : [])])), data: { ...row } };
 }

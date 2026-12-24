@@ -172,3 +172,20 @@ test("Charizard before discovery distinguishes a spending lock from an empty ret
         assert.doesNotMatch(failure!.message, /retained|private provider|shared data directory/);
     }
 });
+
+test("a search that ends without picks still hands its checked copies on for the day's asking prices; a stopped one doesn't", async () => {
+    const asked: string[] = [];
+    const start = async (review: any, stop = false) => {
+        const runs = createSearchRuns({ search: (async () => data(["a"])) as any, admit: async () => {}, review, workers: 1,
+            asks: async (_id, outcome, listings) => { asked.push(`${outcome.status} ${Object.keys(outcome.reviews)} of ${listings.totalFound}`); } });
+        await runs.start(searchId, { kind: "new", criteria: { name: "Lugia", number: "9/111", set: "Neo Genesis", grader: "raw" } });
+        const watching = runs.watch(searchId, () => {})!.done;
+        if (stop) setImmediate(() => runs.stop(searchId));
+        await watching;
+        await new Promise(resolve => setImmediate(resolve));
+    };
+    await start(async () => { throw new Error("offline"); });
+    assert.deepEqual(asked, ["partial a of 1"]);
+    await start((_body: unknown, signal: AbortSignal) => new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason))), true);
+    assert.equal(asked.length, 1);
+});

@@ -5,7 +5,7 @@ import { assessmentKey, assessmentRow, sharedAssessment } from "../db/shared-ass
 import { listingRows, observe, withReviewCost } from "../db/observations.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { replaySavedAiOnly } from "../lib/dev-replay.ts";
-import { CONDITION_OUTSIDE_SEARCH, isAddedStamp, photosShowNoStamp, variantStampState } from "../../shared/listing-review.ts";
+import { CONDITION_OUTSIDE_SEARCH, PRICE_OUTSIDE_SEARCH, isAddedStamp, photosShowNoStamp, variantStampState } from "../../shared/listing-review.ts";
 import type { IdentityField, IdentityObservation, ListingReview, ResolvedListingQuestion, ResolvedListingIdentity, ConditionAssessment, ListingReviewMode, ListingOfferRefresh, PrintingAssessment } from "../../shared/listing-review.ts";
 import type { CardSearchRequest } from "../../shared/card-search.ts";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
@@ -713,7 +713,7 @@ export function reconcileListingReading(reading: Extraction, details: ListingDet
     if (refreshedTerms.price === null) warnings.push("A usable Buy It Now price is missing.");
     if (refreshedTerms.shipping === null) warnings.push(DELIVERY_UNKNOWN);
     if (refreshedTerms.total !== null && (criteria.minPrice !== null && cents(refreshedTerms.total) < cents(criteria.minPrice) ||
-        criteria.maxPrice !== null && cents(refreshedTerms.total) > cents(criteria.maxPrice))) warnings.push("The refreshed total is outside your selected price range.");
+        criteria.maxPrice !== null && cents(refreshedTerms.total) > cents(criteria.maxPrice))) warnings.push(PRICE_OUTSIDE_SEARCH);
     const remainingQuestions = [...new Set(warnings)];
     // A disclosed stock photo can identify a seller-stated offer. It cannot
     // authenticate the pictured copy; that caveat stays visible in the result.
@@ -920,7 +920,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
             if (!usableTotal) preflightReasons.push("A positive item price and shipping total for your destination are not available.");
             const withinPriceRange = !usableTotal || (criteria.minPrice === null || cents(freshTerms.total!) >= cents(criteria.minPrice)) &&
                 (criteria.maxPrice === null || cents(freshTerms.total!) <= cents(criteria.maxPrice));
-            if (usableTotal && !withinPriceRange) preflightReasons.push("The refreshed total is outside your selected price range.");
+            if (usableTotal && !withinPriceRange) preflightReasons.push(PRICE_OUTSIDE_SEARCH);
             const preflightExcluded = preflight.excluded || !meetsSellerFeedbackFloor(details) ||
                 freshTerms.availability === "UNAVAILABLE" || !withinPriceRange;
             const listingSnapshot = searchListingFromDetails({ ...details, price: freshTerms.price, shipping: freshTerms.shipping }, at, [...preflightReasons]);
