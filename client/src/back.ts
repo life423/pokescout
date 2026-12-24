@@ -6,8 +6,8 @@ import type { MoversQuery } from "./components/movers/api.ts";
 // many of ours lie behind it. Things opened over a page (a drawer, a photo, the camera) aren't: they wait in
 // `layers`, and the Android app asks here first, so its Back button closes the top one before it changes page.
 
-/** `value` and `card`: what Check value looks up on opening. `movers`: the list Movers was showing. */
-export interface EntryState { depth?: number; view?: string; value?: string; card?: ListedCard; movers?: MoversQuery }
+/** `value` and `card`: what Check value looks up on opening. `movers`: the list Movers was showing. `gradeView`: Grade's history/saved step. */
+export interface EntryState { depth?: number; view?: string; value?: string; card?: ListedCard; movers?: MoversQuery; gradeView?: "history" | "saved" }
 const layers: { current: () => void; shown: () => boolean }[] = [];
 export const entryState = (): EntryState => (window.history.state ?? {}) as EntryState;
 

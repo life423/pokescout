@@ -47,6 +47,20 @@ test("Flip a card searches, opens cards, tries prices, keeps goals and fits ever
     await page.getByRole("button", { name: "All flips" }).click();
     await fresh.waitFor();
 
+    // On a laptop start screen the tall Fees popover stays inside the viewport instead of clipping off the bottom.
+    await page.setViewportSize({ width: 1280, height: 850 });
+    await open();
+    await page.getByRole("group", { name: "What counts as a flip" }).getByRole("button", { name: "Fees" }).click();
+    const feesPanel = page.getByRole("group", { name: "Taxes, fees and postage" });
+    await feesPanel.waitFor();
+    const feesBox = await feesPanel.boundingBox();
+    assert.ok(feesBox && feesBox.y >= 0 && feesBox.y + feesBox.height <= 850, `Fees popover clipped: ${JSON.stringify(feesBox)}`);
+    await feesPanel.getByLabel("Promoted listing").scrollIntoViewIfNeeded();
+    assert.equal(await feesPanel.getByLabel("Promoted listing").isVisible(), true);
+    await page.keyboard.press("Escape");
+    await feesPanel.waitFor({ state: "detached" });
+    await page.setViewportSize({ width: 1440, height: 900 });
+
     // No card in mind: start from what sells fastest, then check the next batch.
     await open();
     await page.getByRole("button", { name: "Check fast-selling cards", exact: true }).click();
