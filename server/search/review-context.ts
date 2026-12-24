@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { matchesRawCondition, type CardSearchRequest } from "../../shared/card-search.ts";
 import type { ListingReview } from "../../shared/listing-review.ts";
-import { readCache, writeCache } from "../lib/cache.ts";
+import { readRecentCache, writeRecentCache } from "../lib/cache.ts";
 import { StorageUnavailableError } from "../storage/index.ts";
 import { createKeyedLock } from "../lib/keyed-lock.ts";
 import { parseCardSearch } from "./card-search.ts";
@@ -134,13 +134,13 @@ export async function saveReviewContext(searchId: string, criteria: CardSearchRe
         const retainedPhotos = sameEvidence ? previous?.photoEvidence?.photos ?? [] : [];
         const mergedPhotos = new Map([...retainedPhotos, ...(photoEvidence?.photos ?? [])].map(photo => [normalizedPhoto(photo.url), photo]));
         const acceptedPhotoEvidence: ReviewPhotoEvidence | undefined = mergedPhotos.size ? { version: 1, photos: [...mergedPhotos.values()] } : undefined;
-        await writeCache(key(searchId, review.listingId), { version: 1, searchId, criteria, review,
+        await writeRecentCache(key(searchId, review.listingId), { version: 1, searchId, criteria, review,
             ...(acceptedPhotoEvidence && { photoEvidence: acceptedPhotoEvidence }) });
         return review;
     });
 }
 export async function readReviewContext(searchId: string, listingId: string): Promise<ReviewContext | null> {
-    const saved = await readCache<ReviewContext & { version: number; searchId: string }>(key(searchId, listingId), 12);
+    const saved = await readRecentCache<ReviewContext & { version: number; searchId: string }>(key(searchId, listingId), 12);
     if (!saved) return null;
     if (saved.version !== 1 || saved.searchId !== searchId || saved.review?.listingId !== listingId || !saved.criteria ||
         !Array.isArray(saved.review.photos) || !Array.isArray(saved.review.observations) || saved.photoEvidence &&
