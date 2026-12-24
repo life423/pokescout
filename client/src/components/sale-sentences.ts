@@ -6,15 +6,19 @@ import { KIND_SALES, salesByType } from "../../../shared/pokescout-price.ts";
 // The one-line readings on the Value page: what the eBay price rests on, how auctions compare with Buy It Now, and how often the card sells.
 
 export const dollars = (value: number) => value < 10 ? `$${value.toFixed(2)}` : `$${Math.round(value).toLocaleString("en-US")}`;
-/** What the auction and Buy It Now lines say, in one sentence. */
+/** What the auction and Buy It Now lines say, in one sentence. Empty with too few sales of either kind: those are dots, which dotSentence explains. */
 export function typeSentence(counted: CheckedSale[], today: string): string {
     const { auction, fixed } = salesByType(counted);
-    const short = ([[auction, "auction"], [fixed, "Buy It Now"]] as const).filter(([sales]) => sales.length < KIND_SALES)
-        .map(([{ length }, kind], index, all) => length ? `${index && all[0]![0].length ? "" : "only "}${length} ${kind} ${length === 1 ? "sale" : "sales"}` : `no ${kind} sales`).join(" and ");
-    if (short) return `${short[0]!.toUpperCase()}${short.slice(1)} so far. A line needs ${KIND_SALES}.`;
+    if (auction.length < KIND_SALES || fixed.length < KIND_SALES) return "";
     const low = priceOn(auction, today)!.price, high = priceOn(fixed, today)!.price, gap = Math.abs(high - low);
     return gap < high * 0.03 ? "Auctions and Buy It Now sell for about the same."
         : `Auctions sell for about ${dollars(gap)} ${low < high ? "less" : "more"} than Buy It Now.`;
+}
+/** What the dots are, and which kind has no sales to show. `dots` counts those on the chart; a kind drawn as a line is null. */
+export function dotSentence(dots: { auction: number | null; fixed: number | null }, range: string): string {
+    const kinds = [[dots.auction, "auction"], [dots.fixed, "Buy It Now"]] as const;
+    const drawn = kinds.filter(([count]) => count).map(([, kind]) => kind), missing = kinds.filter(([count]) => count === 0).map(([, kind]) => kind);
+    return [drawn.length && `Each dot is one ${drawn.join(" or ")} sale.`, missing.length && `No ${missing.join(" or ")} sales in the last ${range}.`].filter(Boolean).join(" ");
 }
 /** "Sells about twice a week. Last sold yesterday." from the sales over a stretch of days. */
 export function paceSentence(days: { date: string; sales: number }[], since: string, today: string, dayLabel: (date: string) => string): string {

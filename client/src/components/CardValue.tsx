@@ -7,7 +7,8 @@ import { CONDITION_CODES, CONDITION_NAMES, type ConditionCode } from "../../../s
 import { ESTIMATED_BELOW, KIND_SALES, salesByType } from "../../../shared/pokescout-price.ts";
 import { basisText, pokescoutLine, spreadLabels } from "./pokescout-estimate.ts";
 import { rollingMedian, WINDOW_SALES, type LinePoint } from "./sale-line.ts";
-import { dollars, paceSentence, saleSample, typeSentence } from "./sale-sentences.ts";
+import { dollars, paceSentence, saleSample, dotSentence, typeSentence } from "./sale-sentences.ts";
+import { KIND_NAMES, placeDots, type SaleKind } from "./sale-dots.ts";
 import styles from "./CardValue.module.css";
 import { EmptyPhoto } from "./EmptyPhoto.tsx";
 import { StockPhoto } from "./StockPhoto.tsx";
@@ -391,9 +392,17 @@ function TrendGraph({ value, settling, view, onView, mix, firstEdition }: { valu
     // Auctions and Buy It Now: the same counted sales, split by how they sold.
     const typeLines = useMemo(() => {
         const kinds = salesByType(counted);
-        const line = (sales: CheckedSale[]) => sales.length < KIND_SALES ? [] : saleLine(sales, rangeStart, today).filter(point => point.count >= KIND_SALES);
+        const line = (sales: CheckedSale[]) => {
+            const points = sales.length < KIND_SALES ? [] : saleLine(sales, rangeStart, today).filter(point => point.count >= KIND_SALES);
+            return points.length > 1 ? points : [];
+        };
         return { auction: line(kinds.auction), fixed: line(kinds.fixed) };
     }, [counted, rangeStart, today]);
+    // A kind with too few sales for a line shows each one as a dot.
+    const dots = useMemo(() => {
+        const kinds = salesByType(counted);
+        return (["fixed", "auction"] as const).flatMap(kind => typeLines[kind].length ? [] : kinds[kind].filter(sale => sale.soldOn >= rangeStart && sale.soldOn <= today).map(sale => ({ kind, sale })));
+    }, [counted, typeLines, rangeStart, today]);
     // How often it sells is counted over the days the saved sales reach back, which can be far fewer than the price's window.
     const windowStart = value.estimate.windowDays ? isoDay(Date.parse(today) - value.estimate.windowDays * DAY_MS) : rangeStart;
     const oldestSaved = value.salesCoverage?.complete === false ? value.sales.map(sale => sale.soldOn).sort()[0] : undefined;
@@ -403,10 +412,12 @@ function TrendGraph({ value, settling, view, onView, mix, firstEdition }: { valu
         ? [{ id: "ebay" as const, name: "Buy It Now", line: typeLines.fixed, look: styles.ebayLine }, { id: "auction" as const, name: "Auction", line: typeLines.auction, look: styles.auctionLine }]
         : [{ id: "tcgplayer" as const, name: "TCGplayer", line: tcgLine, look: styles.line }, { id: "ebay" as const, name: "eBay sold", line: ebayLine, look: styles.ebayLine },
             { id: "pokescout" as const, name: "Pokescout", line: oursLine, look: styles.pokescoutLine }]).filter(item => item.line.length);
-    const start = comparing ? series.map(item => item.line[0]!.date).sort()[0] ?? rangeStart : sourceStart;
+    const shownDots = comparing && specific ? dots : [];
+    const firstShown = [...series.map(item => item.line[0]!.date), ...shownDots.map(dot => dot.sale.soldOn)].sort()[0];
+    const start = comparing ? series.length && firstShown ? firstShown : rangeStart : sourceStart;
     const spanDays = Math.round((Date.parse(today) - Date.parse(start)) / DAY_MS);
     const single = !comparing && oursLine.length === 1 ? oursLine[0] : undefined;
-    const prices = series.flatMap(item => item.line.map(point => point.price));
+    const prices = [...series.flatMap(item => item.line.map(point => point.price)), ...shownDots.map(dot => dot.sale.price)];
     const [graphRef, width] = useWidth();
     const [selectedDay, setHover] = useState<string | null>(null);
     // A finger leaves the reading up so it can be read. On a phone it lies over what's below the chart, so scrolling on puts it away.
@@ -421,7 +432,10 @@ function TrendGraph({ value, settling, view, onView, mix, firstEdition }: { valu
     const what = targetLabel(value.target);
     const tcgName = condition === "any" ? `TCGplayer, ${Object.keys(shares).join(" + ") || "condition"} mix` : `TCGplayer ${what}`;
     const noVolume = !specific && volume === "failed";
-    const sentence = comparing ? specific ? typeSentence(counted, today) : ""
+    const rangeName = range === 365 ? "year" : `${range} days`;
+    const dotsOf = (kind: SaleKind) => typeLines[kind].length ? null : dots.filter(dot => dot.kind === kind).length;
+    const sentence = comparing ? !specific ? "" : typeLines.auction.length && typeLines.fixed.length ? typeSentence(counted, today)
+        : dotSentence({ auction: dotsOf("auction"), fixed: dotsOf("fixed") }, rangeName)
         : noVolume ? "Sales volume unavailable" : specific ? paceSentence(allDays, paceStart, today, dayLabel)
         : volume ? paceSentence(allDays, isoDay(Date.parse(today) - 30 * DAY_MS), today, dayLabel) : "";
     const head = <>
@@ -431,7 +445,7 @@ function TrendGraph({ value, settling, view, onView, mix, firstEdition }: { valu
             <figcaption>{comparing ? "What it sold for on eBay" : "Price over time"} · {what}</figcaption>
             <div className={styles.ranges} role="group" aria-label="Range">{RANGES.map(days => <button key={days} type="button" aria-pressed={range === days} onClick={() => { setRange(days); setHover(null); }}>{days === 365 ? "1Y" : `${days}D`}</button>)}</div>
         </div>
-        <p className={styles.sentence}>{sentence}</p>
+        <p className={styles.sentence}>{comparing && (["auction", "fixed"] as const).map(kind => dotsOf(kind) ? <i key={kind} className={styles.keyDot} data-kind={kind} /> : null)}{sentence}</p>
     </>;
     const waiting = !comparing && ((volume === null && !specific) || histories === null);
     if (comparing && !specific) return <figure className={styles.graph}>{head}
@@ -441,7 +455,7 @@ function TrendGraph({ value, settling, view, onView, mix, firstEdition }: { valu
         {!comparing && <p className={styles.graphNote}>{waiting ? "Loading the price history…"
             : histories === "failed" || volume === "failed" ? "Price history couldn’t be loaded."
             : value.sales.some(sale => sale.counted && sale.soldOn >= rangeStart) ? "Not enough price history to draw a chart."
-            : `No ${graded ? what : "raw"} sales to chart in the last ${range === 365 ? "year" : `${range} days`}.`}</p>}</figure>;
+            : `No ${graded ? what : "raw"} sales to chart in the last ${rangeName}.`}</p>}</figure>;
 
     // Wide screens get a tall chart: about a third as tall as it is wide.
     const W = Math.max(280, width), H = Math.round(Math.min(400, Math.max(240, W * 0.32))), pad = { left: 56, right: 84, top: 16, bottom: 30 };
@@ -449,16 +463,24 @@ function TrendGraph({ value, settling, view, onView, mix, firstEdition }: { valu
     const x = (date: string) => pad.left + (spanDays ? (Date.parse(date) - Date.parse(start)) / (spanDays * DAY_MS) : 0.5) * plotW;
     const sorted = [...prices].sort((a, b) => a - b);
     const low = sorted[Math.floor(sorted.length * 0.02)]!, high = sorted[Math.ceil(sorted.length * 0.98) - 1]!;
-    // A short history can be less than 2% of the combined series. Always include the estimate in the scale.
-    const daily = comparing ? [] : oursLine.map(point => point.price);
+    // A short history can be less than 2% of the combined series. Always include the estimate, and every dot, in the scale.
+    const daily = comparing ? shownDots.map(dot => dot.sale.price) : oursLine.map(point => point.price);
     const [yMin, yMax, ticks] = niceScale(Math.max(0, Math.min(low, ...daily) * 0.9), Math.max(high, ...daily) * 1.1 || 1);
     const y = (price: number) => pad.top + plotH - (Math.min(Math.max(price, yMin), yMax) - yMin) / (yMax - yMin) * plotH;
     const path = (piece: DailyPrice[]) => piece.map(point => `${x(point.date)},${y(point.price)}`).join(" ");
     const dates = dateTicks(start, today, plotW);
+    const placed = placeDots(shownDots, x, y, dollars, { left: pad.left, right: W - pad.right, top: 0, bottom: pad.top + plotH });
 
     // Following the pointer (or a finger, or the arrow keys) snaps to the nearest day and shows what that day holds.
+    // Among dots, days with nothing on them are passed over, and a dot wins over a line beside it.
+    const readable = shownDots.length ? [...new Set([...series.flatMap(item => item.line.map(point => point.date)), ...shownDots.map(dot => dot.sale.soldOn)])].sort() : null;
     const dayAt = (clientX: number, box: DOMRect) => {
-        const offset = Math.round(((clientX - box.left) / box.width * W - pad.left) / plotW * spanDays);
+        const at = (clientX - box.left) / box.width * W, offset = Math.round((at - pad.left) / plotW * spanDays);
+        const nearest = (days: string[]) => days.reduce((best, day) => Math.abs(x(day) - at) < Math.abs(x(best) - at) ? day : best);
+        if (readable) {
+            const dot = nearest(shownDots.map(item => item.sale.soldOn));
+            return Math.abs(x(dot) - at) <= 12 ? dot : nearest(readable);
+        }
         return isoDay(Date.parse(start) + Math.min(spanDays, Math.max(0, offset)) * DAY_MS);
     };
     const follow = (event: React.PointerEvent<SVGSVGElement>) => { setTouched(event.pointerType === "touch"); setHover(dayAt(event.clientX, event.currentTarget.getBoundingClientRect())); };
@@ -468,22 +490,28 @@ function TrendGraph({ value, settling, view, onView, mix, firstEdition }: { valu
         if (move === undefined) return;
         event.preventDefault();
         const from = hover ?? today;
+        if (readable) {
+            const next = move < 0 ? readable.filter(day => day < from) : readable.filter(day => day > from);
+            setHover((event.key === "Home" ? readable[0] : event.key === "End" ? readable.at(-1) : move < 0 ? next.at(-1) : next[0]) ?? from);
+            return;
+        }
         const next = Math.min(Date.parse(today), Math.max(Date.parse(start), Date.parse(from) + move * DAY_MS));
         setHover(isoDay(next));
     };
     const on = <T extends DailyPrice>(line: T[]) => hover ? line.find(point => point.date === hover) : undefined;
     const tcgOn = on(tcgLine), ebayOn = on(ebayLine), oursOn = on(oursLine), fixedOn = on(typeLines.fixed), auctionOn = on(typeLines.auction);
+    const dotsOn = shownDots.filter(dot => dot.sale.soldOn === hover);
     const soldOn = allDays.find(day => day.date === hover)?.sales ?? 0;
     const soldText = noVolume || (hover && hover < sourceStart) ? "Sales volume unavailable" : `${soldOn} sold ${specific ? `as ${what}` : "raw, every condition"}`;
     const behind = (point: LinePoint) => point.latest ? `last ${point.count.toLocaleString("en-US")} sales` : `${point.count.toLocaleString("en-US")} ${point.count === 1 ? "sale" : "sales"}${point.window ? ` over ${point.window} days` : " so far"}`;
     const reading = hover && [`${dayLabel(hover)}, ${what}`, ...comparing
-        ? [fixedOn && `Buy It Now ${money(fixedOn.price)}, ${behind(fixedOn)}`, auctionOn && `Auction ${money(auctionOn.price)}, ${behind(auctionOn)}`]
+        ? [fixedOn && `Buy It Now ${money(fixedOn.price)}, ${behind(fixedOn)}`, auctionOn && `Auction ${money(auctionOn.price)}, ${behind(auctionOn)}`, ...dotsOn.map(dot => `${KIND_NAMES[dot.kind]} ${money(dot.sale.price)}, one sale`)]
         : [oursOn && `Pokescout ${money(oursOn.price)}, ${basisText(oursOn, dayLabel)}`,
             ebayOn && `eBay ${money(ebayOn.price)}, ${behind(ebayOn)}`, tcgOn && `${tcgName} ${money(tcgOn.price)}`, soldText]].filter(Boolean).join(". ");
     // A screen reader moves through the days like a slider and hears each day's reading.
     const slider = (value.pokescout || comparing) && { role: "slider", "aria-label": `${what} prices by day, since ${dayLabel(start)}`, "aria-valuemin": 0, "aria-valuemax": spanDays,
         "aria-valuenow": Math.round((Date.parse(hover ?? today) - Date.parse(start)) / DAY_MS), "aria-valuetext": reading || "Use the arrow keys to read each day",
-        onFocus: () => setHover(day => day ?? today) };
+        onFocus: () => setHover(day => day ?? readable?.at(-1) ?? today) };
     // A price beyond the scale is drawn at its edge, so an arrow says the line really ends further out.
     // Every line is named at its right end with its latest price, so no line needs a key or is told apart by color alone.
     const ends = spreadLabels(series.map(({ id, name, line }) => ({ id, name, price: line.at(-1)!.price, y: y(line.at(-1)!.price) })), 34, pad.top + 8, pad.top + plotH - 8);
@@ -498,6 +526,8 @@ function TrendGraph({ value, settling, view, onView, mix, firstEdition }: { valu
                     <text className={styles.axis} x={pad.left - 8} y={y(tick) + 4} textAnchor="end">{axisMoney(tick)}</text></g>)}
                 {series.map(item => item.line.length > 1 && <polyline key={item.id} className={item.look} points={path(item.line)} />)}
                 {single && <circle className={styles.pokescoutPoint} cx={x(single.date)} cy={y(single.price)} r={4} />}
+                {placed.map((dot, index) => <circle key={index} className={styles.saleDot} data-kind={dot.kind} cx={dot.x} cy={dot.y} r={5.5} />)}
+                {placed.map((dot, index) => dot.label && <text key={index} className={styles.dotLabel} data-kind={dot.kind} x={dot.label.x} y={dot.label.y} textAnchor={dot.label.anchor}>{dot.label.text}</text>)}
                 {ends.map(end => <text key={end.id} className={styles.lineName} data-line={end.id} y={end.y - 3}><tspan x={W - pad.right + 8}>{end.name}</tspan><tspan x={W - pad.right + 8} dy={15}>{end.price > yMax ? "↑ " : end.price < yMin ? "↓ " : ""}{dollars(end.price)}</tspan></text>)}
                 {hover && <line className={styles.guide} x1={x(hover)} x2={x(hover)} y1={pad.top} y2={pad.top + plotH} />}
                 {dates.map((date, index) => <text key={date} className={styles.axis} x={x(date)} y={H - 6} textAnchor={dates.length === 1 ? "middle" : index === 0 ? "start" : index === dates.length - 1 ? "end" : "middle"}>{dayLabel(date)}</text>)}
@@ -508,6 +538,7 @@ function TrendGraph({ value, settling, view, onView, mix, firstEdition }: { valu
                 {comparing ? <>
                     {fixedOn && <span><i className={styles.keyEbay} /><b>Buy It Now {money(fixedOn.price)}</b><small>{behind(fixedOn)}</small></span>}
                     {auctionOn && <span><i className={styles.keyAuction} /><b>Auction {money(auctionOn.price)}</b><small>{behind(auctionOn)}</small></span>}
+                    {dotsOn.map((dot, index) => <span key={index}><i className={styles.keyDot} data-kind={dot.kind} /><b>{KIND_NAMES[dot.kind]} {money(dot.sale.price)}</b><small>one sale</small></span>)}
                 </> : <>
                     {oursOn && <span><i className={styles.keyPokescout} /><b>Pokescout {money(oursOn.price)}</b><small>{basisText(oursOn, dayLabel)}</small></span>}
                     {ebayOn && <span><i className={styles.keyEbay} />eBay {money(ebayOn.price)} <small>{behind(ebayOn)}</small></span>}

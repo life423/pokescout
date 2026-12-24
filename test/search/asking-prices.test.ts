@@ -82,7 +82,7 @@ test("Mint has a row of its own, and the last price check decides for the finali
     assert.deepEqual(brief(await saved(rows, reviews, { evaluation })), [["NM", 110, 120, 3], ["Mint", 130, 130, 1]]);
 });
 
-test("a changed or failed offer, a reused gallery, a slab search and an unsettled printing save nothing", async () => {
+test("a changed or failed offer, a reused gallery, a slab search and an unsettled printing save nothing", async t => {
     const rows = [listing(1, 100)], reviews = [review(rows[0]!)];
     const none = async (options: Parameters<typeof saved>[2], from = rows) => assert.deepEqual(await saved(from, reviews, options), []);
     await none({}, [{ ...rows[0]!, price: 90 }]);
@@ -90,7 +90,9 @@ test("a changed or failed offer, a reused gallery, a slab search and an unsettle
     await none({ entry: result => ({ result, offerChecked: false }) });
     await none({ extra: { ambiguous: () => new Set([id(1)]) } });
     await none({ extra: { destination: () => null } });
+    const warned = t.mock.method(console, "warn", () => {});
     await none({ extra: { catalog: async () => { throw new Error("The price service is resting."); } } });
+    assert.deepEqual(warned.mock.calls.map(call => call.arguments[1]), [{ searchId, error: "The price service is resting." }]);
     await none({ criteria: { grader: "PSA", grade: "9" } });
     await none({ criteria: { finish: "any" } });
 });

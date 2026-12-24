@@ -32,7 +32,7 @@ import { citeOriginal, enlargedPrint } from "./print-strip.ts";
 import { CONDITION_SCHEMA, DUAL_GRADE_CONDITION_SCHEMA, DUAL_GRADE_CONDITION_INSTRUCTIONS, validateConditionAssessment, unknownCondition, validConditionShape, validDualGradeConditionShape } from "./listing-condition.ts";
 import { withoutConditionSpecifics, withoutConditionWording } from "../../shared/condition-wording.ts";
 import { FULL_PRINTING_SCHEMA, PRINTING_SCHEMA, validatePrintingAssessment, printingGateForSet, namedOriginal, unknownPrinting, observedBaseSetEdition, rawBaseSetEdition, shadowlessYearsOpen, copyrightPrint, anniversaryMarkState, editionStamps, isAnniversarySet } from "./listing-printing.ts";
-import { readReviewContext, repeatsWithheldReview, saveReviewContext, withheldFullReview, type ReviewPhotoEvidence } from "./review-context.ts";
+import { normalizeSavedCondition, readReviewContext, repeatsWithheldReview, saveReviewContext, withheldFullReview, type ReviewPhotoEvidence } from "./review-context.ts";
 import { normalizedPhoto } from "../../shared/listing-evidence.ts";
 import { DELIVERY_UNKNOWN, withDelivery } from "../../shared/deals.ts";
 import { cents, money } from "../../shared/money.ts";
@@ -1170,7 +1170,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 if (!STRONGER_VERIFY && !(fresh.grade < before.grade! || fresh.grade === before.grade && typeof before.cgcGrade === "number" && fresh.cgcGrade < before.cgcGrade)) return graded;
                 if (JSON.stringify(fresh) === JSON.stringify(graded.conditionAssessment)) return graded;
                 // The re-grade reads full-size renditions of the same photos; the saved evidence keeps the first check's copies.
-                return dependencies.save(searchId, criteria, { ...graded, conditionAssessment: fresh }, savedContext?.photoEvidence ?? photoEvidence);
+                return dependencies.save(searchId, criteria, normalizeSavedCondition(criteria, { ...graded, listingSnapshot, conditionAssessment: fresh, photoAssessment: undefined }), savedContext?.photoEvidence ?? photoEvidence);
             };
             /** The extra checks this copy got after its first full reading. */
             const tried = { closerLook: false, sellerPage: false };
@@ -1190,7 +1190,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 const unsettled = !graded && resultMode === "deep" && reviewStage === "condition" && !complete && identityTriage !== "rejected"
                     ? { question: analysisOutcome !== "assessed" ? "answer" as const : !identityConfirmed ? "printing" as const : "wear" as const, ...tried } : undefined;
                 if (unsettled) console.info("copy-left-open", { searchId, listingId, ...unsettled });
-                const review: ListingReview = { ...result, unsettled, listingSnapshot, refreshedTerms: freshTerms, mode: resultMode, sourceFingerprint, availablePhotoCount, reviewedPhotoCount,
+                const checked: ListingReview = { ...result, unsettled, listingSnapshot, refreshedTerms: freshTerms, mode: resultMode, sourceFingerprint, availablePhotoCount, reviewedPhotoCount,
                     photoCoverage, duplicatePhotos, remainingQuestions, warnings: remainingQuestions,
                     reviewStage, identityAnalysis, identityStatus: identityConfirmed || identifiedCopy ? "confirmed" : result.verdict === "conflicting-evidence" ? "conflicting" : "unresolved",
                     conditionStatus: reviewStage === "identity" ? "not-reviewed" : analysisOutcome !== "assessed" ? "failed" :
@@ -1202,7 +1202,8 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                     eligibleForComparison: Boolean(reviewStage === "condition" && result.eligibleForComparison && complete),
                     awaitingDelivery,
                     needsFullReview: !result.preflightExcluded && resultMode !== "deep" && analysisOutcome === "assessed" && result.verdict !== "conflicting-evidence" };
-                observe(() => listingRows(details, review, photoEvidence?.photos ?? [], TEXT_MODEL, searchId));
+                const review = !graded && assessment.condition ? normalizeSavedCondition(criteria, checked) : checked;
+                observe(() => listingRows(details, checked, photoEvidence?.photos ?? [], TEXT_MODEL, searchId));
                 const saved = analysisOutcome === "assessed" ? await dependencies.save(searchId, criteria, review, photoEvidence) : review;
                 return saved === review ? review : { ...saved, listingSnapshot, refreshedTerms: freshTerms };
             };

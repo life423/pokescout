@@ -66,11 +66,18 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
         }
     });
 
-    await t.test("too few auctions draw no line, and mixed conditions ask for one", async () => {
+    await t.test("too few auctions for a line are labeled dots, and mixed conditions ask for one", async () => {
         const { page } = await open("few-auctions");
         await page.getByRole("button", { name: "Auction vs Buy It Now" }).click();
-        await page.getByText("Only 3 auction sales so far. A line needs 5.").waitFor();
+        await page.getByText("Each dot is one auction sale.").waitFor();
         assert.equal(await page.locator("polyline").count(), 1);
+        assert.equal(await page.locator("svg circle[data-kind=auction]").count(), 3);
+        assert.match(await page.locator("svg text[data-kind=auction]").first().innerHTML(), /^Auction \$\d+$/);
+        // Pointing beside a dot reads that dot.
+        const dot = await page.locator("svg circle[data-kind=auction]").first().boundingBox();
+        await page.mouse.move(dot.x - 3, dot.y + 40);
+        assert.match(await page.locator("[class*=tip]").first().innerText(), /Auction \$[\d.]+\s+one sale/);
+        await page.mouse.move(0, 0);
         await page.getByRole("button", { name: "Any condition", exact: true }).click();
         await page.getByText(/^Choose a condition or grade above to compare/).waitFor();
         assert.equal(await page.locator("polyline").count(), 0);

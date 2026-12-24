@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { matchesRawCondition, type CardSearchRequest } from "../../shared/card-search.ts";
 import { CONDITION_OUTSIDE_SEARCH, type ListingReview } from "../../shared/listing-review.ts";
+import { withinSellerCeiling } from "../../shared/condition-wording.ts";
 import { readRecentCache, writeRecentCache } from "../lib/cache.ts";
 import { StorageUnavailableError } from "../storage/index.ts";
 import { createKeyedLock } from "../lib/keyed-lock.ts";
@@ -150,16 +151,17 @@ export async function readReviewContext(searchId: string, listingId: string): Pr
     return { criteria: saved.criteria, review: normalizeSavedCondition(saved.criteria, saved.review), ...(saved.photoEvidence && { photoEvidence: saved.photoEvidence }) };
 }
 
-/** Apply today's consistency safeguards to retained photo findings without
- * buying a new reading or allowing an old condition filter to remain eligible. */
+/** Apply today's consistency safeguards and the seller's "Heavily played" or "Damaged" to retained photo findings
+ * without buying a new reading or allowing an old condition filter to remain eligible. */
 export function normalizeSavedCondition(criteria: CardSearchRequest, review: ListingReview): ListingReview {
     const parsed = parseCardSearch(criteria);
     if (parsed.grader !== "raw" || !review.conditionAssessment) return review;
-    const conditionAssessment = validateConditionAssessment(review.conditionAssessment, review.photos.length, [], "search");
+    const photos = validateConditionAssessment(review.conditionAssessment, review.photos.length, [], "search");
+    const conditionAssessment = withinSellerCeiling(photos, review.listingSnapshot?.title ?? "", review.listingSnapshot?.condition);
     const condition = conditionAssessment.condition;
     const matches = matchesRawCondition(parsed.condition, conditionAssessment);
     const eligibleForComparison = review.eligibleForComparison && Boolean(condition) && matches;
     const outside = review.eligibleForComparison && Boolean(condition) && !matches;
-    return { ...review, conditionAssessment, eligibleForComparison, ...(outside && { warnings: [...review.warnings ?? [], CONDITION_OUTSIDE_SEARCH],
+    return { ...review, conditionAssessment, eligibleForComparison, ...(conditionAssessment !== photos && { photoAssessment: photos }), ...(outside && { warnings: [...review.warnings ?? [], CONDITION_OUTSIDE_SEARCH],
         remainingQuestions: [...review.remainingQuestions ?? [], CONDITION_OUTSIDE_SEARCH] }) };
 }
