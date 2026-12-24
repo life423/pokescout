@@ -31,8 +31,9 @@ const streamed = caseName?.startsWith("stream");
 const saleDays = CASES[caseName] ?? (streamed ? CASES.sparse : CASES.full);
 
 const printing = { catalogId: "synthetic", name: "Sample Dragon", set: "Synthetic Set", number: "1/100", finish: "holo", edition: null, image: null };
-/** One case has a Near Mint and Lightly Played market price ten times too high, from today. */
-const wrongBy = condition => caseName === "wrong-price" && (condition === "NM" || condition === "LP") ? 10 : 1;
+/** One case has a Near Mint and Lightly Played market price ten times too high, from today. In another every market price is
+ * five times what copies sell for, so only the sales can tell. */
+const wrongBy = condition => caseName === "wrong-price" && (condition === "NM" || condition === "LP") ? 10 : caseName === "over-sales" ? 5 : 1;
 const tcgplayer = ["NM", "LP", "MP", "HP", "DMG"].map(condition => ({ condition, price: (trend(0) + 28) * FACTOR[condition] * wrongBy(condition), asOf: TODAY }));
 function value(target) {
     const factor = target.kind === "raw" ? FACTOR[target.condition] : 2.4;
@@ -43,7 +44,8 @@ function value(target) {
     if (caseName === "other-conditions" && target.condition === "LP") return { printing, pokescout: null, tcgplayer, target, sales: [], anyConditionSaleIds: [], mix: { MP: 1 }, notes: [], checkedAt: TODAY + "T12:00:00Z",
         conditions: [["any", 21], ["NM", 0], ["LP", 0], ["MP", 12], ["HP", 1], ["DMG", 8]].map(([condition, salesUsed]) => ({ condition, salesUsed, price: salesUsed ? 10 : null, estimated: true, windowDays: 90 })),
         estimate: { price: null, estimated: true, basis: "", salesUsed: 0, inCondition: 0, windowDays: null } };
-    return { printing, pokescout: pokescoutPrice(target, sales, TODAY, market), tcgplayer: target.kind === "raw" ? tcgplayer : [], target, sales, anyConditionSaleIds: [], conditions: [], mix: { LP: 1 }, notes: [], checkedAt: TODAY + "T12:00:00Z",
+    return { printing, pokescout: pokescoutPrice(target, sales, TODAY, market), tcgplayer: target.kind === "raw" ? tcgplayer : [], target, sales, anyConditionSaleIds: [], mix: { LP: 1 },
+        conditions: caseName === "over-sales" ? tcgplayer.map(({ condition }) => ({ condition, price: trend(0) * FACTOR[condition], estimated: false, salesUsed: sales.length, windowDays: 90 })) : [], notes: [], checkedAt: TODAY + "T12:00:00Z",
         estimate: { price: trend(0) * factor, estimated: sales.length < 10, basis: "", salesUsed: sales.length, inCondition: sales.length, windowDays: caseName === "short-sample" ? 180 : 90 },
         ...caseName === "short-sample" ? { salesCoverage: { sampled: 120, complete: false } } : {} };
 }
