@@ -42,13 +42,14 @@ export function flipCriteria(printing: FoilPrinting, target: FlipKind): Required
         ...(target.kind === "graded" && { grader: target.grader, grade: target.grade }) });
 }
 
-const NO_DELIVERY_PRICE = "Delivery cost is not confirmed for your destination.";
-/** The photo check runs on eBay's search result, which often leaves out the delivery price. Once the full listing has it, that alone doesn't rule out a copy. */
-export function withDeliveryPrice(review: ListingReview, listing: ListingDetails): ListingReview {
-    const open = review.remainingQuestions ?? [];
+const NO_DELIVERY_PRICE = "Delivery cost is not confirmed for your destination.", WHICH_FINISH = "Choose a finish to compare the same printing.";
+/** Answers what only the photo check left open: the delivery price, which eBay's search result often leaves out and the full
+ * listing has, and the finish when the card has only one foil. Any other open question still rules the copy out. */
+export function withKnownAnswers(review: ListingReview, listing: ListingDetails, onlyFoil = false): ListingReview {
+    const open = review.remainingQuestions ?? [], known = (question: string) => question === NO_DELIVERY_PRICE || onlyFoil && question === WHICH_FINISH;
     return !review.eligibleForComparison && review.verdict === "likely-match" && review.reviewStage === "condition" && review.reviewStatus === "complete" &&
-        open.length > 0 && open.every(question => question === NO_DELIVERY_PRICE) && listing.shipping !== null && listing.availability === "ACTIVE"
-        ? { ...review, eligibleForComparison: true, remainingQuestions: [], warnings: review.warnings.filter(warning => warning !== NO_DELIVERY_PRICE) } : review;
+        open.length > 0 && open.every(known) && listing.shipping !== null && listing.availability === "ACTIVE"
+        ? { ...review, eligibleForComparison: true, remainingQuestions: [], warnings: review.warnings.filter(warning => !known(warning)) } : review;
 }
 
 /** The copy's condition and current price from its photos and full listing, whichever of them says it's in worse shape, or null when it shouldn't be bought as this card. */
@@ -66,7 +67,7 @@ export async function checkPhotos(printing: FoilPrinting, target: FlipKind, list
     // The full listing holds the seller's notes, and shows whether the photos changed since they were checked.
     const listing = await details(listingId, { maxAgeHours: 1, signal });
     if (result.sourceFingerprint && listingSourceFingerprint(listing) !== result.sourceFingerprint) return null;
-    if (listing.price === null || !passes(listing, withDeliveryPrice(result, listing), criteria, Date.now())) return null;
+    if (listing.price === null || !passes(listing, withKnownAnswers(result, listing, printing.onlyFoil), criteria, Date.now())) return null;
     const assessment = target.kind === "raw" ? result.conditionAssessment : null;
     const seen = assessment ? conditionCode(assessment.condition) : null, said = sellerCondition(listing.cardCondition);
     if (target.kind === "raw" && !seen) return null;

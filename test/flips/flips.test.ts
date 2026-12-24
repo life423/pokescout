@@ -8,7 +8,7 @@ import { EbaySearchCapError } from "../../server/ebay/search-budget.ts";
 import { PriceResearchBudgetError } from "../../server/pricing/research-budget.ts";
 import { flipCatalog, pricedPrintings } from "../../server/flips/catalog.ts";
 import { matchListings, type FlipItem, type FlipPrinting } from "../../server/flips/match.ts";
-import { checkPhotos, sellerCondition, withDeliveryPrice } from "../../server/flips/photos.ts";
+import { checkPhotos, sellerCondition, withKnownAnswers } from "../../server/flips/photos.ts";
 import { resalePrices } from "../../server/flips/price.ts";
 import { flipsRouter } from "../../server/flips/router.ts";
 import { flipsEnabled } from "../../server/flips/enabled.ts";
@@ -206,7 +206,7 @@ test("a delivery price only the full listing has doesn't rule out a copy; anythi
     const missing = "Delivery cost is not confirmed for your destination.";
     const review = { verdict: "likely-match", reviewStage: "condition", reviewStatus: "complete", eligibleForComparison: false, remainingQuestions: [missing], warnings: [missing] };
     const listing = { shipping: 6.03, availability: "ACTIVE" };
-    const eligible = (changes: object = {}, terms: object = {}) => withDeliveryPrice({ ...review, ...changes } as never, { ...listing, ...terms } as never).eligibleForComparison;
+    const eligible = (changes: object = {}, terms: object = {}) => withKnownAnswers({ ...review, ...changes } as never, { ...listing, ...terms } as never).eligibleForComparison;
     assert.equal(eligible(), true);
     assert.equal(eligible({}, { shipping: 0 }), true);
     for (const changes of [{ remainingQuestions: [missing, "The photos may show more than one card; they do not establish which copy is for sale."] }, { remainingQuestions: [] },
