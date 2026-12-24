@@ -1,6 +1,6 @@
 import { auctionStop } from "../auctions/stops.ts";
 import { sellerKey } from "../db/observations.ts";
-import { cardFlips, FLIP_DEFAULTS, isFlip, PRICED_CARDS, type FlipCard, type FlipMarket, type FlipSettings } from "../../shared/calculators/market.ts";
+import { cardFlips, FLIP_DEFAULTS, isFlip, PRICED_CARDS, type FlipCard, type FlipListing, type FlipMarket, type FlipSettings } from "../../shared/calculators/market.ts";
 import { AUCTION_TARGETS, FLIP_COSTS, RESALE_ROOM } from "../../shared/calculators/costs.ts";
 import { MAX_OFFER_DISCOUNT, meetsTargets, mostToPay, saleProceeds } from "../../shared/calculators/flip.ts";
 import { FLIP_CONDITIONS, type FlipCondition } from "../../shared/flips.ts";
@@ -96,6 +96,8 @@ function toPriceAuctions(groups: readonly Group[], wanted: readonly FlipConditio
     }).sort((a, b) => a.ends - b.ends);
     return { order: rows.map(({ group }) => group), first: Math.min(rows.length, PRICED_CARDS) };
 }
+/** What a copy costs to get here, with the usual guess when its shipping isn't quoted. */
+export const delivered = ({ itemCents, shippingCents }: FlipListing) => itemCents + (shippingCents ?? FLIP_COSTS.unquotedShippingCents);
 /** The most worth paying for a copy, shipping included, if the card resold at the catalog's price. */
 export function mostAtGuide(guide: number, targets = FLIP_DEFAULTS.targets): number | null {
     return mostToPay(saleProceeds(Math.floor(guide * 100 * (1 - RESALE_ROOM.firm.raw)), "raw").keepCents, 0, 0, FLIP_COSTS, targets);
@@ -113,7 +115,7 @@ function reach({ entry, copies }: Group, stated: boolean, wanted: readonly FlipC
         const guide = entry.guide[stated ? key : wanted[0] ?? key];
         if (!guide) return [];
         const limit = mostAtGuide(guide, targets);
-        return limit === null ? [] : [Math.min(...matches.map(({ listing }) => listing.itemCents + (listing.shippingCents ?? 0))) / limit];
+        return limit === null ? [] : [Math.min(...matches.map(({ listing }) => delivered(listing))) / limit];
     });
     return ratios.length ? Math.min(...ratios) : null;
 }

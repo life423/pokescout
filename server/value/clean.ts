@@ -52,8 +52,11 @@ export function identityProblem(sale: SoldSale, printing: CardPrinting, target: 
     if (numbers.some(number => compareCardNumbers(number, printing.number) === false)) return "wrong-card";
     if (printing.finish !== "reverse-holo" && /\breverse\b/i.test(title)) return "wrong-card";
     if (namesReprint(title, printing.set)) return "wrong-card";
-    // The reprint and the original share a name and number, and the original is worth far more.
-    if (isCrystalCard(printing) && (/\b30th\b/i.test(printing.set) ? /\b(?:aquapolis|skyridge|2003)\b/i : /\b(?:30th|2026)\b/i).test(title)) return "wrong-card";
+    // The reprint and the original share a name and number, and the original is worth far more. Sellers of the reprint often name the original's set too.
+    if (isCrystalCard(printing)) {
+        const reprint = /\b(?:30th|2026)\b/i.test(title);
+        if (/\b30th\b/i.test(printing.set) ? /\b2003\b/.test(title) || !reprint && /\b(?:aquapolis|skyridge)\b/i.test(title) : reprint) return "wrong-card";
+    }
     if (LANGUAGE.test(title)) return "other-language";
     if (LOT.test(title) || read?.lot) return "lot";
     if (ALTERED.test(title) || read?.altered) return "altered";

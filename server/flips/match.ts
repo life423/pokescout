@@ -60,8 +60,11 @@ function namesSet(title: string, set: string): boolean {
     const written = ` ${setKey(title)} `;
     return setSearchNames(set).some(name => written.includes(` ${name} `));
 }
+/** The one card of its name, so sellers write neither its number nor the catch-all set the catalog files it under. */
+export const knownByName = (name: string) => canonicalCatalogName(name) === "ancient mew";
 /** The number as a fraction, the set with the number, or a number only this set could use (SWSH101). */
-function namesPrinting(title: string, { number, set }: CardPrinting): boolean {
+function namesPrinting(title: string, { name, number, set }: CardPrinting): boolean {
+    if (knownByName(name)) return true;
     if (!namesNumber(title, number)) return false;
     const own = normalizeCardNumber(number);
     const fraction = (title.match(/\b[a-z]*\d+[a-z]*\s*\/\s*[a-z]*\d+[a-z]*\b/ig) ?? []).some(value => namesNumber(value, number));

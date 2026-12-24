@@ -5,7 +5,7 @@ import { EbayError } from "../ebay/api.ts";
 import { EBAY_SEARCH_CALL_CAP } from "../ebay/search-budget.ts";
 import { createLimiter } from "../lib/concurrency.ts";
 import { canonicalCatalogName } from "../identity/catalog-name.ts";
-import { TOO_CHEAP, type FlipKind, type FlipPrinting } from "./match.ts";
+import { knownByName, TOO_CHEAP, type FlipKind, type FlipPrinting } from "./match.ts";
 
 // The eBay side of a flip search: one Browse call per card, most valuable card first.
 
@@ -48,6 +48,7 @@ export function numberGroups(cards: readonly FlipCandidate[]): { query: string; 
 /** eBay needs every word outside the brackets and any one inside them. A full number finds the card without its
  * set's name, which on its own would fill the page with the set's other cards. */
 export function flipQuery({ name, number, set }: CardPrinting, target: FlipKind): string {
+    if (knownByName(name)) return canonicalCatalogName(name) + (target.kind === "graded" ? ` ${target.grader} ${target.grade}` : "");
     const slab = target.kind === "graded" ? ` ${target.grader} ${target.grade}` : "";
     // A promo's number ("SWSH020") names its set, and sellers rarely write the catalog's name for it.
     const printing = /^[a-z]{2,}\d+$/i.test(number) ? number : number.includes("/") ? `(${numbers(number).join(",")})` : `${number} ${sellerSetName(set).replace(/[^\p{L}\p{N}&' ]+/gu, " ")}`;

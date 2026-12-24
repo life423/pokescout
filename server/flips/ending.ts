@@ -7,9 +7,9 @@ import { withProviderContext } from "../lib/provider-context.ts";
 import { popularCards } from "../movers/popular.ts";
 import { popularCandidates } from "./catalog.ts";
 import { matchListings, type FlipItem } from "./match.ts";
-import { FLIP_CREDIT_CAP, FLIP_LIVE, mostAtGuide, startFlips, type FlipDependencies, type FlipSearch } from "./run.ts";
+import { delivered, FLIP_CREDIT_CAP, FLIP_LIVE, mostAtGuide, startFlips, type FlipDependencies, type FlipSearch } from "./run.ts";
 import { logStage } from "./stages.ts";
-import { endingParameters, flipParameters, flipQuery, numberGroups, PHOTO_CHECKS, readGroups, type FlipCandidate } from "./search.ts";
+import { endingParameters, flipParameters, flipQuery, numberGroups, readGroups, type FlipCandidate } from "./search.ts";
 
 // Auctions of fast-selling cards that end soon and are still under what the card is worth paying. One eBay call covers
 // about ten cards' auctions. The cards that have one get the usual flip search, which prices them, counts the copies
@@ -23,6 +23,8 @@ export interface EndingDependencies extends FlipDependencies {
     candidates: typeof popularCandidates;
 }
 
+/** However many calls finding auctions took, this many cards can still be priced and photo-checked. Most searches find fewer. */
+const LEAST_CARDS = 4;
 /** Cards whose number has no total or prefix (Ancient Mew 1) can't share a search, so each gets one with its name and set. */
 const OWN_SEARCHES = 4;
 
@@ -31,7 +33,7 @@ function auctionsOf(card: FlipCandidate, items: readonly FlipItem[], now: Date, 
     return matchListings(items, card.printings, { kind: "raw" }, now, quoteShipping, undefined, true).flatMap(({ printing, condition, listing }) => {
         const guide = condition && card.printings.find(entry => entry.printing === printing)!.guide[condition];
         const wanted = card.only?.includes(printing.variant) ?? true;
-        return wanted && listing.auction && guide ? [{ guide, costCents: listing.itemCents + (listing.shippingCents ?? 0), ends: Date.parse(listing.auction.endsAt) }] : [];
+        return wanted && listing.auction && guide ? [{ guide, costCents: delivered(listing), ends: Date.parse(listing.auction.endsAt) }] : [];
     });
 }
 /** The goals each search's log compares, so real auctions show what others would let through. Only the first decides anything. */
@@ -46,8 +48,8 @@ export async function startEndingAuctions(query: string, searchId: string, signa
 
     return within(searchId, async () => {
         const all = await popular(), started = now(), until = new Date(started.getTime() + AUCTION_HOURS * 3_600_000);
-        // What the cards' own lists and the photo checks need stays unspent.
-        const budget = EBAY_SEARCH_CALL_CAP - PRICED_CARDS - PHOTO_CHECKS;
+        // Each card worth a closer look needs a call for its own list and one for a photo check, so those stay unspent.
+        const budget = EBAY_SEARCH_CALL_CAP - LEAST_CARDS * 2;
         let batch = auctionBatch(query) ?? 1, calls = 0, unread = 0, covered = 0, ending: { card: FlipCandidate; items: readonly FlipItem[]; ends: number }[] = [];
         // A batch with nothing worth bidding on spends little, so the search carries on while another batch fits.
         for (;; batch++) {
@@ -67,7 +69,7 @@ export async function startEndingAuctions(query: string, searchId: string, signa
             ending = found.flatMap(({ card, items, auctions }) => {
                 const ends = auctions.filter(auction => isUnder(auction)).map(({ ends }) => ends);
                 return ends.length ? [{ card, items, ends: Math.min(...ends) }] : [];
-            }).sort((a, b) => a.ends - b.ends).slice(0, PRICED_CARDS);
+            }).sort((a, b) => a.ends - b.ends).slice(0, Math.min(PRICED_CARDS, Math.floor((EBAY_SEARCH_CALL_CAP - calls) / 2)));
             if (ending.length || batch * AUCTION_CARDS >= all.length || calls + read.calls > budget || given.soon?.aborted) break;
         }
         const auctions = new Map(ending.map(({ card, items }) => [String(flipParameters(card, { kind: "raw" })), items]));

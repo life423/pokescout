@@ -95,11 +95,17 @@ test("a search eBay calls too large is split until it fits, and one that never f
 
 test("a card whose number has no total gets a search of its own by name and set", async () => {
     const mew = candidate(9);
-    mew.printings[0]!.printing = { ...mew.printings[0]!.printing, name: "Ancient Mew", number: "1", set: "Test Set" };
-    const live = { ...auction(9, 20, 2), title: "Ancient Mew #1 Test Set NM" };
+    mew.printings[0]!.printing = { ...mew.printings[0]!.printing, name: "Mewtwo", number: "1", set: "Test Set" };
+    const live = { ...auction(9, 20, 2), title: "Mewtwo #1 Test Set NM" };
     const { market } = await run([], [], { candidates: async () => ({ cards: [candidate(1), mew], missed: 0 }),
-        browse: async parameters => ({ itemSummaries: parameters.get("sort") === "endingSoonest" && /Ancient Mew 1 Test Set/i.test(parameters.get("q")!) ? [live] : [] }) });
+        browse: async parameters => ({ itemSummaries: parameters.get("sort") === "endingSoonest" && /Mewtwo 1 Test Set/i.test(parameters.get("q")!) ? [live] : [] }) });
     assert.deepEqual([flips(market), market.partial ?? false], [[live.itemId], false]);
+    // Ancient Mew is the only card of its name, and nobody writes the catch-all set it's filed under.
+    const ancient = candidate(9), found = { ...live, title: "Pokémon TCG Ancient Mew Movie Promo NM" };
+    ancient.printings[0]!.printing = { ...mew.printings[0]!.printing, name: "Ancient Mew", set: "Miscellaneous Cards & Products" };
+    const byName = await run([], [], { candidates: async () => ({ cards: [ancient], missed: 0 }),
+        browse: async parameters => ({ itemSummaries: parameters.get("sort") === "endingSoonest" && parameters.get("q") === "ancient mew" ? [found] : [] }) });
+    assert.deepEqual(flips(byName.market), [found.itemId]);
 });
 
 test("a batch with nothing to bid on leads to the next one, while its calls fit", async () => {
@@ -108,11 +114,11 @@ test("a batch with nothing to bid on leads to the next one, while its calls fit"
     const candidates: EndingDependencies["candidates"] = async cards => { batches.push(cards.length); return { cards: [candidate(batches.length)], missed: 0 }; };
     const { market } = await run([live], [], { popular, candidates });
     assert.deepEqual([flips(market), market.next, batches.length], [[live.itemId], "Auctions ending soon 3", 2]);
-    // Several batches fit in the 14 calls that finding auctions may use.
+    // Several batches fit in the 22 calls that finding auctions may use.
     batches.length = 0;
     const wide = Array.from({ length: AUCTION_CARDS }, (_, index) => candidate(index + 101));
     const none = await run([], [], { popular, candidates: async cards => { batches.push(cards.length); return { cards: wide, missed: 0 }; } });
-    assert.ok(none.browsed.length <= EBAY_SEARCH_CALL_CAP - PHOTO_CHECKS * 2, String(none.browsed.length));
+    assert.ok(none.browsed.length <= EBAY_SEARCH_CALL_CAP - 8, String(none.browsed.length));
     assert.ok(batches.length > 1);
     assert.equal(none.market.next, `Auctions ending soon ${batches.length + 1}`);
 });
@@ -124,4 +130,10 @@ test("an auction that meets the auction goals but not the usual ones is still pr
     assert.ok(looser > usual + 100);
     const between = auction(1, (looser - 500) / 100, 2), above = auction(2, (looser - 499) / 100, 2);
     assert.deepEqual((await run([between, above])).checked, [between.itemId]);
+});
+
+test("an auction with no shipping quote costs the usual guess more", async () => {
+    // $116.08 delivered is the limit at $200, and unquoted shipping is taken as $7.
+    const live = auction(1, 109, 2), over = auction(2, 109.5, 2);
+    assert.deepEqual((await run([live, over], [], { quoteShipping: () => null })).checked, [live.itemId]);
 });
