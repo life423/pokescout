@@ -514,7 +514,10 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
         if (small) await details.getByRole("article", { name: /Raichu 14\/102/ }).waitFor({ timeout: 3000 });
         else assert.equal(await page.getByRole("dialog").count(), 0, "nothing covers the page");
         await details.getByRole("heading", { name: "Seller photos" }).waitFor({ timeout: 3000 });
-        assert.deepEqual(await details.evaluate(el => [el.scrollWidth <= el.clientWidth, el.getBoundingClientRect().width <= innerWidth, document.documentElement.scrollWidth <= innerWidth]), [true, true, true], width + ": the listing fits");
+        // Opening rearranges the card, so give a slow machine time to finish before measuring.
+        const fits = () => details.evaluate(el => [el.scrollWidth <= el.clientWidth, el.getBoundingClientRect().width <= innerWidth, document.documentElement.scrollWidth <= innerWidth]);
+        for (let tries = 0; tries < 30 && (await fits()).includes(false); tries++) await page.waitForTimeout(100);
+        assert.deepEqual(await fits(), [true, true, true], width + ": the listing fits");
         if (small) assert.equal(await details.locator("article").getAttribute("id"), null, "the listing in the results is the only one with its id");
         else {
             await page.waitForFunction(() => { const top = document.querySelector('main article[data-expanded="true"]').getBoundingClientRect().top; return top >= 0 && top < innerHeight / 2; }, null, { timeout: 3000 });

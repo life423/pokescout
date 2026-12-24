@@ -52,7 +52,7 @@ test("Find keeps a collector's condition and lands only newly kept photos on the
             const pick = group.getByRole("button", { name: label, exact: true });
             if (width < 1000) await pick.tap();
             else await pick.press("Enter");
-            assert.equal(await pick.getAttribute("aria-pressed"), "true");
+            await group.getByRole("button", { name: label, exact: true, pressed: true }).waitFor();
             assert.ok((await pick.boundingBox()).height >= 44);
         }
         const capture = async name => {
