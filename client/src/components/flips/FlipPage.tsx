@@ -1,13 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { cardFlips, type FlipMarket, type FlipSettings } from "../../../../shared/calculators/market.ts";
 import { isNewQuery, NEW_QUERY, POPULAR_QUERY } from "../../../../shared/flips.ts";
 import { entryState, pushEntry } from "../../back.ts";
 import { closeKeyboard } from "../../keyboard.ts";
 import { Drawer } from "../Drawer";
+import { SmartSearch } from "../SmartSearch.tsx";
 import { FlipCardView } from "./FlipCardView.tsx";
 import { FlipCosts } from "./FlipCosts.tsx";
 import { Checked, FlipResults, More, NewFlips, type Continue } from "./FlipResults.tsx";
-import { Goals, Icon } from "./parts.tsx";
+import { Goals } from "./parts.tsx";
 import { loadFlips, type LoadOptions } from "./load.ts";
 import { readSettings, saveSettings } from "./settings.ts";
 import styles from "./Flips.module.css";
@@ -133,11 +134,9 @@ export function FlipPage({ load = loadFlips }: {
     const card = single ?? (place.card ? entries.find(entry => entry.card.id === place.card) : undefined);
     const openGoals = () => setGoalsOpen(true);
 
-    const box = <form className={styles.search} role="search" onSubmit={(event: FormEvent) => { event.preventDefault(); search(text); }}>
-        <Icon name="search" size={22} />
-        <input type="search" value={text} onChange={event => setText(event.target.value)} placeholder="Set or card name" aria-label="Set or card name" autoComplete="off" enterKeyHint="search" maxLength={200} />
-        <button type="submit" className={styles.primary} aria-disabled={!text.trim()}>Find flips</button>
-    </form>;
+    const box = <SmartSearch text={text} onText={setText} onSearch={search} section="flip" label="Set or card name" placeholder="Set or card name" sets>
+        {ready => <button type="submit" aria-label="Find flips" className={`${styles.primary} ${styles.find}`} aria-disabled={!ready}>Find<span className={styles.wide}> flips</span></button>}
+    </SmartSearch>;
 
     return <div ref={page} className={styles.page}>
         {(atStart ? fresh : market)?.sample && <p className={styles.sample}><b>Sample prices.</b> Real eBay listings aren't connected yet.</p>}

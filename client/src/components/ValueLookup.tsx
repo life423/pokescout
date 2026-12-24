@@ -1,11 +1,10 @@
-import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState } from "react";
 import { findCardForValue, scanCardForValue, type CardFind, type CardScanResult } from "../api";
 import { canScanCards, liveCameraAvailable, photoFromFile, type CardPhoto } from "../photo-capture.ts";
 import { targetLabel } from "../../../shared/market-value.ts";
-import { suggestCards, type CardSuggestion } from "../../../shared/card-text.ts";
-import popular from "../popular-cards.json" with { type: "json" };
 import { closeKeyboard } from "../keyboard.ts";
 import { CameraCapture } from "./CameraCapture";
+import { SmartSearch } from "./SmartSearch";
 import { CardValueLookup } from "./ScanValue";
 import { NEAR_MINT, type ValueSuggestion } from "./CardValue";
 import type { ListedCard } from "../../../shared/movers/types.ts";
@@ -90,8 +89,10 @@ export function ValueLookup({ initialQuery, initialCard }: { initialQuery?: stri
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2" /><rect x="8.5" y="7" width="7" height="10" rx="1.2" /></svg>
                 <span><strong>{scan ? "Scan another card" : "Scan a card"}</strong><small>Hold it in the frame; the photo takes itself</small></span>
             </button>}
-            <CardSearchField value={text} onChange={setText} onSearch={query => { closeKeyboard(); setText(query); void find(query); }} busy={typed?.phase === "finding"}
-                placeholder={scanner ? "Or type it: moonbreon, charizard base set…" : "Charizard base set holo, moonbreon, 1st edition Blastoise PSA 9…"} />
+            <SmartSearch text={text} onText={setText} section="value" label="Card" conditions editions onSearch={query => { closeKeyboard(); setText(query); void find(query); }}
+                placeholder={scanner ? "Or type it: moonbreon" : "Try Blastoise Base Set PSA 9"}>
+                {ready => <button type="submit" className={styles.submit} disabled={!ready || typed?.phase === "finding"} aria-busy={typed?.phase === "finding" || undefined}>{typed?.phase === "finding" ? "Finding…" : <>Check<span className={styles.wide}> value</span></>}</button>}
+            </SmartSearch>
         </div>
 
         {typed?.phase === "finding" && <ValueLoading query={typed.text} />}
@@ -119,44 +120,4 @@ export function ValueLookup({ initialQuery, initialCard }: { initialQuery?: stri
             : <p className={styles.hint}>That card isn't in the price catalog. Try typing its name and set instead.</p>)}
         {idle && <p className={styles.hint}>Want the full grade? <strong>Grade a card</strong> takes the front, back and close-ups.</p>}
     </section>;
-}
-
-const POPULAR = popular.cards.map(card => ({ name: card.name, number: card.number, set: card.set }));
-
-/** One search field with suggestions as you type: nicknames, well-known cards and every Pokémon. Plain code, instant. */
-function CardSearchField({ value, onChange, onSearch, busy, placeholder }: { value: string; onChange: (value: string) => void; onSearch: (value: string) => void; busy: boolean; placeholder: string }) {
-    const [open, setOpen] = useState(false);
-    const [active, setActive] = useState(-1);
-    const id = useId();
-    const suggestions = useMemo(() => suggestCards(value, POPULAR), [value]);
-    const shown = open && suggestions.length > 0 && !(suggestions.length === 1 && suggestions[0]!.value.toLowerCase() === value.trim().toLowerCase());
-    function choose(item: CardSuggestion) { setOpen(false); setActive(-1); onSearch(item.value); }
-    function submit(event: FormEvent) {
-        event.preventDefault();
-        if (shown && active >= 0) { choose(suggestions[active]!); return; }
-        setOpen(false);
-        if (value.trim()) onSearch(value);
-    }
-    function keys(event: KeyboardEvent<HTMLInputElement>) {
-        if (event.key === "ArrowDown" && suggestions.length) { event.preventDefault(); setOpen(true); setActive(index => (index + 1) % suggestions.length); }
-        else if (event.key === "ArrowUp" && shown) { event.preventDefault(); setActive(index => (index <= 0 ? suggestions.length : index) - 1); }
-        else if (event.key === "Escape" && shown) { event.preventDefault(); setOpen(false); setActive(-1); }
-    }
-    return <form className={styles.form} onSubmit={submit} role="search">
-        <div className={styles.field} data-keyboard-top>
-            <label htmlFor={`${id}-input`} className={styles.srOnly}>Card</label>
-            <svg className={styles.searchIcon} viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m15.5 15.5 5 5" /></svg>
-            <input id={`${id}-input`} type="search" value={value} placeholder={placeholder} autoComplete="off" spellCheck={false} enterKeyHint="search"
-                role="combobox" aria-expanded={shown} aria-controls={`${id}-list`} aria-autocomplete="list" aria-activedescendant={shown && active >= 0 ? `${id}-${active}` : undefined}
-                onChange={event => { onChange(event.target.value); setOpen(true); setActive(-1); }} onKeyDown={keys}
-                onFocus={() => setOpen(true)} onBlur={() => setOpen(false)} />
-            {shown && <ul id={`${id}-list`} role="listbox" aria-label="Suggestions" className={styles.suggestions}>
-                {suggestions.map((item, index) => <li key={item.value} id={`${id}-${index}`} role="option" aria-selected={index === active}
-                    onMouseDown={event => { event.preventDefault(); choose(item); }} onMouseEnter={() => setActive(index)}>
-                    <span>{item.label}</span>{item.detail && <small>{item.detail}</small>}
-                </li>)}
-            </ul>}
-        </div>
-        <button type="submit" className={styles.submit} disabled={!value.trim() || busy} aria-busy={busy || undefined}>{busy ? "Finding…" : "Check value"}</button>
-    </form>;
 }

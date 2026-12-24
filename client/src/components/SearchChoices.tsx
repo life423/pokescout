@@ -49,21 +49,21 @@ const gapFor = (card: CardPeek, edition: PhotoEdition, finish: Finish | undefine
 interface ChoiceProps { shown: SearchInput; card: CardPeek | null; /** The lookup is finished, so a missing picture really is missing. */ settled: boolean; /** `typed` keeps a value being typed in its field; a tapped choice becomes a word in the box. */ choose: (kind: Exclude<ChoiceKind, "type">, changes: Partial<SearchInput>, typed?: boolean) => void }
 
 /** The choices for one word of the search, right under the box. */
-export function SearchChoices({ sets, panelRef, kind, onClose, budgetError, listingType, onListingType, ...choice }: ChoiceProps & {
-    sets: { name: string; picks: SetPick[]; loading: boolean; chosen: string; onPick: (choice: ChosenSet) => void }; panelRef: Ref<HTMLDivElement>; kind: ChoiceKind; onClose: () => void; budgetError: string; listingType: ListingType; onListingType: (value: ListingType) => void;
+export function SearchChoices({ sets, panelRef, kind, onClose, budgetError = "", listingType = "buy-now", onListingType = () => {}, gradesOnly, ...choice }: ChoiceProps & {
+    sets: { name: string; picks: SetPick[]; loading: boolean; chosen: string; onPick: (choice: ChosenSet) => void }; panelRef: Ref<HTMLDivElement>; kind: ChoiceKind; onClose: () => void; budgetError?: string; listingType?: ListingType; onListingType?: (value: ListingType) => void; /** Only a grade can be asked for, not a raw condition. */ gradesOnly?: boolean;
 }) {
     const { shown, choose } = choice;
-    const titles: Record<ChoiceKind, string> = { printing: `${sets.name || "Card"} sets`, condition: "Condition", edition: "Which edition?", finish: "Which finish?", price: "Price with shipping", type: "What to search" };
+    const titles: Record<ChoiceKind, string> = { printing: `${sets.name || "Card"} sets`, condition: gradesOnly ? "Graded or not" : "Condition", edition: "Which edition?", finish: "Which finish?", price: "Price with shipping", type: "What to search" };
     const any = kind === "edition" ? { label: "Any edition", on: shown.edition === "any", clear: { edition: "any" } }
         : kind === "finish" ? { label: "Any finish", on: shown.finish === "any", clear: { finish: "any" } }
         : kind === "price" ? { label: "Any price", on: !shown.minPrice && !shown.maxPrice, clear: { minPrice: "", maxPrice: "" } }
-        : kind === "condition" ? { label: "Any condition", on: shown.grader === "raw" && shown.condition === "any", clear: { condition: "any", grader: "raw" } } : null;
+        : kind === "condition" && !gradesOnly ? { label: "Any condition", on: shown.grader === "raw" && shown.condition === "any", clear: { condition: "any", grader: "raw" } } : null;
     return <div ref={panelRef} id="search-option-panel" role="group" aria-label={titles[kind]} data-option={kind} className={styles.panel}>
         <div className={styles.head}><p>{titles[kind]}</p>
             {/* "Any" is an answer even when it already applies, so it always closes the choices. */}
             {any && <button type="button" className={styles.any} aria-pressed={any.on} onClick={() => { if (!any.on) choose(kind as "price", any.clear); onClose(); }}>{any.label}</button>}
             <button type="button" className={styles.close} aria-label="Close options" onClick={onClose}><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16"><path d="M4 10l4-4 4 4" stroke="currentColor" strokeWidth="1.8" fill="none" strokeLinecap="round" /></svg></button></div>
-        {kind === "condition" && <ConditionChoices {...choice} />}
+        {kind === "condition" && <ConditionChoices {...choice} gradesOnly={gradesOnly} />}
         {kind === "edition" && <EditionChoices {...choice} />}
         {kind === "finish" && <FinishChoices {...choice} />}
         {kind === "price" && <PriceChoices {...choice} error={budgetError} />}
@@ -112,13 +112,13 @@ function FinishChoices({ shown, card, settled, choose }: ChoiceProps) {
         {views.some(view => view.sources.length && !view.exact) && <p className={styles.note}>Same photo, with the shine added.</p>}</>;
 }
 
-function ConditionChoices({ shown, card, settled, choose }: ChoiceProps) {
+function ConditionChoices({ shown, card, settled, choose, gradesOnly }: ChoiceProps & { gradesOnly?: boolean }) {
     const graded = shown.grader !== "raw";
     const extra = (["lightly-played-or-better", "moderately-played-or-better"] as const).filter(value => shown.condition === value);
     return <>
         <div className={styles.graders} role="group" aria-label="Card type">{["raw", "PSA", "CGC", "BGS"].map(grader => <button key={grader} type="button" aria-pressed={shown.grader === grader}
             onClick={() => choose("condition", grader === "raw" ? { grader, condition: shown.condition } : { grader, grade: labelGrades(grader).includes(shown.grade) ? shown.grade : "9", condition: "any" })}>{grader === "raw" ? "Ungraded" : grader}</button>)}</div>
-        {graded ? <GradeChoices shown={shown} card={card} settled={settled} choose={choose} /> : <>
+        {graded ? <GradeChoices shown={shown} card={card} settled={settled} choose={choose} /> : !gradesOnly && <>
             <div className={styles.tiles} data-wear="">{WEAR.map(([condition, note], wear) => <button key={condition} type="button" className={styles.wear} style={{ "--m": `${34 - wear * 5}%` } as CSSProperties} aria-label={conditionNames[condition]}
                 aria-pressed={shown.condition === condition} onClick={() => choose("condition", { grader: "raw", condition })}><WornCard wear={wear} /><span><b>{conditionNames[condition]}</b><small>{note}</small></span></button>)}</div>
             <div className={styles.wide}>{(["mint-or-near-mint", "exclude-damaged", ...extra] as const).map(condition => <button key={condition} type="button" className={styles.wear} style={{ "--m": "20%" } as CSSProperties}

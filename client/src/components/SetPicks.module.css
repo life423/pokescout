@@ -36,3 +36,16 @@ span.picture { background: var(--surface-raised); box-shadow: inset 0 0 0 1px va
     .pick b { margin-top: 7px; font-size: .8125rem; }
     .pick small { font-size: .8125rem; }
 }
+/* A whole set can be 200 cards, so they scroll inside the panel. */
+.picks[data-scroll] { max-height: min(62vh, 40rem); margin-inline: -8px; padding: 4px 8px 12px; overflow-y: auto; }
+/* What finishes the word being typed. A set is a few of its cards, a card is one. */
+.suggest { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr)); gap: 4px 10px; margin: 0; padding: 0; list-style: none; }
+.suggest li { display: flex; align-items: center; gap: 14px; min-height: 76px; padding: 8px 12px; border-radius: 14px; cursor: pointer; }
+.suggest li:hover, .suggest li[aria-selected="true"], .suggest li:first-child:not([aria-selected] ~ li[aria-selected="true"]) { background: var(--surface-raised); }
+.suggest b { display: block; font-size: 1.0625rem; line-height: 1.25; font-weight: 600; }
+.suggest small { display: block; margin-top: 3px; color: var(--text-soft); font-size: .875rem; }
+.suggest mark { background: none; color: var(--foil-cyan); }
+.stack { position: relative; flex: none; width: 76px; height: 60px; }
+.stack img { position: absolute; left: 17px; top: 1px; width: 42px; aspect-ratio: 63 / 88; object-fit: cover; border-radius: 3px; box-shadow: 0 2px 8px color-mix(in oklab, var(--bg) 80%, transparent); transform-origin: 50% 130%; }
+.stack[data-kind="set"] img:nth-child(1):not(:last-child) { transform: rotate(-18deg); }
+.stack[data-kind="set"] img:nth-child(3) { transform: rotate(18deg); }

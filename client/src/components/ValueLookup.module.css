@@ -71,3 +71,4 @@
 }
 /* Phones keep the button beside the field, so the suggestions never cover it. */
 @media (max-width: 30rem) { .submit { padding: 0 var(--space-3); font-size: var(--text-sm); } .field input { padding-right: var(--space-2); } }
+.wide { white-space: pre; } @media (max-width: 40rem) { .wide { display: none; } }

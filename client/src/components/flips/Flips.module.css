@@ -296,3 +296,5 @@ i[data-part="keep"] { background: var(--deal); }
 }
 @media (prefers-reduced-motion: reduce) { .loading span { animation: none; } }
 @media (forced-colors: active) { .bar i, .dt i { forced-color-adjust: none; } }
+.find { min-height: 54px; border-radius: 15px; }
+.wide { white-space: pre; } @media (max-width: 40rem) { .wide { display: none; } }
