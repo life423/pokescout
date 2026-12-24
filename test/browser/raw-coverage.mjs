@@ -415,7 +415,7 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
                     window.reviewFixture = () => Object.entries(outcome.reviews).forEach(([listingId, entry], i) => send({ type: "reviewed", listingId, entry, completed: i + 1 }));
                     window.finishFixture = () => {
                         if (disconnect) {
-                            disconnect = false;
+                            disconnect = false; window.reviewFixture();
                             controller.error(new TypeError("network error"));
                             return;
                         }
@@ -473,12 +473,16 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
             const alert = page.getByRole("alert");
             await alert.waitFor({ timeout: 3000 });
             assert.match(await alert.innerText(), /Connection lost/);
+            // The copies found before the connection dropped stay in view, and nothing is called a deal.
+            await page.getByRole("button", { name: "Open the listing: Moderately played, $19.99" }).waitFor({ timeout: 3000 });
+            assert.equal(await page.getByText("✓ Best deal").count(), 0);
             assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
             assert.equal(await page.getByText(/No matching listing|No matching offers passed|Try search again/).count(), 0);
             const resume = alert.getByRole("button", { name: /^Resume .*search$/ });
             if (width < 500) await resume.tap({ timeout: 3000 });
             else await resume.press("Enter", { timeout: 3000 });
-            await page.getByText(/0 of 549 listings checked/).first().waitFor({ timeout: 3000 });
+            // The drop can swallow the last check sent before it.
+            await page.getByText(/[12] of 549 listings checked/).first().waitFor({ timeout: 3000 });
             assert.deepEqual(await page.evaluate(() => window.searchRequests), ["offline", "offline"]);
             await page.evaluate(() => window.finishFixture());
         }

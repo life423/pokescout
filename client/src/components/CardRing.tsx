@@ -8,10 +8,13 @@ import styles from "./CardRing.module.css";
 
 // Cards to beat on a phone: the same stacks, on a ring. The one in front is large enough to see. When a cheaper copy takes
 // the top of a stack the ring turns to it; a swipe or a tap on a price turns it by hand, and it then stays put until the
-// search has its winner. A tap on the front card opens its listing.
-const SHORT: Record<string, string> = { "Near mint or better": "NM+", "Near mint": "NM", "Lightly played": "LP", "Moderately played": "MP", "Heavily played": "HP", "Heavy wear": "Heavy" };
-/** Copies drawn in each stack. */
-const DRAWN = 5;
+// search has its winner. A tap on the front card opens its listing,
+// and a tap on a card beside it brings that one to the front.
+const SHORT: Record<string, string> = { "Near mint or better": "NM+", "Near mint": "NM", "Lightly played": "LP", "Moderately played": "MP", "Heavily played": "HP", "Heavy wear": "HP" };
+/** Copies drawn in each stack. Stacks stay small; the count under the front card says how many there are. */
+const DRAWN = 4;
+/** The button for this stack says HP; this says what else is in it. */
+const FULL: Record<string, string> = { "Heavy wear": "HP or damaged" };
 const SWIPE_PX = 28;
 /** A finger that moved this far was not tapping, even when it came back. */
 const TAP_PX = 10;
@@ -65,6 +68,7 @@ export function CardRing({ spots, listings, photos, left, bestId, unchecked = 0,
 
     const lead = landed[front]![0], size = landed[front]!.length, won = crowned !== undefined && lead === crowned;
     const gap = lead && crowned && !won ? compare(lead, crowned) : null;
+    const verdict = lead && [!lead.delivered && "+ ship", isBeaten(landed, front) ? "A better card costs less" : gap && `${gap.price}, ${gap.condition}`].filter(Boolean).join(", ");
     const open = (id: string) => { turnTo(front); onOpen?.(id); };
     return <section ref={section} className={styles.ring} aria-label="Cards to beat">
         <div className={styles.head}>
@@ -77,6 +81,12 @@ export function CardRing({ spots, listings, photos, left, bestId, unchecked = 0,
                 const moved = swipe.current === null ? 0 : event.clientX - swipe.current;
                 if (Math.abs(moved) > SWIPE_PX) turnTo(front + (moved < 0 ? 1 : -1));
                 settle(event);
+            }}
+            onClick={event => {
+                // A tap beside the front card. The price buttons do the same by keyboard.
+                const from = pressed.current, box = event.currentTarget.getBoundingClientRect(), half = event.currentTarget.querySelector<HTMLElement>("[data-seat]")!.offsetWidth / 2;
+                const away = from ? from.x - box.left - box.width / 2 : 0;
+                if (Math.abs(away) > half && (away > 0 || count > 2)) turnTo(front + Math.sign(away));
             }}>
             {spots.map(({ name }, spot) => <div key={name} className={styles.seat} aria-hidden="true" data-seat={seat(spot)} data-won={crowned?.spot === spot || undefined}>
                 <div className={styles.stack}>
@@ -87,18 +97,22 @@ export function CardRing({ spots, listings, photos, left, bestId, unchecked = 0,
             </div>)}
             {flying && <><span className={styles.seat} data-rest data-seat={seat(flying.spot)} /><Photo copy={flying} lead={leads} className={styles.flight} /></>}
             {/* A key press has no finger behind it, so it opens whatever is in front. */}
-            {lead && onOpen && <button type="button" className={styles.open} aria-label={copyLabel(spots[front]!, lead)} onClick={event => { const id = event.detail === 0 ? lead.id : pressed.current?.id; if (id) open(id); }} />}
+            {lead && onOpen && <button type="button" className={styles.open} aria-label={copyLabel(spots[front]!, lead)} onClick={event => { const id = event.detail === 0 ? lead.id : pressed.current?.id; if (id) open(id); }}>
+                <svg className={styles.cue} aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7" /></svg>
+            </button>}
         </div>
         <div className={styles.now}>
-            <p>{lead && <Price key={front} value={lead.price} />}<span>{spots[front]!.name}</span></p>
-            <p>{won ? <em>✓ Best deal</em> : !lead ? left ? "None yet" : "None found"
-                : [!lead.delivered && "+ ship", isBeaten(landed, front) ? "A better card costs less" : gap ? `${gap.price}, ${gap.condition}` : size === 1 ? "1 copy" : `Cheapest of ${size}`].filter(Boolean).join(" · ")}</p>
+            <p data-beaten={!won && isBeaten(landed, front) || undefined}>{lead && <Price key={front} value={lead.price} />}<span>{FULL[spots[front]!.name] ?? spots[front]!.name}</span></p>
+            {/* The verdict first, then how many copies it is based on. */}
+            <p>{!lead ? left ? "None yet" : "None found" : <>
+                {won ? <em>✓ Best deal</em> : verdict && <><b>{verdict}</b><i aria-hidden="true">·</i></>}
+                <span key={`${front}:${size}`} data-count>{size === 1 ? "1 copy" : `${size} copies`}</span></>}</p>
         </div>
         <ul className={styles.prices} style={{ "--spots": count } as CSSProperties}>
             {spots.map(({ name }, spot) => {
                 const top = landed[spot]![0], best = crowned?.spot === spot;
                 return <li key={name} data-won={best || undefined}><button type="button" aria-label={[name, top ? `${money(top.price)}${top.delivered ? "" : " plus shipping"}` : "none yet", best && "best deal"].filter(Boolean).join(", ")} aria-pressed={spot === front} data-beaten={!best && isBeaten(landed, spot) || undefined} onClick={() => turnTo(spot)}>
-                    <span>{SHORT[name] ?? name}{top && !top.delivered && " + ship"}</span>{top ? <Price value={top.price} /> : <strong>–</strong>}
+                    <span>{best && "✓ "}{SHORT[name] ?? name}{top && !top.delivered && " + ship"}</span>{top ? <Price value={top.price} /> : <strong>–</strong>}
                 </button></li>;
             })}
         </ul>

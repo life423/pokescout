@@ -27,7 +27,7 @@ import { orbitHandlers, useSearchOrbit } from "../orbit.ts";
 import { foilTilt } from "../foil.ts";
 import { SearchProgress } from "./SearchProgress";
 import { startCheck, type CheckedPhoto, type PricedListing } from "../search-progress-view";
-import { searchSpots } from "../cards-to-beat";
+import { leftToCheck, searchSpots } from "../cards-to-beat";
 import { CardsToBeat } from "./CardsToBeat";
 import { SearchButton } from "./SearchButton";
 import { StatusIcon } from "./StatusIcon";
@@ -924,6 +924,10 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
             {!busy && <button type="button" className={`${styles.textButton} ${styles.nextStep}`}
                 onClick={() => void (canReattach ? continueWorkflow() : resumeId && !result ? resumeSearch() : search())}>{canReattach || resumeId && !result ? resumeLabel() : "Try search again"}</button>}
         </div>}
+        {/* A search that was cut off or stopped keeps what it had, without calling a deal. */}
+        {!busy && freshResults && !displayedCompletion && (canReattach || searchStopped) && checkedPhotos.length > 0 && pricedListings.length > 1 &&
+            <div className={styles.finishedSpots}><CardsToBeat spots={spots} listings={pricedListings} photos={checkedPhotos} onOpen={setOpenId}
+                left={leftToCheck({ planned: plannedChecks, identified: identifiedCount, matched: matchedCount, assessed: assessedCount, graded, choosing: true })} /></div>}
         {result && !choosingPrinting && !(error && !completion && !recommendations.length) && <section className={styles.results} aria-label="Search results">
             <div className={styles.resultsHeader}><div><h2 ref={resultsHeading} tabIndex={-1}>{busy ? recommendations.length ? graded ? "Verified copies so far" : "Copies that passed so far" : "Comparing current listings" : !freshResults ? "Previous search results" : ranked?.recommendations.length ? completion === "complete" ? "Your best deals" : graded ? "Verified copies" : "Copies that passed" : remaining.length ? "Listings found" : graded ? "No verified match" : incompleteRaw ? "Search incomplete" : form.condition === "mint" ? "No Mint copy passed the checks" : "No matching listing in this search"}</h2><p>{result.query}</p></div><p className={styles.timestamp}>Checked {time(result.checkedAt)}<br />{result.searched} listings scanned · {result.detailChecks} detail checks</p></div>
             {(changed || destinationChanged || !resultCriteria) && <p className={styles.notice} role="status">{destinationChanged ? "Shipping destination changed." : "Your search details have changed."} Search again for updated results.</p>}

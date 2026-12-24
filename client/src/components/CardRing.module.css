@@ -11,6 +11,7 @@
 .stage[data-pair] { translate: -32px 0; }
 .stage > * { pointer-events: none; }
 .stage > .open { position: absolute; z-index: 10; top: 14px; left: 50%; width: var(--card); aspect-ratio: 138 / 188; margin-left: calc(var(--card) / -2); padding: 0; border: 0; border-radius: 9px; background: none; pointer-events: auto; cursor: pointer; touch-action: pan-y; -webkit-tap-highlight-color: transparent; }
+.cue { position: absolute; right: 7px; bottom: 7px; box-sizing: border-box; width: 26px; height: 26px; padding: 6px; border-radius: 50%; background: var(--scrim-strong); color: var(--text); }
 .open:focus-visible { outline: 2px solid var(--focus); outline-offset: 5px; }
 .seat, .flight { position: absolute; top: 14px; left: 50%; width: var(--card); aspect-ratio: 138 / 188; margin-left: calc(var(--card) / -2); }
 .seat { transform-style: preserve-3d; transition: transform 620ms cubic-bezier(.3, .9, .25, 1), filter 620ms; }
@@ -23,7 +24,7 @@
 .seat[data-seat="0"] .stack { transform: rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, -7deg)); }
 .stack img, .flight, .empty, .foil { box-sizing: border-box; border-radius: 9px; }
 .stack img, .flight { object-fit: cover; background: var(--surface-raised); box-shadow: 0 0 0 1px var(--border-control); }
-.stack img { position: absolute; inset: 0; width: 100%; height: 100%; transform: translate3d(calc(var(--i) * 6px), calc(var(--i) * -3px), calc(var(--i) * -9px)); filter: brightness(calc(1 - var(--i) * .17)); transition: transform 360ms var(--ease-out), filter 360ms; }
+.stack img { position: absolute; inset: 0; width: 100%; height: 100%; transform: translate3d(calc(var(--i) * 4px), calc(var(--i) * -2px), calc(var(--i) * -6px)); filter: brightness(calc(1 - var(--i) * .09)); transition: transform 360ms var(--ease-out), filter 360ms; }
 .stack img[data-lead] { box-shadow: 0 0 0 1px var(--border-control), var(--lift); }
 .empty { position: absolute; inset: 0; border: 1.5px dashed var(--border-control); }
 .flight { z-index: 9; box-shadow: 0 0 0 1px var(--border-control), var(--lift-strong); }
@@ -32,18 +33,23 @@
 .seat[data-seat="0"] .foil { opacity: calc(var(--lit, 0) * .34); }
 
 /* Only the search's own winner wears mint and the foil edge, once everything is checked. */
-.seat[data-won][data-seat="0"] { transform: translate3d(0, -4px, 46px); }
+.seat[data-won][data-seat="0"] { transform: translate3d(0, 0, 26px); }
 .seat[data-won] .stack { animation: turn 1100ms cubic-bezier(.2, .8, .2, 1); }
-.seat[data-won] img[data-lead] { padding: 3px; background: var(--foil); box-shadow: 0 0 0 2px var(--deal), 0 26px 60px -8px color-mix(in oklch, var(--deal) 60%, transparent); }
+.seat[data-won] img[data-lead] { padding: 2px; background: var(--foil); box-shadow: 0 0 0 1.5px var(--deal), 0 14px 34px -14px color-mix(in oklch, var(--deal) 45%, transparent); }
 .seat[data-won][data-seat="0"] .foil { opacity: calc(.16 + var(--lit, 0) * .18); animation: sweep 1500ms ease-out; }
 @keyframes turn { from { transform: rotateY(-70deg); } }
 @keyframes sweep { from { opacity: .95; background-position: 0 0, 160% 0; } }
 
 .now { display: grid; justify-items: center; align-content: start; gap: 2px; height: 58px; }
-.now p { display: flex; align-items: baseline; gap: 10px; margin: 0; white-space: nowrap; }
+.now p { display: flex; align-items: baseline; gap: 8px; margin: 0; white-space: nowrap; }
 .now p + p { min-height: 24px; align-items: center; color: var(--quiet-action); font-size: var(--text-sm); }
 .now strong { color: var(--text); font-size: 1.625rem; font-weight: 750; font-stretch: 85%; line-height: 1.2; font-variant-numeric: tabular-nums; }
 .now span { color: var(--text-soft); font-size: var(--text-sm); font-weight: 650; }
+.now [data-beaten] strong { color: var(--quiet-action); }
+.now b { color: var(--text); font-weight: 650; }
+.now i { font-style: normal; }
+.now [data-count] { color: var(--quiet-action); font-weight: 500; animation: tick 420ms var(--ease-out); }
+@keyframes tick { from { color: var(--link); transform: translateY(-5px); } }
 .now em { padding: 2px 10px; border-radius: var(--radius-pill); background: var(--deal); color: var(--on-deal); font-size: var(--text-sm); font-style: normal; font-weight: 750; }
 
 .prices { display: grid; grid-template-columns: repeat(var(--spots), minmax(0, 1fr)); margin: 0; padding: 3px; border-radius: 12px; background: var(--layer-1); list-style: none; }
@@ -53,9 +59,10 @@
 .prices button[aria-pressed="true"] { background: var(--surface-selected-strong); }
 .prices button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .prices button[data-beaten] strong { color: var(--quiet-action); }
-.prices [data-won] button { background: var(--surface-raised); box-shadow: inset 0 0 0 1.5px var(--deal); }
+/* The outline marks the winner, the fill marks what is in front. */
+.prices [data-won] button { box-shadow: inset 0 0 0 1.5px var(--deal); }
 
 /* The smallest phones: the count goes under the title, and the ring draws in. */
 @media (max-width: 23rem) { .head { flex-direction: column; align-items: flex-start; } .head p { min-height: 26px; text-align: left; } }
 @media (max-width: 22rem) { .ring { --card: 124px; --beside: 84px; } .seat, .flight, .stage > .open { top: 22px; } }
-@media (prefers-reduced-motion: reduce) { .seat, .stack, .stack img, .foil, .prices button { transition: none; } .seat[data-won] .stack, .seat[data-won] .foil { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .seat, .stack, .stack img, .foil, .prices button { transition: none; } .seat[data-won] .stack, .seat[data-won] .foil, .now [data-count] { animation: none; } }
