@@ -17,7 +17,7 @@ const id = (index: number) => `v1|${120000000000 + index}|0`;
 const request = { name: "Mewtwo", number: "10/102", set: "Base Set", edition: "unlimited", finish: "holo", condition: "any" };
 function listing(index: number, price: number): ListingDetails {
     return { id: id(index), title: "1999 Mewtwo 10/102 Base Set Unlimited Holo", url: `https://www.ebay.com/itm/${120000000000 + index}`,
-        images: ["front", "back"].map(side => `https://i.ebayimg.com/images/g/${index}${side}/s-l1600.jpg`), price, shipping: 0, shippingDestination: "76133",
+        images: ["front", "back"].map(side => `https://i.ebayimg.com/images/g/${index}${side}/s-l1600.jpg`), price, shipping: 0, shippingDestination: "10001",
         buyingOption: "FIXED_PRICE", bids: 0, endTime: null, availability: "ACTIVE", retrievedAt: at, fromSearchSummary: true,
         seller: { username: "fixture-" + index, feedbackPercentage: 99.9, feedbackScore: 1000 }, condition: "Ungraded", cardCondition: null, conditionNotes: [],
         aspects: { "Card Name": "Mewtwo", "Card Number": "10/102", Set: "Base Set", Language: "English", Finish: "Holo", Edition: "Unlimited", Graded: "No" } } as ListingDetails;
@@ -30,7 +30,7 @@ function review(details: ListingDetails, condition = "near-mint", questions: str
         photoCoverage: { attempted: 2, failed: 0, omitted: 0, duplicates: 0 }, reviewStage: "condition", identityStatus: "confirmed", conditionStatus: "complete", limitations: "",
         conditionAssessment: { condition, grade, cgcGrade: grade, confidence: "high", coverage: { front: true, back: true, surface: true }, summary: "",
             findings: [{ area: "edges", detail: "Edge wear", photoIndices: [2], severity: "minor" }] },
-        refreshedTerms: { price: details.price, shipping: 0, total: details.price, shippingDestination: "76133", checkedAt: at, availability: "ACTIVE" } } as ListingReview;
+        refreshedTerms: { price: details.price, shipping: 0, total: details.price, shippingDestination: "10001", checkedAt: at, availability: "ACTIVE" } } as ListingReview;
 }
 const card = { id: 3, name: "Mewtwo", number: "10", total_set_number: "102", rarity: "Holo Rare", set: { id: 1, name: "Base Set" }, prices: [{ variant: "Holofoil" }] };
 const catalog: typeof resolvePkmnPricesCatalog = (query, signal) => resolvePkmnPricesCatalog(query, signal, { get: async path =>
@@ -39,7 +39,7 @@ const catalog: typeof resolvePkmnPricesCatalog = (query, signal) => resolvePkmnP
 async function saved(rows: ListingDetails[], reviews: ListingReview[], { criteria = {}, evaluation = null as DealEvaluation | null, extra = {}, unread = [] as string[],
     entry = (result: ListingReview): ReviewEntry => ({ result }) } = {}) {
     const captured: AskSummary[] = [];
-    await createAskSaver({ destination: () => "76133", now: () => new Date(at), ambiguous: () => new Set(), catalog,
+    await createAskSaver({ destination: () => "10001", now: () => new Date(at), ambiguous: () => new Set(), catalog,
         summary: async key => rows.find(row => row.id === key) ?? null, save: row => { captured.push(row); }, ...extra })(searchId, {
         criteria: parseCardSearch({ ...request, ...criteria }), evaluation, reviews: Object.fromEntries(reviews.map(row => [row.listingId, entry(row)])) },
         { totalFound: 240, searched: 60, verified: [], candidates: [...rows.map(row => row.id), ...unread].map(key => ({ id: key })) } as any);
@@ -53,7 +53,7 @@ test("a search with no picks still saves the day's asking prices from every copy
     assert.deepEqual(brief(captured), [["NM", 100, 110, 3]]);
     assert.deepEqual(captured[0]!.supply, { found: 240, loaded: 60, unchecked: 2 });
     assert.equal(captured[0]!.printing.catalogId, "pkmnprices-3");
-    assert.doesNotMatch(JSON.stringify(captured), /fixture-|76133|https:|listingId|photos/);
+    assert.doesNotMatch(JSON.stringify(captured), /fixture-|10001|https:|listingId|photos/);
     // A later search the same day takes the day's row; the next day and another condition get their own.
     const key = (change: Partial<AskSummary>) => askDayObservation({ ...captured[0]!, ...change }).key;
     assert.equal(key({ lowest: 107, asOf: "2026-11-27T23:00:00.000Z" }), key({}));

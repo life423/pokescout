@@ -12,7 +12,7 @@ function auction() {
     return {
         itemId, title: "Mewtwo holo", buyingOptions: ["AUCTION", "FIXED_PRICE"], listingMarketplaceId: "EBAY_US",
         itemEndDate: new Date(Date.now() + 300_000).toISOString(), bidCount: 0, price: usd("99.99"), minimumPriceToBid: usd("10.00"),
-        shippingOptions: [{ shippingCost: usd("2.00"), shippingCostType: "CALCULATED", shipToLocationUsedForEstimate: { country: "US", postalCode: "7****" } }],
+        shippingOptions: [{ shippingCost: usd("2.00"), shippingCostType: "CALCULATED", shipToLocationUsedForEstimate: { country: "US", postalCode: "1****" } }],
     };
 }
 
@@ -26,7 +26,7 @@ function config(t: TestContext, values: Record<string, string>) {
 
 test("reminder rereads live auction terms on the auction's own uncapped call count and uses the opening minimum", async t => {
     offlineEbayCredentials(t);
-    config(t, { EBAY_SHIP_TO_ZIP: "76133" });
+    config(t, { EBAY_SHIP_TO_ZIP: "10001" });
     let browse = 0;
     t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
         assert.equal(new URL(url).hostname, "api.ebay.com");
@@ -34,7 +34,7 @@ test("reminder rereads live auction terms on the auction's own uncapped call cou
         assert.equal(init.method ?? "GET", "GET");
         if (url.includes("/analytics/")) return offlineBrowseLimits();
         assert.match(url, /\/buy\/browse\/v1\/item\//);
-        assert.match(new Headers(init.headers).get("X-EBAY-C-ENDUSERCTX")!, /76133/);
+        assert.match(new Headers(init.headers).get("X-EBAY-C-ENDUSERCTX")!, /10001/);
         return Response.json(++browse === 1 ? auction() : { ...auction(), bidCount: 1, currentBidPrice: usd("10.00"), minimumPriceToBid: usd("10.50") });
     });
     const first = await readSniperQuote(itemId, "reminder");
@@ -54,7 +54,7 @@ test("reminder rereads live auction terms on the auction's own uncapped call cou
 });
 
 test("sandbox checks first bid and existing bidder with distinct tokens, and preserves unknown terms", async t => {
-    config(t, { EBAY_SANDBOX_APP_ACCESS_TOKEN: "fixture-app", EBAY_SANDBOX_USER_ACCESS_TOKEN: "fixture-buyer", EBAY_SHIP_TO_ZIP: "76133" });
+    config(t, { EBAY_SANDBOX_APP_ACCESS_TOKEN: "fixture-app", EBAY_SANDBOX_USER_ACCESS_TOKEN: "fixture-buyer", EBAY_SHIP_TO_ZIP: "10001" });
     let offerStatus = 404, errorId = 120033;
     let listing: Record<string, unknown> = auction();
     const requests: string[] = [];
