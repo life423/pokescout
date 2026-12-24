@@ -103,10 +103,18 @@
         radial-gradient(70% 520px at 8% -80px, oklch(86.5% 0.115 207 / 0.16), transparent 70%),
         radial-gradient(60% 600px at 96% -40px, oklch(80.5% 0.09 293 / 0.18), transparent 70%),
         radial-gradient(50% 500px at 50% 110%, oklch(82.3% 0.11 346 / 0.09), transparent 70%);
+    /* Check value is lit in its own gold instead of cyan and pink. */
+    --bg-ambient-value:
+        radial-gradient(70% 520px at 8% -80px, oklch(78% 0.15 84 / 0.2), transparent 70%),
+        radial-gradient(60% 600px at 96% -40px, oklch(80.5% 0.09 293 / 0.18), transparent 70%),
+        radial-gradient(50% 500px at 50% 110%, oklch(78% 0.15 84 / 0.08), transparent 70%);
 
-    /* Each section owns one foil color, shown only on its active nav item. Pink is kept for the shop. */
+    /* Each section owns one foil color, shown on its active nav item and its page's own accents. Pink is kept for the shop. */
     --section-find: var(--foil-cyan);
     --section-value: var(--foil-gold);
+    /* Gold as a fill and as light. A see-through gold over the violet surfaces turns gray, so the fill is a deep gold of its own. */
+    --value-deep: oklch(29% 0.05 88);
+    --value-glow: oklch(80% 0.15 88 / 0.4);
     --section-grade: var(--foil-lavender);
     --section-shop: var(--foil-pink);
     --section-flip: var(--verified);

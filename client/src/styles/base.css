@@ -64,6 +64,7 @@ body {
     color: var(--text);
     font: 400 var(--text-md) / 1.5 var(--font);
 }
+body:has(nav[data-section="value"]) { --bg-ambient: var(--bg-ambient-value); }
 
 button,
 input,

@@ -81,7 +81,7 @@ export function ValueLookup({ initialQuery, initialCard }: { initialQuery?: stri
             onUpload={() => { setCamera(false); fileInput.current?.click(); }} />}
 
         <header className={styles.intro}>
-            <h2 id="value-title">Check a card's value</h2>
+            <h2 id="value-title">Check a card's <span className={styles.gold}>value</span></h2>
             <p className={styles.lede}>{scanner ? "Scan the card or type it. Two prices come up side by side: TCGplayer's, and ours from what copies recently sold for on eBay. Both come from PKMNPrices, a card price service."
                 : "Type any card the way you'd say it: a name and set, a card number, even a nickname. Two prices come up side by side: TCGplayer's, and ours from what copies recently sold for on eBay. Both come from PKMNPrices, a card price service."}</p>
         </header>

@@ -2,14 +2,16 @@
 .lookup { display: grid; gap: var(--space-5); padding: var(--space-5) 0 var(--space-7); }
 .intro { display: grid; gap: var(--space-2); max-width: 46rem; }
 .intro h2 { font-size: clamp(var(--text-xl), 2.4vw + 1rem, 2.75rem); font-weight: 780; letter-spacing: -.025em; line-height: 1.08; }
+/* Gold is money and value everywhere; on this page it marks where to start. Tints are mixed in oklab, because oklch turns gold over violet pink. */
+.gold { color: var(--section-value); }
 .lede { color: var(--text-soft); font-size: clamp(var(--text-md), .4vw + .9rem, 1.1875rem); line-height: 1.5; }
 .ways { display: grid; gap: var(--space-3); }
 
 .form { display: flex; gap: var(--space-2); }
 .field { position: relative; flex: 1; min-width: 0; }
-.searchIcon { position: absolute; left: var(--space-4); top: 50%; translate: 0 -50%; width: 22px; height: 22px; fill: none; stroke: var(--text-muted); stroke-width: 2; stroke-linecap: round; pointer-events: none; }
-.field input { width: 100%; min-height: 60px; padding: 0 var(--space-4) 0 calc(var(--space-4) + 32px); border: 1px solid var(--border-control); border-radius: var(--radius-card);
-    background: var(--surface); color: var(--text); font: inherit; font-size: var(--text-lg); }
+.searchIcon { position: absolute; left: var(--space-4); top: 50%; translate: 0 -50%; width: 22px; height: 22px; fill: none; stroke: var(--section-value); stroke-width: 2; stroke-linecap: round; pointer-events: none; }
+.field input { width: 100%; min-height: 60px; padding: 0 var(--space-4) 0 calc(var(--space-4) + 32px); border: 1px solid color-mix(in oklab, var(--section-value) 60%, var(--border-control)); border-radius: var(--radius-card);
+    background: var(--surface); box-shadow: 0 0 34px -6px var(--value-glow); color: var(--text); font: inherit; font-size: var(--text-lg); }
 .field input::placeholder { color: var(--text-muted); }
 .field input:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .submit { flex: none; min-height: 60px; padding: 0 var(--space-6); border: 0; border-radius: var(--radius-card);
@@ -44,12 +46,12 @@
 .problem { color: var(--error-text); font-size: var(--text-md); }
 .srOnly { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
-/* Phones and tablets only: the scan button leads, big, in thumb reach, foil-edged. */
-.scan { display: flex; align-items: center; gap: var(--space-4); width: 100%; min-height: 76px; padding: var(--space-3) var(--space-5); border: 1px solid var(--border-selected);
-    border-radius: var(--radius-card); background: var(--surface-selected); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
-.scan:hover { background: var(--surface-hover); }
+/* Phones and tablets only: the scan button leads, big, in thumb reach, in gold. */
+.scan { display: flex; align-items: center; gap: var(--space-4); width: 100%; min-height: 76px; padding: var(--space-3) var(--space-5); border: 1px solid color-mix(in oklab, var(--section-value) 50%, transparent);
+    border-radius: var(--radius-card); background: var(--value-deep); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.scan:hover { background: color-mix(in oklab, var(--section-value) 8%, var(--value-deep)); }
 .scan:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.scan svg { flex: none; width: 34px; height: 34px; fill: none; stroke: var(--foil-cyan); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.scan svg { flex: none; width: 34px; height: 34px; fill: none; stroke: var(--section-value); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .scan span { display: grid; gap: 2px; }
 .scan strong { font-size: var(--text-lg); font-weight: 750; letter-spacing: -.01em; }
 .scan small { color: var(--text-soft); font-size: var(--text-sm); }

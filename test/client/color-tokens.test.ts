@@ -96,7 +96,7 @@ test("every text color reads on every surface (WCAG 2 AA and APCA)", () => {
 });
 
 test("text placed on filled colors reads", () => {
-    for (const [text, fill] of [["on-deal", "deal"], ["on-primary", "primary"], ["grade-label-ink", "grade-label"], ["grade-label-muted", "grade-label"]]) {
+    for (const [text, fill] of [["on-deal", "deal"], ["on-primary", "primary"], ["grade-label-ink", "grade-label"], ["grade-label-muted", "grade-label"], ["text", "value-deep"], ["text-soft", "value-deep"], ["foil-gold", "value-deep"]]) {
         assert.ok(wcag(text, fill) >= 4.5, `--${text} on --${fill}: WCAG ${wcag(text, fill).toFixed(2)}`);
         assert.ok(apca(text, fill) >= 60, `--${text} on --${fill}: APCA Lc ${apca(text, fill).toFixed(1)}`);
     }
