@@ -398,12 +398,11 @@ function TrendGraph({ value, settling, view, onView, mix, tcgplayer, firstEditio
     const usual = recentDays[15] ?? 0;
     const sourceStart = usual >= WINDOW_SALES ? fullEbay.find(point => salesIn14(point.date) * 2 >= usual)?.date ?? earliest : earliest;
     const ebayLine = fullEbay.filter(point => point.date >= sourceStart);
-    const tcgDays = useMemo(() => histories && histories !== "failed" ? combineHistories(histories, shares, sourceStart, today) : [], [histories, shares, sourceStart, today]);
     // The line ends on the price in the tile above it.
-    const tcgLine = useMemo(() => histories && histories !== "failed" && tcgplayer ? combineHistories(endOn(histories, tcgplayer, today), shares, sourceStart, today) : tcgDays, [tcgDays, histories, tcgplayer, shares, sourceStart, today]);
+    const tcgLine = useMemo(() => histories && histories !== "failed" ? combineHistories(endOn(histories, tcgplayer ?? [], today), shares, sourceStart, today) : [], [histories, tcgplayer, shares, sourceStart, today]);
     // Drawn with the price above it, once the market price that counts with it is in.
     const ours = settling ? null : value.pokescout;
-    const oursLine = useMemo(() => ours ? pokescoutLine(value.target, counted, ours, tcgDays, daysFrom(sourceStart, today)) : [], [value, counted, ours, tcgDays, sourceStart, today]);
+    const oursLine = useMemo(() => ours ? pokescoutLine(value.target, counted, ours, tcgLine, daysFrom(sourceStart, today)) : [], [value, counted, ours, tcgLine, sourceStart, today]);
     // Auctions and Buy It Now: the same counted sales, split by how they sold.
     const typeLines = useMemo(() => {
         const kinds = salesByType(counted);
