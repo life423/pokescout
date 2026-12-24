@@ -4,7 +4,7 @@ import { isKept, ruledOutReasons, startCheck, type CheckedPhoto } from "../../cl
 
 const photo = (id: string, verdict: CheckedPhoto["verdict"], note?: string): CheckedPhoto => ({ id, image: "", verdict, look: "identity", note });
 
-test("the ruled-out tray groups reasons, most common first, and never holds unsure copies", () => {
+test("the ruled-out tray groups reasons, most common first, and never holds copies still open", () => {
     assert.deepEqual(ruledOutReasons([photo("a", "fail", "Different card"), photo("b", "unchecked", "Skipped"), photo("c", "fail", "Different card"),
         photo("d", "fail", "Anniversary reprint"), photo("e", "pass", "Your card"), photo("f", "busy")]),
     [{ note: "Different card", count: 2 }, { note: "Anniversary reprint", count: 1 }]);

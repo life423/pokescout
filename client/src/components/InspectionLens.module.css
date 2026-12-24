@@ -37,8 +37,8 @@
 /* The lens and thumbnail use the same verdict. */
 .lens[data-verdict="pass"] .card { box-shadow: 0 0 0 2px var(--stage-pick); }
 .lens[data-verdict="pass"] .title, .lens[data-verdict="pass"] .areas [data-state="read"] span { color: var(--stage-pick); }
-.lens[data-verdict="unchecked"] .title, .lens[data-verdict="unchecked"] .areas [data-state="verdict"] { color: var(--warning); }
-.lens[data-verdict="unchecked"] .card { box-shadow: 0 0 0 2px var(--warning); }
+.lens[data-verdict="unchecked"] .title, .lens[data-verdict="unchecked"] .areas [data-state="verdict"] { color: var(--text-soft); }
+.lens[data-verdict="unchecked"] .card { box-shadow: 0 0 0 2px var(--border); }
 .lens[data-verdict="pass"] .card img { border-radius: 7px; }
 .lens[data-verdict="fail"] .card { filter: grayscale(1) brightness(.6); box-shadow: 0 0 0 1px var(--border); }
 

@@ -2,7 +2,7 @@
 
 export type Look = "identity" | "condition" | "label";
 export type InspectedArea = "corners" | "edges" | "centering" | "surface";
-/** pass: still in the running; fail: set aside; unchecked: the photos could not settle it (unsure, never ruled out).
+/** pass: still in the running; fail: set aside; unchecked: still open, waiting for its next check or for a detail its photos leave out (never ruled out).
  * look says what the AI is reading while the photo is busy; findings are the AI condition per area once it has read them. */
 export interface CheckedPhoto {
     id: string; image: string; title?: string; verdict: "busy" | "pass" | "fail" | "unchecked"; look: Look; note?: string;
@@ -23,7 +23,7 @@ export const isKept = (photo: CheckedPhoto) => photo.verdict === "pass" || photo
 export const ruledOut = (photo: CheckedPhoto) => photo.verdict === "fail";
 
 export interface ReasonCount { note: string; count: number }
-/** Ruled-out photos grouped by their reason, most common first. Unsure photos are not a judgment of the card and stay out. */
+/** Ruled-out photos grouped by their reason, most common first. Copies still open are not a judgment of the card and stay out. */
 export function ruledOutReasons(photos: CheckedPhoto[]): ReasonCount[] {
     const counts = new Map<string, number>();
     for (const photo of photos) if (ruledOut(photo)) counts.set(photo.note ?? "Different card", (counts.get(photo.note ?? "Different card") ?? 0) + 1);

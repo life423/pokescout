@@ -74,7 +74,7 @@ test("cards to beat fits every screen, never moves while the search runs and cro
                 const earlier = i - 2;
                 if (earlier >= 0 && earlier % 5 !== 1) {
                     assessed++;
-                    finish(earlier, earlier === 5 ? { verdict: "unchecked", note: "Not confirmed" } : { verdict: "pass", note: "Checked", condition: conditions[earlier % conditions.length] });
+                    finish(earlier, earlier === 5 ? { verdict: "unchecked", note: "Printing marks hidden" } : { verdict: "pass", note: "Checked", condition: conditions[earlier % conditions.length] });
                     // eBay's shipping quote arrives with the check for most copies.
                     if (earlier !== 4) listings = listings.map(row => row.id === "v" + earlier ? { ...row, delivered: true } : row);
                     await draw("assessed " + earlier);

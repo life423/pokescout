@@ -42,7 +42,7 @@ const LEAVE_MS = 900, SHEET_SIZE = 14, TRAY_SIZE = 18;
 const money = (value: number) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: value >= 1000 ? 0 : 2 }).format(value);
 
 /** The verdict morph: ruled-out photos stay in the row just long enough to grey, show their reason and drop, then settle
- * into the tray. Unsure photos are not ruled out and stay in the row. Keys carry the verdict so a recheck brings a photo back. */
+ * into the tray. Copies still open are not ruled out and stay in the row. Keys carry the verdict so a recheck brings a photo back. */
 function useSettled(photos: CheckedPhoto[]) {
     const [settled, setSettled] = useState<ReadonlySet<string>>(new Set());
     const timers = useRef(new Map<string, number>());
@@ -104,8 +104,10 @@ export function SearchProgress({ graded, stage, found, planned, identified, matc
     const taskLabel = (photo: CheckedPhoto) => photo.look === "identity" ? "Identify" : photo.look === "label" ? "Label" : "Condition";
     const priceLabel = (photo: CheckedPhoto) => {
         if (photo.verdict === "busy") return taskLabel(photo);
-        if (photo.verdict === "unchecked") return photo.note === "Skipped" ? "Skipped" : "Unsure";
+        if (photo.verdict === "unchecked" && photo.note === "Skipped") return "Skipped";
+        if (photo.verdict === "unchecked" && photo.look === "identity") return "Next up";
         const listing = prices.get(photo.id);
+        if (photo.verdict === "unchecked") return listing ? money(listing.price) : "Checked";
         return photo.verdict === "pass" && listing ? `${money(listing.price)}${listing.delivered ? "" : " + ship"}` : photo.verdict === "pass" ? "Kept" : photo.note ?? "Ruled out";
     };
     const show = (photo: CheckedPhoto, target: HTMLElement) => {
