@@ -66,6 +66,8 @@ export interface ListingReview {
     backBorderRisk?: "unresolved" | "interrupted";
     /** The condition comes from the stronger AI's grade, not from the full check's own. */
     strongGrade?: boolean;
+    /** Internal mark, never shown: what this copy's full check still leaves open, and which extra checks were tried. */
+    unsettled?: { question: "answer" | "printing" | "wear"; closerLook: boolean; sellerPage: boolean };
     /** Authoritative getItem snapshot, independent of the AI's inspected photos. */
     listingSnapshot?: SearchListing;
     /** Fresh seller/structure/condition/quote checks stopped this row before AI. */

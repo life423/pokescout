@@ -64,7 +64,7 @@ test("Browse quotes shipping by destination and separates unknown shipping from 
     assert.deepEqual(calls, [null, firstLocation, secondLocation, extendedLocation].map(location => ["details", location]));
 });
 
-import { shippingQuote, getFinalistDetails, rememberSearchSummaries, recoverFinalistQuote, searchSummaryDetails } from "../../server/ebay/listings.ts";
+import { readSellerPage, sellerWords, SELLER_PAGE_CAP, shippingQuote, getFinalistDetails, rememberSearchSummaries, recoverFinalistQuote, searchSummaryDetails } from "../../server/ebay/listings.ts";
 import { listingSourceFingerprint } from "../../server/search/listing-source.ts";
 import { pageQuoteStats } from "../../server/search/card-search.ts";
 
@@ -164,4 +164,36 @@ test("a flat rate stands whatever ZIP eBay names, while a calculated quote must 
     assert.equal(quote("FIXED", "90001", "CA"), null);
     assert.equal(quote("CALCULATED", "90001"), null);
     assert.equal(quote("CALCULATED", "10001"), 4.5);
+});
+
+test("a search opens a few seller pages at most, keeps their delivery cost and leaves out condition words", async t => {
+    offlineEbayCredentials(t);
+    const original = process.env.EBAY_SHIP_TO_ZIP;
+    t.after(() => { if (original == null) delete process.env.EBAY_SHIP_TO_ZIP; else process.env.EBAY_SHIP_TO_ZIP = original; });
+    process.env.EBAY_SHIP_TO_ZIP = "10001";
+    const photo = (key: string) => ({ imageUrl: "https://i.ebayimg.com/images/g/" + key + "/s-l1600.jpg" });
+    const item = (index: number) => ({ itemId: "v1|22345678901" + index + "|0", title: "Chansey", itemWebUrl: "https://www.ebay.com/itm/223456789012", buyingOptions: ["FIXED_PRICE"],
+        price: { value: "12", currency: "USD" }, image: photo("front" + index), additionalImages: [photo("back" + index)] });
+    let calls = 0;
+    t.mock.method(globalThis, "fetch", async (input: unknown) => {
+        if (String(input).includes("oauth2/token")) return Response.json({ access_token: "offline", expires_in: 3600 });
+        if (String(input).includes("rate_limit")) return offlineBrowseLimits();
+        const id = decodeURIComponent(String(input).split("/item/")[1]!);
+        return Response.json({ ...item(calls++), itemId: id, shippingOptions: [{ shippingCostType: "FIXED", shippingCost: { value: "4", currency: "USD" } }],
+            estimatedAvailabilities: [{ estimatedAvailabilityStatus: "IN_STOCK" }], localizedAspects: [{ name: "Set", value: "Base Set" }],
+            description: "<style>p{}</style><p>Near mint Chansey &amp; sleeve</p>" });
+    });
+    const items = Array.from({ length: SELLER_PAGE_CAP + 1 }, (_, index) => item(index));
+    await rememberSearchSummaries(items);
+    const read = async (index: number) => readSellerPage(items[index]!.itemId, listingSourceFingerprint((await searchSummaryDetails(items[index]!.itemId))!));
+    const first = await read(0);
+    assert.equal(first?.details.aspects.Set, "Base Set");
+    assert.equal(first?.words, "Chansey sleeve");
+    assert.equal((await searchSummaryDetails(items[0]!.itemId))?.shipping, 4);
+    assert.ok(await read(0), "an opened page is read again without a call");
+    assert.equal(calls, 1);
+    for (let index = 1; index < SELLER_PAGE_CAP; index++) assert.ok(await read(index));
+    assert.equal(await read(SELLER_PAGE_CAP), null);
+    assert.equal(calls, SELLER_PAGE_CAP);
+    assert.equal(sellerWords(undefined), "");
 });

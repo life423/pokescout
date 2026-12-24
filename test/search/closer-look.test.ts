@@ -3,6 +3,7 @@ import test from "node:test";
 import { createListingReviewer, reconcileListingReading } from "../../server/search/listing-review.ts";
 import { parseCardSearch } from "../../server/search/card-search.ts";
 import type { ListingDetails } from "../../server/ebay/listings.ts";
+import { publicListingAnalysisBody } from "../../server/ai/text.ts";
 import { SearchCostLimitError } from "../../server/ai/spending.ts";
 import type { ConditionAssessment, IdentityField, PrintingAssessment } from "../../shared/listing-review.ts";
 
@@ -90,19 +91,25 @@ const grade = (change: Partial<ConditionAssessment> = {}): ConditionAssessment =
 const maybeCreased = grade({ summary: "A line near the lower center is visible, but a crease cannot be confirmed." });
 const full = (row: Omit<Row, "id">, conditionAssessment: unknown = grade()) => ({ identityReading: reading(row), conditionAssessment, identityConcerns: [] });
 const open = { ...ROWS[0]!, copyright: "Copyright line visible; small print is indistinct." };
-async function check(answers: unknown[], first: unknown = reading(ROWS[0]!)) {
-    const asked: string[] = [], saved: unknown[] = [];
-    const reviewer = createListingReviewer({ ready: async () => {}, details: async () => listing(ROWS[0]!.title), images: async (urls: string[]) => urls.map(url => ({ url, dataUrl: "fixture" })),
+interface Setup { details?: Partial<ListingDetails>; page?: { details: ListingDetails; words: string } | Error }
+async function check(answers: unknown[], first: unknown = reading(ROWS[0]!), { details = {}, page }: Setup = {}) {
+    const asked: string[] = [], saved: unknown[] = [], prompts: any[] = [], pages: string[] = [];
+    const reviewer = createListingReviewer({ ready: async () => {}, details: async () => ({ ...listing(ROWS[0]!.title), ...details }),
+        images: async (urls: string[]) => urls.map(url => ({ url, dataUrl: "data:image/jpeg;base64,/9j/2Q==" })),
+        page: async id => { pages.push(id); if (page instanceof Error) throw page; return page ?? null; },
         save: async (_search, _criteria, review) => review, receipt: async () => null, saveReceipt: async value => { saved.push(value.extraction); }, readSaved: async () => null,
         finishPrinting: async () => null, now: () => new Date(at), read: async request => {
-            const { closerLook, analysisStage } = JSON.parse(request.prompt);
+            // What is really sent: a key the request builder drops or refuses never reaches the AI.
+            const sent: any = publicListingAnalysisBody(request);
+            const prompt = JSON.parse(sent.input[0].content[0].text), { closerLook, analysisStage } = prompt;
+            prompts.push(prompt);
             if (analysisStage === "identity") { asked.push(closerLook ?? "first look"); return closerLook ? reading(ROWS[0]!) : first; }
             asked.push(closerLook ?? "full"); const answer = answers.shift();
             if (answer instanceof Error) throw answer;
             return answer;
         } });
     const run = (mode: "initial" | "deep") => reviewer({ listingId: listing("").id, searchId: "e13e726a-0323-442a-bd36-e57d5bed6015", criteria, mode });
-    return { asked, saved, run };
+    return { asked, saved, run, prompts, pages };
 }
 
 test("a full check that leaves the printing open looks closer once and settles it", async () => {
@@ -159,4 +166,38 @@ test("a settled copy buys no closer look, and a spent budget keeps the first rea
     assert.equal(result.identityStatus, "confirmed");
     assert.equal(result.identityTriage, "plausible");
     assert.equal(result.conditionAssessment?.grade, null);
+});
+
+test("an open printing is checked against the seller's page and every photo the full check left out", async () => {
+    const images = Array.from({ length: 13 }, (_, index) => `https://i.ebayimg.com/images/g/chansey${index + 1}/s-l1600.jpg`);
+    const aspects = { "Card Number": "3/102", "Card Condition": "Near mint" };
+    const { run, prompts, pages } = await check([full(open), full(ROWS[0]!)], undefined, { details: { images },
+        page: { details: { ...listing(""), images, aspects }, words: "Chansey from my childhood binder" } });
+    const result = await run("deep");
+    assert.equal(pages.length, 1);
+    assert.deepEqual(prompts[1].itemSpecifics, { "Card Number": "3/102" }, "the seller's condition never reaches the AI");
+    assert.equal(prompts[1].sellerWords, "Chansey from my childhood binder");
+    assert.equal(prompts[0].photoOrder.length, 10);
+    assert.equal(prompts[1].photoOrder.length, 13);
+    assert.equal(result.photos.length, 13);
+    assert.equal(new Set(result.photos.map(photo => photo.url)).size, 13);
+    assert.equal(result.eligibleForComparison, true);
+    assert.equal(result.unsettled, undefined);
+});
+
+test("a seller page that can't be read, or an extra look that fails, leaves the first reading and an internal mark", async () => {
+    const noPage = await check([full(open), full(ROWS[0]!)], undefined, { page: new Error("eBay is busy") });
+    assert.equal((await noPage.run("deep")).eligibleForComparison, true);
+    const failed = await check([full(open), new Error("no answer")]);
+    const result = await failed.run("deep");
+    assert.equal(result.identityTriage, "plausible");
+    assert.equal(result.conditionAssessment?.grade, 4);
+    assert.deepEqual(result.unsettled, { question: "printing", closerLook: true, sellerPage: false });
+});
+
+test("the seller's page can't settle a printing that the photos leave open", async () => {
+    const { run } = await check([full(open), full(open)], undefined, { page: { details: { ...listing(""), aspects: { Set: "Base Set", "Card Number": "3/102", Year: "1999" } }, words: "Original 1999 Base Set" } });
+    const result = await run("deep");
+    assert.equal(result.eligibleForComparison, false);
+    assert.deepEqual(result.unsettled, { question: "printing", closerLook: true, sellerPage: true });
 });
