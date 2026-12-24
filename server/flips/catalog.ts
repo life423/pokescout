@@ -72,10 +72,39 @@ async function readCards<T>(items: readonly T[], read: (item: T) => Promise<Flip
     if (!cards.length && failures.length) throw failures[0];
     return { cards, missed };
 }
+/** The English sets from 1999 to 2003, whose cards the fast-selling list mostly leaves out: each sells less often, but its auctions get fewer bidders. */
+const VINTAGE_SETS = ["Base Set", "Jungle", "Fossil", "Base Set 2", "Team Rocket", "Gym Heroes", "Gym Challenge", "Neo Genesis", "Neo Discovery", "Neo Revelation", "Neo Destiny", "Legendary Collection", "Expedition", "Aquapolis", "Skyridge", "WoTC Promo"];
+/** Each set's priciest cards. A set costs a credit for each, once a day. */
+const VINTAGE_PER_SET = 30, MIN_VINTAGE_PRICE = 75;
+/** A card already known by its catalog id. */
+export interface CatalogCard { cardId: number; tcgplayerId: string }
+/** The older cards worth an auction search, a set at a time. A set that can't be read is only missing. */
+export async function vintageCards(get: CatalogDependencies["get"] = pkmnPricesGet, signal?: AbortSignal): Promise<CatalogCard[]> {
+    const limit = createLimiter(3), found = await Promise.all(VINTAGE_SETS.map(name => limit(async () => {
+        signal?.throwIfAborted();
+        try {
+            const keys = setSearchNames(name).map(setKey);
+            const set = rows(await get("/sets?" + new URLSearchParams({ name, language: "English", per_page: "8", page: "1" }), 24 * 7)).find(row => typeof row.name === "string" && keys.includes(setKey(row.name)));
+            if (!set) return [];
+            return rows(await get("/cards?" + new URLSearchParams({ set_id: String(set.id), language: "English", currency: "usd",
+                condition: "Near Mint", min_price: String(MIN_VINTAGE_PRICE), sort: "price_desc", per_page: String(VINTAGE_PER_SET), page: "1" }), 24));
+        } catch (error) {
+            signal?.throwIfAborted();
+            if (error instanceof PriceResearchBudgetError || error instanceof PricingProviderError && error.kind !== "TEMPORARY") throw error;
+            return [];
+        }
+    })));
+    return found.flat().map(row => ({ cardId: row.id as number, tcgplayerId: String(row.tcg_player_id) }));
+}
 /** Fast-selling cards with every printing's catalog price, busiest first. */
-export async function popularCandidates(cards: readonly PopularCard[], get: CatalogDependencies["get"] = pkmnPricesGet, signal?: AbortSignal): Promise<{ cards: FlipCandidate[]; missed: number }> {
+export async function popularCandidates(cards: readonly (PopularCard | CatalogCard)[], get: CatalogDependencies["get"] = pkmnPricesGet, signal?: AbortSignal): Promise<{ cards: FlipCandidate[]; missed: number }> {
     const plain = (label: string) => label.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-    return readCards(cards, async ({ tcgplayerId, printing }) => {
+    return readCards(cards, async card => {
+        if ("cardId" in card) {
+            const printings = pricedPrintings(await get(`/cards/${card.cardId}?currency=usd`, 24));
+            return printings.length ? { cardId: card.cardId, printings } : null;
+        }
+        const { tcgplayerId, printing } = card;
         // The same request the Movers pictures make, so its week-long cache usually answers.
         const [row] = rows(await get("/cards?" + new URLSearchParams({ tcg_player_id: tcgplayerId, per_page: "1", page: "1" }), 24 * 7));
         if (!row || String(row.tcg_player_id) !== tcgplayerId) return null;

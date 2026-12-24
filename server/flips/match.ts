@@ -101,7 +101,7 @@ function fits(title: string, printing: CardPrinting): boolean {
     return !NOVELTY.test(title) && !OTHER_LANGUAGE.test(title) && !JAPANESE_SET.test(title) && editionFits(title, printing.edition) && originalFits(title, printing.set);
 }
 /** "PSA 10 potential" is a raw card and a hopeful seller. */
-const HOPES = /\b(?:(?:psa|cgc|bgs)\s*\d{1,2}(?:\.5)?\s*(?:potential|contender|candidate|worthy|ready|quality)|(?:potential|possible)\s+(?:psa|cgc|bgs)\s*\d{1,2}(?:\.5)?)\b/ig;
+const HOPES = /\b(?:(?:psa|cgc|bgs)\s*(?:9(?:\.5)?|10)\s*(?:potential|contender|candidate|worthy|ready|quality)|(?:potential|possible)\s+(?:psa|cgc|bgs)\s*(?:9(?:\.5)?|10))\b/ig;
 /** A listing in the shape the sale checks read. */
 function asSale(item: FlipItem, id: number, day: string): SoldSale {
     const title = item.title!.replace(HOPES, " "), slab = typedSlab(title);

@@ -5,7 +5,7 @@ import { EBAY_SEARCH_CALL_CAP } from "../ebay/search-budget.ts";
 import { withShippingDestination } from "../ebay/shipping-destination.ts";
 import { withProviderContext } from "../lib/provider-context.ts";
 import { popularCards } from "../movers/popular.ts";
-import { popularCandidates } from "./catalog.ts";
+import { popularCandidates, vintageCards } from "./catalog.ts";
 import { matchListings, type FlipItem } from "./match.ts";
 import { delivered, FLIP_CREDIT_CAP, FLIP_LIVE, mostAtGuide, startFlips, type FlipDependencies, type FlipSearch } from "./run.ts";
 import { logStage } from "./stages.ts";
@@ -21,6 +21,7 @@ export const AUCTION_CARDS = 44;
 export interface EndingDependencies extends FlipDependencies {
     popular: () => ReturnType<typeof popularCards>;
     candidates: typeof popularCandidates;
+    vintage: typeof vintageCards;
 }
 
 /** However many calls finding auctions took, this many cards can still be priced and photo-checked. Most searches find fewer. */
@@ -42,19 +43,27 @@ const COMPARED = { goals: AUCTION_TARGETS, usual: FLIP_TARGETS, breakEven: { ...
 const isUnder = ({ guide, costCents }: { guide: number; costCents: number }, targets = AUCTION_TARGETS) => costCents <= (mostAtGuide(guide, targets) ?? -1);
 
 export async function startEndingAuctions(query: string, searchId: string, signal?: AbortSignal, dependencies: Partial<EndingDependencies> = {}): Promise<FlipSearch> {
-    const { popular = popularCards, candidates = popularCandidates, ...given } = dependencies;
+    const { popular = popularCards, candidates = popularCandidates, vintage = vintageCards, ...given } = dependencies;
     const { browse, quoteShipping, now, creditCap } = { ...FLIP_LIVE, ...given };
     // The photo checks take auctions in place of Buy It Now listings.
     const within = <T>(id: string, work: () => Promise<T>) => withShippingDestination(() => withProviderContext({ searchId: id, creditCap: Math.min(creditCap, FLIP_CREDIT_CAP), feature: "flip", browseMode: "interactive-card-search", listingType: "auction" }, work));
 
     return within(searchId, async () => {
-        const all = await popular(), started = now(), until = new Date(started.getTime() + AUCTION_HOURS * 3_600_000);
+        const fast = await popular(), started = now(), until = new Date(started.getTime() + AUCTION_HOURS * 3_600_000);
         // Each card worth a closer look needs a call for its own list and one for a photo check, so those stay unspent.
         const budget = EBAY_SEARCH_CALL_CAP - LEAST_CARDS * 2;
         let batch = auctionBatch(query) ?? 1, calls = 0, unread = 0, covered = 0, ending: { card: FlipCandidate; items: readonly FlipItem[]; ends: number }[] = [];
         // A batch with nothing worth bidding on spends little, so the search carries on while another batch fits.
+        /** Fast-selling cards first, then the older sets' cards, which are only looked up once a batch gets that far. */
+        let all: Parameters<typeof candidates>[0] = fast, older = false;
         for (;; batch++) {
-            const from = (batch - 1) * AUCTION_CARDS, { cards: listed, missed } = await candidates(all.slice(from, from + AUCTION_CARDS), undefined, signal), cards = allPrintings(listed);
+            const from = (batch - 1) * AUCTION_CARDS;
+            if (!older && fast.length && from + AUCTION_CARDS > fast.length) {
+                const have = new Set(fast.map(({ tcgplayerId }) => tcgplayerId));
+                all = [...fast, ...(await vintage(undefined, signal)).filter(({ tcgplayerId }) => !have.has(tcgplayerId))];
+                older = true;
+            }
+            const { cards: listed, missed } = await candidates(all.slice(from, from + AUCTION_CARDS), undefined, signal), cards = allPrintings(listed);
             const shared = numberGroups(cards), grouped = new Set(shared.flatMap(group => group.cards)), alone = cards.filter(card => !grouped.has(card));
             const groups = [...shared, ...alone.slice(0, OWN_SEARCHES).map(card => ({ query: flipQuery(card.printings[0]!.printing, { kind: "raw" }), cards: [card] }))];
             const read = await readGroups(groups, async group => {
@@ -71,11 +80,11 @@ export async function startEndingAuctions(query: string, searchId: string, signa
                 const ends = auctions.filter(auction => isUnder(auction)).map(({ ends }) => ends);
                 return ends.length ? [{ card, items, ends: Math.min(...ends) }] : [];
             }).sort((a, b) => a.ends - b.ends).slice(0, Math.min(PRICED_CARDS, Math.floor((EBAY_SEARCH_CALL_CAP - calls) / 2)));
-            if (ending.length || batch * AUCTION_CARDS >= all.length || calls + read.calls > budget || given.soon?.aborted) break;
+            if (ending.length || older && batch * AUCTION_CARDS >= all.length || calls + read.calls > budget || given.soon?.aborted) break;
         }
         const auctions = new Map(ending.map(({ card, items }) => [String(flipParameters(card, { kind: "raw" })), items]));
         const search = await startFlips(query, searchId, signal, { ...given, auctions: true, callsMade: calls,
-            catalog: async () => ({ label: "auctions ending soon", target: { kind: "raw" }, cards: ending.map(({ card }) => card), ...(unread > 0 && { partial: true }), ...(batch * AUCTION_CARDS < all.length && { next: auctionQuery(batch + 1) }) }),
+            catalog: async () => ({ label: "auctions ending soon", target: { kind: "raw" }, cards: ending.map(({ card }) => card), ...(unread > 0 && { partial: true }), ...((!older || batch * AUCTION_CARDS < all.length) && fast.length > 0 && { next: auctionQuery(batch + 1) }) }),
             // The copies already for sale, which the auction's winner will compete with, and the auctions read above.
             browse: async (parameters, stop) => ({ itemSummaries: [...(await browse(parameters, stop)).itemSummaries ?? [], ...auctions.get(String(parameters)) ?? []] }) });
         /** The cards whose auctions were read, not only those that had one worth a closer look. */

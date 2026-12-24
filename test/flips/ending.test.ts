@@ -22,7 +22,7 @@ async function run(auctions: FlipItem[], fixed: FlipItem[] = [], overrides: Part
     const browsed: URLSearchParams[] = [], checked: string[] = [], contexts: unknown[] = [];
     const { market } = await startEndingAuctions("Auctions ending soon", "3b0c7e8f-1d2e-4f3a-9b8c-7d6e5f4a3b2c", undefined, {
         popular: async () => Array.from({ length: AUCTION_CARDS + 1 }, (_, index) => ({ tcgplayerId: String(index), printing: "Holofoil", price: 200, sales30d: 50 })),
-        candidates: async () => ({ cards: [1, 2, 3].map(candidate), missed: 0 }), now: () => NOW, quoteShipping: () => 5,
+        vintage: async () => [], candidates: async () => ({ cards: [1, 2, 3].map(candidate), missed: 0 }), now: () => NOW, quoteShipping: () => 5,
         browse: async parameters => {
             browsed.push(parameters);
             return { itemSummaries: parameters.get("sort") === "endingSoonest" ? auctions : fixed.filter(item => item.title!.includes(parameters.get("q")!.match(/\d+\/200/)![0])) };
@@ -143,4 +143,16 @@ test("a card's other printings count too, so a cheap 1st Edition auction isn't m
     const live = auction(1, 80, 2, "1st Edition NM");
     const { market } = await run([live], [], { candidates: async () => ({ cards: [{ ...card, printings: [card.printings[0]!, first], only: ["Holofoil"] }, { ...card, printings: [card.printings[0]!, first], only: ["1st Edition Holofoil"] }], missed: 0 }) });
     assert.deepEqual([flips(market), market.checked], [[live.itemId], 1]);
+});
+
+test("after the fast-selling cards come the older sets' cards, each once and only when a batch gets there", async () => {
+    const asked: string[][] = [];
+    const candidates: EndingDependencies["candidates"] = async cards => { asked.push(cards.map(({ tcgplayerId }) => tcgplayerId)); return { cards: [], missed: 0 }; };
+    const popular = async () => Array.from({ length: AUCTION_CARDS + 1 }, (_, index) => ({ tcgplayerId: String(index), printing: "Holofoil", price: 200, sales30d: 50 }));
+    let read = 0;
+    const vintage = async () => { read++; return [{ cardId: 1, tcgplayerId: "3" }, { cardId: 2, tcgplayerId: "v1" }]; };
+    const { market } = await run([], [], { popular, candidates, vintage });
+    assert.deepEqual([asked.length, asked[1], market.next, read], [2, [String(AUCTION_CARDS), "v1"], undefined, 1]);
+    const found = await run([auction(1, 20, 2)], [], { popular, vintage: async () => { throw new Error("read too early"); } });
+    assert.equal(found.market.next, "Auctions ending soon 2");
 });
