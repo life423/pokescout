@@ -84,7 +84,9 @@ export async function vintageCards(get: CatalogDependencies["get"] = pkmnPricesG
         signal?.throwIfAborted();
         try {
             const keys = setSearchNames(name).map(setKey);
-            const set = rows(await get("/sets?" + new URLSearchParams({ name, language: "English", per_page: "8", page: "1" }), 24 * 7)).find(row => typeof row.name === "string" && keys.includes(setKey(row.name)));
+            const sets = rows(await get("/sets?" + new URLSearchParams({ name, language: "English", per_page: "8", page: "1" }), 24 * 7)).filter(row => typeof row.name === "string" && keys.includes(setKey(row.name)));
+            // The Shadowless Base Set differs from Base Set only in the brackets, which a set's key leaves out.
+            const set = sets.find(row => row.name.toLowerCase() === name.toLowerCase()) ?? sets.find(row => /shadowless/i.test(row.name) === /shadowless/i.test(name));
             if (!set) return [];
             return rows(await get("/cards?" + new URLSearchParams({ set_id: String(set.id), language: "English", currency: "usd",
                 condition: "Near Mint", min_price: String(MIN_VINTAGE_PRICE), sort: "price_desc", per_page: String(VINTAGE_PER_SET), page: "1" }), 24));
