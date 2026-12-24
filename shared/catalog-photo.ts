@@ -23,8 +23,9 @@ export const darkBlastoiseUnlimitedPhoto = "https://storage.googleapis.com/image
 const mewtwoUnlimitedPhoto = "https://storage.googleapis.com/images.pricecharting.com/0374cd52bb22be6591b9807241107c22c6f72b2f071869c6e6342a156be99e10/1600.jpg";
 // English cards inspected one by one on Dec 23: the right card, number and finish, no edition stamp, not in a slab, and on
 // Base Set the printed artwork shadow. TCGdex's own scan of each shows the 1st Edition stamp. Base Set Machamp (8) is left
-// out: no scan without a stamp was found.
-const inspected: { set: string; tcgdex: string; total: number; unlimited: Record<string, string> }[] = [
+// out: no scan without a stamp was found. A Shadowless scan has no stamp, no artwork shadow, thin numbers and "99" in its
+// copyright line. Raichu's is small, so its line can't be read.
+const inspected: { set: string; tcgdex: string; total: number; unlimited: Record<string, string>; shadowless?: Record<string, string> }[] = [
     { set: "base set", tcgdex: "base1", total: 102, unlimited: {
         "alakazam/1": "c377255c9193086af0d715d279d4fda50021ddd332977ac5974dd5bd004e695c",
         "blastoise/2": "fduultrrfpaofkxz",
@@ -39,6 +40,14 @@ const inspected: { set: string; tcgdex: string; total: number; unlimited: Record
         "poliwrath/13": "548a35b585a2a50ad54d63bc2f5af5582d72f5bb53015b910299d38c50d7f68c",
         "venusaur/15": "jw45qdlqbx652hmf",
         "zapdos/16": "c68de3d4f63adc0f7f641ea513dd197356860fc3326d955def5c17c70052bcfc",
+        "pikachu/58": "edi66k3j3htnzmqn",
+    }, shadowless: {
+        "blastoise/2": "0f6ceabe0130339374548abe87c18eb15bdb5b5b4dd3fb3fce8f3b72798ea32a",
+        "charizard/4": "ym4hvnapxhl5iuny",
+        "raichu/14": "cb8b872040b9e7d35a5703ae05b6c074779ba51fd8bbcc68e7c156bc4de8c84e",
+        "machop/52": "9c18a375ba27e94c322d5f36deea05e1cad6a8ce679776d2cc49d8d108cf5e6e",
+        "pikachu/58": "0274c505e8000ad3f92669113e24b292166030512a6913df1c8a86ef3f0b7446",
+        "poliwag/59": "93e552cfe5d9dc83b6d1c7000fae7e7a682968145f572b6041f538ab94952b89",
     } },
     { set: "jungle", tcgdex: "base2", total: 64, unlimited: {
         "vaporeon/12": "p5slyvzxcyod3so7",
@@ -46,6 +55,7 @@ const inspected: { set: string; tcgdex: string; total: number; unlimited: Record
         "vileplume/15": "5c9a9966ff666a8ae07735fa21be08d866f5612a8da0d6fd1009ef9207e025e0",
         "victreebel/14": "86ef56e48b2eaaa36ec8d1384320cdd9df3ce3c036adcc3d29c5a13e5ffe62f3",
         "nidoqueen/7": "uafcv4d7ay5k33xo",
+        "pikachu/60": "9e7a066358c2b41dd12f750dd098c42c0e077f48354cb2c38717fbd3ae3147b2",
     } },
     { set: "fossil", tcgdex: "base3", total: 62, unlimited: {
         "raichu/14": "fb2b68ea6143fc19534d3c0f2fd0d3f1dd61c9eecb47d9315f8d851c652c51f6",
@@ -54,6 +64,13 @@ const inspected: { set: string; tcgdex: string; total: number; unlimited: Record
         "zapdos/15": "corr7mojwzlh6gdsexnp",
         "articuno/2": "snmsijxrd25ytvhh",
         "ditto/3": "1931b5c5dd67684b244af6b97f97044629cd6df8f040d7eb4d8d3768051a2be2",
+        "kabutops/9": "d77df893673b9f45b3ac5122935c50e1bd5257186fc49fd205720941d518c52b",
+    } },
+    { set: "team rocket", tcgdex: "base5", total: 82, unlimited: {
+        "dark blastoise/20": "34329f8c4607d1f146425eba7a4faf2a49e7b69ec69bffeb26fdb36e54ce9a50",
+    } },
+    { set: "neo discovery", tcgdex: "neo2", total: 75, unlimited: {
+        "umbreon/13": "wqfqwqijx4z7iewd",
     } },
     { set: "neo destiny", tcgdex: "neo4", total: 105, unlimited: {
         "light vaporeon/52": "ab0c9531eb86cffa3686a74d9a2851831d0b2630da81871556edeb15d0b90412",
@@ -61,16 +78,22 @@ const inspected: { set: string; tcgdex: string; total: number; unlimited: Record
     } },
     { set: "gym challenge", tcgdex: "gym2", total: 132, unlimited: {
         "lt surge's jolteon/28": "6c945933d9a80856b761d26411591bc7b18ed7f092ce6df052b44430ed156fd1",
+        "erika's kindness/103": "4ceade4a7884e4eb292070d20340df257b75775915dfc2f0c91897ad751ef2a6",
     } },
 ];
 type PhotoCard = { name: string; number: string; set: string };
 /** Catalogs differ on punctuation ("Lt. Surge's"), so a name is compared by its letters and digits. */
 const photoKey = (card: PhotoCard) => [setKey(card.set), card.name.normalize("NFKD").toLowerCase().replace(/[^a-z0-9]+/g, ""), card.number.replace(/^0+(?=\d)/, "")].join("/");
+const priceChartingScan = (id: string) => `https://storage.googleapis.com/images.pricecharting.com/${id}/1600.jpg`;
+const shadowlessPhotos = new Map(inspected.flatMap(({ set, total, shadowless = {} }) => Object.entries(shadowless).map(([card, id]) => {
+    const [name, number] = card.split("/") as [string, string];
+    return [photoKey({ set, name, number: `${number}/${total}` }), priceChartingScan(id)] as const;
+})));
 const verifiedPhotos: Record<string, { unlimited: string; first?: string }> = {
     ...Object.fromEntries(inspected.flatMap(({ set, tcgdex, total, unlimited }) => Object.entries(unlimited).map(([card, id]) => {
         const [name, number] = card.split("/") as [string, string];
         return [photoKey({ set, name, number: `${number}/${total}` }), {
-            unlimited: `https://storage.googleapis.com/images.pricecharting.com/${id}/1600.jpg`, first: `https://assets.tcgdex.net/en/${tcgdex.replace(/\d+$/, "")}/${tcgdex}/${number}/high.webp` }];
+            unlimited: priceChartingScan(id), first: `https://assets.tcgdex.net/en/${tcgdex.replace(/\d+$/, "")}/${tcgdex}/${number}/high.webp` }];
     }))),
     // No stamp and a visible artwork shadow on the English 14/102 scan.
     "base set/raichu/14/102": { unlimited: "https://images.pkmnprices.com/cards/072b5132f453d89a.webp", first: "https://assets.tcgdex.net/en/base/base1/14/high.webp" },
@@ -79,7 +102,8 @@ const verifiedPhotos: Record<string, { unlimited: string; first?: string }> = {
     "team rocket/darkblastoise/3/82": { unlimited: darkBlastoiseUnlimitedPhoto, first: "https://assets.tcgdex.net/en/base/base5/3/high.webp" },
 };
 
-export const isVerifiedCatalogPhoto = (url: string) => Object.values(verifiedPhotos).some(photo => photo.unlimited === url || photo.first === url);
+const inspectedShadowless = new Set(shadowlessPhotos.values());
+export const isVerifiedCatalogPhoto = (url: string) => inspectedShadowless.has(url) || Object.values(verifiedPhotos).some(photo => photo.unlimited === url || photo.first === url);
 
 const EDITIONS = ["first-edition", "unlimited", "shadowless"];
 export type PhotoEdition = NonNullable<CatalogChoice["imageEdition"]>;
@@ -109,7 +133,8 @@ export const printingEdition = (set: string, edition: PhotoEdition | null | unde
 export function printingPhoto(card: PhotoCard & { image?: string | null; imageEdition?: PhotoEdition }, edition: PhotoEdition | null | undefined): string | null {
     const wanted = printingEdition(card.set, edition);
     if (!wanted) return card.image || null;
-    const verified = verifiedFor(card);
+    const verified = verifiedFor(card), shadowless = wanted === "shadowless" && shadowlessPhotos.get(photoKey(card));
+    if (shadowless) return shadowless;
     if (verified && wanted === "unlimited") return verified.unlimited;
     if (verified?.first && wanted === "first-edition") return verified.first;
     return card.image && card.imageEdition === wanted ? card.image : null;
@@ -126,6 +151,8 @@ export function catalogPhotosForEdition(card: Pick<CatalogChoice, "name" | "numb
         isLibraryImage(reference.url) ? [reference.url] : [];
     const verified = verifiedFor(card);
     const selected = edition === "any" ? card.edition ?? "any" : edition;
+    const shadowless = selected === "shadowless" && shadowlessPhotos.get(photoKey(card));
+    if (shadowless) return [...local, shadowless];
     if (verified) {
         if (selected === "unlimited" || selected === "any") return [...local, verified.unlimited];
         if (selected === "first-edition" && verified.first) return [...local, verified.first];

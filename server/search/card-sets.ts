@@ -4,12 +4,16 @@ import type { CardPrinting } from "../../shared/card-sets.ts";
 import { canonicalCatalogName } from "../identity/catalog-name.ts";
 import { BASE, cardNumber, catalogDefaults, catalogImage, list, page, type CatalogDependencies } from "./catalog.ts";
 import { SearchInputError } from "./card-search.ts";
+import { backupScan } from "./backup-scans.ts";
 import { withProviderContext } from "../lib/provider-context.ts";
 
 const FIRST_YEAR = 1999, SET_HOURS = 24 * 7, CARD_HOURS = 24 * 7, MAX_CARDS = 500;
 interface SetInfo { id: string; name: string; year: number; cardCount?: { official?: number } }
 type Dependencies = Pick<CatalogDependencies, "fetch"> & {
     read: (key: string, maxAgeHours: number) => Promise<unknown>; write: (key: string, value: unknown) => Promise<void>; now: () => Date };
+
+/** Filled in after the saved answer is read, so answers saved without a picture get one too. */
+const pictured = (card: CardPrinting): CardPrinting => { const scan = card.image ? undefined : backupScan(card.id); return scan ? { ...card, image: scan.small } : card; };
 
 /** Every English set a named card is in, oldest first, from the free catalog. It never asks a paid one. */
 export function createCardSets({ fetch, read, write, now }: Dependencies = { ...catalogDefaults, write: catalogDefaults.write as Dependencies["write"], now: () => new Date() }) {
@@ -36,7 +40,7 @@ export function createCardSets({ fetch, read, write, now }: Dependencies = { ...
         if (name.length > 120) throw new SearchInputError("Check the card's name.");
         if (plainText(name).length < 3) return [];
         const key = `tcgdex:name-printings:v1:${wanted.join(" ")}`, saved = await read(key, CARD_HOURS);
-        if (Array.isArray(saved)) return saved;
+        if (Array.isArray(saved)) return saved.map(pictured);
         // The longest word finds the cards; the rest of the name is checked here.
         const token = (name.match(/[\p{L}\p{N}'’]+/gu) ?? [name]).sort((a, b) => b.length - a.length)[0]!;
         const [sets, briefs] = await withProviderContext({ searchId: randomUUID() }, () => Promise.all([setsById(), fetch(page("cards", { name: token }, MAX_CARDS), signal).then(list)]));
@@ -52,7 +56,7 @@ export function createCardSets({ fetch, read, write, now }: Dependencies = { ...
         cards.sort((a, b) => a.year - b.year || setOf(a) - setOf(b) || a.number.localeCompare(b.number, "en", { numeric: true }));
         // A half-typed name fits no card, and isn't worth keeping.
         if (cards.length) await write(key, cards);
-        return cards;
+        return cards.map(pictured);
     };
 }
 export const cardSets = createCardSets();

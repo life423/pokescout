@@ -86,7 +86,7 @@ test("Dark Blastoise shows the selected edition for both catalog spellings of ho
         assert.deepEqual(catalogPhotosForEdition(card, "any"), [darkBlastoiseUnlimitedPhoto]);
         assert.deepEqual(catalogPhotosForEdition(card, "unlimited"), [darkBlastoiseUnlimitedPhoto]);
         assert.deepEqual(catalogPhotosForEdition(card, "first-edition"), ["https://assets.tcgdex.net/en/base/base5/3/high.webp"]);
-        assert.deepEqual(catalogPhotosForEdition({ ...card, number: "20/82" }, "unlimited"), []);
+        assert.match(catalogPhotosForEdition({ ...card, number: "20/82" }, "unlimited")[0]!, /34329f8c/, "the non-holo has its own scan");
     }
 });
 
@@ -152,6 +152,7 @@ test("Base Set holos show their inspected Unlimited scan without a lookup, and S
     const [unlimited] = catalogPhotosForEdition(card!, "unlimited");
     assert.match(unlimited!, /images\.pricecharting\.com\/fduultrrfpaofkxz\/1600\.jpg$/);
     assert.deepEqual(catalogPhotosForEdition(card!, "first-edition"), [tcgdex.image]);
-    assert.deepEqual(catalogPhotosForEdition(card!, "shadowless"), []);
+    assert.match(catalogPhotosForEdition(card!, "shadowless")[0]!, /0f6ceabe/);
+    assert.deepEqual(catalogPhotosForEdition({ ...tcgdex, name: "Venusaur", number: "15/102" }, "shadowless"), []);
     assert.deepEqual(catalogPhotosForEdition({ ...tcgdex, name: "Machamp", number: "8/102" }, "unlimited"), []);
 });

@@ -11,6 +11,7 @@ import { catalogPhotosForEdition, isTwoEditionSet, isVerifiedCatalogPhoto, print
 import { getAiUsageContext, withAiUsageContext } from "../ai/usage-context.ts";
 import { runVisualStructured } from "../ai/text.ts";
 import { backupCatalogPhoto } from "./catalog.ts";
+import { reprintScan } from "./backup-scans.ts";
 import { stampMatch } from "./edition-stamp.ts";
 import { readCache, writeCache } from "../lib/cache.ts";
 import { logWrongEdition, type LogWrongEdition, type WrongEdition } from "./wrong-edition-log.ts";
@@ -142,7 +143,9 @@ export async function photoForPrinting(card: { name: string; number: string; set
     if (reference) return reference.url;
     const known = printingPhoto(card, edition);
     const wanted = printingEdition(card.set, edition);
-    if (known || !card.image || !wanted) return known;
+    if (known) return known;
+    if (!wanted) return reprintScan(card)?.large ?? null;
+    if (!card.image) return null;
     let shows: Edition | null;
     try { shows = await label(card.image, card.set, signal); }
     catch (error) {

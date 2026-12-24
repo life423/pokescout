@@ -38,10 +38,10 @@ test("no card is shown when more than one fits, or when only a name is known", a
 });
 
 test("a card filed apart as Shadowless is one card, with each edition's own picture and record", async () => {
-    const base = { ...card, name: "Pikachu", set: "Base Set", number: "058/102", finishes: ["non-holo"], provider: "PKMNPrices" } as CatalogChoice;
+    const base = { ...card, name: "Poliwhirl", set: "Base Set", number: "038/102", finishes: ["non-holo"], provider: "PKMNPrices" } as CatalogChoice;
     const pair = [{ ...base, catalogId: "pkmnprices-2", set: "Base Set (Shadowless)", edition: "shadowless", image: "https://images.pkmnprices.com/cards/bare.webp" },
         { ...base, catalogId: "pkmnprices-1", image: UNLIMITED }] as CatalogChoice[];
-    const found = await createCardPeek({ ...none, catalog: async () => matched(...pair), label: async url => url === UNLIMITED ? "unlimited" : "shadowless" })({ name: "Pikachu", number: "58/102", full: "1" });
+    const found = await createCardPeek({ ...none, catalog: async () => matched(...pair), label: async url => url === UNLIMITED ? "unlimited" : "shadowless" })({ name: "Poliwhirl", number: "38/102", full: "1" });
     assert.deepEqual([found!.catalogId, found!.set, found!.edition, found!.records], ["pkmnprices-1", "Base Set", undefined, { shadowless: "pkmnprices-2" }]);
     assert.deepEqual(found!.photos, { shadowless: ["https://images.pkmnprices.com/cards/bare.webp"], unlimited: [UNLIMITED] });
 });

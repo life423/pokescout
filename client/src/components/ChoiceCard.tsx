@@ -1,4 +1,5 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import { largeBackupScan } from "../../../shared/backup-scan.ts";
 import styles from "./ChoiceCard.module.css";
 
 /** A spot on the card, as fractions of its width and height, and how far to zoom in. */
@@ -11,7 +12,7 @@ function zoomed({ x, y, zoom }: Spot, shape: number): CSSProperties {
     return { width: `${zoom * 100}%`, height: `${tall * 100}%`, left: `${offset(x, zoom)}%`, top: `${offset(y, tall)}%` };
 }
 /** The large scan first; the small one if that fails. */
-export const scanSources = (url: string) => /^https:\/\/assets\.tcgdex\.net\/.*\/low\.webp$/.test(url) ? [url.replace("/low.webp", "/high.webp"), url] : [url];
+export const scanSources = (url: string) => /^https:\/\/assets\.tcgdex\.net\/.*\/low\.webp$/.test(url) ? [url.replace("/low.webp", "/high.webp"), url] : [...new Set([largeBackupScan(url), url])];
 
 /** One card in a choice: the outline is there from the start and the picture fades in over it, so nothing moves.
  * `crop` shows only the part every edition shares, `lens` magnifies the mark that tells an edition, `shine` draws a finish. */

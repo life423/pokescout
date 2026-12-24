@@ -16,6 +16,7 @@ import { coverImages, onlySet } from "../set-picks.ts";
 import { SearchBox, type SearchPrompt } from "./SearchBox";
 import type { ChosenSet } from "./SetPicks.tsx";
 import { SearchChoices } from "./SearchChoices";
+import { isBackupScan } from "../../../shared/backup-scan.ts";
 import { scanSources } from "./ChoiceCard";
 import styles from "./CardSearch.module.css";
 import { closeKeyboard } from "../keyboard.ts";
@@ -70,7 +71,7 @@ const priceRangeLabel = (range: NonNullable<SearchResult["priceRange"]>) => rang
 function SearchIcon() { return <svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.7"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 4.5 4.5" /></svg>; }
 /** Catalog reference photos are restricted to catalog hosts and the individually verified reference scan. */
 function catalogPhoto(value: string | undefined): string | null {
-    if (value && (isVerifiedCatalogPhoto(value) || isLibraryImage(value))) return value;
+    if (value && (isVerifiedCatalogPhoto(value) || isLibraryImage(value) || isBackupScan(value))) return value;
     try {
         const url = new URL(value ?? "");
         return url.protocol === "https:" && ["images.pkmnprices.com", "assets.tcgdex.net"].includes(url.hostname) && !url.username && !url.password && !url.port && !url.search && !url.hash ? url.href : null;

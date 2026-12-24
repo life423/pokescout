@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { printingPhoto, fossilLaprasUnlimitedPhoto } from "../../shared/catalog-photo.ts";
+import { catalogPhotosForEdition, isVerifiedCatalogPhoto, printingPhoto, fossilLaprasUnlimitedPhoto } from "../../shared/catalog-photo.ts";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -135,4 +135,15 @@ test("Find records both mismatched stock scans, without logging the same URL twi
             async () => undefined, async entry => { logged.push(entry); });
         assert.deepEqual(logged.map(entry => entry.url), [...new Set([stock, fallbackImage])]);
     }
+});
+
+test("an inspected Shadowless scan shows for Shadowless only, and the page accepts it", () => {
+    const pikachu = { name: "Pikachu", number: "58/102", set: "Base Set" };
+    const shown = (["shadowless", "unlimited", "first-edition"] as const).map(edition => printingPhoto(pikachu, edition));
+    assert.equal(new Set(shown).size, 3);
+    for (const url of shown) assert.ok(url && isVerifiedCatalogPhoto(url));
+    const choice = { ...pikachu, set: "Base Set (Shadowless)", edition: "shadowless" as const, image: stock };
+    assert.deepEqual(catalogPhotosForEdition(choice, "any"), [shown[0]]);
+    assert.deepEqual(catalogPhotosForEdition({ ...pikachu, edition: undefined }, "shadowless"), [shown[0]]);
+    assert.equal(printingPhoto({ name: "Machop", number: "52/102", set: "Base Set" }, "unlimited"), null, "a card with only a Shadowless scan has no Unlimited one");
 });

@@ -12,6 +12,7 @@ import { assertSqlStorageReady, StorageUnavailableError } from "../storage/index
 import { resolvePkmnPricesCatalog, pkmnCatalogImage, catalogEdition } from "./pkmnprices-catalog.ts";
 import { PriceResearchBudgetError } from "../pricing/research-budget.ts";
 import { createSharedWork } from "../lib/shared-work.ts";
+import { withBackupScan } from "./backup-scans.ts";
 
 export interface CatalogQuery {
     name: string;
@@ -191,7 +192,7 @@ export async function resolveCatalog(query: CatalogQuery, options: Partial<Catal
     const result = await resolveCatalogProviders({ ...query, edition: undefined }, options, scope);
     const candidates = result.candidates.map(card => {
         const edition = card.edition ?? catalogEdition(card.set);
-        return { ...card, ...(edition && { edition }) };
+        return withBackupScan({ ...card, ...(edition && { edition }) });
     }).filter(card => !query.edition || query.edition === "any" || !card.edition || card.edition === query.edition)
         // One card per catalog ID, even when two TCGdex records point at the same printing.
         .filter((card, index, all) => all.findIndex(other => other.catalogId === card.catalogId) === index);
@@ -314,7 +315,8 @@ export async function backupCatalogPhoto(card: CatalogChoice, signal?: AbortSign
     }
     const answer = await resolveTcgDexCatalog({ name: card.name, set: card.set, number: card.number,
         year: card.year ?? undefined }, { ...options, signal });
-    return answer.candidates.find(candidate => sameCatalogIdentity(card, candidate))?.image;
+    const found = answer.candidates.find(candidate => sameCatalogIdentity(card, candidate));
+    return found && withBackupScan(found).image;
 }
 
 /** Resolve identity from catalog evidence only. No AI memory or pricing is used.

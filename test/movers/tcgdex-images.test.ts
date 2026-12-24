@@ -144,3 +144,22 @@ test("the early-set Unlimited cards Movers lists have an inspected picture, what
     // Holo Gengar 5/62 is another card.
     assert.equal(printingPhoto({ name: "Gengar", set: "Fossil", number: "5/62" }, "unlimited"), null);
 });
+
+test("a card TCGdex has no picture of gets its backup scan, and the saved copy is kept", async () => {
+    const scan = "https://images.pokemontcg.io/sm35/1_hires.png", checkedAt = now().toISOString();
+    const bulbasaur = tcgdexImageLookup(async url => url.endsWith("/sets") ? [{ id: "sm3.5", name: "Shining Legends" }] : { id: "sm3.5-1", name: "Bulbasaur" });
+    // A miss this lookup made stands for a week; one an older lookup made is asked again.
+    const store = memory({ version: 1, entries: { 9: { url: null, checkedAt, backup: { url: null, checkedAt } } } });
+    const { snapshot } = await resolveMoverImages(snap([row("9", { name: "Bulbasaur", set: "Shining Legends", number: "1/73" })]), { cache: store.cache, lookup: async () => null, backup: bulbasaur, now });
+    assert.deepEqual(pictures(snapshot), [scan]);
+    assert.equal((await store.cache.load()).entries["9"]?.backup?.url, scan);
+});
+
+test("a 30th Celebration reprint is found by its printed number, and a lettered Mew by its letter", async () => {
+    const asked: string[] = [];
+    const lookup = tcgdexImageLookup(async url => { asked.push(url); return url.endsWith("/sets") ? SETS : { id: "30th-R", name: "Mew", image: "https://assets.tcgdex.net/en/me/30th/R" }; });
+    assert.equal(await lookup(row("1", { name: "Lugia", set: "ME: 30th Celebration Classic Collection", number: "149/147" })), "https://images.scrydex.com/pokemon/me55c-149/large");
+    assert.deepEqual(asked, []);
+    assert.equal(await lookup(row("2", { name: "Mew", set: "ME: 30th Celebration", number: "R/RGB" })), dex("me/30th/R"));
+    assert.deepEqual(asked.slice(1).map(url => url.split("/sets/")[1]), ["30th/R"]);
+});

@@ -57,3 +57,9 @@ test("the sets route answers with nothing when the catalog is down", async t => 
     const down = await ask("Down");
     assert.deepEqual([down.status, await down.json()], [200, { cards: [] }]);
 });
+
+test("a card the catalog has no picture of shows its backup scan, also in an answer saved without one", async () => {
+    const entry = { id: "sm3.5-1", name: "Bulbasaur", set: "Shining Legends", year: 2017, number: "1/73", exact: true };
+    const lookup = createCardSets({ now: () => new Date("2025-06-01"), read: async key => key.includes("name-printings") ? [entry] : null, write: async () => {}, fetch: async () => assert.fail("the answer is saved") });
+    assert.deepEqual(await lookup({ name: "Bulbasaur" }), [{ ...entry, image: "https://images.pokemontcg.io/sm35/1.png" }]);
+});

@@ -1,3 +1,4 @@
+import { isBackupScan } from "../../../shared/backup-scan.ts";
 import { useEffect, useState, type CSSProperties, type ReactNode, type Ref } from "react";
 import type { CardPeek } from "../../../shared/card-peek.ts";
 import { isVerifiedCatalogPhoto, editionsOf, isLibraryImage, isTwoEditionSet, type PhotoEdition } from "../../../shared/catalog-photo.ts";
@@ -26,7 +27,7 @@ const BARE_EDGE: Spot = { x: .8, y: .45, zoom: 2.7 };
 /** Only the artwork, with no edition mark in sight. */
 const ARTWORK: Spot = { x: .52, y: .32, zoom: 2.5 };
 
-const allowed = (url: string) => isLibraryImage(url) || isVerifiedCatalogPhoto(url) || /^https:\/\/(?:images\.pkmnprices\.com|assets\.tcgdex\.net)\/[^?#]*$/.test(url);
+const allowed = (url: string) => isLibraryImage(url) || isVerifiedCatalogPhoto(url) || isBackupScan(url) || /^https:\/\/(?:images\.pkmnprices\.com|assets\.tcgdex\.net)\/[^?#]*$/.test(url);
 
 /** The true picture of one version, the closest honest stand-in, or nothing. */
 function pictureOf(card: CardPeek | null, edition: PhotoEdition | undefined, finish?: Finish) {

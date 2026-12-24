@@ -1,5 +1,7 @@
 import { requireLiveProvider } from "../lib/saved-provider-evidence.ts";
 import type { MoverRow } from "../../shared/movers/types.ts";
+import { isBackupScan } from "../../shared/backup-scan.ts";
+import { backupScan, reprintScan } from "../search/backup-scans.ts";
 
 // The backup picture for a mover: TCGdex's scan of the same card, found by set and collector
 // number and confirmed by name. TCGdex is free and keyless; one run asks for the set list once
@@ -19,6 +21,8 @@ const setWords = (set: string) => norm(set.replace(/^[A-Za-z0-9 &.-]{1,8}:\s*/, 
 export const nameWords = (name: string) => norm(name.replace(/\s*[([][^)\]]*[)\]]/g, " ").replace(/\s+-\s+\S+$/, ""));
 
 export const TCGDEX_IMAGE = /^https:\/\/assets\.tcgdex\.net\/en\/[a-z0-9._-]+\/[a-z0-9._-]+\/[a-z0-9._-]+\/high\.webp$/i;
+
+export const isBackupImage = (url: string) => TCGDEX_IMAGE.test(url) || isBackupScan(url);
 
 /** TCGdex sets worth trying for a JustTCG set name, closest first (at most three). */
 export function setCandidates(set: string, sets: TcgdexSet[]): TcgdexSet[] {
@@ -40,7 +44,8 @@ export function setCandidates(set: string, sets: TcgdexSet[]): TcgdexSet[] {
 /** Collector numbers to try: "10/62" -> ["10"], "056/094" -> ["056", "56"], "TG10/TG30" -> ["TG10"]. */
 export function localIds(number: string | null): string[] {
     const first = String(number ?? "").split("/")[0]!.trim();
-    if (!/^[a-z]{0,4}\d{1,4}[a-z]?$/i.test(first)) return [];
+    // The 30th Celebration Mews are numbered R, G and B.
+    if (!/^(?:[a-z]{0,4}\d{1,4}[a-z]?|[a-z])$/i.test(first)) return [];
     const unpadded = first.replace(/^([a-z]*)0+(?=\d)/i, "$1");
     return [...new Set([first, unpadded])];
 }
@@ -59,6 +64,8 @@ export function tcgdexImageLookup(get: Get = tcgdexGet): BackupLookup & { calls:
     let sets: Promise<TcgdexSet[]> | null = null;
     const counted = (url: string) => { calls++; return get(url); };
     const lookup = async (row: BackupRow) => {
+        const reprint = reprintScan(row);
+        if (reprint) return reprint.large;
         const ids = localIds(row.number);
         const name = nameWords(row.name);
         if (!ids.length || !name) return null;
@@ -67,12 +74,12 @@ export function tcgdexImageLookup(get: Get = tcgdexGet): BackupLookup & { calls:
             : Promise.reject(new Error("TCGdex returned an unexpected set list.")));
         sets.catch(() => { sets = null; });
         for (const set of setCandidates(row.set, await sets)) for (const id of ids) {
-            const card = await counted(`${BASE}sets/${encodeURIComponent(set.id)}/${encodeURIComponent(id)}`) as { name?: unknown; image?: unknown } | null;
+            const card = await counted(`${BASE}sets/${encodeURIComponent(set.id)}/${encodeURIComponent(id)}`) as { id?: unknown; name?: unknown; image?: unknown } | null;
             if (!card || typeof card.name !== "string") continue;
             const found = nameWords(card.name);
             if (found !== name && !name.startsWith(found + " ") && !found.startsWith(name + " ")) continue;
             const url = typeof card.image === "string" ? card.image + "/high.webp" : "";
-            return TCGDEX_IMAGE.test(url) ? url : null;
+            return TCGDEX_IMAGE.test(url) ? url : typeof card.id === "string" ? backupScan(card.id)?.large ?? null : null;
         }
         return null;
     };

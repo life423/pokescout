@@ -12,7 +12,7 @@ import { logWrongEdition, type LogWrongEdition } from "../search/wrong-edition-l
 import { printingPhoto, type PhotoEdition } from "../../shared/catalog-photo.ts";
 import { rowEdition } from "../../shared/movers/photo.ts";
 export { rowEdition };
-import { nameWords, TCGDEX_IMAGE, tcgdexImageLookup, type BackupLookup } from "./tcgdex-images.ts";
+import { isBackupImage, nameWords, tcgdexImageLookup, type BackupLookup } from "./tcgdex-images.ts";
 import { MOVER_DIRECTIONS, MOVER_WINDOWS, listKey, type MoverRow, type MoversSnapshot } from "../../shared/movers/types.ts";
 
 // Card pictures for the Movers lists: PKMNPrices first, TCGdex as the backup
@@ -27,6 +27,8 @@ import { MOVER_DIRECTIONS, MOVER_WINDOWS, listKey, type MoverRow, type MoversSna
 export const SHOWN_PER_LIST = 100;
 export const PRICE_FLOORS = [20, 50, 100, 250, 500];
 export const MISS_RETRY_MS = 7 * 24 * 60 * 60_000;
+/** Raised when the backup lookup can find more than before, so its earlier misses are asked again. */
+export const BACKUP_LOOKUP = 2;
 /** Most PKMNPrices lookups in one run, once the cache holds most cards. */
 export const LOOKUP_CAP = 150;
 /** The cap while the cache is still mostly empty (the first fill). */
@@ -38,7 +40,7 @@ export const STOP_AFTER_FAILURES = 8;
 
 /** edition: which printing the photo shows, for a card printed in more than one ("unknown" when its marks don't say).
  * editionCheck: the PHOTO_CHECK that decided it. */
-export interface BackupEntry { url: string | null; checkedAt: string; edition?: PhotoEdition | "unknown"; editionCheck?: number }
+export interface BackupEntry { url: string | null; checkedAt: string; /** The BACKUP_LOOKUP that asked. */ lookup?: number; edition?: PhotoEdition | "unknown"; editionCheck?: number }
 /** backup: TCGdex's scan of the card, asked when PKMNPrices has none of this printing. */
 export interface ImageEntry { url: string | null; checkedAt: string; edition?: PhotoEdition | "unknown"; editionCheck?: number; backup?: BackupEntry }
 export interface ImageCacheDocument { version: 1; entries: Record<string, ImageEntry> }
@@ -57,7 +59,7 @@ function validEntry(value: unknown): value is ImageEntry {
 }
 function validBackup(backup: BackupEntry | null): boolean {
     return Boolean(backup) && typeof backup === "object" && typeof backup!.checkedAt === "string" && !Number.isNaN(Date.parse(backup!.checkedAt)) &&
-        (backup!.url === null || typeof backup!.url === "string" && TCGDEX_IMAGE.test(backup!.url)) &&
+        (backup!.url === null || typeof backup!.url === "string" && isBackupImage(backup!.url)) &&
         (backup!.edition === undefined || ["first-edition", "unlimited", "shadowless", "unknown"].includes(backup!.edition));
 }
 function clean(value: unknown): ImageCacheDocument {
@@ -186,7 +188,7 @@ export async function resolveMoverImages(snapshot: MoversSnapshot, options: {
     const backup = options.backup === undefined ? (options.lookup ? null : tcgdexImageLookup()) : options.backup;
     const backupKnown = (id: string) => {
         const entry = document.entries[id]?.backup;
-        return Boolean(entry) && (entry!.url !== null || time - Date.parse(entry!.checkedAt) < MISS_RETRY_MS);
+        return Boolean(entry) && (entry!.url !== null || entry!.lookup === BACKUP_LOOKUP && time - Date.parse(entry!.checkedAt) < MISS_RETRY_MS);
     };
     // A new card asks both sources at once; a cached card asks TCGdex only when a shown row still lacks a picture.
     const inBatch = new Set(batch);
@@ -200,7 +202,7 @@ export async function resolveMoverImages(snapshot: MoversSnapshot, options: {
         try {
             const url = await backup!(row);
             const entry = document.entries[id];
-            const value: BackupEntry = { url, checkedAt: now().toISOString() };
+            const value: BackupEntry = { url, checkedAt: now().toISOString(), lookup: BACKUP_LOOKUP };
             if (entry) entry.backup = value; else document.entries[id] = { url: null, checkedAt: new Date(0).toISOString(), backup: value };
             if (url) counts.backupFound!++;
         } catch { /* tried again next run */ }
