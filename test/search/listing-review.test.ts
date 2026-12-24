@@ -132,6 +132,26 @@ test("Pichu: a disclaimed duplicate collector fraction is not a slab grade", () 
     assert.throws(() => validateListingReading({ ...raw, observations: slab }, details, 2, true), /usable evidence/);
 });
 
+test("a 1st Edition stamp described in the grade slot is dropped, never the whole paid check", () => {
+    // Dark Raichu 83/82, December 23: seven of 49 full checks were lost this way.
+    const base = reading();
+    const check = (grade: object, grader = "raw") => validateListingReading({ ...base,
+        unreadableFields: [...new Set([...base.unreadableFields, "grade"])],
+        observations: [...base.observations.filter(row => row.field !== "grade" && row.field !== "grader"), photo("grader", grader), { ...photo("grade", "9"), ...grade }] }, details, 1, true);
+    const stamp = "1st Edition stamp beside the artwork.";
+    for (const grade of [{ value: "1", evidence: "The 1 in the circle is an edition stamp, not a grade." },
+        ...["1st Edition", "1st Edition stamp visible; no grade label", "1st Edition stamp is visible; no numerical grade shown",
+            "1st Edition stamp; no numeric grade shown", "1st Edition mark visible; no graded label or numeric grade shown"].map(value => ({ value, evidence: stamp }))]) {
+        const result = check(grade);
+        assert.ok(!result.observations.some(row => row.field === "grade"));
+        assert.ok(result.unreadableFields?.includes("grade"));
+        assert.ok(result.observations.some(row => row.field === "number" && row.source === "photo"));
+    }
+    for (const grade of [{ value: "9", evidence: "Label reads 9." }, { value: "1", evidence: stamp }, { value: "1st Edition 9", evidence: stamp },
+        { value: "1st Edition", evidence: "PSA label reads 1st Edition 9." }]) assert.throws(() => check(grade), /usable evidence/);
+    assert.throws(() => check({ value: "1st Edition", evidence: stamp }, "PSA"), /usable evidence/);
+});
+
 test("an empty title grade cannot erase valid photo evidence or establish a numeric grade", () => {
     const base = reading();
     const emptyGrade = title("grade", "", "No numeric grade stated");

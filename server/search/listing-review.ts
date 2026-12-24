@@ -148,6 +148,15 @@ export function validateFrontIdentity(value: unknown, photoCount: number): Readi
     return result;
 }
 
+/** The reader sometimes describes a 1st Edition stamp in the grade slot while marking the grade unreadable.
+ * That is no grade. A bare number needs its own evidence to say so, and a named grading company keeps the conflict. */
+function editionStampNote({ value, evidence }: Reading): boolean {
+    const said = norm(value), seen = norm(evidence), both = `${said} ${seen}`;
+    if (/\b(?:psa|cgc|bgs|beckett|sgc|tag|ace)\b/.test(both) || !/\b(?:1st|first) edition\b|\bedition (?:stamp|mark)\b/.test(both)) return false;
+    return /^\d+(?: \d)?$/.test(said) ? /\bedition (?:stamp|mark)\b/.test(seen) && /\bnot (?:a |an )?(?:numeric |card )?grade\b/.test(seen)
+        : /^(?:1st|first) edition\b/.test(said) && !/\d/.test(said.replace(/^1st/, ""));
+}
+
 export function validateListingReading(value: unknown, details: ListingDetails, photos: number, discardUnverifiedSellerClaims = false, savedExtraction = false): Extraction {
     // Provider observations are capped at 16. Our validated name/number reading
     // adds up to two observations and an unchanged triage photo can supply one
@@ -287,7 +296,8 @@ export function validateListingReading(value: unknown, details: ListingDetails, 
     if (declaredUnreadable.includes("grade") && !observations.some(r => r.field === "grader" && r.value !== "raw")) {
         const grades = observations.filter(r => r.field === "grade");
         const grade = grades[0];
-        if (grades.length === 1 && grade?.source === "photo" && /^\d+\s*\/\s*\d+$/.test(grade.value) &&
+        if (grades.length === 1 && grade?.source === "photo" && editionStampNote(grade)) observations.splice(observations.indexOf(grade), 1);
+        else if (grades.length === 1 && grade?.source === "photo" && /^\d+\s*\/\s*\d+$/.test(grade.value) &&
             (/\bnot (?:a |an )?(?:grading label|(?:numeric |certified |slab )?grade)\b/.test(norm(grade.evidence)) ||
                 norm(grade.evidence) === norm("Printed collector number " + grade.value))) {
             const samePhoto = observations.filter(r => r.source === "photo" && r.photoIndex === grade.photoIndex);
