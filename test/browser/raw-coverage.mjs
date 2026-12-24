@@ -645,7 +645,7 @@ test("Find only warns about a different seller set, retaining other corrections"
                 field: "set", value, source: i ? "item-specifics" : "title", photoIndex: null,
                 evidence: i ? "Set: " + value : listing.title, supersededByPhoto: value !== "Base Set 2",
                 relation: value === "Base Set 2" ? "supports" : "inconclusive",
-            }]);
+            }]).concat(["1/130", "001/130"].map(value => ({ field: "number", value, source: value === "1/130" ? "title" : "item-specifics", photoIndex: null, evidence: value, relation: "supports" })));
             const fact = (field, value, sellerCorrections = []) => ({ field, value, sellerCorrections,
                 source: "photo", photoIndices: [1], evidence: "Synthetic front" });
             const result = { listingId: listing.id, sourceFingerprint: "fixture", identityStatus: "confirmed", verdict: "likely-match",
@@ -674,5 +674,6 @@ test("Find only warns about a different seller set, retaining other corrections"
         await row.locator("h3 button").click({ timeout: 3000 });
         await row.getByText("Card details and sources").click({ timeout: 3000 });
         assert.equal(await row.getByText("Seller detail corrected by photo evidence").count(), index === 3 ? 1 : 0);
+        assert.equal(await row.locator("li").filter({ has: page.getByText("Card number", { exact: true }) }).count(), 1, "1/130 and 001/130 are one number");
     }
 });

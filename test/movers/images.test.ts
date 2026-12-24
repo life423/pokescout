@@ -125,6 +125,16 @@ test("the page shows the picture when a row has one, and the placeholder when it
     assert.doesNotMatch(renderToStaticMarkup(createElement(Thumb, { className: "thumb", src: "javascript:alert(1)" })), /<img/);
 });
 
+test("a list asks for the small scan first, the open card for the large one", () => {
+    const source = (large: boolean, src: string) => /src="([^"]+)"/.exec(renderToStaticMarkup(createElement(Thumb, { className: "thumb", src, large })))![1];
+    for (const [large, small] of [["https://assets.tcgdex.net/en/swsh/swsh7/215/high.webp", "https://assets.tcgdex.net/en/swsh/swsh7/215/low.webp"],
+        ["https://images.scrydex.com/pokemon/base1-4u/large", "https://images.scrydex.com/pokemon/base1-4u/small"],
+        ["https://images.pokemontcg.io/sm35/1_hires.png", "https://images.pokemontcg.io/sm35/1.png"], [image(1), image(1)]] as const) {
+        assert.equal(source(false, large), small);
+        assert.equal(source(true, large), large);
+    }
+});
+
 test("a run stops early when every lookup fails, and the scheduler tries the fill again at its next check", async () => {
     const rows = Array.from({ length: 40 }, (_, i) => row(i + 1));
     let calls = 0, refuse = true;

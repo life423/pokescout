@@ -36,7 +36,7 @@ export function FavoriteCards({ onChoose, onValue, valued }: { onChoose: (card: 
                         onError={event => { event.currentTarget.hidden = true; }} />
                     <span>
                         <strong>{card.name}</strong>
-                        <small>{card.set} <span>{card.number.includes("/") ? card.number : "#" + card.number}</span></small>
+                        <small><span>{card.set}</span> <span>{card.number.includes("/") ? card.number : "#" + card.number}</span></small>
                     </span>
                 </button>
                 {onValue && <button type="button" className={styles.value} aria-expanded={valued === card.id} onClick={event => onValue(card, event.currentTarget)} aria-label={`See the value of ${card.name}`}>Value</button>}

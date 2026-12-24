@@ -1,8 +1,8 @@
 .root { position: relative; }
-.menuButton { display: grid; place-items: center; width: 40px; height: 40px; margin: 2px; padding: 0; border: 1px solid var(--border); border-radius: 12px; background: var(--layer-1); color: var(--text-soft); cursor: pointer; }
+.menuButton { display: grid; place-items: center; width: var(--tap); height: var(--tap); margin: 0; padding: 0; border: 1px solid var(--border); border-radius: 12px; background: var(--layer-1); color: var(--text-soft); cursor: pointer; }
 .menuButton:hover, .menuButton[aria-expanded="true"] { border-color: var(--border-control); background: var(--surface-hover); color: var(--text); }
 .menuButton:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.menu { position: absolute; right: 0; top: calc(100% + 8px); z-index: 20; display: grid; gap: var(--space-2); min-width: 15rem; padding: var(--space-4); border: 1px solid var(--border-soft); border-radius: var(--radius-card); background: var(--surface-panel); box-shadow: var(--lift); }
+.menu { position: absolute; right: 0; top: calc(100% + 8px); z-index: 35; display: grid; gap: var(--space-2); min-width: 15rem; padding: var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--surface-raised); box-shadow: var(--elev-3); }
 .email { color: var(--text); font-size: var(--text-sm); font-weight: 600; overflow-wrap: anywhere; }
 .balance { color: var(--text-muted); font-size: var(--text-sm); }
 .signOut { justify-self: start; min-height: var(--tap); margin-top: var(--space-1); padding: 0; border: 0; background: none; color: var(--quiet-action); font-size: var(--text-sm); cursor: pointer; }

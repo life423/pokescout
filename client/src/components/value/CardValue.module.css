@@ -24,8 +24,9 @@
 .change:hover { text-decoration: underline; }
 
 /* Our price: the largest thing here, in its line's violet. */
-.block { display: grid; gap: var(--space-3); min-width: 0; }
-.ours { display: grid; gap: var(--space-3); padding: var(--space-5); border: 1px solid color-mix(in oklab, var(--line-pokescout) 60%, var(--border-control)); border-radius: var(--radius-card);
+/* Our price takes any height the block is holding, so the two source prices keep theirs. */
+.block { display: grid; grid-template-rows: 1fr; gap: var(--space-3); min-width: 0; }
+.ours { --source-accent: var(--line-pokescout); display: grid; align-content: start; gap: var(--space-3); padding: var(--space-5); border: 1px solid color-mix(in oklab, var(--line-pokescout) 60%, var(--border-control)); border-radius: var(--radius-card);
     background: radial-gradient(120% 140% at 0 0, color-mix(in oklab, var(--line-pokescout) 20%, transparent), transparent 62%), var(--surface); box-shadow: 0 0 40px -12px color-mix(in oklab, var(--line-pokescout) 45%, transparent); min-width: 0; }
 @container (max-width: 30rem) { .ours { padding: var(--space-4); } .art { width: 5rem; } }
 .oursHead { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); font-weight: 750; }
@@ -95,7 +96,7 @@
 .srOnly { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
 /* The chart. */
-.graph { margin: 0; display: grid; gap: var(--space-3); }
+.graph { margin: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
 .graphHead { display: grid; gap: var(--space-2); }
 .graphHead figcaption { font-weight: 700; font-size: var(--text-md); }
 .graphControls { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-3); }
@@ -108,6 +109,9 @@
 .graphBox svg { display: block; overflow: visible; touch-action: pan-y; cursor: crosshair; }
 .graphBox svg:focus-visible { outline: 2px solid var(--focus); outline-offset: 4px; border-radius: 4px; }
 .graphWait { height: 16rem; border-radius: var(--radius-card); background: var(--surface-panel); animation: pulse 1.2s ease-in-out infinite alternate; }
+/* As tall as the chart that replaces it (TrendGraph's H), so nothing below moves when it is drawn. */
+.graphWait[data-chart] { width: 100%; height: auto; min-height: 240px; max-height: 400px; aspect-ratio: 1 / .32; }
+.waitNote { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; color: var(--text-soft); font-size: var(--text-sm); }
 .guide { stroke: var(--text-soft); stroke-width: 1; }
 .grid { stroke: var(--border-soft); stroke-width: 1; }
 .axis { fill: var(--text-muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
