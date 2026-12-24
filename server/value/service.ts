@@ -15,6 +15,7 @@ import { labelCatalogPhoto, photoForPrinting, type PhotoLabel } from "../search/
 import { tcgdexImageLookup, type BackupLookup } from "../movers/tcgdex-images.ts";
 import { logWrongEdition, type LogWrongEdition } from "../search/wrong-edition-log.ts";
 import { resolveCatalog, type CatalogResolution } from "../search/catalog.ts";
+import { sameCatalogName } from "../identity/catalog-name.ts";
 import { createSearchPlanner } from "../search/plan.ts";
 import { planSearch, requestedYear, SearchInterpretationError } from "../search/interpret.ts";
 import { SearchInputError } from "../search/card-search.ts";
@@ -342,7 +343,17 @@ export async function findCardForValue(input: string, signal?: AbortSignal, deps
     const found = await findTypedCard(input, signal, deps);
     // "Jirachi EX Hidden Legends": the EX is the set's, though it reads as Jirachi ex. A real ex is found the first time.
     const plain = found.options.length ? input : input.replace(EX_ERA_SET, "");
-    return plain === input ? found : { ...await findTypedCard(plain, signal, deps), input: found.input };
+    const answer = plain === input ? found : { ...await findTypedCard(plain, signal, deps), input: found.input };
+    return answer.options.length ? answer : { ...answer, options: await undatedCard(input, signal, deps.printings) };
+}
+// Ancient Mew was given away with the 2000 movie. The price catalog keeps it in a group with no release date and no promo
+// set name, so a typed year or "promo" matches nothing there. Its full name is on no other card, so the name alone finds it.
+const UNDATED_CARDS = ["Ancient Mew"], UNDATED_GROUP = /^miscellaneous cards (?:&|and) products$/i, PROMO_WORDS = /\b(?:movie\s+)?promos?\b/gi;
+async function undatedCard(input: string, signal: AbortSignal | undefined, printings: typeof printingOptions): Promise<PrintingOption[]> {
+    const typed = tidyCardText(input).text.replace(SLAB, " ").replace(NOISE, " ").replace(PROMO_WORDS, " ").replace(/\s+/g, " ").trim();
+    const name = UNDATED_CARDS.find(card => sameCatalogName(card, typed));
+    if (!name || titleEdition(input) === "first-edition") return [];
+    return (await printings({ name, number: null, set: null }, signal)).filter(option => UNDATED_GROUP.test(option.set) && sameCatalogName(option.name, name));
 }
 const EX_ERA_SET = /\bEX\s+(?=(?:Ruby (?:&|and) Sapphire|Sandstorm|Dragon|Team Magma vs\.? Team Aqua|Hidden Legends|Fire ?Red (?:&|and) Leaf ?Green|Team Rocket Returns|Deoxys|Emerald|Unseen Forces|Delta Species|Legend Maker|Holon Phantoms|Crystal Guardians|Power Keepers)\b)/i;
 async function findTypedCard(input: string, signal: AbortSignal | undefined, deps: { plan: typeof planValueSearch; printings: typeof printingOptions; get: typeof pkmnPricesGet }): Promise<CardFind> {
