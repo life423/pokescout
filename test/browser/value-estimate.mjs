@@ -138,10 +138,20 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
 
     await t.test("few sales say Estimated, and none at all leave the market price", async () => {
         const few = await open("sparse"), line = few.page.locator('polyline[class*="pokescoutLine"]');
-        assert.match(await few.page.locator("[class*=ours]").first().innerText(), /Estimated[^]*From 4 Buy It Now sales · newest Dec 16/);
+        assert.match(await few.page.locator("[class*=ours]").first().innerText(), /Estimated[^]*From 4 Buy It Now sales and TCGplayer's price · newest Dec 16/);
         assert.equal(await line.evaluate(element => element.points.numberOfItems), Number(await few.chart.getAttribute("aria-valuemax")) + 1);
         const { page } = await open("unsold");
         assert.match(await page.locator("[class*=ours]").first().innerText(), /Estimated[^]*Market price, today\s+TCGplayer market price, no sales yet/);
+    });
+
+    await t.test("a condition nothing can price offers the two that sell most", async () => {
+        const { page } = await open("other-conditions", undefined, "img");
+        const ours = page.locator("[class*=ours]").first();
+        await ours.getByText("Not enough Lightly Played sales to price it").waitFor();
+        assert.deepEqual(await ours.getByRole("button").allInnerTexts(), ["See Moderately Played · 12 sales", "See Damaged · 8 sales"]);
+        await ours.getByRole("button", { name: /Moderately Played/ }).click();
+        await ours.getByText(/^From 150 Buy It Now sales · newest Dec 20$/).waitFor();
+        await page.close();
     });
 
     await t.test("Mint shows no price and offers Near Mint; Any asks for a condition; a slab has its own price", async () => {

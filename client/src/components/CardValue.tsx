@@ -4,7 +4,7 @@ import { mixedPrice, targetLabel, type CheckedSale, type ConditionSales, type Sa
 import { centralDay } from "../central-day.ts";
 import { priceOn } from "../../../shared/sale-price.ts";
 import { CONDITION_CODES, CONDITION_NAMES, type ConditionCode } from "../../../shared/photo-grade.ts";
-import { KIND_SALES, salesByType } from "../../../shared/pokescout-price.ts";
+import { ESTIMATED_BELOW, KIND_SALES, salesByType } from "../../../shared/pokescout-price.ts";
 import { basisText, pokescoutLine, spreadLabels } from "./pokescout-estimate.ts";
 import { rollingMedian, WINDOW_SALES, type LinePoint } from "./sale-line.ts";
 import { dollars, paceSentence, saleSample, typeSentence } from "./sale-sentences.ts";
@@ -210,6 +210,11 @@ function OurPrice({ edition, target, mint, current, settling, error, onRetry, on
     // The sales arrive a moment before the market price that counts with them: wait for both, so the number never changes in view.
     const any = target.kind === "raw" && target.condition === "any", ours = settling ? undefined : current?.pokescout;
     const what = [edition, any ? "" : mint ? "Mint" : targetLabel(target)].filter(Boolean).join(" · ");
+    // With nothing to price this condition from, the two that sell most are one tap away.
+    const sold = target.kind === "raw" ? (current?.conditions ?? []).flatMap(({ condition, salesUsed }) => condition !== "any" && condition !== target.condition && salesUsed > 0 ? [{ condition, salesUsed }] : [])
+        .sort((a, b) => b.salesUsed - a.salesUsed).slice(0, 2) : [];
+    // The market price can move a price with few sales past all of them, so it's named beside them.
+    const withMarket = !!ours && ours.market !== null && ours.salesUsed < ESTIMATED_BELOW.raw;
     const body = mint ? <>
             <p className={styles.wait}>No Mint price yet</p>
             <p className={styles.basis}>It will come only from sold copies whose photos we graded Mint.</p>
@@ -220,6 +225,9 @@ function OurPrice({ edition, target, mint, current, settling, error, onRetry, on
         : !current || settling ? <><div className={styles.placeholder} aria-hidden="true" /><SalesLoading /></>
         : !ours ? <>
             <p className={styles.wait}>Not enough {targetLabel(target)} sales to price it</p>
+            {sold.length > 0 && <div className={styles.chips} role="group" aria-label="Conditions with sales">
+                {sold.map(row => <button key={row.condition} type="button" className={styles.near} onClick={() => onPick({ kind: "raw", condition: row.condition })}>See {CONDITION_NAMES[row.condition]} · {row.salesUsed.toLocaleString("en-US")} {row.salesUsed === 1 ? "sale" : "sales"}</button>)}
+            </div>}
             {target.kind === "graded" && <div className={styles.chips} role="group" aria-label="Nearby grades">
                 {nearbyGrades(target).map(item => <button key={targetKey(item)} type="button" className={styles.chip} onClick={() => onPick(item)}>Try {targetLabel(item)}</button>)}
             </div>}
@@ -229,7 +237,7 @@ function OurPrice({ edition, target, mint, current, settling, error, onRetry, on
                 <div><p className={`${styles.price} ${styles.big}`} data-long={ours.price >= 100 || undefined} key={targetKey(target) + current.checkedAt} data-reveal>{money(ours.price)}</p><p className={styles.kind}>{PRICE_WHAT[ours.basis]}</p></div>
                 {ours.auction && <div className={styles.auction}><p className={styles.auctionPrice}>{money(ours.auction.price)}</p><p className={styles.kind}><span className={styles.keyAuction} />At auction</p></div>}
             </div>
-            <p className={styles.basis} title={ours.market === null ? undefined : "TCGplayer's market price counts as one more sale"}>{ours.lastSale ? "From " : ""}{basisText(ours, dayLabel)}</p>
+            <p className={styles.basis} title={ours.market === null ? undefined : "TCGplayer's market price counts as one more sale"}>{ours.lastSale ? "From " : ""}{basisText(ours, dayLabel, withMarket)}</p>
         </>;
     return <div className={styles.ours}>
         <p className={styles.oursHead}><span className={styles.keyPokescout} />Pokescout price {what && <span className={styles.what}>{what}</span>}{!mint && !error && ours?.estimated && <span className={styles.badge}>Estimated</span>}</p>

@@ -40,10 +40,10 @@ export function pokescoutLine(target: ValueTarget, counted: readonly CheckedSale
 }
 
 const KINDS = { "buy-it-now": "Buy It Now ", "all-sales": "eBay ", market: "" } as const;
-/** "37 Buy It Now sales · newest Dec 22": what a price rests on. */
-export function basisText({ basis, salesUsed, lastSale }: Pick<PokescoutPrice, "basis" | "salesUsed" | "lastSale">, dayLabel: (date: string) => string): string {
+/** "37 Buy It Now sales · newest Dec 22": what a price rests on, naming the market price beside the sales when asked. */
+export function basisText({ basis, salesUsed, lastSale }: Pick<PokescoutPrice, "basis" | "salesUsed" | "lastSale">, dayLabel: (date: string) => string, withMarket = false): string {
     return basis === "market" || !lastSale ? "TCGplayer market price, no sales yet"
-        : `${salesUsed.toLocaleString("en-US")} ${KINDS[basis]}${salesUsed === 1 ? "sale" : "sales"} · newest ${dayLabel(lastSale)}`;
+        : `${salesUsed.toLocaleString("en-US")} ${KINDS[basis]}${salesUsed === 1 ? "sale" : "sales"}${withMarket ? " and TCGplayer's price" : ""} · newest ${dayLabel(lastSale)}`;
 }
 
 /** Moves labels that would overlap apart, keeping their order and staying between `top` and `bottom`. */

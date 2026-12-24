@@ -38,6 +38,7 @@ test("what a price rests on is said in words", () => {
     const text = (basis: "buy-it-now" | "all-sales" | "market", salesUsed: number, lastSale: string | null = date(2)) => basisText({ basis, salesUsed, lastSale }, value => value.slice(5));
     assert.equal(text("buy-it-now", 1), "1 Buy It Now sale · newest 12-02");
     assert.equal(text("all-sales", 1240), "1,240 eBay sales · newest 12-02");
+    assert.equal(basisText({ basis: "all-sales", salesUsed: 3, lastSale: date(2) }, value => value.slice(5), true), "3 eBay sales and TCGplayer's price · newest 12-02");
     assert.equal(text("market", 0, null), "TCGplayer market price, no sales yet");
 });
 
