@@ -5,7 +5,7 @@ import { canonicalCatalogName } from "../../identity/catalog-name.ts";
 import { BASE, cardNumber, catalogDefaults, catalogImage, list, page, type CatalogDependencies } from "./catalog.ts";
 import { pkmnPricesPicture } from "./pkmnprices-catalog.ts";
 import { SearchInputError } from "../card-search.ts";
-import { backupScan } from "./backup-scans.ts";
+import { backupScan, deadPictureScan } from "./backup-scans.ts";
 import { withProviderContext } from "../../lib/provider-context.ts";
 
 const FIRST_YEAR = 1999, SET_HOURS = 24 * 7, CARD_HOURS = 24 * 7, MAX_CARDS = 500;
@@ -14,7 +14,7 @@ type Dependencies = Pick<CatalogDependencies, "fetch"> & {
     read: (key: string, maxAgeHours: number) => Promise<unknown>; write: (key: string, value: unknown) => Promise<void>; now: () => Date };
 
 /** Filled in after the saved answer is read, so answers saved without a picture get one too. */
-const pictured = (card: CardPrinting): CardPrinting => { const scan = card.image ? undefined : backupScan(card.id); return scan ? { ...card, image: scan.small } : card; };
+const pictured = (card: CardPrinting): CardPrinting => { const scan = card.image ? deadPictureScan(card.image) : backupScan(card.id); return scan ? { ...card, image: scan.small } : card; };
 
 /** Every English set a named card is in, oldest first, from the free catalog. It never asks a paid one. */
 export function createCardSets({ fetch, read, write, now }: Dependencies = { ...catalogDefaults, write: catalogDefaults.write as Dependencies["write"], now: () => new Date() }) {

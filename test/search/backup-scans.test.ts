@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { backupScanUrls, isBackupScan, largeBackupScan } from "../../shared/backup-scan.ts";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
-import { backupScan, reprintScan, withBackupScan } from "../../server/search/catalog/backup-scans.ts";
+import { backupScan, deadPictureScan, reprintScan, withBackupScan } from "../../server/search/catalog/backup-scans.ts";
 import saved from "../../server/search/catalog/backup-scans.json" with { type: "json" };
 
 const TCGDEX = "https://api.tcgdex.net/v2/en/cards/";
@@ -57,4 +57,11 @@ test("promos, McDonald's sets and trainer kits get their own card's scan", () =>
         ["tk-xy-w-14", "tk7a-14"], ["tk-xy-b-14", "tk7b-14"], ["30th-c-022", "me55c-106p"]] as const) assert.equal(backupScan(id)?.large, `https://images.scrydex.com/pokemon/${scan}/large`, id);
     // Scrydex's scan of this one is the German card.
     assert.equal(backupScan("smp-SM231"), undefined);
+});
+
+test("a card whose catalog picture has no file behind it gets a working scan everywhere", () => {
+    const mew = "https://images.scrydex.com/pokemon/me55-R/", address = "https://assets.tcgdex.net/en/me/30th/R/";
+    assert.equal(deadPictureScan(address + "high.webp")?.large, mew + "large");
+    assert.equal(withBackupScan(card({ catalogId: "30th-R", image: address + "low.webp" })).image, mew + "small");
+    for (const url of [undefined, "https://assets.tcgdex.net/en/me/30th/065/high.webp", "https://images.pkmnprices.com/30th/R/high.webp"]) assert.equal(deadPictureScan(url), undefined);
 });

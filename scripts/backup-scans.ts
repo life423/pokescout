@@ -4,7 +4,7 @@ import { isTwoEditionSet } from "../shared/catalog-photo.ts";
 import { backupScanUrls } from "../shared/backup-scan.ts";
 import { reprintKey } from "../server/search/catalog/backup-scans.ts";
 
-// Rebuilds server/search/catalog/backup-scans.json: a picture for each English card TCGdex lists without one.
+// Rebuilds server/search/catalog/backup-scans.json: a picture for each English card TCGdex lists without one, or with an address that has no file (DEAD).
 //   git clone --depth 1 https://github.com/PokemonTCG/pokemon-tcg-data <folder>
 //   node --import tsx scripts/backup-scans.ts <folder>
 // A card is matched by its set (below), its number and its name, and its picture must load; anything else is left without a picture.
@@ -20,7 +20,7 @@ const SETS: Record<string, string> = { "sm3.5": "sm35", "sm7.5": "sm75", "swsh4.
 /** Reprint sets TCGdex numbers by checklist position, while the cards keep their first number. The name alone finds these. */
 const BY_NAME = new Set(["cel25cc", "30th-c"]);
 /** Sets the list leaves out, by Scrydex's id. Scrydex keeps the list and has a scan of nearly every card. The two halves of a trainer kit are "a" and "b". */
-const SCRYDEX: Record<string, string> = { ...SETS, "2023sv": "mcd23", "2024sv": "mcd24", "tk-dp-m": "tk3a", "tk-dp-l": "tk3b", "tk-hs-r": "tk4a", "tk-hs-g": "tk4b", "tk-bw-z": "tk5a", "tk-bw-e": "tk5b",
+const SCRYDEX: Record<string, string> = { ...SETS, "30th": "me55", "2023sv": "mcd23", "2024sv": "mcd24", "tk-dp-m": "tk3a", "tk-dp-l": "tk3b", "tk-hs-r": "tk4a", "tk-hs-g": "tk4b", "tk-bw-z": "tk5a", "tk-bw-e": "tk5b",
     "tk-xy-sy": "tk6a", "tk-xy-n": "tk6b", "tk-xy-w": "tk7a", "tk-xy-b": "tk7b", "tk-xy-latio": "tk8a", "tk-xy-latia": "tk8b", "tk-xy-su": "tk9a", "tk-xy-p": "tk9b", "tk-sm-l": "tk10a", "tk-sm-r": "tk10b" };
 /** Cards Scrydex files under another number or set. It has one Aquapolis scan of each lettered pair, and that is the "a" card. */
 const FILED: Record<string, string> = { "miscp-001": "miscp-1", "mep-Museum": "mep-121", "30th-c-019": "me55c-99", "30th-c-020": "me55c-100", "30th-c-022": "me55c-106p",
@@ -30,6 +30,8 @@ const FILED: Record<string, string> = { "miscp-001": "miscp-1", "mep-Museum": "m
 const OTHER_NUMBERS = new Set(["30th-c", "cel25cc", "ex5.5", "xya"]);
 /** Looked at and left out: the scan of Champions Festival is of the German card. */
 const WRONG = new Set(["smp-SM231"]);
+/** Cards whose small or large TCGdex picture answers 404 (every address was asked on Dec 24, 2026). */
+const DEAD = new Set(["30th-B", "30th-G", "30th-R", "dc1-1", "ex7-88", "ex14-97", "g1-19", "sm3-165", "sv03.5-163", "sv10-028", "swsh6-181", "xy10-79"]);
 interface Card { name: string; number: string; images: { large: string } }
 const nameKey = (name: string) => name.normalize("NFKD").toLowerCase().replace(/[☆★]/g, "star").replace(/δ/g, "").replace(/&/g, "and").replace(/[^a-z0-9]+/g, "");
 const numberKey = (number: string) => decodeURIComponent(number).toUpperCase().replace(/^([A-Z]*)0+(?=\d)/, "$1");
@@ -46,7 +48,7 @@ interface Missing { id: string; label: string; guess?: string }
 const scans: Record<string, string> = {}, reprints: Record<string, string> = {}, left: Missing[] = [], details = new Map<string, Missing>();
 for (const { id } of await get(API) as { id: string }[]) {
     const set = await get(`${API}/${encodeURIComponent(id)}`) as { name: string; serie?: { id: string }; cards: { id: string; localId: string; name: string; image?: string }[] };
-    const missing = set.cards.filter(card => !card.image);
+    const missing = set.cards.filter(card => !card.image || DEAD.has(card.id));
     // The phone game's cards can't be bought, and a two-edition set needs a picture checked for its edition.
     if (!missing.length || set.serie?.id === "tcgp" || isTwoEditionSet(set.name)) continue;
     const other = SETS[id] ?? id, found = available.has(other) ? JSON.parse(readFileSync(path.join(folder, `cards/en/${other}.json`), "utf8")) as Card[] : [];
@@ -82,5 +84,5 @@ await each(left, async ({ id, label, guess }) => {
     if (before[id] !== guess) fresh.push(`${label}: ${backupScanUrls(guess).large}`);
 });
 const sorted = (part: Record<string, string>) => Object.fromEntries(Object.entries(part).sort(([a], [b]) => a.localeCompare(b, "en", { numeric: true })));
-writeFileSync(saved, JSON.stringify({ cards: sorted(scans), reprints: sorted(reprints) }, null, 1) + "\n");
+writeFileSync(saved, JSON.stringify({ cards: sorted(scans), reprints: sorted(reprints), dead: [...DEAD].filter(id => scans[id]) }, null, 1) + "\n");
 console.log(`${Object.keys(scans).length} pictures and ${Object.keys(reprints).length} reprints written.\n${fresh.length} new ones to look at:\n${fresh.join("\n")}\n${none.length} cards still without one:\n${none.join("\n")}`);
