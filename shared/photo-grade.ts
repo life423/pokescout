@@ -81,6 +81,20 @@ export function areaNotes(findings: ConditionAssessment["findings"]): AreaNote[]
     });
 }
 
+const WEAR_WORDS = { major: "Heavy wear", moderate: "Moderate wear", minor: "Minor wear", trace: "Only tiny flaws", "none-visible": "No wear seen", unassessable: "Part of the view is hidden" } as const;
+/** One line about a graded card, built from the same area ratings shown under it. The grader's own summary is written
+ * before the grade limits apply, so it could call a card lightly played beside a lower grade. */
+export function wearSummary(areas: AreaNote[], creased: boolean): string {
+    const list = (names: string[]) => names.length < 2 ? names.join() : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+    const wear = areas.filter(item => item.area !== "centering"), centering = areas.find(item => item.area === "centering")?.severity;
+    const lines = (Object.keys(WEAR_WORDS) as AreaSeverity[]).flatMap(severity => {
+        const names = wear.filter(item => item.severity === severity).map(item => item.area);
+        return names.length ? [`${WEAR_WORDS[severity]} on the ${list(names)}.`] : [];
+    });
+    if (centering === "minor" || centering === "moderate" || centering === "major") lines.push(`The borders are ${centering === "minor" ? "slightly" : centering === "moderate" ? "clearly" : "very"} uneven.`);
+    return [...(creased ? ["The card has a crease."] : []), ...lines].join(" ");
+}
+
 /** A user's own correction, checked: PSA whole grades, CGC half steps, a short note. */
 export function parseCorrection(input: unknown): PhotoGradeCorrection | null {
     if (!input || typeof input !== "object" || Array.isArray(input)) return null;

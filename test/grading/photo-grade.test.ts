@@ -273,7 +273,8 @@ test("long wording, line breaks and repeated photo numbers never cost a grade, a
     const result = photoGradeResult("id", output, ["front", "back"]), plain = photoGradeResult("id", answer(), ["front", "back"]);
     assert.equal(result.status, "graded");
     assert.deepEqual([result.psa, result.cgc, result.condition], [plain.psa, plain.cgc, plain.condition]);
-    assert.ok(result.summary.length <= CONDITION_LIMITS.summary && result.summary.endsWith("…"));
+    const { summary } = (output as { conditionAssessment: { summary: string } }).conditionAssessment;
+    assert.ok(summary.length <= CONDITION_LIMITS.summary && summary.endsWith("…"));
     for (const broken of [null, { nonsense: true }, answer({ conditionAssessment: assessment({ grade: 11 }) }), answer({ conditionAssessment: assessment({ findings: "none" }) })])
         assert.equal(photoGradeResult("id", tidyPhotoGradeOutput(broken), ["front", "back"]).status, "ungradable");
     assert.equal(PHOTO_GRADE_SCHEMA.properties.conditionAssessment.properties.findings.maxItems, CONDITION_LIMITS.findings);
@@ -514,4 +515,16 @@ test("one grade fits its own limit even with the most photos and a full note", (
         instructions: PHOTO_GRADE_INSTRUCTIONS, schema: PHOTO_GRADE_SCHEMA, schemaName: PHOTO_GRADE_SCHEMA_NAME });
     const held = estimateRequestUsd(body, requestTier({}, "grade"));
     assert.ok(held <= STAGE_CEILINGS.grade, `${held} is over ${STAGE_CEILINGS.grade}`);
+});
+
+test("the written summary comes from the ratings shown, so it can't disagree with the grade", () => {
+    const summary = (findings: unknown[], overrides = {}) => photoGradeResult("id", answer({ conditionAssessment: assessment({ findings, summary: "A lightly played card, about PSA 8.", ...overrides }) }), ["front", "back"]);
+    const faces = [{ area: "front", detail: "The front is clean.", photoIndices: [1], severity: "none-visible" }, { area: "back", detail: "The back is clean.", photoIndices: [2], severity: "none-visible" }];
+    const worn = summary([...faces, { area: "corners", detail: "Whitening on all four corners.", photoIndices: [2], severity: "moderate" },
+        { area: "edges", detail: "Whitening along both long edges.", photoIndices: [2], severity: "moderate" }, { area: "centering", detail: "About 70/30.", photoIndices: [1], severity: "moderate" }], { grade: 8, cgcGrade: 8 });
+    assert.equal(worn.condition, "MP");
+    assert.equal(worn.summary, "Moderate wear on the corners and edges. No wear seen on the surface. The borders are clearly uneven.");
+    const creased = summary([...faces, { area: "back", detail: "A crease crosses the lower left corner.", photoIndices: [2], severity: "major" }]);
+    assert.equal(creased.psa, 3);
+    assert.match(creased.summary, /^The card has a crease\. Heavy wear on the surface\./);
 });

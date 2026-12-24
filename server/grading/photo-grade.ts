@@ -1,9 +1,9 @@
 import { MAX_NOTES_LENGTH } from "../../shared/scanner/grade-notes.ts";
 import { parseCaptureHints, type CaptureHint } from "../../shared/scanner/capture-bundle.ts";
-import { CONDITION_LIMITS, FINE_SEVERITIES, DUAL_GRADE_CONDITION_INSTRUCTIONS, DUAL_GRADE_CONDITION_SCHEMA, validateConditionAssessment, validDualGradeConditionShape } from "../search/listing-condition.ts";
+import { CONDITION_LIMITS, FINE_SEVERITIES, DUAL_GRADE_CONDITION_INSTRUCTIONS, DUAL_GRADE_CONDITION_SCHEMA, validateConditionAssessment, validDualGradeConditionShape, observedCrease } from "../search/listing-condition.ts";
 import { gradeStore as defaultGradeStore, sha256, type GradeReceipt, type GradeRequest, type GradeStore } from "../ai/grade-store.ts";
 import { runUserPhotoGrade, GRADE_MODEL } from "../ai/text.ts";
-import { MAX_CLOSE_UPS, PHOTO_PROBLEMS, areaNotes, conditionCode, type PhotoGradeResult, type PhotoProblem, type PhotoRole } from "../../shared/photo-grade.ts";
+import { MAX_CLOSE_UPS, PHOTO_PROBLEMS, areaNotes, conditionCode, wearSummary, type PhotoGradeResult, type PhotoProblem, type PhotoRole } from "../../shared/photo-grade.ts";
 
 // The in-person grader. A user photographs their own card, as many shots as they
 // like (front, back, close-ups of corners, edges and surface), and the same
@@ -253,11 +253,11 @@ export function photoGradeResult(id: string, output: unknown, roles: PhotoRole[]
             (f.severity === "moderate" || f.severity === "major"));
         if (conflict) return retry(conflict.area === "back" ? 2 : 1);
     }
+    const areas = areaNotes(assessment.findings);
     return {
         id, status: "graded", retake: null,
         card, condition: conditionCode(assessment.condition), psa: assessment.grade, cgc: assessment.cgcGrade ?? null,
-        confidence: assessment.confidence, summary: assessment.summary,
-        areas: areaNotes(assessment.findings),
+        confidence: assessment.confidence, summary: wearSummary(areas, assessment.findings.some(observedCrease)), areas,
     };
 }
 
