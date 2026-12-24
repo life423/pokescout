@@ -1,3 +1,4 @@
+import { DEFAULT_SHIPPING_ZIP } from "../../shared/shipping-zip.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createListingReviewer as createRealListingReviewer, ListingReviewError, reconcileListingReading, validateListingReading } from "../../server/search/listing-review.ts";
@@ -334,7 +335,7 @@ test("a first look that stays invalid after one more try is left open without in
         let reads = 0;
         const schemas: string[] = [];
         const accepted = JSON.stringify(output);
-        const result = await createListingReviewer({ ready: async () => {}, now: () => new Date(at), details: async () => details,
+        const result = await createListingReviewer({ ready: async () => {}, now: () => new Date(at), details: async () => ({ ...details, shippingDestination: DEFAULT_SHIPPING_ZIP }),
             images: async urls => [{ url: urls[0]!, dataUrl: "data:image/jpeg;base64,fixture" }],
             read: async request => { reads++; schemas.push(request.schemaName); return output; },
         })(input);
@@ -450,12 +451,12 @@ test("photo issues and conflicting field evidence cannot answer away the same or
 
 test("fresh total and captured destination gate comparison eligibility without stale quote fallback", () => {
     const budget = parseCardSearch({ ...criteria, minPrice: 20, maxPrice: 40 });
-    const inRange = reconcileListingReading(reading(), { ...details, shippingDestination: "76133" }, budget, photos, at, "76133");
+    const inRange = reconcileListingReading(reading(), { ...details, shippingDestination: "10001" }, budget, photos, at, "10001");
     assert.equal(inRange.eligibleForComparison, true); assert.equal(inRange.refreshedTerms?.total, 29);
     const above = reconcileListingReading(reading(), { ...details, price: 45 }, budget, photos, at);
     assert.equal(above.eligibleForComparison, false); assert.equal(above.refreshedTerms?.total, 49);
     assert.ok(above.remainingQuestions?.some(question => /outside your selected price range/.test(question)));
-    const changedDestination = reconcileListingReading(reading(), { ...details, shippingDestination: "60601" }, budget, photos, at, "76133");
+    const changedDestination = reconcileListingReading(reading(), { ...details, shippingDestination: "60601" }, budget, photos, at, "10001");
     assert.equal(changedDestination.eligibleForComparison, false); assert.equal(changedDestination.refreshedTerms?.shipping, null); assert.equal(changedDestination.refreshedTerms?.total, null);
     assert.ok(changedDestination.remainingQuestions?.some(question => /Delivery cost/.test(question)));
     for (const shipping of [null, NaN, -1, 1e100]) {

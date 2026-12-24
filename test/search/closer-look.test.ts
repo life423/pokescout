@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { createListingReviewer, reconcileListingReading } from "../../server/search/listing-review.ts";
 import { parseCardSearch } from "../../server/search/card-search.ts";
 import type { ListingDetails } from "../../server/ebay/listings.ts";
+import { DEFAULT_SHIPPING_ZIP } from "../../shared/shipping-zip.ts";
 import { publicListingAnalysisBody } from "../../server/ai/text.ts";
 import { SearchCostLimitError } from "../../server/ai/spending.ts";
 import type { ConditionAssessment, IdentityField, PrintingAssessment } from "../../shared/listing-review.ts";
@@ -13,7 +14,7 @@ import type { ConditionAssessment, IdentityField, PrintingAssessment } from "../
 const at = "2026-12-24T03:36:00.000Z";
 const criteria = parseCardSearch({ name: "Chansey", number: "3/102", set: "Base Set", finish: "holo", edition: "any", condition: "any" });
 const listing = (title: string, id = "120000000031"): ListingDetails => ({ id: `v1|${id}|0`, title, url: `https://www.ebay.com/itm/${id}`,
-    images: [1, 2].map(index => `https://i.ebayimg.com/images/g/chansey${index}/s-l1600.jpg`), price: 60, shipping: 5, shippingDestination: null,
+    images: [1, 2].map(index => `https://i.ebayimg.com/images/g/chansey${index}/s-l1600.jpg`), price: 60, shipping: 5, shippingDestination: DEFAULT_SHIPPING_ZIP,
     buyingOption: "FIXED_PRICE", bids: 0, endTime: null, seller: { username: "fixture", feedbackPercentage: 99.9, feedbackScore: 100 },
     condition: "Ungraded", cardCondition: null, conditionNotes: [], availability: "ACTIVE", aspects: {} });
 interface Row { id: string; title: string; edition: PrintingAssessment["edition"]; confidence: PrintingAssessment["confidence"]; copyright: string;

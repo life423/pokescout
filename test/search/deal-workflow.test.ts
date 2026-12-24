@@ -1018,13 +1018,13 @@ test("a progressing Mint Alakazam search finishes the exact printing even when t
     const alakazam = card({ name: "Alakazam", catalogId: "base1-1", set: "Base Set", number: "001/102", year: 1999 });
     const target: CardSearchRequest = { ...exact(alakazam), condition: "mint" };
     for (const hasMint of [true, false]) {
-        const f = harness(Array(8).fill(alakazam), { query: "Alakazam 1/102 Base Set holo", shippingDestination: "76133" });
+        const f = harness(Array(8).fill(alakazam), { query: "Alakazam 1/102 Base Set holo", shippingDestination: "10001" });
         const lastId = f.rows.at(-1)!.id;
         const review = f.services.review;
         f.services.review = async (row, criteria, mode, signal) => {
             t.mock.timers.tick(12_000);
             const report = await review(row, criteria, mode, signal);
-            report.refreshedTerms!.shippingDestination = "76133";
+            report.refreshedTerms!.shippingDestination = "10001";
             if (hasMint && row.id === lastId && report.conditionAssessment) {
                 Object.assign(report.conditionAssessment, { condition: "mint", grade: 9, cgcGrade: 9 });
             }

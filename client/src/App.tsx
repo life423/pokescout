@@ -11,14 +11,16 @@ import { ReplayBanner } from "./components/ReplayBanner";
 import { PhotoGrader } from "./components/PhotoGrader";
 import { ValueLookup } from "./components/ValueLookup";
 import { MoversPage } from "./components/movers/MoversPage.tsx";
+import { MoversPreview } from "./components/movers/MoversPreview.tsx";
 // Every page ships in the one script: a page fetched on demand is gone once an update replaces the files an open tab knows.
 import { FlipPage } from "./components/flips/FlipPage.tsx";
 import { PageBoundary } from "./components/PageBoundary";
 import { valueQuery } from "./components/movers/format.ts";
+import type { MoverRow } from "../../shared/movers/types.ts";
 import { TrainingReview } from "./components/TrainingReview";
 import { entryState, pushEntry, type EntryState } from "./back.ts";
 import { watchKeyboard } from "./keyboard.ts";
-import { useWide } from "./phone.ts";
+import { usePhone, useWide } from "./phone.ts";
 import { fetchAccount, signOut, type AccountState } from "./api";
 import styles from "./App.module.css";
 
@@ -56,8 +58,9 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
     // Until the account is known, render only the header so nothing flashes.
     const [account, setAccount] = useState<AccountState | null>(null);
     const [resumeQuery, setResumeQuery] = useState<string | null>(null);
-    // A card Movers opened in Check value; any nav click clears it.
+    // A card Movers opened in Check value; any nav click clears it, and one on Check value itself starts that page over.
     const [valueSearch, setValueSearch] = useState<ValueStart>(savedValue);
+    const [valueStart, setValueStart] = useState(0);
     // A card Movers asked Find a card to search for; each one remounts the search and runs it once.
     const [findSearch, setFindSearch] = useState<{ query: string; at: number } | undefined>();
     const [view, setView] = useState<View>(() => {
@@ -68,8 +71,10 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
     function openPage(next: View, { value, card }: ValueStart = {}) {
         const url = new URL(window.location.href);
         for (const name of ["view", "q", "card"]) url.searchParams.delete(name);
-        if (next !== view) pushEntry(url, { view: next, value, card, movers: undefined });
+        // A card opened from Check value's own start screen is a step too, so Back returns to that screen.
+        if (next !== view || value && value !== valueSearch.value) pushEntry(url, { view: next, value, card, movers: undefined });
         else if (value !== valueSearch.value) window.history.replaceState({ ...entryState(), value, card }, "", url);
+        if (next === "value" && next === view && !value) setValueStart(count => count + 1);
         setValueSearch({ value, card }); setView(next);
         window.scrollTo({ top: 0 });
     }
@@ -94,10 +99,14 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
     // A page this visitor can't open (a ?view= link while signed out, Admin for others) shows Find a card instead of a blank page.
     // Real flip searches are switched on per account by the server; development shows the page on sample prices without it.
     const canFlip = import.meta.env.DEV || Boolean(account?.flips);
-    const wide = useWide();
+    const wide = useWide(), phone = usePhone();
     const pages = PAGES.filter(item => item.view === "flip" ? canFlip : item.view === "auctions" ? wide : true);
+    // A phone's bar has room for four: Movers opens from Check value's start screen there, so that tab stays lit on it.
+    const tabs = phone ? pages.filter(item => item.view !== "movers") : pages;
     const barred = (view === "admin" || view === "training") && !account?.isAdmin || view === "flip" && !canFlip;
     const page = signedOut || barred ? "search" : view;
+    const tab = phone && page === "movers" ? "value" : page;
+    const showValue = (row: MoverRow) => openPage("value", { value: valueQuery(row), card: { tcgplayerId: row.tcgplayerId, printing: row.printing } });
     // The tab, history and bookmarks name the page they're on.
     const title = signedOut ? "Sign in" : page === "admin" ? "Admin" : page === "training" ? "Training photos" : PAGES.find(item => item.view === page)!.label;
     useEffect(() => { document.title = `Pokescout · ${title}`; }, [title]);
@@ -121,7 +130,7 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
         resized.observe(nav);
         return () => resized.disconnect();
         // The nav only exists once the account has loaded.
-    }, [page, account === null, wide]);
+    }, [tab, account === null, wide, phone]);
     useEffect(() => { if (account?.account) setResumeQuery(query => query ?? takePendingSearch()); }, [account?.account]);
 
     useEffect(() => { if (barred && account && !signedOut) setView("search"); }, [barred, account, signedOut]);
@@ -158,16 +167,16 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
         </a>
         {account && !signedOut && <>
             {/* The everyday pages: a top nav on wide screens, a bottom tab bar on phones. */}
-            <nav ref={navRef} className={styles.nav} aria-label="Workspace" data-section={pages.some(item => item.view === page) ? page : undefined}>
+            <nav ref={navRef} className={styles.nav} aria-label="Workspace" data-section={tabs.some(item => item.view === tab) ? tab : undefined}>
                 <span className={styles.navIndicator} aria-hidden="true" />
-                {pages.map(item => <button key={item.view} type="button" className={styles.navButton} data-section={item.view} aria-current={page === item.view ? "page" : undefined}
+                {tabs.map(item => <button key={item.view} type="button" className={styles.navButton} data-section={item.view} aria-current={tab === item.view ? "page" : undefined}
                     onClick={() => openPage(item.view)}>
                     <span className={styles.navPill}><svg className={styles.navIcon} viewBox="0 0 24 24" aria-hidden="true">{item.icon}</svg></span><span className={styles.navLong}>{item.label}</span><span className={styles.navShort}>{item.short}</span>
                 </button>)}
             </nav>
             {account.account && (wide ? <HeaderLinks items={[...tools, { label: "Sign out", onSelect: leave }]} />
                 : <AccountMenu account={account.account} balanceLine={balance} onSignOut={leave}
-                    items={[{ label: "Sniper", current: page === "auctions", onSelect: () => openPage("auctions") }, ...tools]} />)}
+                    items={[...phone ? [{ label: "Movers", current: page === "movers", onSelect: () => openPage("movers") }] : [], { label: "Sniper", current: page === "auctions", onSelect: () => openPage("auctions") }, ...tools]} />)}
         </>}</header>
         <main className={styles.main}>
             {/* Signed out, the only thing on the page is sign-in: every API call needs the owner's session. */}
@@ -181,9 +190,10 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
                 {(page === "grade" || graderOpened) && <div hidden={page !== "grade"}><PageBoundary><PhotoGrader active={page === "grade"} /></PageBoundary></div>}
                 {/* Keyed by page, so leaving a broken page and coming back tries it again. */}
                 <PageBoundary key={page}>
-                {page === "value" && <ValueLookup key={valueSearch.value ?? ""} initialQuery={valueSearch.value} initialCard={valueSearch.card} />}
+                {page === "value" && <ValueLookup key={`${valueStart} ${valueSearch.value ?? ""}`} initialQuery={valueSearch.value} initialCard={valueSearch.card}
+                    start={<MoversPreview onOpen={showValue} onSeeAll={() => openPage("movers")} />} />}
                 {page === "flip" && <FlipPage />}
-                {page === "movers" && <MoversPage onCheckValue={row => openPage("value", { value: valueQuery(row), card: { tcgplayerId: row.tcgplayerId, printing: row.printing } })}
+                {page === "movers" && <MoversPage onCheckValue={showValue}
                     onFindCard={row => { setFindSearch({ query: valueQuery(row), at: Date.now() }); openPage("search"); }} />}
                 {page === "admin" && <AdminPanel onChange={refreshAccount} />}
                 {page === "training" && <TrainingReview />}

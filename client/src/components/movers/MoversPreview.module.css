@@ -1,0 +1,23 @@
+/* The day's movers on Check value's start screen. Rows, colors and the switch come from MoversPage.module.css. */
+.preview { display: grid; gap: var(--space-3); min-width: 0; }
+.preview h3 { font-size: var(--text-lg); font-weight: 750; letter-spacing: -.015em; }
+.preview h4 { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-md); font-weight: 700; color: var(--dir); }
+.head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); }
+.preview .all { min-height: var(--tap); padding: 0 2px; border: 0; background: none; color: var(--link); font: inherit; font-weight: 650; text-decoration: underline; text-underline-offset: 4px; cursor: pointer; }
+.preview .all:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.tabs button { flex: 1; min-height: var(--tap); }
+.side { align-content: start; gap: var(--space-2); }
+.note { color: var(--text-muted); font-size: var(--text-sm); }
+.message { display: grid; justify-items: start; gap: var(--space-3); padding: var(--space-5); border-radius: var(--radius-card); background: var(--surface-panel); box-shadow: inset 0 0 0 1px var(--border-soft); color: var(--text-soft); }
+.again { min-height: var(--tap); padding: 0 var(--space-4); border: 0; border-radius: var(--radius-control); background: transparent; box-shadow: inset 0 0 0 1px var(--border-control); font-weight: 650; }
+/* As tall as the five rows it stands in for, so nothing below moves when they arrive. */
+.loading { display: grid; gap: 1px; overflow: hidden; border-radius: var(--radius-card); }
+.loading span { height: 82px; background: var(--surface-panel); animation: wait 1.4s ease-in-out infinite alternate; }
+@container movers (max-width: 600px) { .loading span { height: 85px; } }
+@keyframes wait { to { opacity: .55; } }
+@media (prefers-reduced-motion: reduce) { .loading span { animation: none; } }
+@media (min-width: 80rem) {
+    .preview { margin-top: var(--space-4); }
+    .preview h3 { font-size: var(--text-xl); }
+    .sides { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-6); }
+}

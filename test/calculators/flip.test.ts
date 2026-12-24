@@ -99,15 +99,18 @@ test("a price just over the limit becomes an offer only when the seller takes th
     assert.equal(flip(input({ copy: { itemCents: limit * 2, acceptsOffers: true } }), COSTS, TARGETS).verdict, "price-too-high");
 });
 
-test("offers stay within 15% of asking and never pass the limit", () => {
+test("offers stay within 25% of asking, open near 15% unless the limit is lower, and never pass it", () => {
     assert.deepEqual(offerPlan(15_000, 70_000), { openCents: 13_500, limitCents: 15_000 });
-    assert.deepEqual(offerPlan(50_000, 46_000), { openCents: 43_000, limitCents: 46_000 });
-    assert.equal(offerPlan(50_000, 42_600)!.openCents, 42_500);
-    assert.equal(offerPlan(50_000, 42_499), null);
+    assert.deepEqual(offerPlan(50_000, 46_000), { openCents: 42_000, limitCents: 46_000 });
+    assert.equal(offerPlan(50_000, 42_600)!.openCents, 42_000);
+    assert.equal(offerPlan(50_000, 42_499)!.openCents, 42_000);
+    assert.equal(offerPlan(50_000, 40_000)!.openCents, 40_000);
+    assert.equal(offerPlan(50_000, 37_500)!.openCents, 37_500);
+    assert.equal(offerPlan(50_000, 37_499), null);
     assert.equal(offerPlan(10_000, null), null);
-    for (let asking = 100; asking < 300_000; asking += 379) for (const share of [0.85, 0.9, 1, 1.4]) {
+    for (let asking = 100; asking < 300_000; asking += 379) for (const share of [0.75, 0.8, 0.85, 0.9, 1, 1.4]) {
         const limit = Math.floor(asking * share), plan = offerPlan(asking, limit);
-        if (plan) assert.ok(plan.openCents <= limit && plan.openCents < asking && plan.openCents >= asking * 0.85);
+        if (plan) assert.ok(plan.openCents <= limit && plan.openCents < asking && plan.openCents >= asking * 0.75);
     }
 });
 

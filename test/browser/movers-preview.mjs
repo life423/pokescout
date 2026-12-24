@@ -1,0 +1,131 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { chromium } from "playwright-core";
+import { fixtureServer } from "./fixture-server.mjs";
+
+const TABS = { phone: ["Find", "Value", "Flip", "Grade"], larger: ["Find", "Value", "Flip", "Movers", "Grade"] };
+async function openApp(t, { width, movers, touch = width < 1000, hold = false }) {
+    const server = await fixtureServer(t);
+    const browser = await chromium.launch({ channel: "chrome" });
+    t.after(() => browser.close());
+    const origin = server.resolvedUrls.local[0];
+    const page = await browser.newPage({ viewport: { width, height: 844 }, isMobile: touch, hasTouch: touch, reducedMotion: "reduce" });
+    page.setDefaultTimeout(6000);
+    const state = { errors: [], lists: [], finds: [], movers, release: () => {} };
+    const held = hold ? new Promise(resolve => { state.release = resolve; }) : null;
+    page.on("pageerror", error => state.errors.push(error.message));
+    await page.route("**/*", async route => {
+        const url = new URL(route.request().url());
+        if (url.origin !== new URL(origin).origin) return route.abort();
+        if (url.pathname === "/") return route.fulfill({ contentType: "text/html", body: '<meta name="viewport" content="width=device-width,initial-scale=1"><main id="root"></main>' });
+        if (url.pathname === "/api/movers") {
+            const query = Object.fromEntries(url.searchParams);
+            state.lists.push(query);
+            await held;
+            if (state.movers === "failed") return route.fulfill({ status: 503, json: { error: "Movers are unavailable right now." } });
+            const sign = query.direction === "up" ? 1 : -1;
+            const rows = state.movers === "none" || state.movers === "pending" ? [] : Array.from({ length: 12 }, (_, i) => ({ tcgplayerId: `${query.direction}-${i + 1}`, name: `${sign > 0 ? "Riser" : "Faller"} With A Rather Long Name ${i + 1}`,
+                set: "EX Hidden Legends", number: `${i + 1}/101`, printing: "Holofoil", price: 1234.5 - i, previousPrice: 1000, changePct: sign * (40 - i), changeUsd: sign * 234.5, sales7d: 9, sales30d: 30 }));
+            return route.fulfill({ json: { status: state.movers === "pending" ? "pending" : "ready", generatedAt: state.movers === "pending" ? null : "2026-12-23T13:10:00Z", window: query.window, direction: query.direction, minPrice: 20, rows } });
+        }
+        if (url.pathname === "/api/value/find") { state.finds.push(route.request().postDataJSON()); return route.fulfill({ json: { input: "card", options: [], target: null, notes: [], truncated: false } }); }
+        if (url.pathname.startsWith("/api/")) return route.fulfill({ json: { mode: "off", zip: "12345", signInRequired: true, isAdmin: true, flips: true, searches: null, available: true,
+            account: { email: "tester@example.com", name: "Tester", picture: null }, unlimited: true } });
+        return route.continue();
+    });
+    await page.goto(origin + "?view=value");
+    await page.evaluate(async () => {
+        const { React, createRoot } = await import("/test/browser/raw-fixture.jsx");
+        const { App } = await import("/client/src/App.tsx");
+        createRoot(document.getElementById("root")).render(React.createElement(App));
+    });
+    const tabs = page.getByRole("navigation", { name: "Workspace" });
+    await tabs.waitFor();
+    return { page, tabs, state, preview: page.getByRole("region", { name: "Biggest movers today" }) };
+}
+
+test("on a phone, Movers opens from Check value's start screen and leaves once a card is looked up", async t => {
+    const { page, tabs, state, preview } = await openApp(t, { width: 390 });
+    const names = () => tabs.getByRole("button").allInnerTexts();
+    assert.deepEqual((await names()).map(name => name.trim()), TABS.phone);
+    const rows = preview.getByRole("listitem");
+    await rows.first().waitFor();
+    assert.equal(await rows.count(), 5);
+    await preview.getByRole("button", { name: "Losers", exact: true }).click();
+    await preview.getByText("Faller With A Rather Long Name 1", { exact: true }).waitFor();
+    assert.deepEqual([state.lists.at(-1).window, state.lists.at(-1).direction], ["24h", "down"]);
+
+    // See all: the whole list, same side, Value still lit; Back returns to the start screen on that side.
+    await preview.getByRole("button", { name: "See all losers" }).click();
+    await page.getByRole("heading", { level: 1, name: /^Biggest losers/ }).waitFor();
+    assert.equal(await page.getByRole("list", { name: "Top movers" }).getByRole("listitem").count(), 12);
+    assert.match(await tabs.locator('[aria-current="page"]').innerText(), /Value/);
+    await page.goBack();
+    await preview.getByText("Faller With A Rather Long Name 1", { exact: true }).waitFor();
+
+    // A row looks up that exact printing; the movers leave; Back brings them back.
+    await rows.nth(1).getByRole("button").click();
+    await preview.waitFor({ state: "detached" });
+    await page.waitForFunction(() => document.querySelector("#value-title")?.closest("section").querySelector("input[type=search], textarea")?.value.includes("Faller"));
+    assert.equal(state.finds.length, 1);
+    assert.deepEqual(state.finds[0].card, { tcgplayerId: "down-2", printing: "Holofoil" });
+    await page.goBack();
+    await rows.first().waitFor();
+
+    // After a card that was typed, the Value tab starts the page over.
+    const box = page.locator("input[type=search], textarea").filter({ visible: true }).first();
+    await box.fill("Jirachi"); await box.press("Enter");
+    await preview.waitFor({ state: "detached" });
+    await tabs.getByRole("button", { name: "Value" }).click();
+    await rows.first().waitFor();
+    assert.equal(await box.inputValue(), "");
+    // The menu has Movers too.
+    await page.getByRole("button", { name: "Menu", exact: true }).click();
+    await page.getByRole("button", { name: "Movers", exact: true }).click();
+    await page.getByRole("heading", { level: 1, name: /^Biggest losers/ }).waitFor();
+    assert.deepEqual(state.errors, []);
+});
+
+test("the start screen fits every width: one side at a time, both on a large screen, and Movers keeps its place on the bar there", async t => {
+    const { page, tabs, state, preview } = await openApp(t, { width: 360, touch: false });
+    for (const width of [360, 390, 640, 641, 820, 1279, 1280, 1440, 1900, 2560]) {
+        await page.setViewportSize({ width, height: 900 });
+        const both = width >= 1280;
+        await page.waitForFunction(count => document.querySelectorAll("[aria-labelledby=movers-preview-title] li").length === count, both ? 10 : 5);
+        // The bar redraws a moment after the resize.
+        await tabs.getByRole("button", { name: "Movers" }).waitFor({ state: width <= 640 ? "detached" : "visible" });
+        assert.equal(await preview.getByRole("group", { name: "Direction" }).count(), both ? 0 : 1);
+        const fit = await page.evaluate(() => ({ sideways: document.documentElement.scrollWidth - innerWidth,
+            small: [...document.querySelectorAll("[aria-labelledby=movers-preview-title] button")].filter(button => button.getBoundingClientRect().height < 43.5).length,
+            cut: [...document.querySelectorAll("[aria-labelledby=movers-preview-title] li > button")].filter(row => row.scrollWidth > row.clientWidth + 1).length }));
+        assert.deepEqual(fit, { sideways: 0, small: 0, cut: 0 }, `at ${width}`);
+        if (process.env.POKESCOUT_UI_AUDIT === "1") await page.screenshot({ path: `output/movers-preview-${width}.png` });
+    }
+    await preview.getByRole("button", { name: "See all losers" }).click();
+    await tabs.locator('[aria-current="page"]', { hasText: "Movers" }).waitFor();
+    await page.getByRole("heading", { level: 1, name: "Biggest losers" }).filter({ visible: true }).waitFor();
+    assert.deepEqual(state.errors, []);
+});
+
+test("a slow, failed or empty list says so and keeps See all", async t => {
+    const { page, state, preview } = await openApp(t, { width: 390, movers: "failed", hold: true });
+    const loading = preview.getByRole("status");
+    await loading.waitFor();
+    const waiting = (await loading.boundingBox()).height;
+    state.release();
+    await preview.getByText("Movers didn't load.").waitFor();
+    state.movers = undefined;
+    await preview.getByRole("button", { name: "Try again" }).click();
+    await preview.getByRole("listitem").first().waitFor();
+    const list = (await preview.getByRole("list").boundingBox()).height;
+    assert.ok(Math.abs(list - waiting) <= 8, `the page doesn't jump when the list arrives: ${waiting} then ${list}`);
+    state.movers = "none";
+    await preview.getByRole("button", { name: "Losers", exact: true }).click();
+    await preview.getByText("No card fell enough today to make the list.").waitFor();
+    state.movers = "pending";
+    await preview.getByRole("button", { name: "Gainers", exact: true }).click();
+    await preview.getByText("The first list appears after the next daily price update.").waitFor();
+    assert.equal(await preview.getByRole("button", { name: "See all gainers" }).count(), 1);
+    assert.deepEqual(state.errors, []);
+    await page.close();
+});

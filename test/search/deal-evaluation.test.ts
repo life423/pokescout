@@ -26,7 +26,7 @@ const id = (index: number) => `v1|${120000000000 + index}|0`;
 function listing(index = 1, price = 100): ListingDetails {
     return { id: id(index), title: "1999 Mewtwo 10/102 Base Set Unlimited Holo", url: `https://www.ebay.com/itm/${120000000000 + index}`,
         images: ["https://i.ebayimg.com/images/g/front/s-l1600.jpg", "https://i.ebayimg.com/images/g/back/s-l1600.jpg"],
-        price, shipping: 0, shippingDestination: "76133", buyingOption: "FIXED_PRICE", bids: 0, endTime: null, availability: "ACTIVE",
+        price, shipping: 0, shippingDestination: "10001", buyingOption: "FIXED_PRICE", bids: 0, endTime: null, availability: "ACTIVE",
         seller: { username: "fixture", feedbackPercentage: 99.9, feedbackScore: 1000 }, condition: "Ungraded", cardCondition: "Near mint or better", conditionNotes: [],
         aspects: { "Card Name": "Mewtwo", "Card Number": "10/102", Set: "Base Set", "Year Manufactured": "1999", Language: "English", Finish: "Holo", Edition: "Unlimited", Graded: "No" } };
 }
@@ -38,7 +38,7 @@ function review(details: ListingDetails, grade = 8): ListingReview {
         photoCoverage: { attempted: 2, failed: 0, omitted: 0, duplicates: 0 }, reviewStage: "condition", identityStatus: "confirmed", conditionStatus: "complete", limitations: "Photographed condition only.",
         conditionAssessment: { condition: grade >= 8 ? "near-mint" : "lightly-played", grade, cgcGrade: grade, confidence: "high", coverage: { front: true, back: true, surface: true }, summary: "Clean surfaces",
             findings: [{ area: "edges", detail: grade >= 8 ? "Little visible edge whitening" : "Visible edge whitening", photoIndices: [2], severity: grade >= 8 ? "minor" : "moderate" }] },
-        refreshedTerms: { price: details.price, shipping: 0, total: details.price, shippingDestination: "76133", checkedAt: at, availability: "ACTIVE" } };
+        refreshedTerms: { price: details.price, shipping: 0, total: details.price, shippingDestination: "10001", checkedAt: at, availability: "ACTIVE" } };
 }
 const pick = (listingId: string, reasonCode = "quality-for-price", comparisonListingId: string | null = null, findingIndex: number | null = 0) => ({ listingId, reasonCode, comparisonListingId, findingIndex });
 const request = (listingIds = [id(1), id(2)]) => ({ searchId, criteria, listingIds });
@@ -55,7 +55,7 @@ test("five supported choices can be ranked without requiring each alternative to
 });
 function fixture(rows = [listing(1, 100), listing(2, 180)], grades = [6, 8], extra: any = {}) {
     const reviews = new Map(rows.map((row, i) => [row.id, review(row, grades[i] ?? 8)]));
-    const defaults = { ready: async () => {}, destination: () => "76133", now: () => new Date(at),
+    const defaults = { ready: async () => {}, destination: () => "10001", now: () => new Date(at),
         context: async (_search: string, listingId: string) => reviews.has(listingId) ? { criteria, review: reviews.get(listingId)! } : null,
         details: async (listingId: string) => rows.find(row => row.id === listingId)!, market: async () => [],
         // The second-opinion grade check confirms the saved grade unless a test says otherwise.

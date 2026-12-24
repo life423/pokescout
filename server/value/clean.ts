@@ -22,6 +22,8 @@ const GRADERS = /\b(?:psa|spa|cgc|bgs|beckett|sgc|ace|tag|ags|gma|mnt|hga|pca|dc
 const PSA_LABEL = /\b(?:gem\s*(?:mt|mint)(?:\s+[a-z]+){0,2}\s*(?:9(?:\.5)?|10)|mint\s*9|(?:nm|near[\s-]?mint)\s*7|vg\s*3)\b(?!\.\d|\s*(?:[/%-]|of\b|x\b))/i;
 const LOT = /\b(?:lot|bundle|playset|binder|set of|\d+\s?x|x\s?\d+|\d+\s?cards)\b/i;
 const ALTERED = /\b(?:proxy|replica|custom|fan[\s-]?art|orica|fake|altered|trimmed|signed|auto(?:graph(?:ed)?)?|sketch|remarque|reprint|metal|gold[\s-]?(?:plated|foil card)|jumbo|oversized?)\b/i;
+// PSA's flaw letters after a grade ("8(OC)", "PSA 8 MK"): such a slab sells well under the plain grade. "ST" and "OF" need their brackets, being words too.
+const QUALIFIER = /\b(?:10|[1-9])\s*(?:\(\s*(?:OC|MC|MK|PD|ST|OF)\s*\)|(?:OC|MC|MK|PD)\b)/i;
 // A graded or sealed pack, box or wrapper that names the card on its art, not the card itself.
 const SEALED = /\b(?:booster|blister|long|foil|sealed|art)\s+pack\b|\bpack\s+(?:art|sealed)\b|\b(?:booster|display)\s+box\b|\bwrappers?\b|\bpsa\s+pack\b/i;
 const SPECIAL = /\b(?:error|misprint|miscut|mis[\s-]?cut|black dot|4th print|fourth print|1999[\s-]2000|uk print|stamped|stamp|prerelease|pre[\s-]release|staff|test print|no symbol|crystal)\b/i;
@@ -72,6 +74,8 @@ export function identityProblem(sale: SoldSale, printing: CardPrinting, target: 
     }
     if (sale.grader !== target.grader || sale.grade === null || Number(sale.grade) !== Number(target.grade)) return "other-grade";
     if ((sale.qualifier ?? null)?.toLowerCase() !== (target.qualifier ?? null)?.toLowerCase()) return "other-grade";
+    // PKMNPrices can miss the letters, so the title is read for them too.
+    if (QUALIFIER.test(title)) return "other-grade";
     const named = [...title.matchAll(/\b(PSA|CGC|BGS|SGC|TAG|ACE)\s*(?:gem\s*mint\s*|mint\s*|nm[\s-]?mt\s*|grade\s*)?(\d{1,2}(?:\.5)?)\b/ig)];
     if (named.some(match => match[1]!.toUpperCase() !== target.grader || Number(match[2]) !== Number(target.grade))) return "other-grade";
     if (target.grade === "10" && !target.qualifier && /\b(?:pristine|black label)\b/i.test(title)) return "other-grade";

@@ -27,7 +27,7 @@ function Amounts({ name, options, value, show, parse, onPick }: { name: string; 
     const text = typed ?? (other ? show(value) : ""), bad = text !== "" && parse(text) === null;
     return <div className={styles.options} role="group" aria-label={name}>
         {options.map(option => <button key={option} type="button" aria-pressed={option === value} onClick={() => { setTyped(null); onPick(option); }}>{show(option)}+</button>)}
-        <input aria-label={`${name}, another amount`} placeholder="Other" inputMode="decimal" autoComplete="off" value={text} aria-invalid={bad || undefined} data-chosen={other || undefined}
+        <input name={name} aria-label={`${name}, another amount`} placeholder="Other" inputMode="decimal" autoComplete="off" value={text} aria-invalid={bad || undefined} data-chosen={other || undefined}
             onChange={event => { setTyped(event.target.value); const next = parse(event.target.value); if (next !== null) onPick(next); }} onBlur={() => setTyped(null)} />
     </div>;
 }

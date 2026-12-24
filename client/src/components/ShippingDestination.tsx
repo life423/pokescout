@@ -1,4 +1,4 @@
-import { validShippingZip } from "../../../shared/shipping-zip.ts";
+import { DEFAULT_SHIPPING_PLACE, validShippingZip } from "../../../shared/shipping-zip.ts";
 import { useEffect, useId, useRef, useState } from "react";
 import { fetchShippingDestination, saveShippingDestination } from "../api";
 import styles from "./ShippingDestination.module.css";
@@ -21,6 +21,7 @@ export function ShippingDestination({ busy = false, onSaved }: ShippingDestinati
     const id = useId();
     const [zip, setZip] = useState("");
     const [saved, setSaved] = useState<string | null>(null);
+    const [isDefault, setIsDefault] = useState(false);
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState("");
@@ -33,11 +34,11 @@ export function ShippingDestination({ busy = false, onSaved }: ShippingDestinati
             if (!value || !validShippingZip(value.zip)) return;
             controller.abort();
             edited.current = false;
-            setSaved(value.zip); setZip(value.zip); setLoading(false); setError("");
+            setSaved(value.zip); setIsDefault(false); setZip(value.zip); setLoading(false); setError("");
         };
         window.addEventListener(SHIPPING_DESTINATION_SAVED, savedElsewhere);
         void fetchShippingDestination(controller.signal).then(value => {
-            if (!controller.signal.aborted) { if (!edited.current) setZip(value.zip ?? ""); setSaved(value.zip); }
+            if (!controller.signal.aborted) { if (!edited.current) setZip(value.zip ?? ""); setSaved(value.zip); setIsDefault(!!value.isDefault); }
         }).catch(() => {
             if (!controller.signal.aborted) setError("Could not read your shipping destination. You can save it here.");
         }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
@@ -62,11 +63,11 @@ export function ShippingDestination({ busy = false, onSaved }: ShippingDestinati
                 aria-describedby={`${id}-help${error ? ` ${id}-error` : ""}`} aria-invalid={error ? true : undefined}
                 onChange={event => { edited.current = true; setZip(event.target.value); setError(""); setNotice(""); }}
                 onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); void save(); } }} />
-            <button type="button" disabled={loading || saving || zip.trim() === saved} onClick={() => void save()}>
+            <button type="button" disabled={loading || saving || zip.trim() === saved && !isDefault} onClick={() => void save()}>
                 {saving ? "Saving…" : "Save ZIP"}
             </button>
         </div>
-        <p id={`${id}-help`}>{busy ? "Saving will stop the current search. Run it again for updated delivery quotes." : saved ? "Used for eBay delivery quotes. Change it before starting a new search." : "Add your destination so calculated shipping can be included in auction estimates."}</p>
+        <p id={`${id}-help`}>{busy ? "Saving will stop the current search. Run it again for updated delivery quotes." : isDefault ? `This is a starting ZIP in ${DEFAULT_SHIPPING_PLACE}. Enter yours to see what shipping costs you.` : saved ? "Used for eBay delivery quotes. Change it before starting a new search." : "Add your destination so calculated shipping can be included in auction estimates."}</p>
         {error && <p id={`${id}-error`} role="alert" className={styles.error}><StatusIcon tone="error" />{error}</p>}
         {notice && <p role="status">{notice}</p>}
     </div>;

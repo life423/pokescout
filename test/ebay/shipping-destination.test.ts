@@ -24,6 +24,7 @@ test("Browse quotes shipping by destination and separates unknown shipping from 
     const firstLocation = `contextualLocation=${encodeURIComponent("country=US,zip=10001")}`;
     const secondLocation = `contextualLocation=${encodeURIComponent("country=US,zip=90001")}`;
     const extendedLocation = `contextualLocation=${encodeURIComponent("country=US,zip=10002")}`;
+    const startingLocation = `contextualLocation=${encodeURIComponent("country=US,zip=64106")}`;
     const calls: ["search" | "details", string | null][] = [];
     t.mock.method(globalThis, "fetch", async (input: unknown, request?: RequestInit) => {
         const address = String(input);
@@ -61,7 +62,7 @@ test("Browse quotes shipping by destination and separates unknown shipping from 
     assert.deepEqual(await readShipping(), [8.5]);
     delete process.env.EBAY_SHIP_TO_ZIP;
     assert.deepEqual(await readShipping(), [null]);
-    assert.deepEqual(calls, [null, firstLocation, secondLocation, extendedLocation].map(location => ["details", location]));
+    assert.deepEqual(calls, [startingLocation, firstLocation, secondLocation, extendedLocation].map(location => ["details", location]));
 });
 
 import { readSellerPage, sellerWords, SELLER_PAGE_CAP, shippingQuote, getFinalistDetails, rememberSearchSummaries, recoverFinalistQuote, searchSummaryDetails } from "../../server/ebay/listings.ts";
