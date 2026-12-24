@@ -517,7 +517,8 @@ export function reconcileListingReading(reading: Extraction, details: ListingDet
         ...(criteria.set && { set: criteria.set }), ...(criteria.year && !(criteria.set && criteria.number) && { year: String(criteria.year) }),
         ...(criteria.finish !== "any" && { finish: criteria.finish }), ...(criteria.edition !== "any" && { edition: criteria.edition }),
         grader: criteria.grader, ...(criteria.grader !== "raw" && { grade: criteria.grade }) };
-    const stated = [...reading.observations, ...sellerReadings(details, criteria), ...titleReadings(details.title)]
+    // The title's years are always read here, so a saved or AI reading of them can't split a range such as "1995-2000".
+    const stated = [...reading.observations.filter(item => item.field !== "year" || item.source !== "title"), ...sellerReadings(details, criteria), ...titleReadings(details.title)]
         // "1999 POKEMON GAME" is PSA's name for original Base Set, never another set.
         // The printing gate still decides whether the photos support that release.
         .map(item => requiresBaseSet && item.field === "set" && psaBaseSetLabel(item.value) ? { ...item, value: "Base Set" } : item);
