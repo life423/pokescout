@@ -80,18 +80,25 @@ export async function purgeHistory(pool: sql.ConnectionPool, keys: string[], fil
     const blocked = new Set(keys);
     for (const { path, ready } of recordset) {
         const file = await files.get(path);
-        if (!file && ready) console.error(`A saved history file is missing: ${path}`);
+        // A finished file can't be missing. The wrong account may be set, so never report it as cleaned.
+        if (!file && ready) throw Error(`A saved history file is missing: ${path}`);
         // Listed but not written, because its job is still running or was cut off: an empty file
         // takes its place, so a late save fails and that page's rows stay in the database.
         const kept = file ? (await historyLines(file.bytes)).filter(line => !blocked.has(JSON.parse(line).seller_key)) : [];
-        const next = await zip(kept.map(line => `${line}\n`).join(""), { level: 9 }), hash = sha(next);
+        let bytes: Buffer = await zip(kept.map(line => `${line}\n`).join(""), { level: 9 }), count = kept.length;
         // Another deletion rewriting this file first makes this fail, so neither seller comes back.
-        await files.put(path, next, "application/gzip", file?.version ?? null);
-        await pool.request().input("path", sql.VarChar(120), path).input("sha", sql.Char(64), hash).input("rows", sql.Int, kept.length)
-            .query("UPDATE dbo.history_files SET sha=@sha, rows_count=@rows WHERE path=@path");
-        // Another deletion may have rewritten it since. The seller stays listed until the saved hash is the file's own.
-        const now = await files.get(path);
-        if (!now || sha(now.bytes) !== hash) throw Error("A history file changed while a seller was being removed.");
+        await files.put(path, bytes, "application/gzip", file?.version ?? null);
+        // Another deletion may rewrite it from here on. Record what the file holds now, until both agree.
+        for (let tries = 1; ; tries++) {
+            const hash = sha(bytes);
+            await pool.request().input("path", sql.VarChar(120), path).input("sha", sql.Char(64), hash).input("rows", sql.Int, count)
+                .query("UPDATE dbo.history_files SET sha=@sha, rows_count=@rows WHERE path=@path");
+            const now = await files.get(path);
+            if (now && sha(now.bytes) === hash) break;
+            if (!now || tries === 5) throw Error("A history file changed while a seller was being removed.");
+            bytes = now.bytes;
+            count = (await historyLines(bytes)).length;
+        }
         await pool.request().input("path", sql.VarChar(120), path).input("keys", sql.NVarChar(sql.MAX), JSON.stringify(keys))
             .query("DELETE h FROM dbo.history_sellers h JOIN OPENJSON(@keys) k ON k.value=h.seller_key WHERE h.path=@path");
     }
@@ -115,7 +122,9 @@ export async function archiveHistory(pool: sql.ConnectionPool, files: PrivateFil
 
 /** Runs in the hosted app only (POKESCOUT_HISTORY_ARCHIVE=true): soon after start, then every six hours, or sooner after a failure. */
 export function startHistoryArchive(signal: AbortSignal, env = process.env) {
-    if (env.POKESCOUT_HISTORY_ARCHIVE !== "true" || !storageAccount("history", env)) return;
+    if (env.POKESCOUT_HISTORY_ARCHIVE !== "true") return;
+    try { if (!storageAccount("history", env)) return; }
+    catch (error) { return console.error(`Search history stays in the database. ${(error as Error).message}`); } // A bad setting must not stop the app.
     let timer: NodeJS.Timeout;
     const run = async () => {
         let next = 6 * 3600_000;

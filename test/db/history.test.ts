@@ -1,7 +1,8 @@
 import "../fixtures/isolated-data.ts";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import test from "node:test";
-import { archivePage, encodeHistory, historyLines, purgeHistory, type HistoryRow } from "../../server/db/history.ts";
+import { archivePage, encodeHistory, historyLines, purgeHistory, startHistoryArchive, type HistoryRow } from "../../server/db/history.ts";
 import { storageAccount } from "../../server/storage/private-files.ts";
 
 const row = (n: number, seller: string | null = null): HistoryRow => ({ row_key: String(n).repeat(64), recorded_at: `2026-12-2${n}T10:00:00.123`, search_id: "s", item_id: "i", seller_key: seller, payload: '{"cost":0.10,\r\n"note":"a\\nb"}' });
@@ -62,14 +63,30 @@ test("two deletions rewriting one file can't bring back each other's seller", as
     await purgeHistory(pool([{ path, ready: true }]), ["x"], files);
     assert.deepEqual((await historyLines(files.saved.get(path)!)).map(line => JSON.parse(line).seller_key), ["z"]);
 });
-test("a seller stays listed when another deletion rewrites the file before its hash is saved", async () => {
-    const files = memory(), path = "a/b.gz";
+test("the saved hash follows the file when another deletion rewrites it first", async () => {
+    const files = memory(), path = "a/b.gz", saved: string[] = [];
     files.saved.set(path, await encodeHistory([row(1, "x"), row(2, "y"), row(3, "z")]));
     let reads = 0;
-    const slow = { ...files, get: async (name: string) => { if (++reads === 2) await purgeHistory(pool([{ path, ready: true }]), ["y"], files); return files.get(name); } };
-    const first = pool([{ path, ready: true }]);
-    await assert.rejects(purgeHistory(first, ["x"], slow), /changed while/);
-    assert.ok(!first.queries.some((q: string) => /DELETE h/.test(q)));
+    const slow = { ...files, get: async (name: string) => { if (++reads === 2) await purgeHistory(pool([{ path, ready: true }]), ["x", "y"], files); return files.get(name); } };
+    const first = pool([{ path, ready: true }]), request = first.request;
+    first.request = () => { const made = request(), input = made.input; made.input = (name: string, type: unknown, value: string) => { if (name === "sha") saved.push(value); return input(name, type, value); }; return made; };
+    await purgeHistory(first, ["x"], slow);
+    assert.equal(saved.length, 2);
+    assert.equal(saved[1], createHash("sha256").update(files.saved.get(path)!).digest("hex"));
+    const restless = { ...files, get: async (name: string) => { const file = (await files.get(name))!; return { ...file, bytes: await encodeHistory([row(1 + reads++ % 9, "z")]) }; } };
+    const never = pool([{ path, ready: true }]);
+    await assert.rejects(purgeHistory(never, ["x"], restless), /changed while/);
+    assert.ok(!never.queries.some((q: string) => /DELETE h/.test(q)));
+});
+test("a finished file that is missing never counts as cleaned", async () => {
+    const files = memory();
+    await assert.rejects(purgeHistory(pool([{ path: "a/gone.gz", ready: true }]), ["x"], files), /missing/);
+    assert.equal(files.saved.size, 0);
+});
+test("a bad storage setting is reported without stopping the app", t => {
+    const log = t.mock.method(console, "error", () => {});
+    startHistoryArchive(new AbortController().signal, { POKESCOUT_HISTORY_ARCHIVE: "true", POKESCOUT_PHOTO_ACCOUNT: "same1", POKESCOUT_HISTORY_ACCOUNT: "same1" });
+    assert.match(String(log.mock.calls[0]!.arguments[0]), /separate storage accounts/);
 });
 test("photos and history can't share a storage account", () => {
     assert.throws(() => storageAccount("history", { POKESCOUT_PHOTO_ACCOUNT: "same1", POKESCOUT_HISTORY_ACCOUNT: "same1" }), /separate/);
