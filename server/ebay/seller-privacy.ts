@@ -105,7 +105,7 @@ export function sellerPrivacy(directory: string, now = Date.now, saveEvery = 5_0
     // has listed once after the handover. Then its own saves keep the record
     // complete, and a daily listing is a safeguard.
     const settled = () => listedAt >= began + HANDOVER_MS;
-    const nextListing = () => settled() ? listedAt + 24 * hour : completeAt + hour;
+    const nextListing = () => settled() ? listedAt + 24 * hour : completeAt + hour / 2;
     // Call only once the file is in place. A time of zero never matches the file
     // itself, so the next listing reads it.
     async function saved(file: string, entry: Entry) {
@@ -164,28 +164,32 @@ export function sellerPrivacy(directory: string, now = Date.now, saveEvery = 5_0
         nextListing,
         // soleWriter: nothing outside this process saves here, apart from the
         // version it replaces, so most passes can go by the record alone.
-        async sweep(lookAheadMs = 0, signal?: AbortSignal, yieldIfBusy?: () => Promise<void> | undefined, soleWriter = false) {
+        async sweep(lookAheadMs = 0, signal?: AbortSignal, yieldIfBusy?: (forMs: number) => Promise<void> | undefined, soleWriter = false) {
             signal?.throwIfAborted();
             const rows = await receipts(), blocked = blockedKeys(rows), start = now();
             const pending = new Set(rows.filter(row => row.pending).map(row => row.id));
             if (pending.size) await purgeObservations([...blocked]);
             // A routine pass may share the network directory with hundreds of
             // foreground writes. Never wait under a lock or defer a pending notice.
-            const pause = pending.size ? undefined : yieldIfBusy;
-            if (pause) await pause();
-            signal?.throwIfAborted();
             await fs.mkdir(directory, { recursive: true });
             const known = await (checked ??= loadChecked());
             const cutoff = start + lookAheadMs;
+            // Everything on record that is due goes first, below, without waiting for anyone. What is left can wait
+            // for a search once the record covers every file. During a handover the replaced version's last saves are
+            // missing from it, so waiting ends an hour after it was last complete, however often updates restart this.
+            const pauseUntil = soleWriter && settled() ? Infinity : soleWriter && completeAt > -Infinity ? completeAt + hour : start + 120_000;
+            const pause = pending.size || !yieldIfBusy ? undefined : () => yieldIfBusy(pauseUntil - now());
             // Large network directories must yield between batches. A single readdir
             // can occupy a filesystem worker for minutes, even after shutdown.
             // Finish enumerating before modifying entries in the directory.
+            const cleaned = new Set<string>();
             const files: string[] = [], unread: { name: string; stat?: Stats; last?: Checked }[] = [];
             const listing = !soleWriter || pending.size > 0 || start >= nextListing();
             // Look at each file just after it is listed, while a network
             // directory still has its details to hand.
             async function look(names: string[]) {
                 await Promise.all(names.map(async name => {
+                    if (cleaned.has(name)) return;
                     const stat = await fs.stat(path.join(directory, name)).catch(() => undefined);
                     const last = known.get(name);
                     // A new deletion notice can name any seller, so it reads everything.
@@ -194,23 +198,8 @@ export function sellerPrivacy(directory: string, now = Date.now, saveEvery = 5_0
                     unread.push({ name, stat, last });
                 }));
             }
-            let seen = 0, looked = 0;
-            if (!listing) {
-                const due = [...known].filter(([, [, , due]]) => due !== null && cutoff >= due).map(([name]) => name);
-                for (let i = 0; i < due.length; i += 16) await look(due.slice(i, i + 16));
-            } else for await (const item of await fs.opendir(directory, { bufferSize: 128 })) {
-                signal?.throwIfAborted();
-                if (item.isFile() && /^[a-f0-9]{40}\.json$/.test(item.name)) files.push(item.name);
-                // Few at a time, so a live search's own file reads never queue for long.
-                if (files.length - looked >= 16) {
-                    await look(files.slice(looked));
-                    looked = files.length;
-                }
-                if (++seen % 128 === 0 && pause) await pause();
-            }
-            await look(files.slice(looked));
             let removed = 0, failures = 0, read = 0, learned = 0;
-            const corrupt: string[] = [];
+            const corrupt = new Set<string>();
             // An unreadable cache entry cannot be served or cleaned, and must not
             // stall every other file. Skip it and name it in the log (never its contents).
             function parsed(raw: string, name: string): Entry | null {
@@ -218,10 +207,10 @@ export function sellerPrivacy(directory: string, now = Date.now, saveEvery = 5_0
                     const entry: Entry = JSON.parse(raw);
                     if (entry && typeof entry === "object" && Number.isFinite(sellerExpiry(entry))) return entry;
                 } catch { /* reported below */ }
-                corrupt.push(name);
+                corrupt.add(name);
                 return null;
             }
-            async function clean({ name, stat, last }: typeof unread[number]) {
+            async function clean({ name, stat, last }: typeof unread[number], recorded: boolean) {
                 const file = path.join(directory, name);
                 try {
                     read++;
@@ -250,9 +239,10 @@ export function sellerPrivacy(directory: string, now = Date.now, saveEvery = 5_0
                         }
                         removed += count;
                     });
+                    cleaned.add(name);
                 } catch (error) {
                     // A file on record can have been removed since.
-                    if (!listing && (error as NodeJS.ErrnoException).code === "ENOENT") known.delete(name);
+                    if (recorded && (error as NodeJS.ErrnoException).code === "ENOENT") known.delete(name);
                     else failures++;
                 }
             }
@@ -264,19 +254,42 @@ export function sellerPrivacy(directory: string, now = Date.now, saveEvery = 5_0
             }
             // Routine expiry leaves filesystem capacity for live searches.
             // Explicit deletion requests still use the full cleanup pool.
-            const entries = unread.values();
             const readers = signal && !pending.size ? 2 : 8;
-            await Promise.all(Array.from({ length: readers }, async () => {
-                for (const entry of entries) {
-                    const waiting = pause?.();
-                    if (waiting) await waiting;
-                    if (signal?.aborted) break;
-                    await clean(entry);
-                    // The next version starts before this one stops, so it only
-                    // benefits from what was already saved along the way.
-                    if (learned >= saveEvery) await save();
+            async function cleanUnread(recorded: boolean) {
+                const entries = unread.splice(0).values();
+                await Promise.all(Array.from({ length: readers }, async () => {
+                    for (const entry of entries) {
+                        const waiting = recorded ? undefined : pause?.();
+                        if (waiting) await waiting;
+                        if (signal?.aborted) break;
+                        await clean(entry, recorded);
+                        // The next version starts before this one stops, so it only
+                        // benefits from what was already saved along the way.
+                        if (learned >= saveEvery) await save();
+                    }
+                }));
+            }
+            // A deletion notice reads every file, so it needs no separate round for these.
+            const due = pending.size ? [] : [...known].filter(([, [, , due]]) => due !== null && cutoff >= due).map(([name]) => name);
+            for (let i = 0; i < due.length; i += 16) await look(due.slice(i, i + 16));
+            await cleanUnread(true);
+            if (listing) {
+                if (pause) await pause();
+                signal?.throwIfAborted();
+                let seen = 0, looked = 0;
+                for await (const item of await fs.opendir(directory, { bufferSize: 128 })) {
+                    signal?.throwIfAborted();
+                    if (item.isFile() && /^[a-f0-9]{40}\.json$/.test(item.name)) files.push(item.name);
+                    // Few at a time, so a live search's own file reads never queue for long.
+                    if (files.length - looked >= 16) {
+                        await look(files.slice(looked));
+                        looked = files.length;
+                    }
+                    if (++seen % 128 === 0 && pause) await pause();
                 }
-            }));
+                await look(files.slice(looked));
+                await cleanUnread(false);
+            }
             // Save the rest even when interrupted.
             const finished = !signal?.aborted && !failures;
             if (listing && finished) {
@@ -291,7 +304,7 @@ export function sellerPrivacy(directory: string, now = Date.now, saveEvery = 5_0
             // Let in-flight atomic writes settle before shutdown. An interrupted
             // scan must never clear receipts. The successor scans on startup.
             signal?.throwIfAborted();
-            if (corrupt.length) console.error(`Seller cleanup skipped ${corrupt.length} unreadable cache file(s): ${corrupt.slice(0, 5).join(", ")}${corrupt.length > 5 ? ", ..." : ""}`);
+            if (corrupt.size) console.error(`Seller cleanup skipped ${corrupt.size} unreadable cache file(s): ${[...corrupt].slice(0, 5).join(", ")}${corrupt.size > 5 ? ", ..." : ""}`);
             if (failures) throw new StorageUnavailableError("Seller cleanup incomplete. Pending notifications retained for retry.");
             if (rows.some(row => row.pending || row.received + week <= start)) {
                 await exclusive(async () => {
@@ -300,14 +313,18 @@ export function sellerPrivacy(directory: string, now = Date.now, saveEvery = 5_0
                     await writeJsonAtomic(journal, current.filter(row => row.pending || row.received + week > start));
                 });
             }
-            return { files: listing ? files.length : known.size, listing, read, removed, processed: pending.size, skipped: corrupt.length };
+            return { files: listing ? files.length : known.size, listing, read, removed, processed: pending.size, skipped: corrupt.size };
         },
     };
 }
 
 export const activeSellerPrivacy = sellerPrivacy(path.join(DATA_DIR, "price-cache"));
 
-// Sweep one interval early to keep the seven-day upper bound while online.
+/** The longest one pass may wait for searches, in all. */
+const MAX_PAUSE_MS = 30 * 60_000;
+/** Clear a seller this long before the seven days are up: the hour until the next pass, and the longest pause. */
+export const CLEAR_AHEAD_MS = hour + MAX_PAUSE_MS;
+// Sweep early to keep the seven-day upper bound while online.
 // Startup catches downtime. Notifications can wake the same worker immediately.
 export function scheduleSellerCleanup(signal: AbortSignal, busy: () => boolean = () => false, soleWriter = false) {
     const interval = hour;
@@ -318,7 +335,7 @@ export function scheduleSellerCleanup(signal: AbortSignal, busy: () => boolean =
             while (requested && !signal.aborted) {
                 requested = false;
                 const started = performance.now();
-                const result = await activeSellerPrivacy.sweep(interval, signal, cleanupYield(() => !requested && busy(), signal), soleWriter);
+                const result = await activeSellerPrivacy.sweep(CLEAR_AHEAD_MS, signal, cleanupYield(() => !requested && busy(), signal), soleWriter);
                 failures = 0;
                 const elapsedMs = Math.round(performance.now() - started);
                 next = Math.max(60_000, Math.min(interval - elapsedMs, soleWriter ? activeSellerPrivacy.nextListing() - Date.now() : interval));
@@ -348,17 +365,18 @@ export function scheduleSellerCleanup(signal: AbortSignal, busy: () => boolean =
     return wake;
 }
 
-// Both readers share one pause. Limit the total per hourly pass even under
-// back-to-back searches. Redaction on read and write is always immediate.
+// Both readers share one pause. A search can run for many minutes and the scan
+// slows it badly on a small server, so the scan may wait up to half an hour in
+// all per hourly pass, even under back-to-back searches. Redaction on read and write is always immediate.
 export function cleanupYield(busy: () => boolean, signal: AbortSignal,
     wait = () => delay(500, undefined, { signal }), clock = () => performance.now()) {
-    let remaining = 120_000;
+    let remaining = MAX_PAUSE_MS;
     let waiting: Promise<void> | undefined;
-    async function pause() {
-        const start = clock();
+    async function pause(forMs: number) {
+        const start = clock(), most = Math.min(remaining, forMs);
         console.info("Routine seller scan yielding to active search");
         try {
-            do { await wait(); } while (!signal.aborted && clock() - start < remaining && busy());
+            do { await wait(); } while (!signal.aborted && clock() - start < most && busy());
         } catch (error) {
             // On shutdown let the sweep drain its other reader before it throws.
             if (!signal.aborted) throw error;
@@ -368,5 +386,5 @@ export function cleanupYield(busy: () => boolean, signal: AbortSignal,
             console.info("Routine seller scan resumed", { waitedMs: Math.round(clock() - start) });
         }
     }
-    return () => waiting ?? (remaining > 0 && !signal.aborted && busy() ? waiting = pause() : undefined);
+    return (forMs = Infinity) => waiting ?? (Math.min(remaining, forMs) > 0 && !signal.aborted && busy() ? waiting = pause(forMs) : undefined);
 }

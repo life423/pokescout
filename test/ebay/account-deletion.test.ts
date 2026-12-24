@@ -6,7 +6,7 @@ import { once } from "node:events";
 import os from "node:os";
 import path from "node:path";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
-import { cleanupYield, sellerPrivacy } from "../../server/ebay/seller-privacy.ts";
+import { CLEAR_AHEAD_MS, cleanupYield, sellerPrivacy } from "../../server/ebay/seller-privacy.ts";
 import { createCacheStore } from "../../server/lib/cache.ts";
 import { deletionPath, deletionReceiver } from "../../server/ebay/account-deletion.ts";
 
@@ -263,7 +263,7 @@ test("the only app saving here skips the listing without deleting anything late"
     const second = version();
     assert.equal((await second.pass()).listing, false);
     await first.write(file("handover"), entry("handover"));
-    await fs.writeFile(file("elsewhere"), JSON.stringify(entry("elsewhere", at + 90 * minute)));
+    await fs.writeFile(file("elsewhere"), JSON.stringify(entry("elsewhere", at + 60 * minute)));
     assert.ok(second.nextListing() - at <= hour);
     at = second.nextListing();
     const found = await second.pass();
@@ -296,23 +296,102 @@ test("the only app saving here skips the listing without deleting anything late"
     assert.equal((await second.pass()).listing, false);
 });
 
+test("waiting for searches as long as allowed, with updates restarting the scan, never keeps a seller past seven days", async t => {
+    const { directory } = await fixture(t);
+    let at = Date.now();
+    const clock = () => at, minute = 60_000, hour = 60 * minute, day = 24 * hour, scan = 20 * minute;
+    const file = (key: string) => path.join(directory, createHash("sha1").update(key).digest("hex") + ".json");
+    const entry = (sellerExpiresAt = at + 7 * day) => ({ savedAt: new Date(at).toISOString(), sellerExpiresAt, data: { price: 65, seller: { username: "someone" } } });
+    const read = async (key: string) => JSON.parse(await fs.readFile(file(key), "utf8"));
+    let paused = 0;
+    const version = () => {
+        const store = sellerPrivacy(directory, clock);
+        return { ...store, pass: (restart = false) => {
+            const controller = new AbortController();
+            const wait = cleanupYield(() => true, controller.signal, async () => {
+                at += minute; paused += minute;
+                if (restart && paused >= 15 * minute) controller.abort();
+            }, clock);
+            return store.sweep(CLEAR_AHEAD_MS, controller.signal, wait, true);
+        } };
+    };
+    let live = version();
+    await live.write(file("first"), entry());
+    await live.pass();
+    at += hour;
+    await live.pass();
+    at += hour;
+    await live.pass();
+    const complete = at;
+
+    // An update. The version it replaces saves a seller with little time left, after the last complete record.
+    const old = live;
+    at += 5 * minute;
+    live = version();
+    // A saved copy keeps the time its seller was first read.
+    const nearlyDue = async () => { const saved = entry(complete + CLEAR_AHEAD_MS + 1); await live.read(saved); return saved; };
+    await live.write(file("on record"), await nearlyDue());
+    await old.write(file("missed"), await nearlyDue());
+    assert.equal(live.nextListing(), complete + 30 * minute);
+    at = live.nextListing();
+    paused = 0;
+    await assert.rejects(live.pass(true), { name: "AbortError" });
+    assert.equal(paused, 15 * minute, "a second update stopped the scan while it waited");
+    // The next version waits only for what is left of the hour, not another half hour.
+    live = version();
+    paused = 0;
+    const found = await live.pass();
+    assert.deepEqual([found.listing, paused], [true, 15 * minute]);
+    assert.ok(at + scan <= complete + CLEAR_AHEAD_MS, "even a slow scan ends before the seller was due");
+    for (const key of ["on record", "missed"]) assert.deepEqual((await read(key)).data, { price: 65, seller: null }, "only the seller goes");
+
+    // Hourly passes with a search always running: every seller goes in time, though the daily listing waits its full half hour.
+    let longest = 0;
+    for (let i = 0; i < 7 * 24; i++) {
+        at += hour;
+        const started = at;
+        paused = 0;
+        await live.pass();
+        longest = Math.max(longest, paused);
+        const { savedAt, data } = await read("first");
+        const due = Date.parse(savedAt) + 7 * day;
+        if (at >= due) assert.equal(data.seller, null);
+        assert.equal(data.price, 65);
+        at = started;
+    }
+    assert.equal(longest, 30 * minute);
+    assert.equal((await read("first")).data.seller, null);
+});
+
+test("a seller that is due is cleared before the scan waits for a search", async t => {
+    const { directory, privacy } = await fixture(t);
+    const file = path.join(directory, "a".repeat(40) + ".json");
+    await privacy.write(file, { savedAt: new Date().toISOString(), data: { seller: { username: "due" } } });
+    let cleared: unknown;
+    await privacy.sweep(7 * 24 * 3600_000 + 60_000, new AbortController().signal, () => {
+        cleared ??= fs.readFile(file, "utf8").then(text => JSON.parse(text).data.seller);
+        return undefined;
+    });
+    assert.equal(await cleared, null);
+});
+
 test("both cleanup readers share a bounded pause and continuous searches cannot starve expiry", async () => {
     const tick = Promise.withResolvers<void>();
     let time = 0, busy = true;
     const pause = cleanupYield(() => busy, new AbortController().signal, async () => {
         await tick.promise;
-        time += 30_000;
+        time += 7.5 * 60_000;
     }, () => time);
     const first = pause(), second = pause();
     assert.ok(first && second);
     busy = false;
     tick.resolve();
     await Promise.all([first, second]);
-    assert.equal(time, 30_000);
+    assert.equal(time, 7.5 * 60_000);
     assert.equal(pause(), undefined);
     busy = true;
     await pause();
-    assert.equal(time, 120_000);
+    assert.equal(time, 30 * 60_000);
     assert.equal(pause(), undefined);
 });
 
