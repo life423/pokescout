@@ -3,8 +3,8 @@ import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
 import express from "express";
-import { createCardSets, createSetPictures } from "../../server/search/card-sets.ts";
-import { pkmnPricesPicture } from "../../server/search/pkmnprices-catalog.ts";
+import { createCardSets, createSetPictures } from "../../server/search/catalog/card-sets.ts";
+import { pkmnPricesPicture } from "../../server/search/catalog/pkmnprices-catalog.ts";
 import { cardSearchRoutes } from "../../server/search/routes.ts";
 
 const sets: Record<string, object[]> = {

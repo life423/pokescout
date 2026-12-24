@@ -6,10 +6,13 @@ import { once } from "node:events";
 import os from "node:os";
 import path from "node:path";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
-import { CLEAR_AHEAD_MS, cleanupYield, sellerPrivacy } from "../../server/ebay/seller-privacy.ts";
+import { CLEAR_AHEAD_MS, cleanupYield, sellerPrivacy as openPrivacy } from "../../server/ebay/seller-privacy.ts";
 import { createCacheStore } from "../../server/lib/cache.ts";
 import { deletionPath, deletionReceiver } from "../../server/ebay/account-deletion.ts";
 
+// Test runs have no database, so a deletion has nothing else to clear unless a test says so.
+const sellerPrivacy = (directory: string, now = Date.now, saveEvery?: number, purge = async (_sellers: string[]) => {}) =>
+    openPrivacy(directory, now, saveEvery, purge);
 const endpoint = "https://hooks.example.org" + deletionPath, verificationToken = "a".repeat(40);
 const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
 const message = { metadata: { topic: "MARKETPLACE_ACCOUNT_DELETION", schemaVersion: "1.0" },
@@ -452,12 +455,64 @@ test("seven-day cleanup also covers legacy cache entries, expired copies and fai
     await fs.writeFile(legacy, '{"seller":');
     await fs.writeFile(path.join(directory, "c".repeat(40) + ".json"), JSON.stringify({ savedAt: "never", data: { seller } }));
     const errors = t.mock.method(console, "error", () => {});
-    const result = await privacy.sweep();
-    assert.deepEqual([result.processed, result.skipped], [1, 2]);
+    await assert.rejects(privacy.sweep(), /incomplete/);
+    assert.equal(JSON.parse(await fs.readFile(blocked, "utf8")).data.seller.username, "expires", "read, and not due yet");
     assert.match(String(errors.mock.calls[0].arguments[0]), /skipped 2 unreadable/);
     assert.doesNotMatch(String(errors.mock.calls[0].arguments[0]), /expires/);
+    await fs.unlink(legacy);
+    await fs.unlink(path.join(directory, "c".repeat(40) + ".json"));
+    assert.equal((await privacy.sweep()).processed, 1);
+    // Without a notice waiting, a corrupt file is only skipped.
+    await fs.writeFile(legacy, '{"seller":');
+    const result = await privacy.sweep();
+    assert.deepEqual([result.processed, result.skipped], [0, 1]);
     await fs.unlink(legacy);
     advance(8 * 86400_000);
     await privacy.sweep();
     assert.deepEqual(JSON.parse(await fs.readFile(path.join(directory, ".ebay-deletions"), "utf8")), []);
+});
+
+test("files are cleaned while the database is down, and the notice stays open until it answers", async t => {
+    const { directory } = await fixture(t);
+    const file = (key: string) => path.join(directory, key.repeat(40) + ".json");
+    const entry = (username: string) => ({ savedAt: new Date().toISOString(), data: { seller: { username }, price: 65 } });
+    const seller = async (key: string) => JSON.parse(await fs.readFile(file(key), "utf8")).data.seller;
+    const pending = async () => JSON.parse(await fs.readFile(path.join(directory, ".ebay-deletions"), "utf8")).map((row: { pending: boolean }) => row.pending);
+    let down = true;
+    const asked: number[] = [];
+    const privacy = sellerPrivacy(directory, Date.now, undefined, async sellers => {
+        asked.push(sellers.length);
+        if (down) throw new Error("database down");
+    });
+    t.mock.method(console, "error", () => {});
+    await privacy.write(file("a"), entry("gone"));
+    await privacy.write(file("b"), entry("kept"));
+    await privacy.accept("first", { username: "gone" });
+    await assert.rejects(privacy.sweep(), /incomplete/);
+    assert.equal(await seller("a"), null);
+    assert.deepEqual(await pending(), [true]);
+
+    // The retry is for the database alone, so it leaves files it has already checked be.
+    const reads = t.mock.method(fs, "readFile");
+    const read = () => reads.mock.calls.filter(call => /b{40}\.json$/.test(String(call.arguments[0]))).length;
+    await assert.rejects(privacy.sweep(), /incomplete/);
+    assert.equal(read(), 0);
+    // A new notice still goes through every file.
+    await privacy.accept("second", { username: "kept" });
+    await assert.rejects(privacy.sweep(), /incomplete/);
+    assert.equal(await seller("b"), null);
+
+    down = false;
+    assert.equal((await privacy.sweep()).processed, 2);
+    assert.deepEqual(await pending(), [false, false]);
+    assert.deepEqual(asked, [1, 1, 2, 2]);
+});
+
+test("a deletion is never marked done without database settings", async t => {
+    const { directory } = await fixture(t);
+    const privacy = openPrivacy(directory);
+    t.mock.method(console, "error", () => {});
+    await privacy.accept("no-settings", { username: "gone" });
+    await assert.rejects(privacy.sweep(), /incomplete/);
+    assert.equal(JSON.parse(await fs.readFile(path.join(directory, ".ebay-deletions"), "utf8"))[0].pending, true);
 });

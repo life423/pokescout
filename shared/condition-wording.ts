@@ -64,13 +64,20 @@ export function sellerWarningText(title: string, label?: string | null): string 
 /** Display only: the class a seller's eBay label claims. */
 export function sellerConditionClass(label: string | null | undefined): ConditionClass | null {
     const value = (label ?? "").toLowerCase();
-    if (/\bnear\s*mint\b|\bnm\b/.test(value)) return "near-mint";
+    if (/\bnear[\s-]*mint\b|\bnm\b/.test(value)) return "near-mint";
     if (/\bmint\b/.test(value)) return "mint";
     if (/\blightly played\b|\bexcellent\b/.test(value)) return "lightly-played";
     if (/\bmoderately played\b|\bvery good\b/.test(value)) return "moderately-played";
     if (/\bheavily played\b|\bpoor\b/.test(value)) return "heavily-played";
     if (/\bdamaged\b/.test(value)) return "damaged";
     return null;
+}
+
+/** Display only: whether the photos bear out the seller's label. "Near mint or better" leaves room for Mint. Without a label there is nothing to differ from. */
+export function agreesWithSeller(label: string | null | undefined, condition: string): boolean {
+    const claimed = sellerConditionClass(label);
+    return claimed === null || claimed === condition ||
+        condition === "mint" && claimed === "near-mint" && /\bor better\b/i.test(label ?? "");
 }
 
 type Graded = { condition: ConditionClass | null; grade: number | null; cgcGrade?: number | null; summary: string };

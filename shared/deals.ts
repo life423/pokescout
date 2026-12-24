@@ -19,7 +19,6 @@ export function leadingGradedOffers(reviews: ListingReview[]): ListingReview[] {
     return lead ? ordered.filter(row => row.slabLabel && sameSlabPrinting(lead, row.slabLabel)) : [];
 }
 
-export interface DealEvaluationRequest { searchId: string; criteria: CardSearchRequest; listingIds: string[] }
 /** Buyer-facing wording on new raw recommendations. Older saves and slabs omit it. */
 export interface PickWording {
     headline: string;

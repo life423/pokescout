@@ -9,7 +9,7 @@ import { CONDITION_OUTSIDE_SEARCH, PRICE_OUTSIDE_SEARCH, isAddedStamp, photosSho
 import type { IdentityField, IdentityObservation, ListingReview, ResolvedListingQuestion, ResolvedListingIdentity, ConditionAssessment, ListingReviewMode, ListingOfferRefresh, PrintingAssessment } from "../../shared/listing-review.ts";
 import type { CardSearchRequest } from "../../shared/card-search.ts";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
-import { lookupFinishPrinting } from "./catalog.ts";
+import { lookupFinishPrinting } from "./catalog/catalog.ts";
 import { createHash } from "node:crypto";
 import { normalizeCardNumber, sameCardNumber } from "../../shared/card-number.ts";
 import { DETAILS_MAX_AGE_HOURS, getCurrentOfferDetails, getListingDetails, readSellerPage, searchSummaryDetails, type ListingDetails } from "../ebay/listings.ts";
@@ -36,7 +36,7 @@ import { normalizeSavedCondition, readReviewContext, repeatsWithheldReview, save
 import { normalizedPhoto } from "../../shared/listing-evidence.ts";
 import { DELIVERY_UNKNOWN, withDelivery } from "../../shared/deals.ts";
 import { cents, money } from "../../shared/money.ts";
-import { resolveObservedIdentity, normalizeObservedEdition } from "./observed-catalog.ts";
+import { resolveObservedIdentity, normalizeObservedEdition } from "./catalog/observed-catalog.ts";
 import { labelEdition, psaBaseSetLabel, SLAB_LABEL_INSTRUCTIONS, SLAB_STATUSES, type SlabStatus } from "./graded/label-read.ts";
 import { plainText as norm } from "../../shared/text.ts";
 import { namesAnotherExpansion } from "../../shared/sets.ts";

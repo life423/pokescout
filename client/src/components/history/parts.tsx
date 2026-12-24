@@ -1,7 +1,7 @@
 import type { HistoryEntry, HistoryKind } from "../../../../shared/history.ts";
 import { PAGE_ICONS } from "../../page-icons.tsx";
-import { EmptyPhoto } from "../EmptyPhoto.tsx";
-import { useStockPhoto } from "../StockPhoto.tsx";
+import { EmptyPhoto } from "../common/EmptyPhoto.tsx";
+import { useStockPhoto } from "../common/StockPhoto.tsx";
 import { GradePhoto } from "../collection/GradePhoto.tsx";
 import { KINDS } from "./words.ts";
 import styles from "./History.module.css";

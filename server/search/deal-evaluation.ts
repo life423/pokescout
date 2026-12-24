@@ -35,8 +35,8 @@ import { photographedEdition } from "./listing-printing.ts";
 import { createListingReviewer, currentTerms } from "./listing-review.ts";
 import { inspectDetails, inspectDetailsForReview, parseCardSearch, SearchInputError } from "./card-search.ts";
 import { listingSourceFingerprint } from "./listing-source.ts";
-import { resolvePkmnPricesCatalog } from "./pkmnprices-catalog.ts";
-import { DEFAULT_VARIANT, pricedPrinting, type PricedPrinting } from "./priced-printing.ts";
+import { resolvePkmnPricesCatalog } from "./catalog/pkmnprices-catalog.ts";
+import { DEFAULT_VARIANT, pricedPrinting, type PricedPrinting } from "./catalog/priced-printing.ts";
 import { pkmnPricesGet } from "../pricing/pkmnprices.ts";
 import { PriceResearchBudgetError, withPriceResearchSignal } from "../pricing/research-budget.ts";
 

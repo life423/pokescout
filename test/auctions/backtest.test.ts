@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildRows, cleanSeries, regressionReport, score } from "../../server/auctions/backtest.ts";
+import { buildRows, cleanSeries, regressionReport, score } from "../../scripts/auction-backtest.ts";
 import type { SoldSale } from "../../shared/market-value.ts";
 
 // Synthetic sales only: the backtest's real input stays in the local data directory.

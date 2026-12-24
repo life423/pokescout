@@ -6,7 +6,7 @@ import { catalogSetName, observedSetName } from "../../../shared/sets.ts";
 import { plainText as norm } from "../../../shared/text.ts";
 import type { Extraction } from "../listing-review.ts";
 import { copyrightPrint } from "../listing-printing.ts";
-import { normalizeObservedEdition } from "../observed-catalog.ts";
+import { normalizeObservedEdition } from "../catalog/observed-catalog.ts";
 import { normalizedValue, normalizeObservedFinish, same } from "../identity-values.ts";
 import type { LabelView } from "./certificate.ts";
 import { labelEdition, labelGradeNumber, labelRelease, psaBaseSetLabel, readLabelText } from "./label-read.ts";

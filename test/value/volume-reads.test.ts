@@ -1,7 +1,7 @@
 import "../fixtures/isolated-data.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { rollingMedian, WINDOW_SALES } from "../../client/src/components/sale-line.ts";
+import { rollingMedian, WINDOW_SALES } from "../../client/src/components/value/sale-line.ts";
 import { loadVolume, VOLUME_PERIODS } from "../../server/value/market-data.ts";
 import { createSeriesStore } from "../../server/value/series-store.ts";
 import { worstCaseCredits } from "../../server/pricing/research-budget.ts";

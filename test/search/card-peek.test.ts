@@ -3,7 +3,7 @@ import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
 import express from "express";
-import { createCardPeek } from "../../server/search/card-peek.ts";
+import { createCardPeek } from "../../server/search/catalog/card-peek.ts";
 import { cardSearchRoutes } from "../../server/search/routes.ts";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
 

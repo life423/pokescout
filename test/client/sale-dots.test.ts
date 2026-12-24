@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { placeDots, type SaleDot } from "../../client/src/components/sale-dots.ts";
+import { placeDots, type SaleDot } from "../../client/src/components/value/sale-dots.ts";
 
 const PLOT = { left: 0, right: 300, top: 0, bottom: 200 };
 const dot = (soldOn: string, price: number) => ({ kind: "auction", sale: { soldOn, price } }) as SaleDot;

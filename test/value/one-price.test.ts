@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { currentPrices, onePrice } from "../../server/value/one-price.ts";
-import { endOn } from "../../client/src/components/pokescout-estimate.ts";
+import { endOn } from "../../client/src/components/value/pokescout-estimate.ts";
 import type { ConditionCode } from "../../shared/photo-grade.ts";
 
 type Prices = Partial<Record<ConditionCode, number>>;

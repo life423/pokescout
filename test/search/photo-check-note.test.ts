@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { checkCounts, differsFromName, photoCheckNote } from "../../client/src/search-workflow.ts";
+import { checkCounts, differsFromName, photoCheckNote } from "../../client/src/components/find/search-workflow.ts";
 import { CONDITION_OUTSIDE_SEARCH } from "../../shared/listing-review.ts";
 import type { ListingReview } from "../../shared/listing-review.ts";
 import { parseCardSearch } from "../../server/search/card-search.ts";

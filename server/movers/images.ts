@@ -6,14 +6,14 @@ import { readDataFile } from "../storage/data-file.ts";
 import { withProviderContext } from "../lib/provider-context.ts";
 import { pkmnPricesGet } from "../pricing/pkmnprices.ts";
 import { priceResearchSummary } from "../pricing/research-budget.ts";
-import { pkmnCatalogImage } from "../search/pkmnprices-catalog.ts";
-import { labelCatalogPhoto, PHOTO_CHECK, type PhotoLabel } from "../search/catalog-photo-edition.ts";
-import { logWrongEdition, type LogWrongEdition } from "../search/wrong-edition-log.ts";
+import { pkmnCatalogImage } from "../search/catalog/pkmnprices-catalog.ts";
+import { labelCatalogPhoto, PHOTO_CHECK, type PhotoLabel } from "../search/catalog/catalog-photo-edition.ts";
+import { logWrongEdition, type LogWrongEdition } from "../search/catalog/wrong-edition-log.ts";
 import { printingPhoto, type PhotoEdition } from "../../shared/catalog-photo.ts";
 import { rowEdition } from "../../shared/movers/photo.ts";
 export { rowEdition };
 import { isBackupImage, nameWords, tcgdexImageLookup, type BackupLookup } from "./tcgdex-images.ts";
-import { deadPictureScan } from "../search/backup-scans.ts";
+import { deadPictureScan } from "../search/catalog/backup-scans.ts";
 import { MOVER_DIRECTIONS, MOVER_WINDOWS, listKey, type MoverRow, type MoversSnapshot } from "../../shared/movers/types.ts";
 
 // Card pictures for the Movers lists: PKMNPrices first, TCGdex as the backup

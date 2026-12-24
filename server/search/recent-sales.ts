@@ -7,8 +7,8 @@ import { withPriceResearchSignal } from "../pricing/research-budget.ts";
 import { valueCard } from "../value/service.ts";
 import { parseCardSearch } from "./card-search.ts";
 import { marketPrinting } from "./deal-evaluation.ts";
-import { resolvePkmnPricesCatalog } from "./pkmnprices-catalog.ts";
-import { pricedPrinting } from "./priced-printing.ts";
+import { resolvePkmnPricesCatalog } from "./catalog/pkmnprices-catalog.ts";
+import { pricedPrinting } from "./catalog/priced-printing.ts";
 
 /** Fewer sales than this say too little to call a price usual. */
 const ENOUGH_SALES = 3;

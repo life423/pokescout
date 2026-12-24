@@ -2,6 +2,7 @@ import { targetLabel, type CheckedSale, type ValueEstimate, type ValueTarget } f
 import { capWeights, daysBetween, saleTrust, weightedMedian, weightOn } from "../../shared/sale-price.ts";
 import { US_SALES_ENOUGH } from "./clean.ts";
 import type { TitleRead } from "./condition.ts";
+import { median } from "../../shared/median.ts";
 
 // A specific condition uses only sales classified as that condition.
 // "Any condition" is the weighted median of the raw prices themselves, nothing adjusted. A graded card
@@ -18,11 +19,6 @@ export const ESTIMATED_BELOW = 5;
 export const OUTLIER_RATIO = 2.5;
 
 const cents = (value: number) => Math.round(value * 100) / 100;
-const median = (values: number[]) => {
-    const sorted = [...values].sort((a, b) => a - b), middle = Math.floor(sorted.length / 2);
-    return sorted.length % 2 ? sorted[middle]! : (sorted[middle - 1]! + sorted[middle]!) / 2;
-};
-
 /** A sale's weight before the cap. */
 export const saleWeight = (sale: CheckedSale, today: string, reads?: ReadonlyMap<number, TitleRead>) =>
     weightOn(sale, today, saleTrust(sale, reads?.get(sale.id)?.confidence));

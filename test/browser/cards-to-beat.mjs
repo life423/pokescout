@@ -29,10 +29,10 @@ test("cards to beat fits every screen, never moves while the search runs and cro
         const shot = name => process.env.POKESCOUT_UI_AUDIT === "1" && page.screenshot({ path: `output/cards-to-beat-${filter}${slab ? "-slab" : ""}-${name}-${width}.png`, fullPage: true });
         const { frames, clipped } = await page.evaluate(async ({ filter, slab }) => {
             const { React, createRoot } = await import("/test/browser/raw-fixture.jsx");
-            const { SearchProgress } = await import("/client/src/components/SearchProgress.tsx");
-            const { CardsToBeat } = await import("/client/src/components/CardsToBeat.tsx");
-            const { startCheck } = await import("/client/src/search-progress-view.ts");
-            const { searchSpots } = await import("/client/src/cards-to-beat.ts");
+            const { SearchProgress } = await import("/client/src/components/find/SearchProgress.tsx");
+            const { CardsToBeat } = await import("/client/src/components/find/CardsToBeat.tsx");
+            const { startCheck } = await import("/client/src/components/find/search-progress-view.ts");
+            const { searchSpots } = await import("/client/src/components/find/cards-to-beat.ts");
             const root = createRoot(document.getElementById("root")), spots = searchSpots(filter, slab);
             const conditions = filter === "near-mint" ? ["near-mint"] : filter === "mint-or-near-mint" ? ["mint", "near-mint"] : ["near-mint", "lightly-played", "moderately-played", "heavily-played"];
             const prices = [1035, 12.5, 90, 24, 36, 55, 210, 34, 18, 37, 14480, 70, 33, 140, 26, 1260.75];
@@ -137,9 +137,9 @@ test("on a phone the ring turns to a new leader, to a tap and to a swipe", async
     await page.goto(origin);
     await page.evaluate(async () => {
         const { React, createRoot } = await import("/test/browser/raw-fixture.jsx");
-        const { SearchProgress } = await import("/client/src/components/SearchProgress.tsx");
-        const { CardsToBeat } = await import("/client/src/components/CardsToBeat.tsx");
-        const { searchSpots } = await import("/client/src/cards-to-beat.ts");
+        const { SearchProgress } = await import("/client/src/components/find/SearchProgress.tsx");
+        const { CardsToBeat } = await import("/client/src/components/find/CardsToBeat.tsx");
+        const { searchSpots } = await import("/client/src/components/find/cards-to-beat.ts");
         const root = createRoot(document.getElementById("root")), spots = searchSpots("any"), image = "/favorites/base1-4.png";
         const cards = [["near-mint", 90], ["lightly-played", 60], ["lightly-played", 50], ["lightly-played", 70], ["moderately-played", 40], ["heavily-played", 30]];
         const listings = cards.map(([, price], i) => ({ id: "v" + i, image, price, delivered: true }));
@@ -226,8 +226,8 @@ test("a stack on the phone ring stays small and always says how many copies it h
         await page.goto(origin);
         await page.evaluate(async () => {
             const { React, createRoot } = await import("/test/browser/raw-fixture.jsx");
-            const { CardsToBeat } = await import("/client/src/components/CardsToBeat.tsx");
-            const { searchSpots } = await import("/client/src/cards-to-beat.ts");
+            const { CardsToBeat } = await import("/client/src/components/find/CardsToBeat.tsx");
+            const { searchSpots } = await import("/client/src/components/find/cards-to-beat.ts");
             const root = createRoot(document.getElementById("root")), image = "/favorites/base1-4.png";
             // The first copy is a cheap Near mint one; every other copy is Lightly played and costs more.
             window.show = (count, filter = "any") => {
@@ -256,7 +256,7 @@ test("a stack on the phone ring stays small and always says how many copies it h
         // HP stands for "Heavily played" or for "Heavy wear", never for both in one search.
         for (const filter of ["any", "exclude-damaged", "lightly-played-or-better", "moderately-played-or-better", "mint-or-near-mint"]) {
             await page.evaluate(filter => window.show(1, filter), filter);
-            await page.waitForFunction(async filter => { const { searchSpots } = await import("/client/src/cards-to-beat.ts"); return document.querySelectorAll("[data-seat]").length === searchSpots(filter).length; }, filter);
+            await page.waitForFunction(async filter => { const { searchSpots } = await import("/client/src/components/find/cards-to-beat.ts"); return document.querySelectorAll("[data-seat]").length === searchSpots(filter).length; }, filter);
             const labels = await page.locator('[aria-label="Cards to beat"] li button span').allInnerTexts();
             assert.equal(new Set(labels).size, labels.length, `${filter}: ${labels}`);
         }

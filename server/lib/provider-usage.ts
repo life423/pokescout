@@ -114,12 +114,6 @@ export async function browsePressure() {
     const usage = await monitor.read("EBAY", key);
     return usage && shouldPaceBrowse(usage) ? usage : null;
 }
-// Stored observations only: no Analytics, pricing, OAuth or other provider polling.
-export async function dailyProviderUsage(): Promise<ProviderUsageSnapshot[]> {
-    const configured: [ProviderUsageProvider, string | undefined][] = [["EBAY", process.env.EBAY_CLIENT_ID], ["PKMNPRICES", process.env.PKMNPRICES_API_KEY]];
-    const samples = await Promise.all(configured.map(([provider, key]) => key?.trim() ? monitor.read(provider, key) : null));
-    return samples.filter((sample): sample is ProviderUsageSnapshot => sample !== null);
-}
 /** PKMNPrices credits left today, from the latest response headers we saw (null when none came since the daily reset). */
 export async function pkmnPricesCreditsLeft(): Promise<number | null> {
     const key = process.env.PKMNPRICES_API_KEY?.trim();

@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import type { Cents } from "../../../../shared/calculators/costs.ts";
 import type { CardFlips, FlipCard } from "../../../../shared/calculators/market.ts";
-import { SlabLabel } from "../SlabLabel";
+import { SlabLabel } from "../common/SlabLabel";
 import { dollars } from "./format.ts";
 import styles from "./Flips.module.css";
 

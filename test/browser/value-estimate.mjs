@@ -208,6 +208,27 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
         await page.close();
     });
 
+    await t.test("changing the condition never shrinks the page or scrolls it while the new prices load", async () => {
+        await Promise.all([390, 1440].map(async width => {
+            const { page } = await open("slow", { viewport: { width, height: 844 } });
+            await page.locator("polyline").first().waitFor();
+            const chip = page.getByRole("button", { name: "Near Mint", exact: true });
+            await chip.evaluate(element => element.scrollIntoView({ block: "center" }));
+            const place = () => page.evaluate(() => ({ height: document.documentElement.scrollHeight, scroll: Math.round(scrollY) }));
+            const before = await place();
+            await page.evaluate(() => {
+                window.seen = [];
+                const look = () => { window.seen.push({ height: document.documentElement.scrollHeight, scroll: Math.round(scrollY) }); requestAnimationFrame(look); };
+                look();
+            });
+            await chip.click();
+            await page.getByText("Loading the price history…").waitFor();
+            await page.locator('polyline[class*="pokescoutLine"]').waitFor();
+            for (const now of [...await page.evaluate(() => window.seen), await place()]) assert.deepEqual(now, before, "width " + width);
+            await page.close();
+        }));
+    });
+
     await t.test("our price waits for the market price that counts with it, so it never changes in view", async () => {
         const { page } = await open("stream");
         const ours = page.locator("[class*=ours]").first();

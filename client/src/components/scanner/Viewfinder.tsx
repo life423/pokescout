@@ -2,8 +2,9 @@ import { useEffect, useRef, useState, type Dispatch } from "react";
 import { imageFiles } from "../../photo-capture.ts";
 import { canFinishEarly, repeatsOtherFace, stepIndex, type CaptureAction, type CaptureState } from "../../../../shared/scanner/capture-session.ts";
 import type { CapturedShot } from "../../../../shared/scanner/capture-bundle.ts";
+import { isLamp, type ShotKind } from "../../../../shared/scanner/capture-plan.ts";
 import { likelySamePrint } from "../../../../shared/scanner/face-match.ts";
-import { assessShot, faceChange, frameChange, SCAN_ISSUE_TEXT, type LumaFrame, type QualityReport } from "../../../../shared/scanner/quality.ts";
+import { assessShot, faceChange, frameChange, issueText, type LumaFrame, type QualityReport } from "../../../../shared/scanner/quality.ts";
 import type { CameraState } from "./GuidedCapture.tsx";
 import { CORNER_TRANSFORM, guideRect, INSET, lumaOf, stillFromFile, stillFromVideo, videoCropFor, type Still } from "./frames.ts";
 import { BackIcon, CheckIcon, TipIcon } from "./icons.tsx";
@@ -15,7 +16,7 @@ const TICK_MS = 170, STEADY_TICKS = 3, STILL_LIMIT = 7;
 
 type Chip = { ok: boolean; text: string };
 /** What the chips under the guide say about the live picture. Advice only: the shutter always works. */
-function chipsFor(report: QualityReport | null, kind: string): Chip[] {
+function chipsFor(report: QualityReport | null, kind: ShotKind): Chip[] {
     if (!report) return [];
     if (report.warnings.includes("corner-missing")) return [{ ok: false, text: "Check the corner" }];
     const has = (issue: string) => report.issues.includes(issue as never) || report.warnings.includes(issue as never);
@@ -24,7 +25,7 @@ function chipsFor(report: QualityReport | null, kind: string): Chip[] {
     if (has("too-dark")) chips.push({ ok: false, text: "Too dark" });
     else chips.push(has("blurry") || has("label-unreadable") ? { ok: false, text: "Hold steady" } : { ok: true, text: kind === "slab-label" ? "Sharp enough to read" : "Sharp" });
     if (kind === "tilt") chips.push(has("no-shine") || has("shine-unchanged") ? { ok: false, text: "Tilt a little more" } : { ok: true, text: "Light is on the foil" });
-    else chips.push(has("glare") || has("glare-on-holder") ? { ok: false, text: has("glare-on-holder") ? "Glare on the plastic" : "Glare" } : { ok: true, text: "No glare" });
+    else if (!isLamp(kind)) chips.push(has("glare") || has("glare-on-holder") ? { ok: false, text: has("glare-on-holder") ? "Glare on the plastic" : "Glare" } : { ok: true, text: "No glare" });
     return chips;
 }
 
@@ -141,7 +142,7 @@ export function Viewfinder({ state, dispatch, camera, reference, rejected, onBac
     const chips = live_ ? chipsFor(live, context.kind) : [];
     const firstProblem = live?.issues[0] ?? live?.warnings[0];
     const tip = error ?? (sameFace ? `Turn the card over to show the ${step.kind}.` :
-        live_ && firstProblem ? SCAN_ISSUE_TEXT[firstProblem] :
+        live_ && firstProblem ? issueText(context.kind, firstProblem) :
             (!auto || sameFace === null) && step.autoCapture ? `Check the ${step.shortLabel.toLowerCase()} is showing and tap the shutter.` : step.tip);
     const locked = auto && sameFace === false && live?.verdict === "good";
     const unavailable = camera.status === "unavailable";

@@ -4,7 +4,7 @@ import { chromium } from "playwright-core";
 import { fixtureServer } from "./fixture-server.mjs";
 
 const screens = [
-    { name: "Check value", from: "/client/src/components/ValueLookup.tsx", part: "ValueLookup", box: "input[type=search]" },
+    { name: "Check value", from: "/client/src/components/value/ValueLookup.tsx", part: "ValueLookup", box: "input[type=search]" },
     { name: "Find a card", from: "/client/src/App.tsx", part: "App", box: "#card-name" },
     { name: "Flip a card", from: "/client/src/components/flips/FlipPage.tsx", part: "FlipPage", box: "input[type=search]", newBox: true },
 ];

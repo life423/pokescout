@@ -11,7 +11,7 @@ import express from "express";
 import { createBalanceStore, NoSearchesLeftError } from "../../server/accounts/balance.ts";
 import { AiSpendingError, estimateRequestUsd, requestTier, STAGE_CEILINGS } from "../../server/ai/spending.ts";
 import { createGradeStore, rubricFor, sha256 } from "../../server/ai/grade-store.ts";
-import { createPhotoGrader, MAX_PHOTOS, tidyPhotoGradeOutput, PHOTO_GRADE_SCHEMA, parsePhotos, photoGradeResult, photoPrompt, PHOTO_GRADE_INSTRUCTIONS, PHOTO_GRADE_SCHEMA_NAME, PhotoGradeInputError, gradeListingPhotos } from "../../server/grading/photo-grade.ts";
+import { createPhotoGrader, MAX_PHOTOS, tidyPhotoGradeOutput, PHOTO_GRADE_SCHEMA, parsePhotos, photoGradeResult, photoPrompt, withLampRule, PHOTO_GRADE_INSTRUCTIONS, PHOTO_GRADE_SCHEMA_NAME, PhotoGradeInputError, gradeListingPhotos } from "../../server/grading/photo-grade.ts";
 import { createTrainingData } from "../../server/grading/training-data.ts";
 import { photoGradeRoutes } from "../../server/grading/routes.ts";
 import { userPhotoGradeBody, runUserPhotoGrade } from "../../server/ai/text.ts";
@@ -404,6 +404,67 @@ test("a malformed answer permits an unchanged user retry without spending a grad
         assert.equal((await app.post({ photos })).body.reused, true);
         assert.equal(app.calls(), 2);
     } finally { app.close(); }
+});
+
+const spotless = (psa = 10, cgc = 10) => answer({ conditionAssessment: assessment({ condition: "mint", grade: psa, cgcGrade: cgc, confidence: "high",
+    findings: ["front", "back", "corners", "edges", "surface"].map(area => ({ area, detail: "Clean.", severity: "none-visible",
+        photoIndices: area === "front" ? [1] : area === "back" ? [2] : [1, 2] })) }) });
+const lit = (front: string) => ({ front: jpeg(front), back: jpeg("back"), closeUps: [jpeg("lamp-l"), jpeg("lamp-r")],
+    capture: ["front", "back", "lamp-left", "lamp-right"].map(kind => ({ kind, issues: [] })) });
+
+test("a 10 asks for the lamp photos free, then is graded and charged once with them", async () => {
+    const app = await server({ answers: [spotless()] });
+    try {
+        const before = await app.balance.photoGradeStatus("user-1");
+        const asked = await app.post({ photos: { front: jpeg("clean"), back: jpeg("back") }, lamp: "ask" });
+        assert.equal(asked.status, 200);
+        assert.deepEqual([asked.body.status, asked.body.psa, asked.body.cgc, asked.body.condition, asked.body.areas], ["lamp", null, null, null, []]);
+        assert.equal(asked.body.savedToGrades, false);
+        assert.deepEqual(await app.balance.photoGradeStatus("user-1"), before, "asking is free");
+        const lampLit = await app.post({ photos: lit("clean"), lamp: "ask" });
+        assert.deepEqual([lampLit.body.status, lampLit.body.psa, lampLit.body.savedToGrades], ["graded", 10, true]);
+        assert.equal(lampLit.body.allowance.gradesLeft, 9);
+        assert.equal(app.calls(), 2);
+    } finally { app.close(); }
+});
+
+test("finishing without the lamp photos gives 9 at most, reuses the answer and is charged once", async () => {
+    const app = await server({ answers: [spotless()] });
+    try {
+        const photos = { front: jpeg("clean"), back: jpeg("back") };
+        const asked = await app.post({ photos, lamp: "ask" });
+        await app.post({ photos, lamp: "ask" });
+        const skipped = await app.post({ photos, lamp: "skip" });
+        assert.deepEqual([skipped.body.status, skipped.body.psa, skipped.body.cgc, skipped.body.reused], ["graded", 9, 9.5, false]);
+        assert.equal(skipped.body.id, asked.body.id, "the saved photos and answer belong to this grade");
+        assert.equal(skipped.body.savedForTraining, true);
+        assert.match(skipped.body.summary, /A 10 needs the two lamp photos\.$/);
+        assert.equal(skipped.body.allowance.gradesLeft, 9);
+        const again = await app.post({ photos, lamp: "skip" });
+        assert.deepEqual([again.body.psa, again.body.reused, again.body.allowance.gradesLeft], [9, true, 9], "a repeat stays free");
+        assert.equal(app.calls(), 1);
+    } finally { app.close(); }
+});
+
+test("the lamp step leaves every other grade and older clients alone", async () => {
+    const app = await server({ answers: [spotless(9, 9.5), spotless()] });
+    try {
+        assert.equal((await app.post({ photos: { front: jpeg("nine"), back: jpeg("back") }, lamp: "ask" })).body.psa, 9);
+        for (const lamp of [undefined, "other"])
+            assert.equal((await app.post({ photos: { front: jpeg("ten"), back: jpeg("back") }, lamp })).body.psa, 10);
+    } finally { app.close(); }
+    const result = photoGradeResult("x", spotless(9, 10), ["front", "back"]);
+    assert.equal(withLampRule(result, undefined, "ask").status, "lamp", "a CGC 10 is a 10 too");
+    const one = [{ kind: "front", issues: [] }, { kind: "back", issues: [] }, { kind: "lamp-left", issues: [] }] as never;
+    assert.equal(withLampRule(result, one, "skip").cgc, 9.5, "one lamp photo is not enough");
+});
+
+test("lamp photos are explained to the grader, and copies are refused", () => {
+    const parsed = parsePhotos(lit("clean"));
+    assert.match(photoPrompt(parsed.roles, null, parsed.capture), /lampGuide/);
+    assert.doesNotMatch(photoPrompt(["front", "back"], null, parsed.capture!.slice(0, 2)), /lampGuide/);
+    for (const closeUps of [[jpeg("same"), jpeg("same")], [jpeg("clean"), jpeg("lamp-r")]])
+        assert.throws(() => parsePhotos({ ...lit("clean"), closeUps }), /photos are the same/);
 });
 
 test("a delivered grade spends from the pack; a retake or repeat costs nothing", async () => {
