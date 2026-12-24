@@ -15,6 +15,26 @@ import { DELIVERY_LOOKUP_CAP } from "../ebay/search-budget.ts";
 export const PRICE_CEILING_COPIES = 5, PRICE_CEILING_GRADE = 7;
 export const PRICE_CEILING_BUFFER = 1.2;
 
+/** A copy strong enough to be one of the five. */
+function countsTowardCeiling(listing: SearchListing, review: ListingReview | undefined, criteria: CardSearchRequest): boolean {
+    const terms = review?.refreshedTerms;
+    // A grade may still be useful with incomplete coverage, but it must
+    // not prevent another copy from receiving its first look.
+    if (terms?.availability !== "ACTIVE" || terms.total !== listing.total ||
+        !review?.conditionAssessment?.coverage.surface || !review.conditionAssessment.coverage.front ||
+        !review.conditionAssessment.coverage.back || review.backBorderRisk || unresolvedEdgeMark(review, listing.title, listing.condition)) return false;
+    return review.identityAnalysis === "full-photo-assessment" && review.conditionAssessment.confidence !== "low" &&
+        (review.conditionAssessment.grade ?? 0) >= PRICE_CEILING_GRADE &&
+        ["mint", "near-mint"].includes(review.conditionAssessment.condition ?? "") && supportedReview(review, criteria, true);
+}
+
+/** Whether the full checks already waiting or running will probably complete the five copies that end the
+ * search, going by how many so far turned out strong. Until some finish, one in four is assumed. More first
+ * looks at once would then mostly pay for copies the ceiling is about to rule out. */
+export function priceCeilingLikely(strong: number, checked: number, underway: number): boolean {
+    return strong + underway * (strong + 1) / (checked + 4) >= PRICE_CEILING_COPIES;
+}
+
 /** Skip only beyond the approved 20% band after five cheaper strong copies exist. */
 export function rawPriceCeilingReached(listing: SearchListing, all: readonly SearchListing[], reviews: Record<string, ReviewEntry>, criteria: CardSearchRequest): boolean {
     if (criteria.grader !== "raw" || listing.total == null || !Number.isFinite(listing.total)) return false;
@@ -22,17 +42,7 @@ export function rawPriceCeilingReached(listing: SearchListing, all: readonly Sea
     for (const other of all) {
         if (other.id === listing.id || other.total == null || !Number.isFinite(other.total) || !(other.total < listing.total)) continue;
         if (reviews[other.id]?.unresolvedStage) continue;
-        const review = reviews[other.id]?.result;
-        const terms = review?.refreshedTerms;
-        // A grade may still be useful with incomplete coverage, but it must
-        // not prevent another copy from receiving its first look.
-        if (terms?.availability !== "ACTIVE" || terms.total !== other.total ||
-            !review?.conditionAssessment?.coverage.surface || !review.conditionAssessment.coverage.front ||
-            !review.conditionAssessment.coverage.back || review.backBorderRisk || unresolvedEdgeMark(review, other.title, other.condition)) continue;
-        if (review.identityAnalysis === "full-photo-assessment" && review.conditionAssessment.confidence !== "low" &&
-            (review.conditionAssessment?.grade ?? 0) >= PRICE_CEILING_GRADE &&
-            ["mint", "near-mint"].includes(review.conditionAssessment?.condition ?? "") &&
-            supportedReview(review, criteria, true)) { stronger++; cheapest = Math.min(cheapest, other.total); }
+        if (countsTowardCeiling(other, reviews[other.id]?.result, criteria)) { stronger++; cheapest = Math.min(cheapest, other.total); }
     }
     return stronger >= PRICE_CEILING_COPIES && Math.round(listing.total * 100) > Math.round(cheapest * PRICE_CEILING_BUFFER * 100);
 }
@@ -133,6 +143,9 @@ export const SEARCH_REVIEW_WORKERS = 96;
  * on the same photo requests. Allow enough overlap for comparable speed.
  * The global queue and spending caps still apply. */
 export const RAW_REVIEW_WORKERS = 22;
+/** An ungraded search's first looks send one small photo each and mostly wait for the reply, so many more
+ * can overlap. Full condition checks hold up to ten large photos and keep to RAW_REVIEW_WORKERS. */
+export const RAW_FIRST_LOOK_WORKERS = 56;
 export interface WorkflowServices {
     recover?(id: string, fingerprint: string, signal: AbortSignal): Promise<ListingReview["refreshedTerms"] | null>;
     graded?(data: CardSearchResponse, emit: (event: GradedEvent) => void, signal: AbortSignal): Promise<GradedOutcome>;
@@ -159,7 +172,8 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         reviewTimeMs?: number; audit?: (slots: Record<string, number>, skipped: string[], timedOut: boolean, limited: boolean) => void } = {}): Promise<WorkflowOutcome> {
     // The server run passes SEARCH_REVIEW_WORKERS; a caller that names none gets a small pool.
     const workers = Math.max(1, Math.min(options.workers ?? 4,
-        !initialCriteria.grader || initialCriteria.grader === "raw" ? RAW_REVIEW_WORKERS : SEARCH_REVIEW_WORKERS));
+        !initialCriteria.grader || initialCriteria.grader === "raw" ? RAW_FIRST_LOOK_WORKERS : SEARCH_REVIEW_WORKERS));
+    const conditionWorkers = Math.min(workers, RAW_REVIEW_WORKERS);
     let criteria = { ...initialCriteria }, reviews = { ...options.seed }, evaluation: DealEvaluation | null = null;
     let selectedCandidates: Set<string> | undefined;
     const graded = Boolean(criteria.grader && criteria.grader !== "raw");
@@ -333,13 +347,13 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         }, (listing, report, completed) => {
             reviews[listing.id] = { result: report };
             events.reviewed(listing.id, reviews[listing.id]!, completed);
-        }, listing => events.started(listing.id), signal, failed, () => reviewLimited || reviewTimedOut, workers);
+        }, listing => events.started(listing.id), signal, failed, () => reviewLimited || reviewTimedOut, conditionWorkers);
     };
     // Shared worker slots process ready work. Discovery remains open until the
     // last page arrives; condition work can overlap triage for a known target.
     const pipeline = async () => {
         const identities: SearchListing[] = [], conditions: SearchListing[] = [], seen = new Set<string>();
-        let producerDone = !options.incoming, active = 0, completed = 0, nextCondition = false, fatal: unknown, assessmentStarted = false;
+        let producerDone = !options.incoming, active = 0, assessing = 0, checkedInFull = 0, strong = 0, completed = 0, nextCondition = false, fatal: unknown, assessmentStarted = false;
         let decideBroadening = options.decideBroadening;
         const considerBroadPage = () => {
             if (!decideBroadening) return;
@@ -380,19 +394,24 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         })();
         const worker = async () => {
             while (!signal.aborted && !fatal && !reviewLimited && !reviewTimedOut) {
-                const condition = conditions.length > 0 && (nextCondition || !identities.length);
-                const listing = condition ? conditions.shift() : identities.shift();
+                // A search about to reach its price ceiling keeps to the smaller pool; one that is not looks wide.
+                const hold = active >= conditionWorkers && priceCeilingLikely(strong, checkedInFull, conditions.length + assessing);
+                const condition = !hold && conditions.length > 0 && assessing < conditionWorkers && (nextCondition || !identities.length);
+                const listing = hold ? undefined : condition ? conditions.shift() : identities.shift();
                 if (!listing) {
                     if (!active) considerBroadPage();
                     if (producerDone && !active) break;
                     await new Promise<void>(resolve => waiters.add(resolve)); continue;
                 }
                 nextCondition = !condition; active++;
+                if (condition) assessing++;
                 try {
                     if (condition) {
                         if ((!criteria.set || !criteria.number) && groupIdentifiedPrintings(reviews, criteria).length > 1) continue;
                         if (!assessmentStarted) { assessmentStarted = true; events.phase("assessing", seen.size); }
                         await assess([listing], true);
+                        const checked = reviews[listing.id]?.result;
+                        if (checked?.mode === "deep") { checkedInFull++; if (countsTowardCeiling(listing, checked, criteria)) strong++; }
                     }
                     else {
                         const saved = reviews[listing.id]?.result;
@@ -424,6 +443,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
                 } catch (error) { try { failed(listing, error, completed); } catch (error) { fatal = error; } }
                 finally {
                     active--;
+                    if (condition) assessing--;
                     // On a crowded or misleading focused page, open broad discovery after
                     // one worker-pool's worth of first looks, while review is still running.
                     if (!reviewLimited && !reviewTimedOut && !fatal && completed >= RAW_REVIEW_WORKERS) considerBroadPage();

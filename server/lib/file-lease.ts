@@ -69,14 +69,19 @@ export async function withFileLease<T>(file: string, run: () => Promise<T>, opti
     independentWork?: boolean;
 }): Promise<T> {
     if (sqlDocument(file)) return (options.independentWork ? withIndependentDocumentLock : withDocumentLock)(file, run, options.signal);
-    await fs.mkdir(path.dirname(file), { recursive: true });
     const lock = `${file}.lock`, deadline = Date.now() + 10_000;
     const owner = JSON.stringify({ nonce: randomUUID(), pid: process.pid, host: os.hostname(), at: Date.now() });
-    let checkedStale = 0;
+    let checkedStale = 0, madeFolder = false;
     for (;;) {
         options.signal?.throwIfAborted();
         try { await fs.writeFile(lock, owner, { flag: "wx" }); break; }
         catch (error) {
+            // Only a first use needs the folder; checking for it every time is a wasted trip on network storage.
+            if ((error as NodeJS.ErrnoException)?.code === "ENOENT" && !madeFolder) {
+                await fs.mkdir(path.dirname(file), { recursive: true });
+                madeFolder = true;
+                continue;
+            }
             if (!fileLeaseBusy(error)) throw error;
             // Check ownership at most every half second while waiting.
             if (Date.now() - checkedStale >= 500) {

@@ -17,6 +17,10 @@ export async function appendEvidence(file: string, line: string): Promise<void> 
         catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
         await writeDocument(file, Buffer.concat([previous, Buffer.from(line)]));
     });
-    await fs.mkdir(path.dirname(file), { recursive: true });
-    await fs.appendFile(file, line);
+    try { await fs.appendFile(file, line); }
+    catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        await fs.mkdir(path.dirname(file), { recursive: true });
+        await fs.appendFile(file, line);
+    }
 }

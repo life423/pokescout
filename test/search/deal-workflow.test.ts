@@ -2,7 +2,7 @@ import { clearStampArea } from "./printing-fixture.ts";
 import assert from "node:assert/strict";
 import { SearchRequestFailure } from "../../shared/search-failure.ts";
 import test from "node:test";
-import { runDealWorkflow, rawPriceCeilingReached, prioritizeRawListings, RAW_REVIEW_WORKERS, type WorkflowEvents, type WorkflowServices } from "../../server/search/deal-workflow.ts";
+import { runDealWorkflow, priceCeilingLikely, rawPriceCeilingReached, prioritizeRawListings, RAW_FIRST_LOOK_WORKERS, RAW_REVIEW_WORKERS, type WorkflowEvents, type WorkflowServices } from "../../server/search/deal-workflow.ts";
 import { applyListingSnapshot, groupIdentifiedPrintings } from "../../shared/search-pipeline.ts";
 import { rankOffers, type ReviewEntry } from "../../shared/search-pipeline.ts";
 import { createSearchPlanner } from "../../server/search/plan.ts";
@@ -871,28 +871,60 @@ test("one failed listing does not prevent other completed copies reaching compar
     }
 });
 
+test("first looks spread wide only while the price ceiling is not in sight", () => {
+    assert.equal(priceCeilingLikely(0, 0, 0), false, "the opening looks go out together");
+    assert.equal(priceCeilingLikely(0, 0, 4), false);
+    assert.equal(priceCeilingLikely(0, 0, 22), true, "enough full checks are underway to settle it");
+    assert.equal(priceCeilingLikely(0, 15, 22), false, "worn copies so far");
+    assert.equal(priceCeilingLikely(3, 10, 12), true);
+    assert.equal(priceCeilingLikely(5, 20, 0), true);
+});
+
+test("a search near its price ceiling keeps to the smaller pool", async () => {
+    const f = harness(Array.from({ length: 120 }, () => card()));
+    const original = f.services.review;
+    const settle = Promise.withResolvers<void>();
+    let active = 0, crowded = 0, deep = 0;
+    f.services.review = async (...args) => {
+        const full = args[2] === "deep";
+        if (full) deep++;
+        // Once a pool of full checks is waiting on answers, no more first looks should start beyond it.
+        if (!full && deep >= RAW_REVIEW_WORKERS && active >= RAW_REVIEW_WORKERS) crowded++;
+        active++;
+        try {
+            if (full) { if (deep === RAW_REVIEW_WORKERS) setTimeout(settle.resolve, 30); await settle.promise; }
+            return await original(...args);
+        } finally { active--; }
+    };
+    await runDealWorkflow(f.data, exact(card()), f.services, f.events, AbortSignal.timeout(5000), { workers: 96 });
+    assert.equal(crowded, 0);
+});
+
 test("condition assessment overlaps identification while raw workers remain bounded", async () => {
-    const count = RAW_REVIEW_WORKERS * 2;
+    const count = RAW_FIRST_LOOK_WORKERS * 2;
     const f = harness(Array.from({ length: count }, () => card()));
     belowCeiling(f);
-    const firstPage = f.rows.slice(0, RAW_REVIEW_WORKERS + 4);
+    const firstPage = f.rows.slice(0, RAW_FIRST_LOOK_WORKERS + 4);
     const first = { ...f.data, candidates: firstPage, identityCandidateIds: firstPage.map(r => r.id) };
     const original = f.services.review;
     let release!: () => void;
     const waiting = new Promise<void>(resolve => { release = resolve; });
-    let active = 0, peak = 0, conditionStarted = false;
+    let active = 0, peak = 0, assessing = 0, assessPeak = 0, conditionStarted = false;
     f.services.review = async (...args) => {
+        const deep = args[2] === "deep";
         active++; peak = Math.max(peak, active);
+        if (deep) assessPeak = Math.max(assessPeak, ++assessing);
         try {
             if (args[2] === "initial" && args[0].id !== f.rows[0]!.id) await waiting;
-            if (args[2] === "deep") { conditionStarted = true; release(); }
+            if (deep) { conditionStarted = true; release(); await new Promise(resolve => setTimeout(resolve, 5)); }
             return await original(...args);
-        } finally { active--; }
+        } finally { active--; if (deep) assessing--; }
     };
     async function* incoming() { await waiting; assert.ok(conditionStarted); yield f.data; }
     const result = await runDealWorkflow(first, exact(card()), f.services, f.events, AbortSignal.timeout(5000), { incoming: incoming(), workers: 96 });
     assert.equal(result.status, "complete");
-    assert.equal(peak, RAW_REVIEW_WORKERS); assert.ok(conditionStarted);
+    assert.equal(peak, RAW_FIRST_LOOK_WORKERS); assert.ok(conditionStarted);
+    assert.equal(assessPeak, RAW_REVIEW_WORKERS, "full checks carry large photos, so fewer of them overlap");
     assert.equal(f.calls.filter(call => call.stage === "initial").length, count);
     assert.equal(f.calls.filter(call => call.stage === "deep").length, count);
     assert.equal(result.evaluation?.evaluatedListingIds.length, count);

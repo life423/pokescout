@@ -912,10 +912,10 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
             const hash = (...parts: unknown[]) => createHash("sha256").update(JSON.stringify(parts)).digest("hex");
             const rawVersion = (model: string) => hash(model, RAW_TRIAGE_INSTRUCTIONS, FULL_ASSESSMENT_INSTRUCTIONS, LISTING_IDENTITY_SCHEMA);
             const [analysisVersion, ...priorVersions] = graded ? slabReceiptVersions(TEXT_MODEL) : [rawVersion(TEXT_MODEL), ...(TEXT_MODEL === "gpt-6-luna" ? [rawVersion(PREVIOUS_MODEL)] : [])] as const;
-            let receipt = preflightExcluded ? null : await dependencies.receipt(sourceFingerprint, analysisVersion);
-            if (!graded && !preflightExcluded && !receipt && priorVersions[0])
-                receipt = await dependencies.receipt(sourceFingerprint, priorVersions[0]);
-            const savedContext = preflightExcluded ? null : await dependencies.readSaved(searchId, listingId);
+            const readReceipt = async () => await dependencies.receipt(sourceFingerprint, analysisVersion) ??
+                (!graded && priorVersions[0] ? await dependencies.receipt(sourceFingerprint, priorVersions[0]) : null);
+            let [receipt, savedContext] = preflightExcluded ? [null, null]
+                : await Promise.all([readReceipt(), dependencies.readSaved(searchId, listingId)]);
             // The receipt keeps the photo reading; card details always come from the catalog (it saves its own
             // answers), so a card stored with an old receipt cannot keep stale artwork or numbering.
             let identifiedCard = receipt?.identifiedCard;

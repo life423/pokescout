@@ -1,7 +1,8 @@
 // Offline search benchmark: the real server code against made-up eBay and OpenAI replies.
 // Nothing leaves this computer and nothing is paid. Usage:
-//   node --import tsx scripts/search-bench.ts [--storage-ms 12] [--listings 290] [--window-ms 75000]
+//   node --import tsx scripts/search-bench.ts [--storage-ms 12] [--listings 290] [--window-ms 75000] [--match 0.35] [--clean 0.2]
 // --storage-ms adds a delay to every file operation, like the hosted app's network share.
+// --match is the share of listings that show the right card, --clean the share of those that are near mint.
 import fsPromises from "node:fs/promises";
 import fs from "node:fs";
 import os from "node:os";
@@ -11,8 +12,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 
 const { values: args } = parseArgs({ options: { "storage-ms": { type: "string", default: "0" }, listings: { type: "string", default: "290" },
-    "window-ms": { type: "string" }, "stack-top": { type: "string", default: "0" }, match: { type: "string", default: "0.35" }, verbose: { type: "boolean", default: false } } });
-const storageMs = Number(args["storage-ms"]), total = Number(args.listings), share = Number(args.match);
+    "window-ms": { type: "string" }, "stack-top": { type: "string", default: "0" }, match: { type: "string", default: "0.35" }, clean: { type: "string", default: "0" }, verbose: { type: "boolean", default: false } } });
+const storageMs = Number(args["storage-ms"]), total = Number(args.listings), share = Number(args.match), clean = Number(args.clean);
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), "pokescout-bench-"));
 Object.assign(process.env, { POKEMON_FLIPPER_DATA_DIR: directory, POKEMON_FLIPPER_STORAGE: "file", OPENAI_API_KEY: "offline", OPENAI_TEXT_MODEL: "gpt-6-luna",
     EBAY_CLIENT_ID: `offline-${randomUUID()}`, EBAY_CLIENT_SECRET: "offline", EBAY_SHIP_TO_ZIP: "10001", POKESCOUT_REPLAY: "off", NODE_TEST_CONTEXT: "child-v8" });
@@ -58,11 +59,16 @@ const identity = (right: boolean) => ({ observations: [
     absent("anniversary-mark", "The clear complete front has no anniversary logo."), absent("expansion-symbol", "The unobstructed expansion-symbol region is blank."),
     present("copyright-line", "The copyright strip reads 1999 Wizards."), absent("edition-stamp", "The clear edition-stamp region has no first-edition stamp."),
     present("artwork-shadow", "A drop shadow is visible around the artwork frame."), present("front-layout", "The complete front shows the original English Base Set layout.") ] } });
+const fullIdentity = identity(true);
+fullIdentity.printingAssessment.observations.push(absent("variant-stamp", "No added stamp anywhere on the clear front."));
 const assessment = { condition: "lightly-played", grade: 6, cgcGrade: 6, confidence: "medium", summary: "Clean front with slight back edge wear.",
     coverage: { front: true, back: true, surface: true }, findings: [
         { area: "front", detail: "Front is clear and intact.", photoIndices: [1], severity: "none-visible" },
         { area: "back", detail: "Back has slight edge whitening.", photoIndices: [2], severity: "minor" },
         { area: "surface", detail: "Angled view shows no major surface damage.", photoIndices: [3], severity: "none-visible" } ] };
+// With --clean 0.2, one copy in five is near mint, so the price ceiling also gets to act.
+const nearMint = { ...assessment, condition: "near-mint", grade: 7, cgcGrade: 7.5, summary: "Clean front and back.",
+    findings: assessment.findings.map(finding => ({ ...finding, severity: "none-visible", ...(finding.area === "back" && { detail: "Back is clear and intact." }) })) };
 const calls: Record<string, number> = {};
 const answer = (value: unknown, input: number, output: number, cached = 0) => Response.json({ id: randomUUID(), status: "completed", service_tier: "default",
     output: [{ content: [{ type: "output_text", text: JSON.stringify(value) }] }],
@@ -86,7 +92,7 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
         const listing = Number(/v1\|(\d+)\|0/.exec(String(init!.body))?.[1] ?? 0) - 120000000000;
         // Medians and spread measured on December 22 and 23.
         if (step === "Confirm listing identity") { await delay(2400 + Math.random() * 1400); return answer(identity(matching(listing)), 3240, 420, 2850); }
-        if (step === "Review listing condition") { await delay(7900 + Math.random() * 4200); return answer({ identityReading: identity(true), conditionAssessment: assessment, identityConcerns: [] }, 9600, 1320, 5000); }
+        if (step === "Review listing condition") { await delay(7900 + Math.random() * 4200); return answer({ identityReading: fullIdentity, conditionAssessment: (listing * 6151) % 1000 < clean * 1000 ? nearMint : assessment, identityConcerns: [] }, 9600, 1320, 5000); }
         await delay(5000);
         return Response.json({ error: { message: "offline" } }, { status: 500 });
     }

@@ -166,6 +166,14 @@ export function publicListingAnalysisBody(request: VisualRequest, includeSourceF
     };
 }
 
+/** The same body without the listing's source fingerprint, exactly as publicListingAnalysisBody(request, false)
+ * builds it. Checking megabytes of photos a second time only cost processor time. */
+function withoutSourceFingerprint(body: Record<string, unknown>): Record<string, unknown> {
+    const [{ role, content: [text, ...images] }] = body.input as [{ role: string; content: [{ type: string; text: string }, ...unknown[]] }];
+    const { sourceFingerprint: _fingerprint, ...prompt } = JSON.parse(text.text);
+    return { ...body, input: [{ role, content: [{ ...text, text: JSON.stringify(prompt) }, ...images] }] };
+}
+
 function publicListingStep(stage: string) {
     return stage === "identity" ? "Confirm listing identity" : "Review listing condition";
 }
@@ -175,7 +183,7 @@ export async function runPublicListingAnalysis(request: VisualRequest, signal?: 
     const { analysisStage, analysisMode } = JSON.parse(request.prompt);
     const step = analysisMode === "verify" ? "Verify finalist condition" : publicListingStep(analysisStage);
     // Keep the original dispatch identity so accepted answers and unresolved claims remain authoritative.
-    const content = publicListingAnalysisBody(request, false);
+    const content = withoutSourceFingerprint(body);
     const prefix = "public-listing-analysis:v1";
     const key = responseKey(prefix, content);
     // The shared grade store answers first: a grade of the same photos and text, for the same
@@ -200,8 +208,7 @@ export async function runPublicListingAnalysis(request: VisualRequest, signal?: 
         let receipt: GradeReceipt | null = null;
         const output = await runStructured(body, prefix, step, "Listing analysis",
             analysisMode === "verify" ? "verify" : "review", active, publicListingDispatch, settled => { receipt = settled; });
-        await writeCache(key, { version: 1, output });
-        await gradeStore.save(grade, output, { receipt });
+        await Promise.all([writeCache(key, { version: 1, output }), gradeStore.save(grade, output, { receipt })]);
         return output;
     }, signal);
 }
@@ -323,11 +330,11 @@ async function runStructured(body: Record<string, unknown>, prefix: string, step
     const serialized = JSON.stringify(body);
     // The exact immutable snapshot counted below is also the one sent to the
     // provider, even if a caller mutates its original request while awaiting.
-    const wire = JSON.parse(JSON.stringify(wireBody(body))) as Record<string, unknown>;
+    const wire = wireBody(JSON.parse(serialized));
     const hash = createHash("sha256").update(serialized).digest("hex");
     const key = `${prefix}:${hash}`;
     signal?.throwIfAborted();
-    const images = JSON.stringify(body.input ?? []).split('"type":"input_image"').length - 1;
+    const images = (body.input as { content: { type: string }[] }[]).reduce((sum, message) => sum + message.content.filter(part => part.type === "input_image").length, 0);
     const answer = await shared(key, async active => {
         // POKESCOUT_AI_FRESH=1 (model comparisons) asks again instead of reusing a saved answer.
         const saved = process.env.POKESCOUT_AI_FRESH === "1" ? null : await readAnswer(prefix, body, key);
