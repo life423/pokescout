@@ -126,18 +126,20 @@ export function TrainingReview() {
                 ? <>{summary.crops} crops from {summary.sheets - summary.closeUps} photos · {summary.confirmed} confirmed · {summary.rejected} rejected{summary.inbox ? <> · <strong>{summary.inbox} new in the inbox</strong></> : null}</>
                 : "No training folder on this computer. The review works on the computer that holds the training photos."}</p>
         </div>
-        <div className={styles.filters} role="group" aria-label="Show">
+        {summary.folder && <div className={styles.filters} role="group" aria-label="Show">
             {FILTERS.map(item => <button key={item.value} type="button" className={styles.filter} aria-pressed={filter === item.value} onClick={() => setFilter(item.value)}>
                 {item.label}<span className={styles.count}>{item.value === "review" ? summary.toReview : item.value === "confirmed" ? summary.confirmed : item.value === "rejected" ? summary.rejected : summary.crops}</span>
             </button>)}
-        </div>
+        </div>}
     </header>;
 
+    // Hosted, there is no folder to add photos to, and the header already says where the review works.
+    if (!summary.folder) return <section className={styles.page}>{header}</section>;
     if (!current || !draft) return <section className={styles.page}>{header}
         <div className={styles.empty}>
             <h3>{filter === "review" && summary.crops ? "Every crop is reviewed" : "Nothing here yet"}</h3>
             {phone ? <p className={styles.muted}>Photos are added on your computer. Open this page there to see how.</p>
-                : <p className={styles.muted}>Drop photos into <code>{summary.folder ? `${summary.folder}\\inbox` : "the training folder's inbox"}</code>, optionally in a folder named for what you know (<code>psa-9</code>, <code>nm</code>, <code>base-set-charizard</code>), then run <code>npm run cards:intake</code>.</p>}
+                : <p className={styles.muted}>Drop photos into <code>{`${summary.folder}\\inbox`}</code>, optionally in a folder named for what you know (<code>psa-9</code>, <code>nm</code>, <code>base-set-charizard</code>), then run <code>npm run cards:intake</code>.</p>}
             {summary.inbox > 0 && <p><strong>{summary.inbox} photos are waiting in the inbox.</strong></p>}
         </div>
     </section>;

@@ -119,7 +119,7 @@
 .phoneUsd { display: none; }
 .colSales { font-size: var(--text-sm); color: var(--text-muted); }
 /* Header labels stay small and quiet over every column. */
-.ranked .rowHead > * { display: block; font-size: inherit; font-weight: inherit; color: inherit; }
+.ranked .rowHead > * { display: block; height: auto; font-size: inherit; font-weight: inherit; color: inherit; }
 .change { display: inline-flex; align-items: center; gap: 4px; font-size: var(--text-md); font-variant-numeric: tabular-nums; color: var(--dir); white-space: nowrap; }
 .change svg, .colPct svg { flex: none; }
 .more { align-self: center; margin-top: var(--space-2); min-height: 48px; padding: 0 22px; border: 0; border-radius: var(--radius-pill); background: transparent; font-weight: 650; box-shadow: inset 0 0 0 1px var(--border-control); }
