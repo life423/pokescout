@@ -170,7 +170,8 @@ test("on a phone the ring turns to a new leader, to a tap and to a swipe, and ru
     const middle = { x: stage.x + stage.width / 2, y: stage.y + 100 }, touch = await page.context().newCDPSession(page);
     const drag = async path => {
         await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [middle] });
-        for (const by of path) await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: middle.x + by, y: middle.y }] });
+        // At a finger's pace: after moves with no time between them, Chrome can ignore the next tap.
+        for (const by of path) { await page.waitForTimeout(30); await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: middle.x + by, y: middle.y }] }); }
         await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
     };
     await drag([-15, -30, -45]); await facing("Near mint or better", "finger swipe left");
