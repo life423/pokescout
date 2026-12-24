@@ -54,7 +54,7 @@ let outcomes: Outcome[];
 if (flag("--rescore")) {
     const saved = JSON.parse(await fs.readFile(flag("--rescore")!, "utf8")) as { outcomes: Outcome[] };
     const byId = new Map(cases.map(item => [item.id, item]));
-    outcomes = saved.outcomes.flatMap(row => byId.has(row.id) ? [read(byId.get(row.id)!, row.output, row)] : []);
+    outcomes = saved.outcomes.flatMap(row => byId.has(row.id) ? [read(byId.get(row.id)!, row.output, { costUsd: row.costUsd, ms: row.ms })] : []);
 } else {
     // Ask again every time: a saved answer would hide how much the grader varies.
     process.env.POKESCOUT_AI_FRESH = "1";

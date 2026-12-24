@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
+import path from "node:path";
 import test from "node:test";
+import { isolatedDataDir } from "../fixtures/isolated-data.ts";
 import { miss, summarize, type Case, type Outcome } from "../../scripts/grade-eval/score.ts";
 
 const card = (id: string, known: Partial<Case>): Case => ({ id, photos: [], ...known });
@@ -27,4 +31,16 @@ test("a card with no known grade is averaged apart and never counted as a correc
     assert.equal(result.shown.graded, 1);
     assert.equal(result.averageWithoutKnownGrade, 3);
     assert.deepEqual(Object.keys(result.byGrade), ["8"]);
+});
+
+test("rescoring reads the saved answer again instead of repeating the saved grade", () => {
+    const cases = path.join(isolatedDataDir, "cases.json"), run = path.join(isolatedDataDir, "run.json");
+    writeFileSync(cases, JSON.stringify([card("a", { psa: 8, photos: [{ file: "front.jpg", role: "front" }, { file: "back.jpg", role: "back" }] })]));
+    // The saved row says 8, but its answer can't be read, so scoring it again must find no grade.
+    writeFileSync(run, JSON.stringify({ outcomes: [graded("a", 8, 8)] }));
+    const printed = execFileSync(process.execPath, ["--import", "tsx", "scripts/grade-eval.ts", cases, "--rescore", run], { encoding: "utf8" });
+    const result = JSON.parse(printed.slice(printed.indexOf("{\n"))) as ReturnType<typeof summarize>;
+    assert.equal(result.notGraded, 1);
+    assert.equal(result.shown.graded, 0);
+    assert.equal(result.costUsd, 0.004);
 });
