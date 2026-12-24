@@ -80,9 +80,11 @@ const assessment = { condition: "lightly-played", grade: 6, cgcGrade: 6, confide
         { area: "front", detail: "Front is clear and intact.", photoIndices: [1], severity: "none-visible" },
         { area: "back", detail: "Back has slight edge whitening.", photoIndices: [2], severity: "minor" },
         { area: "surface", detail: "Angled view shows no major surface damage.", photoIndices: [3], severity: "none-visible" } ] };
-// With --clean 0.2, one copy in five is near mint, so the price ceiling also gets to act.
+// With --clean 0.2, one copy in five is near mint, as far as the full check can tell.
 const nearMint = { ...assessment, condition: "near-mint", grade: 7, cgcGrade: 7.5, summary: "Clean front and back.",
     findings: assessment.findings.map(finding => ({ ...finding, severity: "none-visible", ...(finding.area === "back" && { detail: "Back is clear and intact." }) })) };
+// The stronger AI sees the front as photo 1 and the back as photo 2.
+const strong = { ...nearMint, findings: (["front", "back", "corners", "edges", "surface"] as const).map(area => ({ area, detail: `The ${area} looks clean.`, severity: "none-visible", photoIndices: [area === "back" ? 2 : 1] })) };
 const calls: Record<string, number> = {};
 const answer = (value: unknown, input: number, output: number, cached = 0) => Response.json({ id: randomUUID(), status: "completed", service_tier: "default",
     output: [{ content: [{ type: "output_text", text: JSON.stringify(value) }] }],
@@ -109,6 +111,8 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
         // Medians and spread measured on December 22 and 23.
         if (step === "Confirm listing identity") { await delay(2400 + Math.random() * 1400); return answer(identity(matching(listing)), 3240, 420, 2850); }
         if (step === "Review listing condition") { await delay(7900 + Math.random() * 4200); sent.fill(0, 0, 1); return answer({ identityReading: fullIdentity, conditionAssessment: (listing * 6151) % 1000 < clean * 1000 ? nearMint : assessment, identityConcerns: [] }, 9600, 1320, 5000); }
+        if (step === "Grade card photo") { await delay(5500 + Math.random() * 4000); return answer({ photoCheck: { usable: true, problems: [], retakePhoto: null, advice: "" },
+            card: { name: "Mewtwo", number: "10/102", set: "Base Set" }, conditionAssessment: strong }, 3000, 600); }
         await delay(5000);
         return Response.json({ error: { message: "offline" } }, { status: 500 });
     }

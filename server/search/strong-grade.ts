@@ -19,7 +19,7 @@ import { normalizeSavedCondition, readReviewContext, saveReviewContext } from ".
 /** At about 1.2 cents each, the strong grades of one search cost up to 24 cents (a December 23 decision). */
 export const STRONG_GRADE_COPIES = 20;
 /** A grade sets aside several times its cost while it runs, so only a few overlap. */
-export const STRONG_GRADE_WORKERS = 6;
+export const STRONG_GRADE_WORKERS = 10;
 
 /** Damage that a photo grade doesn't look for by name. It keeps a copy out, whatever its grade. */
 export const sellerNamesDamage = (notes: readonly string[]) =>
