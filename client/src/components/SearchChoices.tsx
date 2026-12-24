@@ -123,7 +123,7 @@ function ConditionChoices({ shown, card, settled, choose }: ChoiceProps) {
                 aria-pressed={shown.condition === condition} onClick={() => choose("condition", { grader: "raw", condition })}><WornCard wear={wear} /><span><b>{conditionNames[condition]}</b><small>{note}</small></span></button>)}</div>
             <div className={styles.wide}>{(["mint-or-near-mint", "exclude-damaged", ...extra] as const).map(condition => <button key={condition} type="button" className={styles.wear} style={{ "--m": "20%" } as CSSProperties}
                 aria-pressed={shown.condition === condition} onClick={() => choose("condition", { grader: "raw", condition })}><b>{conditionNames[condition]}</b></button>)}</div>
-            <p className={styles.note}>We estimate condition from seller photos.</p></>}
+            <p className={styles.note}>We grade condition from seller photos.</p></>}
     </>;
 }
 

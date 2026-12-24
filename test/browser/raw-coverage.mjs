@@ -547,7 +547,7 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
             const margin = x => page.screenshot({ clip: { x, y, width: 220, height: 8 }, animations: "disabled" });
             assert.ok((await margin(4)).equals(await margin(width - 240)), "a result painted a stripe in the left margin");
         }
-        await page.getByText("Photo estimates", { exact: true }).first().waitFor({ timeout: 3000 });
+        await page.getByText("Our photo grade", { exact: true }).first().waitFor({ timeout: 3000 });
         await page.getByText("PSA 5", { exact: true }).first().waitFor({ timeout: 3000 });
         await page.getByText("CGC 5.5", { exact: true }).first().waitFor({ timeout: 3000 });
         assert.equal(await page.getByText(/about a PSA/i).count(), 0);

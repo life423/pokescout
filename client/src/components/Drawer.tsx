@@ -1,4 +1,4 @@
-import { useRef, type ReactNode } from "react";
+import { useRef, type ReactNode, type RefObject } from "react";
 import { useDialog } from "../useDialog";
 import styles from "./Drawer.module.css";
 
@@ -10,6 +10,7 @@ export function Drawer({
     onClose,
     title,
     wide = false,
+    returnFocus,
     children,
 }: {
     open: boolean;
@@ -17,10 +18,12 @@ export function Drawer({
     title: string;
     /** For a whole listing: the full width of a phone, and room for its columns on larger screens. */
     wide?: boolean;
+    /** What gets the focus back on closing, for an opener that isn't the element pressed. */
+    returnFocus?: RefObject<HTMLElement | null>;
     children: ReactNode;
 }) {
     const panel = useRef<HTMLDivElement>(null);
-    useDialog(open, panel, onClose);
+    useDialog(open, panel, onClose, { returnFocus });
 
     return (
         <div className={`${styles.root} ${open ? styles.open : ""}`} inert={!open} aria-hidden={!open}>

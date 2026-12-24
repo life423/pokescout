@@ -70,6 +70,9 @@
 .yourCardInfo { min-width: 0; }
 .artGlow { position: absolute; z-index: -1; left: -10%; top: -40%; width: 60%; height: 180%; object-fit: cover; filter: blur(60px) saturate(1.5); opacity: .4; pointer-events: none;
     mask-image: radial-gradient(closest-side, var(--text) 25%, transparent 100%); }
+/* Room for the price lookup while its prices load, so the page below moves once. */
+.lookupRoom { min-height: 38rem; }
+.artGlowDim { opacity: .2; }
 .matched { color: var(--text-muted); font-size: var(--text-xs); font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
 .yourCardInfo h3 { margin-top: 6px; font-size: 2.25rem; line-height: 1.05; font-weight: 800; letter-spacing: -.03em; overflow-wrap: anywhere; }
 .yourCardInfo h3:focus { outline: none; }

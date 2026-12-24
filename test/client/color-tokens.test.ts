@@ -45,14 +45,25 @@ const encode = (v: number) => v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4
 const decode = (v: number) => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
 const luminance = ([r, g, b]: Rgb) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
 
-function wcag(text: string, background: string) {
-    const [hi, lo] = [luminance(linear(lch(text))), luminance(linear(lch(background)))].sort((x, y) => y - x);
+/** A color as the page paints it: a token name, or a color already mixed. */
+type Paint = string | Rgb;
+const paint = (color: Paint): Rgb => typeof color === "string" ? linear(lch(color)) : color;
+/** CSS color-mix(in oklab, over percent%, under), for two tokens. */
+function mix(over: string, percent: number, under: string): Rgb {
+    const flat = ([l, c, h]: Lch) => [l, c * Math.cos(h * Math.PI / 180), c * Math.sin(h * Math.PI / 180)];
+    const a = flat(lch(over)), b = flat(lch(under));
+    const [l, x, y] = a.map((v, i) => v * percent / 100 + b[i] * (1 - percent / 100));
+    return linear([l, Math.hypot(x, y), Math.atan2(y, x) * 180 / Math.PI]);
+}
+
+function wcag(text: string, background: Paint) {
+    const [hi, lo] = [luminance(paint(text)), luminance(paint(background))].sort((x, y) => y - x);
     return (hi + 0.05) / (lo + 0.05);
 }
 /** APCA 0.0.98G lightness contrast, as an absolute Lc value. */
-function apca(text: string, background: string) {
-    const screen = (name: string) => {
-        const [r, g, b] = linear(lch(name)).map(encode);
+function apca(text: string, background: Paint) {
+    const screen = (color: Paint) => {
+        const [r, g, b] = paint(color).map(encode);
         const y = 0.2126729 * r ** 2.4 + 0.7151522 * g ** 2.4 + 0.0721750 * b ** 2.4;
         return y > 0.022 ? y : y + (0.022 - y) ** 1.414;
     };
@@ -99,6 +110,20 @@ test("text placed on filled colors reads", () => {
     for (const [text, fill] of [["on-deal", "deal"], ["on-primary", "primary"], ["foil-lavender", "grade-label"], ["on-primary", "primary-hover"], ["on-primary", "foil-lavender"], ["chosen", "chosen-fill"], ["text", "chosen-fill"], ["text-soft", "chosen-fill"], ["text-muted", "chosen-fill"], ["primary", "surface-selected-strong"], ["deal", "deal-fill"], ["text-soft", "deal-fill"]]) {
         assert.ok(wcag(text, fill) >= 4.5, `--${text} on --${fill}: WCAG ${wcag(text, fill).toFixed(2)}`);
         assert.ok(apca(text, fill) >= 60, `--${text} on --${fill}: APCA Lc ${apca(text, fill).toFixed(1)}`);
+    }
+});
+
+test("the grade result reads on its lavender panels, and the amber area on its tile and pill", () => {
+    const css = fs.readFileSync(path.join(root, "client/src/components/PhotoGrader.module.css"), "utf8");
+    const tint = (selector: string) => {
+        const rule = css.slice(css.indexOf(`\n${selector} {`)).match(/background: color-mix\(in oklab, var\(--section-grade\) (\d+)%, var\(--surface\)\)/);
+        assert.ok(rule, `${selector} is tinted with the Grade color`);
+        return mix("section-grade", Number(rule[1]), "surface");
+    };
+    const panel = tint(".hero"), main = tint(".grade[data-main]");
+    for (const [text, background] of [["section-grade", panel], ["text", panel], ["section-grade", main], ["text", main], ["warning", "surface"], ["warning", "surface-raised"]] as [string, Paint][]) {
+        assert.ok(wcag(text, background) >= 4.5, `--${text}: WCAG ${wcag(text, background).toFixed(2)}`);
+        assert.ok(apca(text, background) >= 60, `--${text}: APCA Lc ${apca(text, background).toFixed(1)}`);
     }
 });
 

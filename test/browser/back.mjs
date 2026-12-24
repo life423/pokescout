@@ -115,7 +115,7 @@ test("Back closes what's open, then goes back a page, and photos taken for a gra
     assert.equal(await back(), true);
     await page.getByRole("button", { name: "Select", exact: true }).waitFor();
     await page.getByRole("button", { name: /Poliwag/ }).first().click();
-    await page.getByText("Estimated grade", { exact: true }).waitFor();
+    await page.getByText("Why this grade", { exact: true }).waitFor();
     assert.equal(await back(), true);
     await page.getByRole("button", { name: /Poliwag/ }).first().waitFor();
     assert.equal(await back(), true);

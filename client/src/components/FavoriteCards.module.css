@@ -77,4 +77,4 @@
     font-weight: 600;
     cursor: pointer;
 }
-.value:hover, .value:focus-visible { background: color-mix(in oklch, var(--section-value) 18%, var(--surface)); border-color: var(--section-value); }
+.value:hover, .value:focus-visible, .value[aria-expanded="true"] { background: color-mix(in oklch, var(--section-value) 18%, var(--surface)); border-color: var(--section-value); }

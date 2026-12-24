@@ -5,12 +5,13 @@ let previousOverflow = "";
 const dialogs: { element: HTMLElement; modal: { current: boolean } }[] = [];
 
 // Settings, photos and analysis share dismissal order. Only modal entries own
-// scroll locks and focus containment; the desktop inspector stays interactive.
+// scroll locks and focus containment; what opens in the page (OpenInPlace) leaves the rest of it in use.
 export function useDialog(open: boolean, panel: RefObject<HTMLElement | null>, onClose: () => void,
     { modal = true, returnFocus }: { modal?: boolean; returnFocus?: RefObject<HTMLElement | null> } = {}) {
     const close = useRef(onClose);
     close.current = onClose;
-    useBack(open, () => close.current());
+    // In the page, it can sit on a page kept in the background, where Back must leave it alone.
+    useBack(open, () => close.current(), modal ? undefined : panel);
     const mode = useRef(modal);
     mode.current = modal;
     const focusTarget = useRef(returnFocus);
@@ -29,6 +30,8 @@ export function useDialog(open: boolean, panel: RefObject<HTMLElement | null>, o
             if (dialogs.at(-1)?.element !== element) return;
             // A photo enlarged from inside the panel closes itself first.
             if (event.target instanceof Element && event.target.closest("dialog[open]")) return;
+            // Beside other things in use, Escape is only its own when nothing inside or outside it has the key.
+            if (!mode.current && (event.defaultPrevented || event.target !== document.body && !element.contains(event.target as Node))) return;
             if (event.key === "Escape") { event.preventDefault(); close.current(); }
             if (!mode.current || event.key !== "Tab") return;
             const items = [...(panel.current?.querySelectorAll<HTMLElement>('button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), summary, [tabindex="0"]') ?? [])].filter((element) => element.getClientRects().length > 0);

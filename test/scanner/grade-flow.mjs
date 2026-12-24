@@ -121,7 +121,7 @@ test("a generic bulk view stays generic through re-upload and a targeted mobile 
     await picker.setInputFiles(next);
     await button(review, "Retake the close-up 1 photo").waitFor();
     await button(review, "Grade my card").tap();
-    await page.getByText("Estimated grade").waitFor();
+    await page.getByText("Why this grade").waitFor();
     assert.equal(posts.length, 2);
     for (const p of posts) {
         assert.equal(p.capture[2].kind, "close-up");
@@ -219,7 +219,7 @@ test("cancel keeps the draft and a late result cannot displace it", async t => {
     await page.getByText("2 of 7 taken").waitFor();
     late.resolve(retake);
     await button(page, "Grade my card").first().tap();
-    await page.getByText("Estimated grade").waitFor();
+    await page.getByText("Why this grade").waitFor();
     assert.equal(posts.length, 2);
     assert.deepEqual(posts[0], posts[1]);
     assert.deepEqual(errors, []);
@@ -314,7 +314,7 @@ test("Grade waits for a changed face, reviews once, submits once and returns a r
     assert.ok(await page.getByRole("alert").evaluate(el => el === document.activeElement));
     await page.getByText("3 of 7 taken").waitFor();
     await button(page, "Grade my card").first().tap();
-    await page.getByText("Estimated grade").waitFor();
+    await page.getByText("Why this grade").waitFor();
     assert.ok(await page.getByText("7.5", { exact: true }).isVisible());
     assert.equal(posts.length, 3);
     assert.deepEqual(posts[2], posts[1], "a transport failure may retry the same photos");

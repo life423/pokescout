@@ -159,9 +159,11 @@ export function current(candidate: Candidate, criteria: Required<CardSearchReque
 }
 const dollars = (value: number) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(value);
 function qualityLabel(candidate: Candidate): string {
-    return `${rawGradeLabel(candidate)} ${candidate.review.conditionAssessment!.grade}/10 · ${candidate.review.conditionAssessment!.condition!.replace(/-/g, " ")}`;
+    return `our photo grade ${rawGradeText(candidate)}, ${candidate.review.conditionAssessment!.condition!.replace(/-/g, " ")}`;
 }
-const rawGradeLabel = (candidate: Candidate) => Object.hasOwn(candidate.review.conditionAssessment ?? {}, "cgcGrade") ? "estimated PSA grade" : "estimated grade";
+const gradeAndPrice = (candidate: Candidate, total: number) => `Our photo grade is ${rawGradeText(candidate)}, ${candidate.review.conditionAssessment!.condition!.replace(/-/g, " ")}, at ${dollars(total)} delivered.`;
+/** "PSA 8". Older saved checks gave one grade out of 10 for no company. Always said with "our photo grade": PSA never saw the card. */
+const rawGradeText = (candidate: Candidate) => { const { grade } = candidate.review.conditionAssessment!; return Object.hasOwn(candidate.review.conditionAssessment!, "cgcGrade") ? `PSA ${grade}` : `${grade}/10`; };
 const cgcGradeOf = (candidate: Candidate): number | null => {
     const grade = candidate.review.conditionAssessment?.cgcGrade;
     return typeof grade === "number" && grade >= 1 && grade <= 10 && Number.isInteger(grade * 2) ? grade : null;
@@ -300,15 +302,15 @@ function buyingAdvantage(candidate: Candidate, comparison: Candidate, findingInd
     const lessWear = grade === otherGrade && sameCondition && finding && finding.severity !== "unassessable" &&
         comparison.review.conditionAssessment?.findings.some(other => other.area === finding.area && other.severity !== "unassessable" && severity[finding.severity] < severity[other.severity]);
     const reference = `another reviewed copy (${qualityLabel(comparison)}, ${dollars(otherTotal)} delivered)`;
-    const gradeLabel = rawGradeLabel(candidate);
+    const ours = rawGradeText(candidate), theirs = rawGradeText(comparison);
     const gradeTradeoff = cgc !== null && otherCgc !== null && cgc < otherCgc
-        ? `, with a lower estimated CGC grade (${cgc}/10 versus ${otherCgc}/10)` : "";
-    const cgcTradeoff = grade < otherGrade ? `, with a lower ${gradeLabel} (${grade}/10 versus ${otherGrade}/10)` : "";
-    const quality = grade > otherGrade ? `A higher ${gradeLabel} (${grade}/10 versus ${otherGrade}/10)${gradeTradeoff}`
-        : higherCgc ? `A higher estimated CGC grade (${cgc}/10 versus ${otherCgc}/10)${cgcTradeoff}` : higherCondition
+        ? `, but lower for CGC (${cgc} versus ${otherCgc})` : "";
+    const cgcTradeoff = grade < otherGrade ? `, but lower for PSA (${grade} versus ${otherGrade})` : "";
+    const quality = grade > otherGrade ? `Our photo grade is higher (${ours} versus ${theirs})${gradeTradeoff}`
+        : higherCgc ? `Our photo grade is higher (CGC ${cgc} versus CGC ${otherCgc})${cgcTradeoff}` : higherCondition
         ? `A better assessed condition (${condition.replace(/-/g, " ")} versus ${otherCondition!.replace(/-/g, " ")})`
-        : lessWear ? `${finding!.area === "centering" ? "Better supported centering" : `Less visible ${{ edges: "edge", corners: "corner", front: "front", back: "back", surface: "surface" }[finding!.area]} wear`} at the same ${gradeLabel} (${grade}/10)`
-        : grade === otherGrade && sameCondition ? `The same ${gradeLabel} (${grade}/10)` : null;
+        : lessWear ? `${finding!.area === "centering" ? "Better supported centering" : `Less visible ${{ edges: "edge", corners: "corner", front: "front", back: "back", surface: "surface" }[finding!.area]} wear`} at the same photo grade (${ours})`
+        : grade === otherGrade && sameCondition ? `The same photo grade (${ours})` : null;
     const improvement = grade > otherGrade || higherCgc || higherCondition || lessWear;
     if (total > otherTotal && !improvement || total === otherTotal && !improvement && !(grade === otherGrade && sameCondition))
         throw new DealEvaluationError("The saved comparison did not explain a supported buying advantage.");
@@ -343,7 +345,7 @@ function recommendations(value: unknown, candidates: Candidate[], criteria: Requ
             if (!candidate) throw new DealEvaluationError("The saved offer comparison named an unreviewed listing.");
             const total = candidate.review.refreshedTerms!.total!;
             const visible = citedCondition(candidate, pick.findingIndex);
-            let reason = `${visible.text}. ${qualityLabel(candidate)} at ${dollars(total)} delivered.`;
+            let reason = `${visible.text}. ${gradeAndPrice(candidate, total)}`;
             if (candidates.length === 1) reason += " The only fully reviewed option in this search.";
             const comparison = candidates.find(row => row.details.id === pick.comparisonListingId && row.details.id !== candidate.details.id);
             if (comparison && (!picks.length || pick.reasonCode !== "quality-for-price")) {
@@ -389,7 +391,7 @@ function recommendations(value: unknown, candidates: Candidate[], criteria: Requ
         placed.add(candidate.details.id);
         const total = candidate.review.refreshedTerms!.total!;
         ordered.push(selected.get(candidate.details.id) ?? { listingId: candidate.details.id, label: "good-deal",
-            reason: `${citedCondition(candidate, null).text}. ${qualityLabel(candidate)} at ${dollars(total)} delivered.`,
+            reason: `${citedCondition(candidate, null).text}. ${gradeAndPrice(candidate, total)}`,
             sourceFingerprint: candidate.review.sourceFingerprint!, total });
     };
     // Check the costliest replaceable alternative first, even if the model
@@ -786,7 +788,7 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                     const candidate = pool.find(row => row.details.id === pick.listingId)!;
                     return { listingId: pick.listingId, sellerCondition: pick.sellerCondition, sourceFingerprint: pick.sourceFingerprint, total: pick.total,
                         label: index === 0 ? "best-overall" : "good-deal",
-                        reason: `${citedCondition(candidate, null).text}. ${qualityLabel(candidate)} at ${dollars(pick.total)} delivered.` };
+                        reason: `${citedCondition(candidate, null).text}. ${gradeAndPrice(candidate, pick.total)}` };
                 });
             // Compare against the actual winner, after withdrawals, verification and backfills.
             const winner = result.recommendations[0];

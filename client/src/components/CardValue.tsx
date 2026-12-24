@@ -63,12 +63,16 @@ export interface ValueCard { name: string; set: string; number: string; finish: 
     /** Its picture is still on its way, or was waited for and there is none. */
     photo?: "waiting" | "none" }
 
-export function CardValuePanel({ catalogId, finish, expectedEdition, firstEdition = expectedEdition === "first-edition", initialTarget, suggestions = [], card, onChangePrinting, remember = false }: {
+export function CardValuePanel({ catalogId, finish, expectedEdition, firstEdition = expectedEdition === "first-edition", initialTarget, suggestions = [], card, onChangePrinting, remember = false, foldSales = false }: {
     catalogId: string; finish?: string; firstEdition?: boolean; initialTarget?: ValueTarget; suggestions?: ValueSuggestion[];
     card?: ValueCard; expectedEdition?: ValueCard["edition"]; onChangePrinting?: () => void;
     /** The person looked this card up themselves, so it joins their history. */
     remember?: boolean;
+    /** Keeps the sales behind one button, where the page goes on below. */
+    foldSales?: boolean;
 }) {
+    const [salesOpen, setSalesOpen] = useState(!foldSales);
+    const salesId = useId();
     // Opens on "Any condition" unless a scan or a search named one.
     const [target, setTarget] = useState<ValueTarget>(initialTarget ?? ANY);
     // Mint has no price of its own yet. Choosing it reads Near Mint, the closest price there is.
@@ -134,7 +138,7 @@ export function CardValuePanel({ catalogId, finish, expectedEdition, firstEditio
     const quote = current?.sold?.find(row => row.source === "justtcg");
     const quotePending = waiting.current.has(targetKey(target));
     const loading = !current && !error;
-    return <section className={styles.frame} aria-label="Card value" aria-busy={loading}><div className={styles.panel}>
+    return <section className={styles.frame} aria-label="Card value" aria-busy={loading}><div className={styles.panel} data-folds={foldSales || undefined}>
         <div className={styles.side}>
             {identity && <div className={styles.identity}>
                 {identity.photo === "waiting" ? <EmptyPhoto className={styles.art} waiting /> : <StockPhoto where="check-value" printing={{ catalogId, name: identity.name, set: identity.set, number: identity.number || null,
@@ -170,7 +174,9 @@ export function CardValuePanel({ catalogId, finish, expectedEdition, firstEditio
             {mint ? <div className={styles.mintGraph}><h4>Mint price over time</h4><p>The line starts once enough sold copies are graded Mint.</p></div>
                 : current ? <>
                     <TrendGraph key={targetKey(current.target)} value={current} settling={quotePending} view={view} onView={setView} mix={rawAnswer?.mix ?? null} firstEdition={firstEdition} />
-                    <Sources value={current} tcgplayer={tcgplayer ?? []} tcgSales={quotePending ? "loading" : quote?.conditions ?? null} />
+                    {foldSales && <button type="button" className={styles.fold} aria-expanded={salesOpen} aria-controls={salesOpen ? salesId : undefined} onClick={() => setSalesOpen(open => !open)}>
+                        {salesOpen ? "Hide" : "See"} {salesBehind(current)}<span aria-hidden="true">{salesOpen ? "−" : "+"}</span></button>}
+                    {salesOpen && <div id={salesId}><Sources value={current} tcgplayer={tcgplayer ?? []} tcgSales={quotePending ? "loading" : quote?.conditions ?? null} /></div>}
                 </> : loading && <div className={styles.graphWait} aria-hidden="true" />}
         </div>
     </div>
@@ -179,16 +185,20 @@ export function CardValuePanel({ catalogId, finish, expectedEdition, firstEditio
 
 export const FINISH_NAMES = { holo: "Holo", "reverse-holo": "Reverse holo", "non-holo": "Non-holo" } as const;
 type Finish = keyof typeof FINISH_NAMES;
+function salesBehind({ sales }: CardValue) {
+    const count = sales.filter(sale => sale.counted).length;
+    return count ? `the ${count === 1 ? "sale" : `${count.toLocaleString("en-US")} sales`} behind this price` : "where this price comes from";
+}
 /** The value for any catalog card: asks for the finish first when the card has more than one. */
-export function AnyCardValue({ catalogId, finishes, finish, edition, target }: {
-    catalogId: string; finishes: Finish[]; finish?: Finish; edition?: ValueCard["edition"]; target?: ValueTarget;
+export function AnyCardValue({ catalogId, finishes, finish, edition, target, foldSales }: {
+    catalogId: string; finishes: Finish[]; finish?: Finish; edition?: ValueCard["edition"]; target?: ValueTarget; foldSales?: boolean;
 }) {
     const [chosen, setChosen] = useState<Finish | undefined>(finish ?? (finishes.length === 1 ? finishes[0] : undefined));
     return <div className={styles.any}>
         {finishes.length > 1 && <div className={styles.chips} role="group" aria-label="Finish">
             {finishes.map(item => <button key={item} type="button" className={styles.chip} aria-pressed={chosen === item} onClick={() => setChosen(item)}>{FINISH_NAMES[item]}</button>)}
         </div>}
-        {chosen || finishes.length === 0 ? <CardValuePanel key={chosen ?? "only"} catalogId={catalogId} finish={chosen} expectedEdition={edition} initialTarget={target} />
+        {chosen || finishes.length === 0 ? <CardValuePanel key={chosen ?? "only"} catalogId={catalogId} finish={chosen} expectedEdition={edition} initialTarget={target} foldSales={foldSales} />
             : <p className={styles.basis}>Choose the finish to see its value.</p>}
     </div>;
 }
@@ -487,7 +497,7 @@ function TrendGraph({ value, settling, view, onView, mix, firstEdition }: { valu
     const follow = (event: React.PointerEvent<SVGSVGElement>) => { setTouched(event.pointerType === "touch"); setHover(dayAt(event.clientX, event.currentTarget.getBoundingClientRect())); };
     const step = (event: React.KeyboardEvent<SVGSVGElement>) => {
         const move = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1, Home: -spanDays, End: spanDays }[event.key];
-        if (event.key === "Escape") { setHover(null); return; }
+        if (event.key === "Escape") { if (hover) event.preventDefault(); setHover(null); return; }
         if (move === undefined) return;
         event.preventDefault();
         const from = hover ?? today;
