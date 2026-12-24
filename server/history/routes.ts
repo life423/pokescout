@@ -17,7 +17,7 @@ export const gradeEntry = (grade: SavedGrade): HistoryEntry => ({ id: grade.id, 
 /** A Find search that named its card up front is saved without a picture, so the picture is looked up when it's shown. */
 const pictured = (entry: HistoryEntry): HistoryEntry => entry.kind === "find" ? { ...entry, imageUrl: `/api/history/${entry.id}/picture` } : entry;
 
-export function historyRoutes({ searches = pastSearches(), grades = savedGrades(), picture = async () => undefined }: { searches?: PastSearches; grades?: Pick<ReturnType<typeof savedGrades>, "list">; /** The free catalog picture of a searched card (search/past-picture.ts). */ picture?: (criteria: CardSearchRequest, signal: AbortSignal) => Promise<string | null | undefined> } = {}) {
+export function historyRoutes({ searches = pastSearches(), grades = savedGrades(), picture = async () => undefined }: { searches?: PastSearches; grades?: Pick<ReturnType<typeof savedGrades>, "list">; /** The free catalog picture of a searched card (search/catalog/past-picture.ts). */ picture?: (criteria: CardSearchRequest, signal: AbortSignal) => Promise<string | null | undefined> } = {}) {
     const router = Router();
     router.use((_req, res, next) => {
         res.set("Cache-Control", "private, no-store");

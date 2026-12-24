@@ -38,7 +38,7 @@ import { createBalanceStore } from "./accounts/balance.ts";
 import { createFavorites } from "./favorites.ts";
 import { replayMode, replayStatus, withReplayProviders } from "./lib/dev-replay.ts";
 import { findRecord } from "./history/record.ts";
-import { searchPicture } from "./search/past-picture.ts";
+import { searchPicture } from "./search/catalog/past-picture.ts";
 import { historyRoutes } from "./history/routes.ts";
 import { pastSearches, remember, startCopyCleanup } from "./history/store.ts";
 import { replayPlanner, searchRecordings } from "./search/search-recordings.ts";

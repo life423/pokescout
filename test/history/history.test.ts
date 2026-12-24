@@ -20,7 +20,7 @@ import { createFlipSearches } from "../../server/flips/saved.ts";
 import { findRecord, flipRecord, flipSettings, valueRecord, type SavedSearch } from "../../server/history/record.ts";
 import { historyRoutes } from "../../server/history/routes.ts";
 import { PAGE, pastSearches, remember } from "../../server/history/store.ts";
-import { searchPicture } from "../../server/search/past-picture.ts";
+import { searchPicture } from "../../server/search/catalog/past-picture.ts";
 
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const key = (name: string) => sellerKey({ username: name })!;

@@ -1,4 +1,4 @@
-import type { CardSearchRequest } from "../../shared/card-search.ts";
+import type { CardSearchRequest } from "../../../shared/card-search.ts";
 import { cardPeek } from "./card-peek.ts";
 
 /** The catalog picture of the card a past search was for, from the free catalog only: opening history never costs anything.
