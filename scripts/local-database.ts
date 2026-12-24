@@ -9,13 +9,15 @@ import { closePool, getPool } from "../server/db/pool.ts";
 import { privateFiles, type PrivateFiles } from "../server/storage/private-files.ts";
 
 // A SQL Server copy of the live database on this computer. It has the same tables, so the same
-// queries work. Rows stay here after they leave the live database, except deleted grades and,
-// with POKESCOUT_LOCAL_DELETIONS=true, sellers who closed their eBay account. Without it those are only counted.
+// queries work. Rows stay here after they leave the live database. Only POKESCOUT_LOCAL_DELETIONS=true removes
+// deleted grades and sellers who closed their eBay account; without it those sellers' rows are only counted.
+//   npm run local-db -- track                        once: turns on the live database's own list of changed rows
+//   npm run local-db -- sync                         copies only the rows on that list; safe to run every few minutes
 //   npm run local-db -- refresh                      copies what is new from the live database
 //   npm run local-db -- behind                       counts what the live database has that this copy doesn't, copying nothing
 //   npm run local-db -- check                        compares every copied table with the live one
 //   npm run local-db -- "SELECT TOP 5 * FROM dbo.search_runs"      or the name of a .sql file
-// Refreshing only ever reads the live database. Tables of your own belong in the `work` schema,
+// Apart from track, nothing here changes the live database. Tables of your own belong in the `work` schema,
 // which a refresh never touches.
 
 // Large tables where a new or changed row always gets a new time, so only recent rows are read.
@@ -106,21 +108,21 @@ function save(table: Table) {
         DROP TABLE ${staging(table)}; COMMIT;`;
 }
 /** Every row's details, so hiding or showing a picture carries over, but only the pictures that aren't here yet. */
-async function readPictures(live: sql.ConnectionPool, local: sql.ConnectionPool, table: Table, { key, bytes }: { key: string; bytes: string }) {
+async function readPictures(live: sql.ConnectionPool, local: sql.ConnectionPool, table: Table, { key, bytes }: { key: string; bytes: string }, where: string) {
     const { recordset: here } = await local.request().query<{ sha: string }>(`SELECT [${key}] sha FROM ${table.name}`);
     const { recordset } = await live.request().input("here", sql.NVarChar(sql.MAX), JSON.stringify(here.map(row => row.sha))).query<Row>(`
         SELECT ${selected({ ...table, columns: table.columns.filter(c => c.name !== bytes) })}, CASE WHEN h.sha IS NULL THEN [${bytes}] END [${bytes}]
-        FROM ${table.name} LEFT JOIN (SELECT CONVERT(char(64),value) sha FROM OPENJSON(@here)) h ON h.sha=[${key}]`);
+        FROM ${table.name} t LEFT JOIN (SELECT CONVERT(char(64),value) sha FROM OPENJSON(@here)) h ON h.sha=[${key}] WHERE ${where}`);
     await local.request().query(emptyStaging(table));
     await local.request().query(`ALTER TABLE ${staging(table)} ALTER COLUMN [${bytes}] varbinary(max) NULL`);
     await stage(local, table, recordset);
     await local.request().query(`UPDATE new SET [${bytes}]=old.[${bytes}] FROM ${staging(table)} new JOIN ${table.name} old ON old.[${key}]=new.[${key}] WHERE new.[${bytes}] IS NULL`);
     return recordset.length;
 }
-async function readAll(live: sql.ConnectionPool, local: sql.ConnectionPool, table: Table) {
+async function readAll(live: sql.ConnectionPool, local: sql.ConnectionPool, table: Table, where = "1=1") {
     const pictures = HASHED_PICTURES[table.name];
-    if (pictures) return readPictures(live, local, table, pictures);
-    const { recordset } = await live.request().query<Row>(`SELECT ${selected(table)} FROM ${table.name} WHERE 1=1${photoRows(table)}`);
+    if (pictures) return readPictures(live, local, table, pictures, where);
+    const { recordset } = await live.request().query<Row>(`SELECT ${selected(table)} FROM ${table.name} t WHERE ${where}${photoRows(table)}`);
     await local.request().query(emptyStaging(table));
     await stage(local, table, recordset);
     return recordset.length;
@@ -149,9 +151,62 @@ async function loadFiles(local: sql.ConnectionPool, tables: Table[], files: Priv
 const emptyStaging = (table: Table) => `DROP TABLE IF EXISTS ${staging(table)};
     SELECT TOP 0 ${names(table)} INTO ${staging(table)} FROM ${table.name} UNION ALL SELECT TOP 0 ${names(table)} FROM ${table.name};`;
 
-export async function refresh(live: sql.ConnectionPool, local: sql.ConnectionPool, files: PrivateFiles, { log = () => {}, removeClosedSellers = false }: { log?: (line: string) => void; removeClosedSellers?: boolean } = {}) {
+async function takeTurn(local: sql.ConnectionPool) {
     const { recordset: [lock] } = await local.request().query("DECLARE @got int; EXEC @got=sp_getapplock @Resource='refresh', @LockMode='Exclusive', @LockOwner='Session', @LockTimeout=0; SELECT @got got;");
     if (lock.got < 0) throw Error("Another refresh is running.");
+}
+/** Where the live database's list of changed rows stands now, or null while it isn't kept. */
+const changeVersion = async (live: sql.ConnectionPool) => (await live.request().query<{ version: string | null }>("SELECT CONVERT(varchar(20),CHANGE_TRACKING_CURRENT_VERSION()) version")).recordset[0]!.version;
+const finished = (local: sql.ConnectionPool, version: string | null) => local.request().input("version", sql.VarChar(20), version).query("INSERT refresh.runs(version) VALUES(CONVERT(bigint,@version))");
+
+/** Turns on SQL Server change tracking: a list of the keys of changed rows, kept for two weeks. It changes no rows. */
+export async function track(live: sql.ConnectionPool, local: sql.ConnectionPool) {
+    await live.request().batch(`IF NOT EXISTS (SELECT 1 FROM sys.change_tracking_databases WHERE database_id=DB_ID())
+        ALTER DATABASE CURRENT SET CHANGE_TRACKING = ON (CHANGE_RETENTION = 14 DAYS, AUTO_CLEANUP = ON)`);
+    for (const { name } of await describe(local)) await live.request().batch(`IF NOT EXISTS (SELECT 1 FROM sys.change_tracking_tables WHERE object_id=OBJECT_ID('${name}'))
+        ALTER TABLE ${name} ENABLE CHANGE_TRACKING`);
+}
+
+/** Copies only the rows changed since the last run. Falls back to a full refresh the first time, after a schema
+    update, or when the PC was off longer than the list is kept. Rows deleted from the live database stay here. */
+export async function sync(live: sql.ConnectionPool, local: sql.ConnectionPool, files: PrivateFiles, options: Parameters<typeof refresh>[3] = {}) {
+    const { recordset: [here] } = await local.request().query<{ version: string | null; layout: number }>(`IF COL_LENGTH('refresh.runs','version') IS NULL SELECT NULL version, 0 layout
+        ELSE EXEC('SELECT (SELECT CONVERT(varchar(20),MAX(version)) FROM refresh.runs) version, (SELECT MAX(version) FROM dbo.schema_version) layout')`);
+    const { recordset: [there] } = await live.request().query<{ version: string | null; layout: number }>(
+        "SELECT CONVERT(varchar(20),CHANGE_TRACKING_CURRENT_VERSION()) version, (SELECT MAX(version) FROM dbo.schema_version) layout");
+    if (there!.version === null) throw Error("Run track once first.");
+    if (here!.version === there!.version && here!.layout === there!.layout) return { rows: 0, full: false };
+    // A restored database starts counting from an earlier point.
+    if (here!.version === null || here!.layout !== there!.layout || BigInt(here!.version) > BigInt(there!.version)) return { ...await refresh(live, local, files, options), full: true };
+    await takeTurn(local);
+    const tables = await describe(local), changed = new Set<string>();
+    const { recordset: listed } = await live.request().input("tables", sql.NVarChar(sql.MAX), JSON.stringify(tables.map(t => t.name))).query<{ name: string; oldest: string | null }>(
+        "SELECT value name, CONVERT(varchar(20),CHANGE_TRACKING_MIN_VALID_VERSION(OBJECT_ID(value))) oldest FROM OPENJSON(@tables)");
+    let rows = 0;
+    for (const table of tables) {
+        const oldest = listed.find(row => row.name === table.name)?.oldest ?? null, listedHere = oldest !== null && BigInt(oldest) <= BigInt(here!.version);
+        const changes = `CHANGETABLE(CHANGES ${table.name},${BigInt(here!.version)})`;
+        let where = "1=1";
+        if (listedHere) {
+            const { recordset: [{ found }] } = await live.request().query(`SELECT CASE WHEN EXISTS (SELECT 1 FROM ${changes} c) THEN 1 ELSE 0 END found`);
+            if (!found) continue;
+            if (!MIRRORED.has(table.name)) where = `EXISTS (SELECT 1 FROM ${changes} c WHERE ${table.columns.filter(c => c.key).map(c => `c.[${c.name}]=t.[${c.name}]`).join(" AND ")})`;
+        }
+        changed.add(table.name);
+        const count = await readAll(live, local, table, where);
+        await local.request().query(save(table));
+        if (count) options.log?.(`${table.name}: ${count} rows`);
+        rows += count;
+    }
+    if (changed.has("dbo.history_files")) await loadFiles(local, tables, files);
+    await finished(local, there!.version);
+    return { rows, full: false };
+}
+
+export async function refresh(live: sql.ConnectionPool, local: sql.ConnectionPool, files: PrivateFiles, { log = () => {}, removeClosedSellers = false }: { log?: (line: string) => void; removeClosedSellers?: boolean } = {}) {
+    await takeTurn(local);
+    // Read first, so a row that changes during this refresh is copied again by the next sync.
+    const changes = await changeVersion(live);
     // Same tables as the live database, even when this checkout is ahead of it.
     const { recordset: [{ version }] } = await live.request().query("SELECT MAX(version) version FROM dbo.schema_version");
     const schema = await loadSchemaFiles();
@@ -159,7 +214,8 @@ export async function refresh(live: sql.ConnectionPool, local: sql.ConnectionPoo
     await applySchema(local, schema.filter(file => file.version <= version));
     for (const name of ["refresh", "work"]) await local.request().batch(`IF SCHEMA_ID('${name}') IS NULL EXEC('CREATE SCHEMA ${name}')`);
     await local.request().batch(`IF OBJECT_ID('refresh.loaded_files') IS NULL CREATE TABLE refresh.loaded_files (path varchar(120) PRIMARY KEY);
-        IF OBJECT_ID('refresh.runs') IS NULL CREATE TABLE refresh.runs (finished_at datetime2(0) NOT NULL DEFAULT SYSUTCDATETIME());`);
+        IF OBJECT_ID('refresh.runs') IS NULL CREATE TABLE refresh.runs (finished_at datetime2(0) NOT NULL DEFAULT SYSUTCDATETIME());
+        IF COL_LENGTH('refresh.runs','version') IS NULL ALTER TABLE refresh.runs ADD version bigint NULL;`);
     const tables = await describe(local);
     for (const table of tables) {
         await local.request().query(emptyStaging(table));
@@ -174,7 +230,7 @@ export async function refresh(live: sql.ConnectionPool, local: sql.ConnectionPoo
     const loaded = await loadFiles(local, tables, files);
     // Read last for the same reason.
     const gone = async (name: string, key: string) => JSON.stringify((await live.request().query<{ gone: string }>(`SELECT ${key} gone FROM ${name}`)).recordset.map(row => row.gone));
-    await local.request().input("gone", sql.NVarChar(sql.MAX), await gone("dbo.grade_erasure", "grade_key")).query("DELETE dbo.grade_results WHERE row_key IN (SELECT value FROM OPENJSON(@gone))");
+    if (removeClosedSellers) await local.request().input("gone", sql.NVarChar(sql.MAX), await gone("dbo.grade_erasure", "grade_key")).query("DELETE dbo.grade_results WHERE row_key IN (SELECT value FROM OPENJSON(@gone))");
     const closed = await gone("dbo.seller_erasure", "fingerprint"), closedSellerRows: Record<string, number> = {};
     for (const { name, columns } of tables) {
         if (MIRRORED.has(name) || !columns.some(c => c.name === "seller_key")) continue;
@@ -184,7 +240,7 @@ export async function refresh(live: sql.ConnectionPool, local: sql.ConnectionPoo
         closedSellerRows[name] = rows;
         if (removeClosedSellers) await local.request().input("gone", sql.NVarChar(sql.MAX), closed).query(`DELETE ${from}`);
     }
-    await local.request().query("INSERT refresh.runs DEFAULT VALUES");
+    await finished(local, changes);
     return { tables: tables.length, files: loaded, closedSellerRows, removed: removeClosedSellers };
 }
 
@@ -244,15 +300,17 @@ export function behindLine({ newTables, counts }: Awaited<ReturnType<typeof behi
 
 async function main(words: string[]) {
     const [command] = words;
-    if (!command) throw Error('Say refresh, behind, check, or a query such as "SELECT COUNT(*) FROM dbo.search_runs".');
+    if (!command) throw Error('Say sync, refresh, behind, check, or a query such as "SELECT COUNT(*) FROM dbo.search_runs".');
     const local = await localPool().connect();
     try {
-        if (command === "refresh" || command === "check" || command === "behind") {
+        if (command === "refresh" || command === "check" || command === "behind" || command === "track" || command === "sync") {
             const settings = dbSettings();
             if (!settings) throw Error("Set POKESCOUT_SQL_SERVER first.");
             const live = await getPool(settings);
-            if (command === "refresh") console.log("Up to date.", await refresh(live, local, privateFiles("history"),
-                { log: console.log, removeClosedSellers: process.env.POKESCOUT_LOCAL_DELETIONS === "true" }));
+            const options = { log: console.log, removeClosedSellers: process.env.POKESCOUT_LOCAL_DELETIONS === "true" };
+            if (command === "refresh") console.log("Up to date.", await refresh(live, local, privateFiles("history"), options));
+            else if (command === "sync") console.log("Up to date.", await sync(live, local, privateFiles("history"), options));
+            else if (command === "track") { await track(live, local); console.log("The live database now lists its changed rows."); }
             else if (command === "behind") {
                 const found = await behind(live, local);
                 if (found.counts.length) console.table(found.counts);
