@@ -1,3 +1,4 @@
+import type { ShippingZip } from "../../shared/shipping-zip.ts";
 import type { ListedCard } from "../../shared/movers/types.ts";
 import type { CardPrices, CardValue, ValueTarget, DailyPrice, DailyVolume } from "../../shared/market-value.ts";
 import type { PhotoGradeResult, PhotoGradeAllowance, PhotoGradeCorrection } from "../../shared/photo-grade.ts";
@@ -23,7 +24,7 @@ export function signOut(): Promise<AccountState> {
 }
 
 export function fetchShippingDestination(signal?: AbortSignal) {
-    return request<{ zip: string | null }>("/api/shipping-destination", { signal, cache: "no-store" });
+    return request<ShippingZip>("/api/shipping-destination", { signal, cache: "no-store" });
 }
 export function saveShippingDestination(zip: string) {
     return request<{ zip: string }>("/api/shipping-destination", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ zip }) });

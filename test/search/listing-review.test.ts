@@ -1,3 +1,4 @@
+import { DEFAULT_SHIPPING_ZIP } from "../../shared/shipping-zip.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createListingReviewer as createRealListingReviewer, ListingReviewError, reconcileListingReading, validateListingReading } from "../../server/search/listing-review.ts";
@@ -334,7 +335,7 @@ test("invalid accepted initial readings remain unresolved without regenerating a
         let reads = 0;
         const schemas: string[] = [];
         const accepted = JSON.stringify(output);
-        const result = await createListingReviewer({ ready: async () => {}, now: () => new Date(at), details: async () => details,
+        const result = await createListingReviewer({ ready: async () => {}, now: () => new Date(at), details: async () => ({ ...details, shippingDestination: DEFAULT_SHIPPING_ZIP }),
             images: async urls => [{ url: urls[0]!, dataUrl: "data:image/jpeg;base64,fixture" }],
             read: async request => { reads++; schemas.push(request.schemaName); return output; },
         })(input);

@@ -459,7 +459,6 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
         request.grader === "raw" ? "Automatic review checks seller photos and condition; final picks receive a current offer check."
             : "We check delivered prices first, then verify grading labels in seller photos for offers that could make the picks.",
         hasPriceRange ? "Your price range applies to the refreshed item price plus quoted destination shipping, before tax." : "",
-        !dependencies.destination() ? "No shipping ZIP is set. Some delivery prices cannot be verified." : "",
         "Summary prices are preliminary; recommendations require a current delivery quote and photo assessment.",
         partial ? "A later eBay page was unavailable; earlier listings were retained." : ""
     ].filter(Boolean).join(" ");

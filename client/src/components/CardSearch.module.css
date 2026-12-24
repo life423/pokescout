@@ -28,6 +28,7 @@
 .term:hover, .term[aria-expanded="true"] { color: var(--text); }
 .term[aria-expanded="true"] > span { border-bottom: 1px solid var(--section-find); }
 .termsEnd { margin-left: auto; display: inline-flex; flex-wrap: wrap; gap: 0 var(--space-5); }
+.zipNudge { padding: 0 var(--space-3) 0 var(--space-5); color: var(--text-soft); font-size: var(--text-sm); }
 /* Color jobs on Find: cyan is something you can do here, gold is money and value, lavender is condition, mint is only the Best pick. */
 .quietButton { min-height: var(--tap); padding: 0; border: 0; background: none; color: var(--section-find); font-size: var(--text-sm); font-weight: 650; cursor: pointer; }
 .quietButton:hover { color: var(--text); text-decoration: underline; text-underline-offset: 4px; }
@@ -44,6 +45,7 @@
     .terms { gap: 0 14px; padding: 0 4px 0 14px; }
     .term { font-size: .9375rem; }
     .termsEnd { gap: 0 14px; }
+    .zipNudge { padding: 0 4px 0 14px; }
     /* Use the final panel height immediately so the reveal accounts for the fixed tab bar. */
     .slide { transition: none; }
 }

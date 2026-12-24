@@ -1,0 +1,95 @@
+import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import test from "node:test";
+import { chromium } from "playwright-core";
+import { DEFAULT_SHIPPING_ZIP } from "../../shared/shipping-zip.ts";
+import { fixtureServer } from "./fixture-server.mjs";
+
+const shots = process.env.POKESCOUT_ZIP_PICTURES;
+const nudge = "Shipping to Kansas City, MO.";
+
+test("a starting ZIP never blocks a search, and one tap swaps in the buyer's own", async t => {
+    const server = await fixtureServer(t);
+    const browser = await chromium.launch({ channel: "chrome" });
+    t.after(() => browser.close());
+    const origin = server.resolvedUrls.local[0];
+    await Promise.all([360, 390, 820, 1440, 2560].map(async width => {
+        const page = await browser.newPage({ viewport: { width, height: width < 1000 ? 844 : 1300 }, hasTouch: width < 1000 });
+        t.after(() => page.close());
+        page.setDefaultTimeout(15000);
+        const errors = [], saved = [];
+        let zip = { zip: DEFAULT_SHIPPING_ZIP, isDefault: true }, asked = 0;
+        page.on("pageerror", error => errors.push(error.message));
+        await page.route("**/*", route => {
+            const request = route.request(), url = new URL(request.url());
+            if (url.origin !== new URL(origin).origin) return route.abort();
+            if (url.pathname === "/") return route.fulfill({ contentType: "text/html",
+                body: '<meta name="viewport" content="width=device-width,initial-scale=1"><div id="root"></div>' });
+            if (url.pathname === "/api/shipping-destination") {
+                if (request.method() === "PUT") { zip = request.postDataJSON(); saved.push(zip.zip); }
+                return route.fulfill({ json: zip });
+            }
+            if (url.pathname.startsWith("/api/zip/")) return route.fulfill({ json: { zip: "60601", city: "Chicago", state: "IL" } });
+            if (url.pathname === "/api/card-search/interpret") { asked++; return route.fulfill({ status: 503, json: { error: "Offline fixture" } }); }
+            if (url.pathname.startsWith("/api/")) return route.fulfill({ json: { mode: "off", signInRequired: true, searches: null, available: true, costUsd: 0,
+                account: { email: "buyer@example.com", name: "Buyer", picture: null } } });
+            if (url.pathname.startsWith("/favorites/")) return route.fulfill({ path: existsSync(`client/public${url.pathname}`) ? `client/public${url.pathname}` : "client/public/favorites/base1-4.png" });
+            return route.continue();
+        });
+        await page.emulateMedia({ reducedMotion: "reduce" });
+        await page.goto(origin);
+        const load = () => page.evaluate(async () => {
+            const { React, createRoot } = await import("/test/browser/raw-fixture.jsx");
+            const { App } = await import("/client/src/App.tsx");
+            createRoot(document.getElementById("root")).render(React.createElement(App));
+        });
+        await load();
+        const line = page.getByText(nudge), shot = name => shots && page.screenshot({ path: `${shots}/${name}-${width}.png` });
+        await line.waitFor();
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `no sideways scroll at ${width}`);
+        await shot("find");
+
+        // Searching goes straight ahead on the starting ZIP.
+        await page.locator("#card-name").fill("Charizard");
+        const reading = page.waitForRequest("**/api/card-search/interpret");
+        await page.locator("#card-name").press("Enter"); await reading;
+        assert.equal(asked, 1);
+        assert.equal(await page.getByRole("dialog", { name: "Where should it ship?" }).count(), 0);
+
+        await page.reload(); await load(); await line.waitFor();
+        await page.getByRole("button", { name: "Use your ZIP" }).click();
+        const prompt = page.getByRole("dialog", { name: "Where should it ship?" }), input = prompt.getByLabel("ZIP code");
+        assert.equal(await input.inputValue(), DEFAULT_SHIPPING_ZIP);
+        await shot("prompt");
+        // The starting ZIP is selected, so typing replaces it.
+        await page.keyboard.type("60601");
+        await prompt.waitFor({ state: "detached" });
+        assert.deepEqual(saved, ["60601"]);
+        assert.equal(await line.count(), 0, "the line goes once a ZIP is chosen");
+        await page.getByRole("button", { name: "Ships to 60601. Change ZIP" }).waitFor();
+        await shot("saved");
+
+        // Someone who lives at the starting ZIP can keep it, and is not asked again.
+        zip = { zip: DEFAULT_SHIPPING_ZIP, isDefault: true };
+        await page.reload(); await load(); await line.waitFor();
+        await page.getByRole("button", { name: "Use your ZIP" }).click();
+        await prompt.getByRole("button", { name: "Save" }).click();
+        await prompt.waitFor({ state: "detached" });
+        assert.deepEqual([saved.at(-1), await line.count()], [DEFAULT_SHIPPING_ZIP, 0]);
+
+        // Settings shows the starting ZIP too, and lets it be kept.
+        zip = { zip: DEFAULT_SHIPPING_ZIP, isDefault: true };
+        await page.reload(); await load(); await line.waitFor();
+        if (width >= 1280) await page.getByRole("navigation", { name: "Tools and account" }).getByRole("button", { name: "Settings" }).click();
+        else {
+            await page.getByRole("button", { name: "Menu", exact: true }).click();
+            await page.getByRole("button", { name: "Settings" }).or(page.getByRole("menuitem", { name: "Settings" })).first().click();
+        }
+        const drawer = page.getByRole("dialog", { name: "Settings" });
+        await drawer.getByText("This is a starting ZIP in Kansas City, MO.").waitFor();
+        assert.equal(await drawer.getByRole("button", { name: "Save ZIP" }).isEnabled(), true);
+        await drawer.evaluate(panel => Promise.all(panel.getAnimations().map(animation => animation.finished)));
+        await shot("settings");
+        assert.deepEqual(errors, []);
+    }));
+});
