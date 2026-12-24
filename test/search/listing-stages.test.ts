@@ -1102,6 +1102,28 @@ test("the initial graded check reads the third label line and reconciles it with
     assert.equal((await review(wrongGrade)).eligibleForComparison, false);
 });
 
+test("a PSA label that says Pokemon Rocket is a Team Rocket card", async () => {
+    const rocket = (sets: string[], extra: string, line: "printed" | "blank") => {
+        const reading = fossilReading("unreadable", line);
+        Object.assign(reading.printingAssessment.observations.find(o => o.feature === "expansion-symbol")!, { value: "present", evidence: "Team Rocket R symbol" });
+        const seen = (field: string, value: string, photoIndex = 1) => ({ field, value, photoIndex, evidence: "Photo shows " + value, source: "photo" });
+        reading.observations = [...Object.entries({ name: "Dark Raichu", number: "83/82", language: "English", finish: "holo", grade: "8", grader: "PSA" }).map(([field, value]) => seen(field, value)),
+            ...sets.map(set => seen("set", set))];
+        reading.labelViews = [{ photoIndex: 1, certificate: null, text: "2000 POKEMON ROCKET / DARK RAICHU-HOLO / " + extra + " #83 NM-MT 8", editionLine: line }];
+        return reading;
+    };
+    const review = (reading: ReturnType<typeof rocket>, edition: string) => createListingReviewer({ ...base, ...receiptStore(), read: async () => reading,
+        details: async () => ({ ...details, title: "Dark Raichu 83/82 PSA 8", condition: "Graded", aspects: {} }) })({ ...input,
+        criteria: parseCardSearch({ name: "Dark Raichu", number: "83/82", set: "Team Rocket", finish: "holo", grader: "PSA", grade: "8", edition }) });
+    for (const sets of [["2000 Pokemon Rocket"], ["Team Rocket"], ["Team Rocket", "2000 POKEMON ROCKET"]]) {
+        assert.equal((await review(rocket(sets, "1ST EDITION", "printed"), "first-edition")).slabLabel?.edition, "first-edition", sets.join());
+        assert.equal((await review(rocket(sets, "1ST EDITION", "printed"), "unlimited")).eligibleForComparison, false, sets.join());
+        assert.equal((await review(rocket(sets, "", "blank"), "unlimited")).slabLabel?.edition, "unlimited", sets.join());
+        assert.equal((await review(rocket(sets, "", "blank"), "first-edition")).eligibleForComparison, false, sets.join());
+    }
+    assert.equal((await review(rocket(["2004 Pokemon EX Team Rocket Returns"], "1ST EDITION", "printed"), "first-edition")).eligibleForComparison, false);
+});
+
 test("only a previously unresolved Fossil edition needs a new reading and its replacement is reused", async () => {
     const { slabReceiptVersions } = await import("../../server/search/identity-receipt.ts");
     const [, old] = slabReceiptVersions("gpt-6-luna");

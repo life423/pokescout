@@ -102,12 +102,35 @@ const comparable = (name: string) => plainText(knownExpansionName(name) ?? name)
 /** A set read from a card or listing: "OBF EN" and "Obsidian Flames (OBF)" are Obsidian Flames. A code beside another set's
  * name is left as written. Only for a value known to be a set, because "Mew" and "Gen" are ordinary words anywhere else. */
 export function observedSetName(value: string): string {
+    return knownSetName(value) ?? labelSetName(value) ?? value;
+}
+function knownSetName(value: string): string | undefined {
     const text = plainText(value);
     for (const [, before, code, after] of [/^()(\S+)(?: en)?(?: (.+))?$/, /^(.+) (\S+)(?: en)?()$/].map(form => form.exec(text) ?? [])) {
         const name = SET_CODES.get(code ?? ""), rest = before || after;
         if (name && (!rest || comparable(rest) === comparable(name))) return name;
     }
-    return knownExpansionName(value) ?? value;
+    return knownExpansionName(value);
+}
+
+// Label names that differ from the card's own set name by more than the year, "Pokemon" and the era.
+// Source: PSA's population report and certificate pages.
+const LABEL_NAMES: Record<string, string> = { "rocket": "Team Rocket", "fire red leaf green": "FireRed & LeafGreen", "team magma vs aqua": "Team Magma vs Team Aqua",
+    "furious fist": "Furious Fists", "game base ii": "Base Set 2" };
+const LABEL_ERA = /^(?:ex|diamond pearl|platinum|black white|heartgold soulsilver|hgss) (?=.)/;
+/** The set a grading label names. PSA prints the year, "Pokemon" and often the era before it: "2000 POKEMON ROCKET" is Team Rocket and
+ * "2004 POKEMON EX TEAM ROCKET RETURNS" is Team Rocket Returns. What remains must be a whole set name, so "Pokemon Japanese Rocket"
+ * and "Pokemon Celebrations Classic Collection" stay as written. Base Set does too: its label is checked against the photos. */
+function labelSetName(value: string): string | undefined {
+    const text = plainText(value), year = /^(?:19|20)\d\d(?: (?:(?:19|20)\d\d|\d\d))? (?=pokemon )/;
+    const label = text.replace(year, "").replace(/^pokemon /, "");
+    if (label === text) return undefined;
+    const rest = label.replace(/ (?:(?:1st|first) edition|unlimited)$/, "");
+    for (const name of [rest, rest.replace(LABEL_ERA, "")]) {
+        const known = LABEL_NAMES[name] ?? knownSetName(name) ?? EXPANSION_NAMES.get(name);
+        if (known && known !== "Base Set") return catalogSetName(known);
+    }
+    return undefined;
 }
 
 const CODE_NOTE = new Set(("a an the and is are at in of on by to near beside next with or its small tiny black dark white boxed box distinct separate visible visibly clear clearly printed print appears shown " +
@@ -173,8 +196,9 @@ const EXPANSIONS = ["Base Set", "Base Set 2", "Jungle", "Fossil", "Team Rocket",
     "Unified Minds", "Hidden Fates", "Cosmic Eclipse", "Rebel Clash", "Darkness Ablaze", "Champion's Path", "Vivid Voltage", "Shining Fates", "Battle Styles", "Chilling Reign",
     "Evolving Skies", "Celebrations", "Fusion Strike", "Brilliant Stars", "Astral Radiance", "Lost Origin", "Silver Tempest", "Crown Zenith", "Paldea Evolved", "Obsidian Flames",
     "Paradox Rift", "Paldean Fates", "Temporal Forces", "Twilight Masquerade", "Shrouded Fable", "Stellar Crown", "Surging Sparks", "Prismatic Evolutions", "Journey Together",
-    "Destined Rivals", "Black Bolt", "White Flare", "Mega Evolution", "Phantasmal Flames", "Ascended Heroes"].map(plainText).sort((a, b) => b.length - a.length);
-const EXPANSION_NAME = new RegExp(`\\b(?:${EXPANSIONS.join("|")})\\b`, "g");
+    "Destined Rivals", "Black Bolt", "White Flare", "Mega Evolution", "Phantasmal Flames", "Ascended Heroes"];
+const EXPANSION_NAMES = new Map(EXPANSIONS.map(name => [plainText(name), name]));
+const EXPANSION_NAME = new RegExp(`\\b(?:${[...EXPANSION_NAMES.keys()].sort((a, b) => b.length - a.length).join("|")})\\b`, "g");
 
 /** Whether a note about a photographed symbol names an expansion other than this one.
  * "A flower symbol" names none, and "not the Jungle symbol" doesn't count. */

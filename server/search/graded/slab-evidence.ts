@@ -2,7 +2,7 @@ import type { IdentityField, ListingReview } from "../../../shared/listing-revie
 import type { CardSearchRequest } from "../../../shared/card-search.ts";
 import { compareCardNumbers, normalizeCardNumber } from "../../../shared/card-number.ts";
 import { isTwoEditionSet } from "../../../shared/catalog-photo.ts";
-import { catalogSetName } from "../../../shared/sets.ts";
+import { catalogSetName, observedSetName } from "../../../shared/sets.ts";
 import { plainText as norm } from "../../../shared/text.ts";
 import type { Extraction } from "../listing-review.ts";
 import { copyrightPrint } from "../listing-printing.ts";
@@ -30,6 +30,10 @@ function knownBaseHolo(criteria: Required<CardSearchRequest>) {
 // cannot distinguish that printing from Unlimited.
 export const twoPrintings = (set: string) => isTwoEditionSet(set) && !/^base(?: set)?$/.test(isTwoEditionSet.key(set));
 
+/** PSA prints Team Rocket as "POKEMON ROCKET". */
+const labelNamesSet = (text: string, set: string) => text.includes(isTwoEditionSet.key(set)) ||
+    isTwoEditionSet.key(set) === "team rocket" && /\bpokemon rocket\b/.test(text);
+
 /** The label reading as the reconciler sees it: recognized label spellings
  * normalized (a qualifier never becomes a plain grade), then the transcript's
  * own grader, grade, release, finish and edition added as photo readings. */
@@ -41,7 +45,7 @@ export function prepareSlabReading(reading: Extraction, views: LabelView[]): Ext
         if (item.source !== "photo") continue;
         if (item.field === "grader" && /^(?:psa|cgc|bgs(?: beckett)?|professional sports authenticator|certified guaranty company|beckett(?: grading services)?)$/.test(norm(item.value)))
             item.value = normalizedValue("grader", item.value).toUpperCase();
-        if (item.field === "set") item.value = catalogSetName(item.value);
+        if (item.field === "set") item.value = catalogSetName(observedSetName(item.value));
         if (item.field === "set" && /^(?:1999 )?(?:pokemon )?(?:english )?base(?: set)?(?: 1999)?$/.test(norm(item.value)) &&
             views.some(v => v.photoIndex === item.photoIndex && labelRelease(v.text) === "Base Set")) item.value = "Base Set";
         // A label's grade line ("MINT 9", "GEM MT 10") is the grade; a qualifier never matches.
@@ -80,7 +84,7 @@ function withSlabTranscript(reading: Extraction, views: LabelView[]): Extraction
                 item.source === "photo" && item.photoIndex === view.photoIndex && item.field === key)?.value;
             const set = field("set"), name = field("name");
             if (field("grader") === "PSA" && field("grade") && field("language")?.toLowerCase() === "english" &&
-                set && twoPrintings(set) && text.includes(isTwoEditionSet.key(set)) && name && text.includes(norm(name)) &&
+                set && twoPrintings(set) && labelNamesSet(text, set) && name && text.includes(norm(name)) &&
                 compareCardNumbers(number, field("number")) === true && main && grade === field("grade")) {
                 observations.push({ field: "edition", value: "unlimited", source: "photo", photoIndex: view.photoIndex,
                     evidence: "The complete PSA label shows a blank edition line below the card name." });

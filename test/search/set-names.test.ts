@@ -74,3 +74,16 @@ test("a set's own short code is that set, and only where a set is named", () => 
     assert.deepEqual(setSearchNames("Mew"), ["mew"]);
     assert.equal(observedSetName("MEW EN"), "151");
 });
+
+test("a grading label's set is the card's set", () => {
+    for (const [label, set] of [["2000 POKEMON ROCKET", "Team Rocket"], ["Pokemon Rocket 1st Edition", "Team Rocket"], ["1999 POKEMON FOSSIL", "Fossil"], ["2000 Pokemon Neo Genesis 1st Edition", "Neo Genesis"],
+        ["2000 POKEMON GAME BASE II", "Base Set 2"], ["2002 Pokemon Expedition", "Expedition Base Set"], ["2004 POKEMON EX TEAM ROCKET RETURNS", "Team Rocket Returns"], ["2004 POKEMON EX FIRE RED & LEAF GREEN", "FireRed & LeafGreen"],
+        ["2003 Pokemon EX Dragon", "Dragon"], ["2009 POKEMON PLATINUM ARCEUS", "Arceus"], ["2013 POKEMON BLACK & WHITE PLASMA STORM", "Plasma Storm"], ["2014 POKEMON XY FURIOUS FISTS", "Furious Fists"],
+        ["2023 POKEMON MEW EN-151", "Scarlet & Violet 151"], ["2023 POKEMON OBF EN-OBSIDIAN FLAMES", "SV03: Obsidian Flames"]] as const) {
+        assert.ok(same("set", label, set), `${label} / ${set}`);
+        assert.ok(!conflicts("set", set, label), `${set} / ${label}`);
+    }
+    for (const [label, set] of [["2004 POKEMON EX TEAM ROCKET RETURNS", "Team Rocket"], ["2000 POKEMON ROCKET", "Team Rocket Returns"], ["1997 POKEMON JAPANESE ROCKET", "Team Rocket"], ["2000 POKEMON GYM HEROES", "Gym Challenge"],
+        ["2021 POKEMON CELEBRATIONS CLASSIC COLLECTION", "Celebrations"], ["2016 POKEMON XY EVOLUTIONS", "Base Set"], ["2021 POKEMON BASE SET", "Base Set"], ["2000 POKEMON GAME BASE II", "Base Set"]] as const)
+        assert.ok(conflicts("set", label, set), `${label} / ${set}`);
+});
