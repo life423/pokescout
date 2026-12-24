@@ -49,6 +49,18 @@ test("Large screens show every page in the bar with no menu; smaller ones keep t
         assert.equal(await page.locator('header [aria-current="page"]').count(), 1, name);
         assert.deepEqual(await place(), before, `${name} moved the bar`);
     }
+    // The lit stretch of the header's bottom line sits on that line, and pointing at a tab shows that page's own color, not the open page's.
+    assert.ok(await pages.evaluate(nav => Math.abs(nav.getBoundingClientRect().bottom - parseFloat(getComputedStyle(nav, "::after").bottom) - nav.closest("header").getBoundingClientRect().bottom)) <= 0.5, "the lit line is on the header's edge");
+    const iconColor = name => pages.getByRole("button", { name, exact: true }).locator("svg").evaluate(svg => getComputedStyle(svg).color);
+    const open = await iconColor("Find a card"), hovered = new Set([open]);
+    for (const name of ["Check value", "Flip a card", "Movers", "Grade a card", "Sniper"]) {
+        const quiet = await iconColor(name);
+        await pages.getByRole("button", { name, exact: true }).hover();
+        const lit = await iconColor(name);
+        assert.notEqual(lit, quiet, `${name} lights up`);
+        hovered.add(lit);
+    }
+    assert.equal(hovered.size, 6, "every page has its own color");
     await tools.getByRole("button", { name: "Settings" }).click();
     const drawer = page.getByRole("dialog", { name: "Settings" });
     await drawer.getByText("tester@example.com").waitFor();

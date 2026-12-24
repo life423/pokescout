@@ -3,16 +3,15 @@
 .brand { min-height: 44px; text-decoration: none; display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
 .title { composes: still from "./components/Foil.module.css"; font-size: 1.3125rem; font-weight: 750; letter-spacing: -.02em; }
 @media (forced-colors: active) { .title { color: LinkText; } }
-/* Each section has its own color; the active pill slides between items and blends to the next color. */
-.nav { --accent: var(--link); position: relative; display: flex; align-items: center; gap: 2px; margin-left: auto; padding: 4px; border-radius: var(--radius-pill);
-    background: color-mix(in oklch, var(--surface-panel) 85%, transparent); box-shadow: inset 0 0 0 1px var(--border), inset 0 1px 0 var(--sheen); }
-.nav[data-section="search"] { --accent: var(--section-find); }
-.nav[data-section="value"] { --accent: var(--section-value); }
-.nav[data-section="grade"] { --accent: var(--section-grade); }
-.nav[data-section="flip"] { --accent: var(--section-flip); }
-.nav[data-section="movers"] { --accent: var(--section-movers); }
+/* Each section has its own color: the bar takes the open page's, each tab keeps its own. The active pill slides between tabs and blends to the next color. */
+.nav { --accent: var(--link); position: relative; display: flex; align-items: center; gap: 2px; margin-left: auto; padding: 4px; border-radius: var(--radius-pill); }
+.nav [data-section="search"], .nav[data-section="search"] { --accent: var(--section-find); }
+.nav [data-section="value"], .nav[data-section="value"] { --accent: var(--section-value); }
+.nav [data-section="grade"], .nav[data-section="grade"] { --accent: var(--section-grade); }
+.nav [data-section="flip"], .nav[data-section="flip"] { --accent: var(--section-flip); }
+.nav [data-section="movers"], .nav[data-section="movers"] { --accent: var(--section-movers); }
+.nav [data-section="auctions"], .nav[data-section="auctions"] { --accent: var(--section-sniper); }
 .navIndicator { position: absolute; top: 4px; bottom: 4px; left: 0; width: var(--nav-w, 0); transform: translateX(var(--nav-x, 0)); border-radius: var(--radius-pill);
-    background: color-mix(in oklch, var(--accent) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--accent) 38%, transparent);
     transition: transform 260ms var(--ease-out), width 260ms var(--ease-out), background-color 260ms var(--ease-out), box-shadow 260ms var(--ease-out); pointer-events: none; }
 .nav:not([data-section]) .navIndicator { opacity: 0; }
 .navButton { position: relative; display: inline-flex; align-items: center; gap: var(--space-2); min-height: var(--tap); padding: 0 16px; border: 0; border-radius: var(--radius-pill);
@@ -31,6 +30,28 @@
 .navButton[aria-current] .navIcon { stroke-width: 2.2; animation: navSettle 260ms var(--ease-out); }
 @keyframes navSettle { from { transform: scale(.92); } }
 @media (prefers-reduced-motion: reduce) { .navIndicator { transition: none; } .navButton[aria-current] .navIcon { animation: none; } }
+/* Above phone width the tabs sit in a dark groove. Only the open page is raised and lit in its color, with a bright top edge, a glow
+   beneath and a matching stretch of the header's bottom line; the rest stay quiet until pointed at. */
+@media (min-width: 40.0625rem) {
+    .title { transition: background-position 700ms var(--ease-out); }
+    .nav { background: var(--surface-image); box-shadow: var(--recess), inset 0 0 0 1px var(--border-soft), 0 1px 0 var(--sheen); }
+    .nav::after { content: ""; position: absolute; bottom: -23px; left: -48px; width: calc(var(--nav-w, 0px) + 96px); height: 1px; transform: translateX(var(--nav-x, 0));
+        background: linear-gradient(90deg, transparent, var(--accent) 35% 65%, transparent); opacity: .8; transition: transform 260ms var(--ease-out), width 260ms var(--ease-out); pointer-events: none; }
+    .nav:not([data-section])::after { opacity: 0; }
+    .navIndicator { background: linear-gradient(var(--sheen), transparent 55%) color-mix(in oklab, var(--accent) 23%, var(--surface));
+        box-shadow: inset 0 1.5px 0 -.25px color-mix(in oklab, var(--accent) 88%, transparent), inset 0 0 0 1px color-mix(in oklab, var(--accent) 34%, transparent), 0 7px 16px -7px color-mix(in oklab, var(--accent) 60%, transparent); }
+    .navButton { color: var(--quiet-action); transition: color var(--dur-base) var(--ease-out), background-color var(--dur-base) var(--ease-out), scale var(--dur-base) var(--ease-out); }
+    .navButton:active { scale: .96; }
+    .navIcon { color: color-mix(in oklab, currentColor 72%, transparent); transition: color var(--dur-base) var(--ease-out); }
+    .navButton[aria-current] { color: var(--text); }
+    .navButton[aria-current] .navIcon { color: var(--accent); }
+    @media (hover: hover) {
+        .brand:hover .title { background-position: 8% 0; }
+        .navButton:not([aria-current]):hover { background: color-mix(in oklab, var(--accent) 11%, transparent); }
+        .navButton:hover .navIcon { color: var(--accent); }
+    }
+}
+@media (prefers-reduced-motion: reduce) { .title, .navButton, .navIcon, .nav::after { transition: none; } .navButton:active { scale: none; } }
 .main { width: 100%; max-width: 75rem; margin-inline: auto; padding: var(--space-5) 32px calc(var(--space-7) + env(safe-area-inset-bottom)); }
 /* The header keeps one width on every page, so the bar never shifts as you move between them. */
 @media (min-width: 73.75rem) { .header { max-width: 82.5rem; } }

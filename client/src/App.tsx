@@ -157,7 +157,7 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
             {/* The everyday pages: a top nav on wide screens, a bottom tab bar on phones. */}
             <nav ref={navRef} className={styles.nav} aria-label="Workspace" data-section={pages.some(item => item.view === page) ? page : undefined}>
                 <span className={styles.navIndicator} aria-hidden="true" />
-                {pages.map(item => <button key={item.view} type="button" className={styles.navButton} aria-current={page === item.view ? "page" : undefined}
+                {pages.map(item => <button key={item.view} type="button" className={styles.navButton} data-section={item.view} aria-current={page === item.view ? "page" : undefined}
                     onClick={() => openPage(item.view)}>
                     <span className={styles.navPill}><svg className={styles.navIcon} viewBox="0 0 24 24" aria-hidden="true">{item.icon}</svg></span><span className={styles.navLong}>{item.label}</span><span className={styles.navShort}>{item.short}</span>
                 </button>)}

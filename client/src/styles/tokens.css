@@ -96,6 +96,8 @@
     --lift-side: -16px 0 40px oklch(0% 0 0 / 0.45);
     --lift-up: 0 -16px 32px oklch(0% 0 0 / 0.35);
     --scrim: oklch(0% 0 0 / 0.55);
+    /* The shade inside a groove that something slides in, such as the top bar's tabs. */
+    --recess: inset 0 2px 5px oklch(0% 0 0 / 0.4);
 
     /* Depth: three surface layers, each a step lighter with a stronger edge and shadow.
        Layer 1 holds quiet support (rails, details), layer 2 the working panels (search, progress, rows),
@@ -126,13 +128,13 @@
         radial-gradient(60% 600px at 96% -40px, oklch(80.5% 0.09 293 / 0.18), transparent 70%),
         radial-gradient(50% 500px at 50% 110%, oklch(78% 0.15 84 / 0.08), transparent 70%);
 
-    /* Each section owns one foil color, shown on its active nav item and its page's own accents. Pink is kept for the shop. */
+    /* Each section owns one foil color, shown on its nav item (hovered or active) and its page's own accents. */
     --section-find: var(--foil-cyan);
     --section-value: var(--foil-gold);
     /* Gold as light, around the page's search box. */
     --value-glow: oklch(80% 0.15 88 / 0.4);
     --section-grade: var(--foil-lavender);
-    --section-shop: var(--foil-pink);
+    --section-sniper: var(--foil-pink);
     --section-flip: var(--verified);
     /* Movers: ember is the section's own color (its nav pill). The data colors are separate. */
     --section-movers: oklch(80% 0.13 50);
