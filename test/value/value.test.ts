@@ -103,6 +103,13 @@ test("not the card: another number, slabs (words between grader and grade too), 
         { kind: "graded", grader: "CGC", grade: "10", qualifier: null }), "other-grade");
 });
 
+test("PSA's label wording with no grader named is a slab, and a card number or count beside a condition isn't", () => {
+    const problem = (title: string, own = printing) => identityProblem(sale(200, "2026-12-01", { title }), own, raw("NM"));
+    for (const title of ["POKEMON 1999 CHARIZARD-HOLO #4 NM 7", "1999 Pokemon Game Charizard Holo #4 Mint 9", "Charizard-Holo #4 GEM MT 10"]) assert.equal(problem(title), "graded-as-raw", title);
+    for (const title of ["Charizard Holo Base Set NM 4/102", "Charizard 4/102 NM 7 pictures ungraded", "Charizard Base Set NM/LP", "Charizard 4/102 Near Mint 1999"]) assert.equal(problem(title), null, title);
+    assert.equal(problem("Pokemon Base Set Hitmonchan Holo NM 7", { ...printing, name: "Hitmonchan", number: "7/102" }), null);
+});
+
 test("Shining Charizard: a numbered NM/MT 6 label is not used as an ungraded Near Mint sale", () => {
     const card: CardPrinting = { ...printing, name: "Shining Charizard", number: "107/105", set: "Neo Destiny" };
     const listed = sale(2400, "2026-09-04", { title: "Shining Charizard 107/105 Neo Destiny 2002 Pokemon NM/MT 6 107/105 [eBay]" });
