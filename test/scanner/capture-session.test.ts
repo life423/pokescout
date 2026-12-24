@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildBundle, captureReducer, initialCapture, needsRetake, readyToSend, resumeCapture, stepIndex, type CaptureAction, type CaptureState } from "../../shared/scanner/capture-session.ts";
+import { buildBundle, captureReducer, initialCapture, readyToSend, resumeCapture, stepIndex, type CaptureAction, type CaptureState } from "../../shared/scanner/capture-session.ts";
 import { validateCaptureBundle } from "../../shared/scanner/capture-bundle.ts";
 import { shot } from "./fixtures.ts";
 
@@ -63,13 +63,11 @@ test("scanner session: a retake from review returns to review and counts the ret
     const blurry = shot("back", { quality: { ...shot("back").quality, verdict: "retake", issues: ["blurry"] } });
     let state = run(initialCapture("top-loader", false), { type: "start", at: AT }, { type: "take", shot: shot("front") }, { type: "take", shot: blurry });
     assert.equal(state.screen, "review");
-    assert.deepEqual(needsRetake(state), ["back"]);
     state = run(state, { type: "retake", kind: "back" });
     assert.equal(state.current, "back");
     state = run(state, { type: "take", shot: shot("back") });
     assert.equal(state.screen, "review");
     assert.equal(state.shots.back!.retakes, 1);
-    assert.deepEqual(needsRetake(state), []);
 });
 
 test("scanner session: back keeps photos: review when any are taken, setup when none", () => {

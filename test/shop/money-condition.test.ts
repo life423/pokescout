@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { assertCents, basisPoints, percent, roundDownClean, scaleDown, sum, usd } from "../../shared/shop/money.ts";
-import { bandLabel, bandName, conditionDoubt, conditionSourceLine, defaultBand, normalizeGrade, orderedRange, sameBand } from "../../shared/shop/condition.ts";
+import { bandLabel, bandName, conditionDoubt, normalizeGrade, orderedRange, sameBand } from "../../shared/shop/condition.ts";
 import { photo, raw, slab } from "./fixtures.ts";
 
 test("offers round down to numbers people say: $1 under $50, $5 under $500, $10 above", () => {
@@ -42,10 +42,8 @@ test("bands compare grade spellings, keep half grades apart and never mix raw wi
     assert.equal(bandName(raw("LP")), "Lightly Played");
 });
 
-test("a scan range prices at its worse end, in whichever order it arrives", () => {
+test("a scan range reads best to worst, in whichever order it arrives", () => {
     assert.deepEqual(orderedRange(["LP", "NM"]), ["NM", "LP"]);
-    assert.deepEqual(defaultBand(["LP", "NM"]), raw("LP"));
-    assert.deepEqual(defaultBand(["NM", "MP"]), raw("MP"));
     assert.throws(() => orderedRange(["NM", "XX" as "NM"]), RangeError);
 });
 
@@ -65,9 +63,3 @@ test("condition doubt: one photo, a range, a slab label and the buyer's own pick
     assert.throws(() => conditionDoubt(photo({ kind: "graded", grader: "XYZ" as "PSA", grade: "10" })), RangeError);
 });
 
-test("the condition source line says where the condition came from", () => {
-    assert.equal(conditionSourceLine(photo(raw("NM"))), "Near Mint, read from your photo");
-    assert.equal(conditionSourceLine(photo(raw("LP"), ["NM", "LP"])), "Near Mint or Lightly Played, read from your photo");
-    assert.equal(conditionSourceLine({ band: raw("NM"), range: null, source: "user" }), "Near Mint, chosen by you");
-    assert.equal(conditionSourceLine({ band: slab("PSA", "8"), range: null, source: "label" }), "PSA 8, read from the slab label");
-});

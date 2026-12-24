@@ -1,4 +1,5 @@
 import type { ConditionCode } from "../../shared/photo-grade.ts";
+import { median } from "../../shared/median.ts";
 
 // Shadow comparison only. The coefficients below are explicit starting assumptions,
 // not fitted to the audit cards. All three predictions are item-only USD.
@@ -15,10 +16,6 @@ export interface MarketAsk {
 }
 const cents = (v: number) => Math.round(v * 100);
 const round = (v: number) => cents(v) / 100;
-const median = (xs: number[]) => {
-    const sorted = [...xs].sort((a,b) => a-b);
-    return (sorted[Math.floor(xs.length/2)] + sorted[Math.floor((xs.length-1)/2)]) / 2;
-};
 const scale = (xs: number[]) => {
     const center = median(xs);
     return 1.4826 * median(xs.map(x => Math.abs(x - center)));

@@ -130,8 +130,6 @@ export const stepIndex = (state: CaptureState) => state.plan.findIndex(step => s
 export const canFinishEarly = (state: CaptureState) => state.screen === "shoot" && canFinish(state.plan, taken(state));
 export const readyToSend = (state: CaptureState) => state.screen === "review" && canFinish(state.plan, taken(state)) &&
     !(state.shots.front && repeatsOtherFace(state.shots, "front", state.shots.front.image.dataUrl));
-/** Photos the checks wanted retaken, in plan order. */
-export const needsRetake = (state: CaptureState) => state.plan.filter(step => state.shots[step.kind]?.quality.verdict === "retake").map(step => step.kind);
 
 export function buildBundle(state: CaptureState, details: { id: string; at: string; platform: CaptureBundle["client"]["platform"] }): CaptureBundle {
     const shots = state.plan.map(step => state.shots[step.kind]).filter((shot): shot is CapturedShot => !!shot);

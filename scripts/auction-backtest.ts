@@ -1,16 +1,17 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { estimateValue } from "../value/estimate.ts";
-import { titleCondition } from "../value/condition.ts";
-import { AUCTION_FACTOR } from "../../shared/auctions/predict.ts";
-import { FEATURES, auctionFeatures, pinball, quantileRegression, ridge, svdImpute, type Vector } from "../../shared/auctions/model.ts";
-import type { CheckedSale, SoldSale, ValueTarget } from "../../shared/market-value.ts";
+import { estimateValue } from "../server/value/estimate.ts";
+import { titleCondition } from "../server/value/condition.ts";
+import { AUCTION_FACTOR } from "../shared/auctions/predict.ts";
+import { FEATURES, auctionFeatures, pinball, quantileRegression, ridge, svdImpute, type Vector } from "../shared/auctions/model.ts";
+import type { CheckedSale, SoldSale, ValueTarget } from "../shared/market-value.ts";
+import { median } from "../shared/median.ts";
 
 // The auction backtest, rerunnable as saved sales grow. It replays each saved auction sale as a lookup on
 // the day it ended (only sales from earlier days), so nothing it scores could have been seen in advance.
 // Real sales are read from the local data directory and never leave it; the repository has only this code.
-//   node --import tsx server/auctions/backtest.ts [data dir] [cut date]
+//   node --import tsx scripts/auction-backtest.ts [data dir] [cut date]
 // Compares, on auctions ending on or after the cut, fit on the ones before it:
 //   plain      sold value × AUCTION_FACTOR (what the page shows), with a band from the earlier misses
 //   ridge      log(price ÷ value) on every feature (shared/auctions/model.ts), penalty picked on a later slice of the earlier data
@@ -25,10 +26,6 @@ const ALTERED = /\b(?:proxy|replica|custom|fan[\s-]?art|orica|fake|altered|trimm
 const LANGUAGE = /\b(?:japanese|japan|jpn|jp|korean|kor|chinese|german|french|italian|spanish|portuguese|thai|indonesian)\b/i;
 const SLAB = /\b(?:psa|cgc|bgs|beckett|sgc|tag|ace)\s*(?:gem\s*mint\s*|mint\s*)?\d{1,2}(?:\.5)?\b|\bgraded\b|\bslab/i;
 const dayBefore = (day: string) => new Date(Date.parse(day) - 86_400_000).toISOString().slice(0, 10);
-const median = (values: number[]) => {
-    const sorted = [...values].sort((a, b) => a - b), middle = Math.floor(sorted.length / 2);
-    return sorted.length % 2 ? sorted[middle]! : (sorted[middle - 1]! + sorted[middle]!) / 2;
-};
 const quantile = (values: number[], q: number) => { const sorted = [...values].sort((a, b) => a - b); return sorted[Math.floor(q * (sorted.length - 1))]!; };
 const dot = (a: Vector, b: Vector) => a.reduce((sum, value, i) => sum + value * b[i]!, 0);
 
