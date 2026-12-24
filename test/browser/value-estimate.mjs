@@ -124,7 +124,7 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
     await t.test("our price leads and fits at every width, with the chart beside it once there is room", async () => {
         const { page } = await open("types");
         const ours = page.locator("[class*=ours]").first();
-        assert.match(await ours.innerText(), /^Pokescout price\s+Lightly Played\s+\$[\d.]+\s+Buy It Now, today\s+\$[\d.]+\s+At auction\s+From 27 Buy It Now sales · newest Dec 20$/);
+        assert.match(await ours.innerText(), /^Pokescout price\s+Lightly Played\s+\$[\d.]+\s+Buy It Now, today\s+\$[\d.]+\s+At auction\s+From 27 Buy It Now sales · newest Dec 20\s+In a store\?$/);
         for (const width of [360, 390, 820, 1440, 2560]) {
             await page.setViewportSize({ width, height: 900 });
             assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "width " + width);
