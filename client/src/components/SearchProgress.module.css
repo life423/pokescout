@@ -64,6 +64,11 @@
 @keyframes arrive { from { opacity: 0; transform: translateX(-28px); } }
 @keyframes wash { 50% { opacity: .45; } }
 @keyframes ring { 50% { box-shadow: 0 0 0 2px var(--stage), 0 0 0 7px color-mix(in oklch, var(--stage) 18%, transparent); } }
+/* No answer came back: the card fades out with nothing said about it. The empty label line keeps it level with its neighbors. */
+.sheet li[data-verdict="left"] { padding-bottom: 26px; pointer-events: none; animation: fadeOut 220ms ease both, closeUp 280ms var(--ease-in-out) 220ms both; }
+.panel[data-has-picks] .sheet li[data-verdict="left"] { padding-bottom: 0; }
+@keyframes fadeOut { to { opacity: 0; } }
+@keyframes closeUp { to { width: 0; margin-right: -10px; } }
 @keyframes leave { 0%, 82% { max-width: 160px; margin-right: 0; opacity: 1; } 92% { max-width: 160px; margin-right: 0; opacity: 0; } to { min-width: 0; max-width: 0; margin-right: -10px; opacity: 0; } }
 
 .ruledOut { display: inline-flex; align-items: baseline; gap: 12px; }

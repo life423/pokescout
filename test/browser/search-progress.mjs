@@ -119,6 +119,11 @@ test("Find keeps a collector's condition and lands only newly kept photos on the
             await page.getByText("$12", { exact: true }).waitFor();
             assert.equal(await page.locator('[data-copy^="0:"]').count(), 5);
         }
+        // A ruled-out copy says why, then goes. One whose check gave no answer goes without a word.
+        await update(["pass", "busy", "fail", "left"]);
+        await page.locator('[data-photo-id="v1|2|0"]').getByText("Ruled out", { exact: true }).waitFor({ state: "attached" });
+        assert.equal((await page.locator('[data-photo-id="v1|3|0"]').allInnerTexts()).join("").trim(), "");
+        for (const id of [2, 3]) await page.locator(`[data-photo-id="v1|${id}|0"]`).waitFor({ state: "detached" });
         assert.deepEqual(errors, []);
         await page.close();
     }

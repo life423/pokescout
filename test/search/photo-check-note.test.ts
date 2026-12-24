@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { checkCounts, differsFromName, photoCheckNote, PHOTOS_MISSING, UNFINISHED } from "../../client/src/search-workflow.ts";
+import { checkCounts, differsFromName, photoCheckNote } from "../../client/src/search-workflow.ts";
 import { CONDITION_OUTSIDE_SEARCH } from "../../shared/listing-review.ts";
 import type { ListingReview } from "../../shared/listing-review.ts";
 import { parseCardSearch } from "../../server/search/card-search.ts";
@@ -27,10 +27,10 @@ test("the right card in another condition is ruled out for that, never left open
 });
 
 test("the progress strip gives each checked listing a calm, plain reason", () => {
-    assert.deepEqual(photoCheckNote({}), { verdict: "unchecked", note: UNFINISHED });
+    assert.deepEqual(photoCheckNote({}), { verdict: "left" });
     assert.deepEqual(photoCheckNote({ error: "The title says this card isn't in English.", screened: true, otherCard: true }), { verdict: "fail", note: "Not in English" });
     assert.deepEqual(photoCheckNote({ error: "The title names card 9/130, a different card.", screened: true, otherCard: true }), { verdict: "fail", note: "Different card" });
-    assert.deepEqual(photoCheckNote(review({ analysisOutcome: "no-usable-photos" })), { verdict: "unchecked", note: PHOTOS_MISSING });
+    assert.deepEqual(photoCheckNote(review({ analysisOutcome: "no-usable-photos" })), { verdict: "left" });
     assert.deepEqual(photoCheckNote(review({})), { verdict: "pass", note: "Your card" });
     assert.equal(photoCheckNote(review({ conditionAssessment: { condition: "near-mint" } as ListingReview["conditionAssessment"] })).note, "AI condition: Near mint");
     assert.equal(photoCheckNote(review({ conditionAssessment: { condition: "near-mint" } as ListingReview["conditionAssessment"] })).condition, "near-mint");
@@ -95,7 +95,7 @@ test("a slab set aside before its label read says why, never Skipped", () => {
     assert.equal(screened("The delivered price is outside your price range."), "Outside price range");
     assert.equal(screened("This offer can't be bought as listed."), "Doesn't fit your search");
     // A check that failed is still not a verdict on the copy.
-    assert.equal(photoCheckNote({ error: "This listing could not be checked.", offerChecked: false }).verdict, "unchecked");
+    assert.equal(photoCheckNote({ error: "This listing could not be checked.", offerChecked: false }).verdict, "left");
 });
 
 test("extra words around the card's name are not another card", () => {

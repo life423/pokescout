@@ -4,7 +4,6 @@ import { ruledOut, type CheckedPhoto, type PricedListing } from "../search-progr
 import { leftToCheck, type Spot } from "../cards-to-beat.ts";
 import { fallBack, largerPhoto } from "../listing-photo.ts";
 import { reducedMotion, useRolling } from "../motion.ts";
-import { PHOTOS_MISSING, UNFINISHED } from "../search-workflow.ts";
 import { InspectionLens } from "./InspectionLens.tsx";
 import { CardsToBeat } from "./CardsToBeat.tsx";
 import styles from "./SearchProgress.module.css";
@@ -36,8 +35,8 @@ function checkedCount(stage: SearchStage, planned: number, identified: number, m
 }
 
 /** How long a ruled-out photo plays its exit before it settles into the tray. */
-/** A ruled-out copy stays long enough to read its reason. The stylesheet's leaving animation takes as long. */
-const LEAVE_MS = 2600, SHEET_SIZE = 14;
+/** A ruled-out copy stays long enough to read its reason. One whose check gave no answer just fades out. The stylesheet's leaving animations take as long. */
+const LEAVE_MS = 2600, QUIET_LEAVE_MS = 500, SHEET_SIZE = 14;
 /** Whole dollars from $1,000 up, so a $15,000 copy fits under its thumbnail. */
 const money = (value: number) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: value >= 1000 ? 0 : 2 }).format(value);
 
@@ -49,8 +48,8 @@ function useSettled(photos: CheckedPhoto[]) {
     useEffect(() => {
         for (const photo of photos) {
             const key = `${photo.id}:${photo.verdict}`;
-            if (!ruledOut(photo) || photo.filed || settled.has(key) || timers.current.has(key)) continue;
-            timers.current.set(key, window.setTimeout(() => { timers.current.delete(key); setSettled(previous => new Set(previous).add(key)); }, LEAVE_MS));
+            if (!ruledOut(photo) && photo.verdict !== "left" || photo.filed || settled.has(key) || timers.current.has(key)) continue;
+            timers.current.set(key, window.setTimeout(() => { timers.current.delete(key); setSettled(previous => new Set(previous).add(key)); }, ruledOut(photo) ? LEAVE_MS : QUIET_LEAVE_MS));
         }
     }, [photos, settled]);
     useEffect(() => () => { for (const timer of timers.current.values()) clearTimeout(timer); }, []);
@@ -97,12 +96,11 @@ export function SearchProgress({ graded, stage, found, planned, identified, matc
     const ruledOutCount = photos.filter(ruledOut).length;
     const reviewing = photos.filter(photo => photo.verdict === "busy").length;
     // The lens follows the newest card under review; between reviews it holds the last verdict.
-    const lensPhoto = useLensPhoto(hasPicks ? [] : photos);
+    const lensPhoto = useLensPhoto(hasPicks ? [] : photos.filter(photo => photo.verdict !== "left"));
     const prices = new Map(listings.map(listing => [listing.id, listing]));
     const taskLabel = (photo: CheckedPhoto) => photo.look === "identity" ? "Identify" : photo.look === "label" ? "Label" : "Condition";
     const priceLabel = (photo: CheckedPhoto) => {
         if (photo.verdict === "busy") return taskLabel(photo);
-        if (photo.verdict === "unchecked" && (photo.note === UNFINISHED || photo.note === PHOTOS_MISSING)) return photo.note;
         if (photo.verdict === "unchecked" && photo.look === "identity") return "Next up";
         const listing = prices.get(photo.id);
         if (photo.verdict === "unchecked") return listing ? money(listing.price) : "Checked";
@@ -137,9 +135,9 @@ export function SearchProgress({ graded, stage, found, planned, identified, matc
         {photos.length > 0 && <div className={styles.inspection}>
             <div className={styles.listings}>
                 <ul data-inspection-row className={styles.sheet} aria-label="Seller photos being checked">
-                    {sheet.map(photo => <li key={photo.id} data-photo-id={photo.id} {...hover(photo)} data-verdict={photo.verdict} data-look={photo.look} data-unquoted={prices.get(photo.id)?.delivered === false || undefined} data-lensed={photo === lensPhoto && photo.verdict === "busy" || undefined}>
+                    {sheet.map(photo => <li key={photo.id} data-photo-id={photo.id} {...photo.verdict !== "left" && hover(photo)} data-verdict={photo.verdict} data-look={photo.look} data-unquoted={prices.get(photo.id)?.delivered === false || undefined} data-lensed={photo === lensPhoto && photo.verdict === "busy" || undefined}>
                         <span className={styles.thumb}>{thumbnail(photo)}</span>
-                        <span className={styles.label}>{priceLabel(photo)}</span>
+                        {photo.verdict !== "left" && <span className={styles.label}>{priceLabel(photo)}</span>}
                     </li>)}
                 </ul>
             </div>

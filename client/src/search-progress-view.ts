@@ -2,10 +2,11 @@
 
 export type Look = "identity" | "condition" | "label";
 export type InspectedArea = "corners" | "edges" | "centering" | "surface";
-/** pass: still in the running; fail: set aside; unchecked: still open, waiting for its next check or for a detail its photos leave out (never ruled out).
+/** pass: still in the running; fail: set aside; unchecked: still open, waiting for its next check or for a detail its photos leave out (never ruled out);
+ * left: its check gave no answer, so it leaves the row with no label and no count.
  * look says what the AI is reading while the photo is busy; findings are the AI condition per area once it has read them. */
 export interface CheckedPhoto {
-    id: string; image: string; title?: string; verdict: "busy" | "pass" | "fail" | "unchecked"; look: Look; note?: string;
+    id: string; image: string; title?: string; verdict: "busy" | "pass" | "fail" | "unchecked" | "left"; look: Look; note?: string;
     findings?: Partial<Record<InspectedArea, string>>;
     /** Passed its last check and is back for another: still in the running, so it keeps its place in cards to beat. */
     kept?: boolean;

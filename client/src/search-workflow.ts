@@ -134,18 +134,14 @@ function photographedEdition(review: ListingReview): string | undefined {
     const value = review.resolvedIdentity?.find(item => item.field === "edition" && item.source === "photo")?.value ?? "";
     return /shadowless/i.test(value) ? "Shadowless" : /unlimited/i.test(value) ? "Unlimited" : /1st|first/i.test(value) ? "1st Edition" : undefined;
 }
-/** A check that ended without an answer. It says nothing about the copy. */
-export const UNFINISHED = "Check didn't finish";
-export const PHOTOS_MISSING = "Photos won't load";
-
 /** Display only: the progress strip's state and its calm one-line reason for one checked listing. */
-export function photoCheckNote(entry: ReviewEntry): { verdict: "pass" | "fail" | "unchecked"; note: string; condition?: string; findings?: Partial<Record<InspectedArea, string>> } {
+export function photoCheckNote(entry: ReviewEntry): { verdict: "pass" | "fail" | "unchecked" | "left"; note?: string; condition?: string; findings?: Partial<Record<InspectedArea, string>> } {
     const review = entry.result;
     if (entry.otherCard && !review) return { verdict: "fail", note: /isn't in English/.test(entry.error ?? "") ? "Not in English" : "Different card" };
     // A slab Find set aside on purpose was decided, not skipped.
     if (entry.screened && !review) return { verdict: "fail", note: ruledOutLabel(entry.error) };
-    if (entry.unresolvedStage || !review || review.analysisOutcome === "invalid-response") return { verdict: "unchecked", note: UNFINISHED };
-    if (review.analysisOutcome === "no-usable-photos") return { verdict: "unchecked", note: PHOTOS_MISSING };
+    // The check ended without an answer, which says nothing about the copy, so it leaves the row without a word.
+    if (entry.unresolvedStage || !review || review.analysisOutcome === "invalid-response" || review.analysisOutcome === "no-usable-photos") return { verdict: "left" };
     if (review.conditionStatus === "not-required") {
         const label = review.slabLabel;
         return label && review.eligibleForComparison ? { verdict: "pass", note: `${label.grader} ${label.grade}` }
