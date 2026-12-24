@@ -18,6 +18,7 @@ test("every page names itself in the browser tab, and a phone's tabs never cover
         if (url.origin !== new URL(origin).origin) return route.abort();
         if (url.pathname === "/") return route.fulfill({ contentType: "text/html", body: '<meta name="viewport" content="width=device-width,initial-scale=1"><main id="root"></main>' });
         if (url.pathname === "/api/flips/search") return route.fulfill({ json: market });
+        if (url.pathname.startsWith("/api/training/")) return route.fulfill({ json: { folder: null, crops: [] } });
         if (url.pathname.startsWith("/api/")) return route.fulfill({ json: { mode: "off", zip: "12345", signInRequired: true, searches: null, available: true, costUsd: 0, flips: true, isAdmin: true,
             account: { email: "tester@example.com", name: "Tester", picture: null } } });
         return route.continue();
@@ -49,6 +50,8 @@ test("every page names itself in the browser tab, and a phone's tabs never cover
         if (tab === "Movers") await page.getByRole("button", { name: "Menu", exact: true }).tap();
         await (tab === "Movers" ? page : tabs).getByRole("button", { name: tab }).tap();
         await titled(title);
+        // The fixture's own root is a main too.
+        assert.equal(await page.locator("#root main").count(), 1, `${title} has one main landmark`);
         await clear(title, page.locator("footer").last());
     }
     await page.goBack();
@@ -58,10 +61,20 @@ test("every page names itself in the browser tab, and a phone's tabs never cover
         await page.getByRole("button", { name: "Menu", exact: true }).tap();
         await page.getByRole("button", { name: item, exact: true }).tap();
         await titled(item);
+        if (item === "Training photos") {
+            await page.getByText("No training folder on this computer.").waitFor();
+            assert.equal(await page.getByText("cards:intake").count(), 0, "a site without the folder shows no commands");
+        }
     }
     // A full list of flips, too.
     await open("?view=flip&q=Delta+Reign");
     await page.getByRole("heading", { level: 1, name: /flips in/ }).waitFor();
     await titled("Flip a card");
     await clear("Flip's list", page.locator("button[data-card], [data-card]").last());
+    // Flip's lit tab goes back to its start page, and Back returns to the list.
+    await tabs.getByRole("button", { name: "Flip" }).tap();
+    await page.getByRole("heading", { level: 3, name: "Or start with a set" }).waitFor();
+    assert.equal(new URL(page.url()).searchParams.get("q"), null);
+    await page.goBack();
+    await page.getByRole("heading", { level: 1, name: /flips in/ }).waitFor();
 });

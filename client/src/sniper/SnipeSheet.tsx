@@ -94,7 +94,7 @@ export function SnipeSheet({ mode, initialUrl = "", value = null, groups = [], q
     return <div className={styles.sheet}>
         <form className={styles.lookup} onSubmit={preview}>
             <label className={styles.field}>{mode === "sandbox" ? "eBay Sandbox auction link" : "eBay auction link or item number"}
-                <input value={url} disabled={!!working} placeholder={mode === "sandbox" ? "https://www.sandbox.ebay.com/itm/…" : "Paste an eBay auction link"}
+                <input value={url} disabled={!!working} placeholder={mode === "sandbox" ? "Paste a sandbox link" : "Paste an eBay auction link"}
                     onChange={event => { setUrl(event.target.value); setQuote(null); setError(""); }} />
             </label>
             <button className={quote || quiet ? styles.button : styles.primary} type="submit" disabled={!!working || !url.trim() || wrongKind}>{working === "preview" ? "Checking…" : "Check auction"}</button>

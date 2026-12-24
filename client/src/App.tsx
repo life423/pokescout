@@ -61,6 +61,8 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
     // A card Movers opened in Check value; any nav click clears it, and one on Check value itself starts that page over.
     const [valueSearch, setValueSearch] = useState<ValueStart>(savedValue);
     const [valueStart, setValueStart] = useState(0);
+    // Flip's own nav button starts that page over too, when a search or card is open on it.
+    const [flipStart, setFlipStart] = useState(0);
     // A card Movers asked Find a card to search for; each one remounts the search and runs it once.
     const [findSearch, setFindSearch] = useState<{ query: string; at: number } | undefined>();
     const [view, setView] = useState<View>(() => {
@@ -69,12 +71,13 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
     });
     /** Opens a page as a step Back can undo. `value` and `card` are what Check value should look up. */
     function openPage(next: View, { value, card }: ValueStart = {}) {
-        const url = new URL(window.location.href);
+        const url = new URL(window.location.href), leavesFlip = next === "flip" && next === view && url.searchParams.has("q");
         for (const name of ["view", "q", "card"]) url.searchParams.delete(name);
         // A card opened from Check value's own start screen is a step too, so Back returns to that screen.
-        if (next !== view || value && value !== valueSearch.value) pushEntry(url, { view: next, value, card, movers: undefined });
+        if (next !== view || leavesFlip || value && value !== valueSearch.value) pushEntry(url, { view: next, value, card, movers: undefined });
         else if (value !== valueSearch.value) window.history.replaceState({ ...entryState(), value, card }, "", url);
         if (next === "value" && next === view && !value) setValueStart(count => count + 1);
+        if (leavesFlip) setFlipStart(count => count + 1);
         setValueSearch({ value, card }); setView(next);
         window.scrollTo({ top: 0 });
     }
@@ -192,7 +195,7 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
                 <PageBoundary key={page}>
                 {page === "value" && <ValueLookup key={`${valueStart} ${valueSearch.value ?? ""}`} initialQuery={valueSearch.value} initialCard={valueSearch.card}
                     start={<MoversPreview onOpen={showValue} onSeeAll={() => openPage("movers")} />} />}
-                {page === "flip" && <FlipPage />}
+                {page === "flip" && <FlipPage key={flipStart} />}
                 {page === "movers" && <MoversPage onCheckValue={showValue}
                     onFindCard={row => { setFindSearch({ query: valueQuery(row), at: Date.now() }); openPage("search"); }} />}
                 {page === "admin" && <AdminPanel onChange={refreshAccount} />}

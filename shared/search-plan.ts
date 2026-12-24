@@ -20,7 +20,7 @@ export interface CatalogChoice {
     imageEdition?: "first-edition" | "unlimited" | "shadowless";
     fallbackImageEdition?: "first-edition" | "unlimited" | "shadowless";
     /** Display only. Never used for listing identification, condition or price. */
-    referenceImage?: { url: string; edition: NonNullable<CatalogChoice["edition"]>; finish: CatalogChoice["finishes"][number] };
+    referenceImage?: { url: string; edition: NonNullable<CatalogChoice["edition"]>; finish: CatalogChoice["finishes"][number]; /** Made by us from another edition's scan, not scanned from a card of this one. */ made?: true };
     provider?: "PKMNPrices" | "TCGdex";
     /** Additional catalog evidence used to resolve a missing year or finish. */
     metadataSourceUrl?: string;

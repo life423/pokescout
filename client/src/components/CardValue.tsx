@@ -257,6 +257,7 @@ function Estimates({ edition, target, current, rawAnswer, tcgplayer, error, onRe
     edition: string; target: ValueTarget; current: CardValue | null; rawAnswer: CardValue | null; tcgplayer: Prices | null; error: string | null; onRetry: () => void;
 }) {
     const label = targetLabel(target), key = targetKey(target);
+    const wrong = tcgplayer ? wrongPrices(tcgplayer, (current ?? rawAnswer)?.conditions) : [];
     let tcg: React.ReactNode;
     if (target.kind === "graded") tcg = <p className={styles.none}>TCGplayer doesn't price graded cards.</p>;
     else if (!tcgplayer) tcg = <div className={styles.placeholder} role="img" aria-label="Loading TCGplayer's prices" />;
@@ -264,7 +265,7 @@ function Estimates({ edition, target, current, rawAnswer, tcgplayer, error, onRe
         const mixed = rawAnswer ? mixedPrice(tcgplayer, rawAnswer.mix) : null;
         const sorted = tcgplayer.map(row => row.price).sort((a, b) => a - b);
         tcg = mixed !== null ? <><p className={styles.price} key={"t" + key} data-reveal>{money(mixed)}</p>
-                <p className={styles.basis} title={mixText(rawAnswer!.mix)}>{wrongPrices(tcgplayer).some(condition => rawAnswer!.mix[condition]) ? "One of TCGplayer's prices for this card looks wrong" : "Market price for the same condition mix"}</p></>
+                <p className={styles.basis} title={mixText(rawAnswer!.mix)}>{wrong.some(condition => rawAnswer!.mix[condition]) ? "One of TCGplayer's prices for this card looks wrong" : "Market price for the same condition mix"}</p></>
             : sorted.length && sorted[0] === sorted.at(-1) ? <><p className={styles.price}>{money(sorted[0]!)}</p>
                 <p className={styles.basis}>Market price · {tcgplayer.length === 1 ? CONDITION_NAMES[tcgplayer[0]!.condition] : "All listed conditions"}</p></>
             : sorted.length ? <><p className={styles.price} key="t-range">{money(sorted[0]!)} – {money(sorted.at(-1)!)}</p>
@@ -273,7 +274,7 @@ function Estimates({ edition, target, current, rawAnswer, tcgplayer, error, onRe
     } else {
         const row = tcgplayer.find(item => item.condition === target.condition);
         tcg = row ? <><p className={styles.price} key={"t" + key} data-reveal>{money(row.price)}</p>
-                {wrongPrices(tcgplayer).includes(row.condition) && <p className={styles.basis}>This price looks wrong</p>}</>
+                {wrong.includes(row.condition) && <p className={styles.basis}>This price looks wrong</p>}</>
             : <p className={styles.none}>No {label} price</p>;
     }
     const estimate = current?.estimate;
@@ -638,7 +639,7 @@ function Sources({ value, tcgplayer, tcgSales }: { value: CardValue; tcgplayer: 
     const [tab, setTab] = useState<"tcgplayer" | "ebay">("ebay");
     const counted = value.sales.filter(sale => sale.counted);
     const what = targetLabel(value.target);
-    const wrong = wrongPrices(tcgplayer);
+    const wrong = wrongPrices(tcgplayer, value.conditions);
     const asOf = tcgplayer.map(row => row.asOf).filter(Boolean).sort().at(-1);
     return <section className={styles.sources} aria-label="Sources">
         <h3 className={styles.sourcesTitle}>Sources</h3>

@@ -340,8 +340,9 @@ test("audit fixes: hit points don't hide a condition, another Pokemon under an e
     assert.equal(parseConditionPrices(detail, "Holofoil")[0]!.price, 1000);
 });
 
-test("a price over four times the next condition down is marked, on the side fewer prices agree with", () => {
-    const wrong = (values: [string, number][]) => wrongPrices(values.map(([condition, price]) => ({ condition, price })) as Parameters<typeof wrongPrices>[0]);
+test("the fewest prices that keep the rest in step with each other are marked, whichever way they are off", () => {
+    const wrong = (values: [string, number][], sold: [string, number | null, number][] = []) => wrongPrices(values.map(([condition, price]) => ({ condition, price })) as Parameters<typeof wrongPrices>[0],
+        sold.map(([condition, price, salesUsed]) => ({ condition, price, salesUsed })) as Parameters<typeof wrongPrices>[1]);
     assert.deepEqual(wrong([["NM", 3699.99], ["LP", 4799.87], ["MP", 470], ["HP", 294], ["DMG", 246]]), ["NM", "LP"]);
     assert.deepEqual(wrong([["DMG", 1], ["HP", 80], ["MP", 100], ["LP", 120], ["NM", 200]]), ["DMG"]);
     assert.deepEqual(wrong([["NM", 900], ["LP", 100]]), ["NM"]);
@@ -349,4 +350,23 @@ test("a price over four times the next condition down is marked, on the side few
     assert.deepEqual(wrong([["NM", 300], ["LP", 246], ["MP", 244], ["HP", 285]]), []);
     assert.deepEqual(wrong([["NM", 300]]), []);
     assert.deepEqual(wrong([]), []);
+    // One price in the middle, too high or too low, is marked alone.
+    assert.deepEqual(wrong([["NM", 800], ["LP", 640], ["MP", 4800], ["HP", 294], ["DMG", 246]]), ["MP"]);
+    assert.deepEqual(wrong([["NM", 800], ["LP", 6400], ["MP", 470], ["HP", 294], ["DMG", 246]]), ["LP"]);
+    assert.deepEqual(wrong([["NM", 80], ["LP", 640], ["MP", 470], ["HP", 294], ["DMG", 246]]), ["NM"]);
+    // A real card: Heavily Played stood at $48 for months, below Damaged, and was later corrected to $185.
+    assert.deepEqual(wrong([["NM", 350], ["LP", 174.97], ["MP", 225], ["HP", 48.24], ["DMG", 85.85]]), ["HP"]);
+    // The widest real gap from Near Mint to Damaged in a year was nine times.
+    assert.deepEqual(wrong([["NM", 900], ["DMG", 100]]), []);
+});
+
+test("a price far over what copies sell for on eBay is marked, once enough have sold", () => {
+    const wrong = (price: number, sold: number | null, salesUsed: number) => wrongPrices([{ condition: "NM", price }], [{ condition: "any", price: 1, salesUsed: 50 }, { condition: "NM", price: sold, salesUsed }]);
+    assert.deepEqual(wrong(3700, 800, 3), ["NM"]);
+    assert.deepEqual(wrong(3700, 800, 2), [], "two sales say too little");
+    assert.deepEqual(wrong(3700, null, 0), []);
+    assert.deepEqual(wrong(1600, 800, 30), [], "twice the sales is still possible");
+    assert.deepEqual(wrong(20, 4, 30), [], "a few dollars either way is not a mistake");
+    // The price sales overrule no longer counts against the others.
+    assert.deepEqual(wrongPrices([{ condition: "NM", price: 900 }, { condition: "LP", price: 700 }, { condition: "MP", price: 100 }], [{ condition: "NM", price: 200, salesUsed: 9 }, { condition: "LP", price: 150, salesUsed: 9 }]), ["NM", "LP"]);
 });

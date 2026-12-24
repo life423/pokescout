@@ -163,8 +163,12 @@ export async function photoForPrinting(card: { name: string; number: string; set
     return printingPhoto({ ...card, imageEdition: shows ?? undefined }, edition);
 }
 
+/** How long a search for any edition waits for its picture's edition. A slower first look still finishes, is logged and is saved for next time. */
+const ANY_EDITION_WAIT = 600;
+
 /** Labels each catalog photo of a multi-edition card with the edition it shows. A failed check
- * leaves the photo unlabeled, and an unlabeled photo is never shown for a specific edition. */
+ * leaves the photo unlabeled, and an unlabeled photo is never shown for a specific edition.
+ * Any edition is pictured as Unlimited, so a stamped photo is logged there too. */
 export async function withCatalogPhotoEditions(choices: CatalogChoice[], signal?: AbortSignal,
     read: (url: string, signal?: AbortSignal) => Promise<PhotoReading | null> = readPhoto,
     edition?: string, backup = backupCatalogPhoto, log: LogWrongEdition = logWrongEdition): Promise<CatalogChoice[]> {
@@ -176,10 +180,8 @@ export async function withCatalogPhotoEditions(choices: CatalogChoice[], signal?
             return null;
         }
     };
-    return Promise.all(choices.map(async card => {
-        // An unrestricted search does not need a paid edition check at all.
-        if (!edition || edition === "any" || !isTwoEditionSet(card.set) ||
-            card.referenceImage?.edition === edition || catalogPhotosForEdition(card, edition).some(isVerifiedCatalogPhoto)) return card;
+    const check = async (card: CatalogChoice, edition: string): Promise<CatalogChoice> => {
+        if (card.referenceImage?.edition === edition || catalogPhotosForEdition(card, edition).some(isVerifiedCatalogPhoto)) return card;
         signal?.throwIfAborted();
         const imageEdition = card.imageEdition ?? await label(card.set, card.image);
         signal?.throwIfAborted();
@@ -200,5 +202,13 @@ export async function withCatalogPhotoEditions(choices: CatalogChoice[], signal?
         }
         return { ...card, ...(imageEdition && { imageEdition }), ...(fallbackImage && { fallbackImage }),
             ...(fallbackImageEdition && { fallbackImageEdition }) };
+    };
+    return Promise.all(choices.map(async card => {
+        if (!edition || !isTwoEditionSet(card.set) || edition === "any" && card.edition) return card;
+        if (edition !== "any") return check(card, edition);
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const late = new Promise<CatalogChoice>(resolve => { timer = setTimeout(() => resolve(card), ANY_EDITION_WAIT); });
+        try { return await Promise.race([check(card, "unlimited").catch(() => card), late]); }
+        finally { clearTimeout(timer); }
     }));
 }
