@@ -122,7 +122,7 @@ test("Large screens show every page in the bar with no menu; smaller ones keep t
     assert.deepEqual(errors, []);
 });
 
-test("On a phone the bar floats clear of the edges, its patch sits behind the open tab, and only that tab's icon is lit", async t => {
+test("On a phone both bars are see-through, taps between the tabs reach the page, and only the open tab's icon is lit", async t => {
     const server = await fixtureServer(t);
     const browser = await chromium.launch({ channel: "chrome" });
     t.after(() => browser.close());
@@ -153,20 +153,21 @@ test("On a phone the bar floats clear of the edges, its patch sits behind the op
         await page.waitForTimeout(400);
         const look = await tabs.evaluate(nav => {
             const paint = color => { const probe = document.createElement("i"); probe.style.color = `var(${color})`; nav.append(probe); const value = getComputedStyle(probe).color; probe.remove(); return value; };
-            const open = nav.querySelector("[aria-current]"), patch = nav.querySelector("span").getBoundingClientRect(), tab = open.getBoundingClientRect(), bar = nav.getBoundingClientRect();
+            const open = nav.querySelector("[aria-current]"), bar = nav.getBoundingClientRect();
             const icons = [...nav.querySelectorAll("button svg")].map(svg => getComputedStyle(svg).color === paint("--primary"));
-            const corner = document.querySelector("header [aria-label=History]").parentElement;
-            return { offTab: Math.max(Math.abs(patch.x - tab.x), Math.abs(patch.right - tab.right)), margins: [bar.left, innerWidth - bar.right, innerHeight - bar.bottom].map(Math.round),
-                lit: icons.filter(Boolean).length, openLit: getComputedStyle(open.querySelector("svg")).color === paint("--primary"), filled: !!open.querySelector("svg [fill=currentColor]"),
-                small: Math.min(...[...nav.querySelectorAll("button"), ...corner.querySelectorAll("button")].map(button => Math.min(button.offsetWidth, button.offsetHeight))),
-                matches: ["backgroundColor", "backdropFilter"].every(part => getComputedStyle(corner)[part] === getComputedStyle(nav)[part]) };
+            const corner = [...document.querySelector("header [aria-label=History]").parentElement.querySelectorAll("button")];
+            return { edges: [bar.left, innerWidth - bar.right, innerHeight - bar.bottom].map(Math.round), solid: getComputedStyle(nav).backgroundColor,
+                fadeTaps: nav.contains(document.elementFromPoint(innerWidth / 2, bar.top + 10)),
+                lit: icons.filter(Boolean).length, openLit: getComputedStyle(open.querySelector("svg")).color === paint("--primary"),
+                small: Math.min(...[...nav.querySelectorAll("button"), ...corner].map(button => Math.min(button.offsetWidth, button.offsetHeight))),
+                corner: corner.every(button => getComputedStyle(button).backgroundColor === paint("--bar-button")) };
         });
-        assert.ok(look.offTab <= 0.5, `${name}: the patch is behind its tab ${look.offTab}`);
-        assert.deepEqual(look.margins, [16, 16, 10], `${name}: the bar clears every edge`);
+        assert.deepEqual(look.edges, [0, 0, 0], `${name}: the bar fades into the bottom of the screen`);
+        assert.equal(look.solid, "rgba(0, 0, 0, 0)", `${name}: the bar has no box`);
+        assert.ok(!look.fadeTaps, `${name}: the fade above the tabs doesn't swallow taps`);
         assert.ok(look.lit === 1 && look.openLit, `${name}: only the open tab's icon is lit`);
-        assert.equal(look.filled, name !== "Flip", `${name}: the open icon is filled in, except Flip's arrows, which have no inside`);
         assert.ok(look.small >= 44, `${name}: every button is big enough to tap (${look.small})`);
-        assert.ok(look.matches, `${name}: the header's buttons are the bar's own material`);
+        assert.ok(look.corner, `${name}: the header's buttons are see-through too`);
     }
     // The header's menu opens over the page, not under it.
     await page.getByRole("button", { name: "Menu", exact: true }).click();

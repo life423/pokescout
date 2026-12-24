@@ -128,10 +128,8 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
         if (!nav) return;
         const place = () => {
             const active = nav.querySelector<HTMLElement>('[aria-current="page"]');
-            // Whole-pixel offsets would leave it a hair off tabs that share the bar's width evenly.
-            const bar = nav.getBoundingClientRect(), tab = active?.getBoundingClientRect() ?? { left: bar.left, width: 0 };
-            nav.style.setProperty("--nav-x", `${tab.left - bar.left}px`);
-            nav.style.setProperty("--nav-w", `${tab.width}px`);
+            nav.style.setProperty("--nav-x", `${active?.offsetLeft ?? 0}px`);
+            nav.style.setProperty("--nav-w", `${active?.offsetWidth ?? 0}px`);
         };
         place();
         const resized = new ResizeObserver(place);
