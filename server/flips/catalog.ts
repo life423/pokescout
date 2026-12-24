@@ -90,29 +90,38 @@ async function popularCatalog(batch: number, get: CatalogDependencies["get"], po
     return { label: "popular cards", target: { kind: "raw" }, cards: byWorth(cards), ...(missed > 0 && { partial: true }), ...(from + FLIP_CARDS < all.length && { next: popularQuery(batch + 1) }) };
 }
 
+/** The sets a name means, with the subsets that came in the same packs. */
+export async function namedSets(text: string, get: CatalogDependencies["get"]): Promise<{ sets: Row[]; label: string }> {
+    // "Celebrations: Classic Collection" keeps both halves here; elsewhere the part before a colon is a set code.
+    const names = (name: string) => [setKey(name), setKey(name.replace(/:/g, " "))];
+    // The catalog may keep the short name ("Expedition") or leave out the series ("Dragon" for "EX Dragon").
+    const written = [...new Set([...setSearchNames(text), ...setSearchNames(text.replace(/^ex\s+/i, ""))])], keys = written.map(setKey);
+    const wanted = keys.flatMap(key => [key, ...SUBSETS.map(subset => `${key} ${subset}`)]);
+    for (const name of written) {
+        const sets = rows(await get("/sets?" + new URLSearchParams({ name, language: "English", per_page: "8", page: "1" }), 24 * 7))
+            .filter(set => typeof set.name === "string" && names(set.name).some(key => wanted.includes(key)));
+        if (sets.length) return { sets, label: String((sets.find(set => keys.includes(setKey(set.name))) ?? sets[0]!).name).replace(/^[a-z0-9]+:\s*/i, "") };
+    }
+    return { sets: [], label: text };
+}
+/** Those sets' cards worth flipping, each set's most valuable first. The box's card picker asks the same thing, so a search after it reads what was saved. */
+export async function valuableCards(sets: readonly Row[], get: CatalogDependencies["get"]): Promise<Row[]> {
+    const lists = await Promise.all(sets.map(set => get("/cards?" + new URLSearchParams({ set_id: String(set.id), language: "English", currency: "usd",
+        condition: "Near Mint", min_price: String(MIN_CARD_PRICE), sort: "price_desc", per_page: String(Math.ceil(FLIP_CARDS / sets.length)), page: "1" }), 24)));
+    return lists.flatMap(rows);
+}
+
 export async function flipCatalog(query: string, signal?: AbortSignal, { get, find, printings: exact, popular }: CatalogDependencies = { popular: popularCards, get: pkmnPricesGet, find: findCardForValue, printings: printingOptions }): Promise<FlipCatalog> {
     const batch = popularBatch(query);
     if (batch !== null) return popularCatalog(batch, get, popular, signal);
     const slab = typedSlab(query), text = query.replace(SLAB_TEXT, " ").replace(/\s+/g, " ").trim();
     let target: FlipKind = slab ? { kind: "graded", ...slab, qualifier: null } : { kind: "raw" };
-    // "Celebrations: Classic Collection" keeps both halves here; elsewhere the part before a colon is a set code.
-    const names = (name: string) => [setKey(name), setKey(name.replace(/:/g, " "))];
-    // The catalog may keep the short name ("Expedition") or leave out the series ("Dragon" for "EX Dragon").
-    const written = [...new Set([...setSearchNames(text), ...setSearchNames(text.replace(/^ex\s+/i, ""))])], keys = written.map(setKey);
-    const wantedSets = keys.flatMap(key => [key, ...SUBSETS.map(subset => `${key} ${subset}`)]);
-    let sets: Row[] = [];
-    for (const name of written) {
-        sets = rows(await get("/sets?" + new URLSearchParams({ name, language: "English", per_page: "8", page: "1" }), 24 * 7))
-            .filter(set => typeof set.name === "string" && names(set.name).some(key => wantedSets.includes(key)));
-        if (sets.length) break;
-    }
+    const { sets, label: setName } = await namedSets(text, get);
     signal?.throwIfAborted();
     let label = query, ids: number[], wanted: ((entry: FlipPrinting) => boolean) | null = null;
     if (sets.length) {
-        label = String((sets.find(set => keys.includes(setKey(set.name))) ?? sets[0]!).name).replace(/^[a-z0-9]+:\s*/i, "");
-        const lists = await Promise.all(sets.map(set => get("/cards?" + new URLSearchParams({ set_id: String(set.id), language: "English", currency: "usd",
-            condition: "Near Mint", min_price: String(MIN_CARD_PRICE), sort: "price_desc", per_page: String(Math.ceil(FLIP_CARDS / sets.length)), page: "1" }), 24)));
-        ids = lists.flatMap(list => rows(list).map(row => row.id as number));
+        label = setName;
+        ids = (await valuableCards(sets, get)).map(row => row.id as number);
     } else {
         // "Umbreon VMAX 215/203" already says which card; anything looser goes to the finder, which may use AI.
         const typed = /^(.*?\S)\s+#?([a-z]*\d+[a-z]*\s*\/\s*[a-z]*\d+[a-z]*)$/i.exec(text);

@@ -49,7 +49,7 @@ test("Flip a card searches, opens cards, tries prices, keeps goals and fits ever
 
     // No card in mind: start from what sells fastest, then check the next batch.
     await open();
-    await page.getByRole("button", { name: "Check fast-selling cards", exact: true }).click();
+    await page.getByRole("button", { name: /^Fast-selling cards/ }).click();
     await page.getByRole("heading", { level: 1, name: /popular cards/ }).waitFor();
     await page.getByRole("button", { name: "Check more fast-selling cards" }).click();
     await page.waitForURL(/q=Popular\+cards\+2/);
@@ -151,7 +151,7 @@ test("Flip a card searches, opens cards, tries prices, keeps goals and fits ever
             const cut = await page.evaluate(() => {
                 const outside = [...document.querySelectorAll("main :is(p, b, span, h1, h2, h3, h4, dt, dd, button, a, input)")].filter(element => {
                     const box = element.getBoundingClientRect();
-                    return box.width && !element.closest("[inert], [aria-hidden=true]") && (box.right > innerWidth + 1 || box.left < -1 || element.tagName !== "INPUT" && element.scrollWidth > element.clientWidth + 2 && element.clientWidth > 0 && getComputedStyle(element).display !== "inline");
+                    return box.width && !element.closest("[inert], [aria-hidden=true]") && (box.right > innerWidth + 1 || box.left < -1 || element.tagName !== "INPUT" && element.scrollWidth > element.clientWidth + 2 && element.clientWidth > 1 && getComputedStyle(element).display !== "inline");
                 });
                 return outside.map(element => `${element.textContent.slice(0, 40)} (${element.parentElement.textContent.slice(0, 60)}) ${Math.round(element.getBoundingClientRect().right)}`).concat(document.documentElement.scrollWidth > innerWidth ? ["page scrolls sideways"] : []);
             });

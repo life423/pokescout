@@ -8,8 +8,8 @@ export interface SearchPrompt { kind: Exclude<ChoiceKind, "type">; label: string
 /** The search box. Words it understands light up and open their choices when tapped; the details still open follow as
  * prompts. The textarea's own text is clear and the same text is drawn behind it, so typing and selecting stay native and the
  * box grows with its words. */
-export function SearchBox({ boxRef, fieldRef, text, words, prompts, covers, ready, open, id = "card-name", label = "Card name", placeholder = "Try 1999 Charizard holo", onText, onOpen, onEngage, children }: {
-    boxRef: Ref<HTMLDivElement>; fieldRef: { current: HTMLTextAreaElement | null }; text: string; words: SearchWord[]; prompts: SearchPrompt[]; /** What the search covers now, as cards. */ covers: string[]; /** There is enough to search. */ ready: boolean; open: ChoiceKind | null; id?: string; label?: string; placeholder?: string;
+export function SearchBox({ boxRef, fieldRef, text, words, prompts, covers, ready, open, id = "card-name", label = "Card name", placeholder = "Try 1999 Charizard holo", list, onText, onOpen, onEngage, children }: {
+    boxRef: Ref<HTMLDivElement>; fieldRef: { current: HTMLTextAreaElement | null }; text: string; words: SearchWord[]; prompts: SearchPrompt[]; /** What the search covers now, as cards. */ covers: string[]; /** There is enough to search. */ ready: boolean; open: ChoiceKind | null; id?: string; label?: string; placeholder?: string; /** The suggestions showing under the box, and the one the arrow keys are on. */ list?: { id: string; active?: string };
     onText: (text: string) => void; onOpen: (kind: ChoiceKind, byKeyboard: boolean) => void; onEngage: () => void; children: ReactNode;
 }) {
     const drawn = useRef<HTMLDivElement>(null);
@@ -27,6 +27,7 @@ export function SearchBox({ boxRef, fieldRef, text, words, prompts, covers, read
             <label className={styles.field}><span className={styles.hidden}>{label}</span>
                 <div ref={drawn} className={styles.drawn} aria-hidden="true">{pieces}{text.slice(at)}{"\u200b"}</div>
                 <textarea id={id} ref={fieldRef} name={id} rows={1} enterKeyHint="search" autoComplete="off" placeholder={placeholder} maxLength={240} required value={text}
+                    aria-autocomplete={list && "list"} aria-controls={list?.id} aria-activedescendant={list?.active}
                     onFocus={onEngage}
                     // A tap on a lit word opens its choices without the keyboard. While you type, a tap places the cursor as usual.
                     onMouseDown={event => { if (event.button === 0 && document.activeElement !== event.currentTarget) { const kind = wordAt(event); if (kind) { event.preventDefault(); onOpen(kind, false); } } }}

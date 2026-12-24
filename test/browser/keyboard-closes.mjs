@@ -4,9 +4,9 @@ import { chromium } from "playwright-core";
 import { fixtureServer } from "./fixture-server.mjs";
 
 const screens = [
-    { name: "Check value", from: "/client/src/components/ValueLookup.tsx", part: "ValueLookup", box: "input[type=search]" },
+    { name: "Check value", from: "/client/src/components/ValueLookup.tsx", part: "ValueLookup", box: "form[role=search] textarea" },
     { name: "Find a card", from: "/client/src/App.tsx", part: "App", box: "#card-name" },
-    { name: "Flip a card", from: "/client/src/components/flips/FlipPage.tsx", part: "FlipPage", box: "input[type=search]", newBox: true },
+    { name: "Flip a card", from: "/client/src/components/flips/FlipPage.tsx", part: "FlipPage", box: "form[role=search] textarea", newBox: true },
 ];
 
 test("the search key puts a phone's keyboard away, and a mouse user keeps the box", async t => {
@@ -71,15 +71,15 @@ test("while a phone's keyboard is up the tabs step aside and Check value's sugge
     });
     const tabs = page.getByRole("navigation", { name: "Workspace" });
     await tabs.getByRole("button", { name: "Value" }).click();
-    const box = page.locator("input[type=search]");
+    const box = page.locator("form[role=search]:visible textarea");
     await box.tap();
     await page.setViewportSize({ width: 390, height: 440 });
     await page.waitForFunction(() => document.documentElement.hasAttribute("data-keyboard"));
     assert.equal(await tabs.isVisible(), false);
     // The first scroll does nothing on Android while the keyboard is still arriving, so a later one has to do it.
     await page.evaluate(() => window.scrollTo(0, 0));
-    await page.waitForFunction(() => document.querySelector("input[type=search]").getBoundingClientRect().top < 40);
-    await box.pressSequentially("pikachu");
+    await page.waitForFunction(() => [...document.querySelectorAll("form[role=search] textarea")].some(node => node.offsetParent && node.getBoundingClientRect().top < 40));
+    await box.pressSequentially("char");
     const list = page.getByRole("listbox", { name: "Suggestions" });
     await list.waitFor();
     const [field, room, height] = [await box.boundingBox(), await list.boundingBox(), 440];

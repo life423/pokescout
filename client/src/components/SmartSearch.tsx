@@ -7,7 +7,8 @@ import { useCardPeek } from "../card-peek.ts";
 import { useCardSets } from "../card-sets.ts";
 import { choiceText, fieldsFromWords, initialSearch, type ChoiceKind, type SearchInput } from "../search-fields.ts";
 import { coverImages, onlySet } from "../set-picks.ts";
-import { useSetCards, useSuggestions, type Suggestion } from "../smart-suggest.ts";
+import type { Suggestion } from "../../../shared/suggestions.ts";
+import { useSetCards, useSuggestions } from "../smart-suggest.ts";
 import { readSmartWords } from "../smart-words.ts";
 import { CardPicks, Suggestions } from "./CardPicks.tsx";
 import { SearchBox, type SearchPrompt } from "./SearchBox.tsx";
@@ -25,12 +26,12 @@ export function SmartSearch({ text, onText, onSearch, section, placeholder, labe
     const [open, setOpen] = useState<ChoiceKind | null>(null), [typing, setTyping] = useState(false), [active, setActive] = useState(-1);
     const { words, name, setOnly } = readSmartWords(text);
     const shown: SearchInput = { ...initialSearch, ...fieldsFromWords(wordFields(words)) };
-    const cardSets = useCardSets(setOnly ? "" : name, open === "printing"), setCards = useSetCards(setOnly);
+    const cardSets = useCardSets(setOnly ? "" : name, open === "printing"), setCards = useSetCards(setOnly, open === "printing");
     const year = Number(/\b(?:19|20)\d\d\b/.exec(text)?.[0]) || undefined;
     const filled = !setOnly && !shown.set ? onlySet(cardSets.picks, { year, number: shown.number }) : "", set = shown.set || filled;
     const peek = useCardPeek(setOnly ? null : { name, set, number: shown.number }, open === "edition" || open === "condition" && shown.grader !== "raw");
     // Only while the name itself is being typed; a finished name has its details to offer instead.
-    const suggestions = useSuggestions(typing && !words.length ? text.trim() : "").filter(item => item.name.toLowerCase() !== text.trim().toLowerCase())
+    const suggestions = useSuggestions(typing && !words.length ? text.trim() : "").filter(item => item.value.toLowerCase() !== text.trim().toLowerCase())
         // What this page searches most comes first: sets where a whole set can be searched, cards where it can't.
         .sort((a, b) => Number(b.kind === (sets ? "set" : "card")) - Number(a.kind === (sets ? "set" : "card")));
     const suggesting = typing && !open && suggestions.length > 0 && !(cardSets.picks.some(pick => pick.exact));
@@ -58,7 +59,11 @@ export function SmartSearch({ text, onText, onSearch, section, placeholder, labe
         if (card) write(text.replace(setOnly, `${card.name} ${setOnly} ${card.number}`));
         close();
     }
-    function suggest(item: Suggestion) { write(item.name); field.current?.focus(); }
+    /** A suggestion that already names one card is a finished request where only a price is asked; any other goes on in the box. */
+    function suggest(item: Suggestion) {
+        write(item.value);
+        if (!sets && item.kind === "card" && /\d/.test(item.value)) onSearch(item.value); else field.current?.focus();
+    }
     function submit(event: FormEvent) {
         event.preventDefault();
         if (suggesting && active >= 0) { suggest(suggestions[active]!); return; }
@@ -72,12 +77,12 @@ export function SmartSearch({ text, onText, onSearch, section, placeholder, labe
         if (step) { event.preventDefault(); setActive((active + step + suggestions.length) % suggestions.length); }
     }
     return <form ref={form} className={styles.form} data-section={section} role="search" onSubmit={submit} onKeyDown={keys} data-keyboard-top>
-        <SearchBox boxRef={null} fieldRef={field} id={`${id}-text`} label={label} placeholder={placeholder} text={text} words={words} prompts={suggesting ? [] : prompts} covers={suggesting ? [] : covers} ready={ready && !suggesting} open={open}
+        <SearchBox boxRef={null} fieldRef={field} id={`${id}-text`} label={label} placeholder={placeholder} text={text} words={words} prompts={suggesting ? [] : prompts} covers={suggesting ? [] : covers} ready={ready && !suggesting} open={open} list={suggesting ? { id: `${id}-list`, ...(active >= 0 && { active: `${id}-list-${active}` }) } : undefined}
             onEngage={() => {}} onOpen={kind => { setTyping(false); setOpen(open === kind ? null : kind); }} onText={next => { onText(next); setTyping(true); setActive(-1); setOpen(null); }}>{children(ready)}</SearchBox>
         {suggesting && <div className={`${choiceStyles.panel} ${styles.suggesting}`}><Suggestions id={`${id}-list`} items={suggestions} typed={text.trim()} active={active} onPick={suggest} /></div>}
         {open === "printing" && setOnly ? <div ref={panel} id="search-option-panel" role="group" aria-label={`${setOnly} cards`} className={choiceStyles.panel}>
             <div className={choiceStyles.head}><p>{setOnly.replace(/^./, first => first.toUpperCase())} cards</p><button type="button" className={choiceStyles.close} aria-label="Close options" onClick={close}><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16"><path d="M4 10l4-4 4 4" stroke="currentColor" strokeWidth="1.8" fill="none" strokeLinecap="round" /></svg></button></div>
-            <CardPicks cards={setCards.cards} loading={setCards.loading} anyCard={sets ? "Top 22 by price" : undefined} onPick={chooseCard} /></div>
+            <CardPicks cards={setCards.choices} loading={setCards.loading} anyCard={sets ? "The most valuable" : undefined} onPick={chooseCard} /></div>
             : open && <SearchChoices sets={{ name: name.replace(/^./, first => first.toUpperCase()), picks: cardSets.picks, loading: cardSets.loading, chosen: set, onPick: chooseSet }} panelRef={panel} kind={open} onClose={close} shown={shown} card={peek.card} settled={peek.settled} choose={choose} gradesOnly={!conditions} />}
     </form>;
 }

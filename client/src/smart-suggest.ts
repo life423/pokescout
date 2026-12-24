@@ -1,32 +1,48 @@
 import { useEffect, useState } from "react";
-import type { CardPrinting } from "../../shared/card-sets.ts";
+import { suggestCards } from "../../shared/card-text.ts";
+import type { SetCardsAnswer, SuggestAnswer, Suggestion } from "../../shared/suggestions.ts";
 import { request } from "./api";
 
-/** A set or a card's name that fits what has been typed so far. */
-export interface Suggestion { kind: "set" | "card"; name: string; detail: string; images: string[] }
-
 const PAUSE = 150, KEEP = 80, answers = new Map<string, unknown>();
-function useAnswer<T>(path: string): { answer: T | null; loading: boolean } {
-    const [failed, setFailed] = useState(""), [, redraw] = useState(0), need = path && !answers.has(path) ? path : "";
+/** One small lookup for a search box, kept while the page is open. An answer still missing something is shown but asked for again next time. */
+function useAnswer<T extends { partial?: boolean }>(path: string): { answer: T | null; loading: boolean; failed: boolean } {
+    const [latest, setLatest] = useState<{ path: string; answer: T | null } | null>(null);
+    const kept = path ? answers.get(path) as T | undefined : undefined, need = path && !kept ? path : "";
     useEffect(() => {
         if (!need) return;
-        setFailed("");
         const leaving = new AbortController(), timer = window.setTimeout(() => {
             request<T>(need, { signal: leaving.signal }).then(answer => {
-                if (answers.size >= KEEP) answers.delete(answers.keys().next().value!);
-                answers.set(need, answer);
-                redraw(count => count + 1);
-            }, () => { if (!leaving.signal.aborted) setFailed(need); });
+                if (!answer.partial) {
+                    if (answers.size >= KEEP) answers.delete(answers.keys().next().value!);
+                    answers.set(need, answer);
+                }
+                setLatest({ path: need, answer });
+            }, () => { if (!leaving.signal.aborted) setLatest({ path: need, answer: null }); });
         }, PAUSE);
         return () => { window.clearTimeout(timer); leaving.abort(); };
     }, [need]);
-    return { answer: path ? answers.get(path) as T ?? null : null, loading: Boolean(need) && failed !== need };
+    const here = latest?.path === path ? latest : null;
+    return { answer: kept ?? here?.answer ?? null, loading: Boolean(need) && !here, failed: Boolean(here && !here.answer) };
 }
+
+const NONE: Suggestion[] = [];
+/** Sets and cards that finish what is typed. Without the server, the names the page already knows still come. */
 export function useSuggestions(typed: string): Suggestion[] {
-    return useAnswer<{ suggestions?: Suggestion[] }>(typed.length > 1 ? `/api/card-search/suggest?${new URLSearchParams({ q: typed.toLowerCase() })}` : "").answer?.suggestions ?? [];
+    const wanted = typed.length > 1 && typed.length <= 80 ? typed.toLowerCase() : "";
+    const { answer, failed } = useAnswer<SuggestAnswer>(wanted && `/api/card-search/suggest?${new URLSearchParams({ q: wanted })}`);
+    // The last answer stays up until the next one is in, as long as it still fits.
+    const [last, setLast] = useState(NONE);
+    const list = Array.isArray(answer?.suggestions) ? answer.suggestions : null;
+    useEffect(() => { if (list) setLast(list); }, [list]);
+    if (!wanted) return NONE;
+    if (failed || answer && !list) return suggestCards(typed, [], 5).map(({ label, detail, value }) => ({ kind: "card", name: label, detail: detail ?? "", value, images: [] }));
+    return list ?? last.filter(item => ` ${item.value.toLowerCase()}`.includes(` ${wanted}`));
 }
-/** A set's cards, the most valuable first. */
-export function useSetCards(set: string): { cards: CardPrinting[]; loading: boolean } {
-    const { answer, loading } = useAnswer<{ cards?: CardPrinting[] }>(set ? `/api/card-search/set-cards?${new URLSearchParams({ set: set.toLowerCase() })}` : "");
-    return { cards: answer?.cards ?? [], loading };
+/** A set's cards. Once they are `open`, the most valuable come first. */
+export function useSetCards(set: string, open: boolean) {
+    const path = (priced: boolean) => set ? `/api/card-search/set-cards?${new URLSearchParams({ set: set.toLowerCase(), ...(priced && { priced: "1" }) })}` : "";
+    const plain = useAnswer<SetCardsAnswer>(path(false)), priced = useAnswer<SetCardsAnswer>(open ? path(true) : "");
+    const cards = priced.answer?.cards?.length ? priced.answer.cards : plain.answer?.cards ?? [];
+    // The choices wait for their order, so a card never moves out from under a finger.
+    return { cards, choices: priced.loading ? [] : cards, loading: open && priced.loading || plain.loading };
 }

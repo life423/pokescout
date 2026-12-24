@@ -7,19 +7,12 @@
 .lede { color: var(--text-soft); font-size: clamp(var(--text-md), .4vw + .9rem, 1.1875rem); line-height: 1.5; }
 .ways { display: grid; gap: var(--space-3); }
 
-.form { display: flex; gap: var(--space-2); }
-.field { position: relative; flex: 1; min-width: 0; }
-.searchIcon { position: absolute; left: var(--space-4); top: 50%; translate: 0 -50%; width: 22px; height: 22px; fill: none; stroke: var(--section-value); stroke-width: 2; stroke-linecap: round; pointer-events: none; }
-.field input { width: 100%; min-height: 60px; padding: 0 var(--space-4) 0 calc(var(--space-4) + 32px); border: 1px solid color-mix(in oklab, var(--section-value) 60%, var(--border-control)); border-radius: var(--radius-card);
-    background: var(--surface); box-shadow: 0 0 34px -6px var(--value-glow); color: var(--text); font: inherit; font-size: var(--text-lg); }
-.field input::placeholder { color: var(--text-muted); }
-.field input:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .submit { flex: none; min-height: 60px; padding: 0 var(--space-6); border: 0; border-radius: var(--radius-card);
     background: var(--primary); color: var(--on-primary); font: inherit; font-size: var(--text-md); font-weight: 750; cursor: pointer; }
 .submit:hover:not(:disabled) { background: var(--primary-hover); }
 /* Beside the scan button, which leads on phones, this one steps back to an outline. */
-.scan + .form .submit:not([aria-busy="true"]) { background: transparent; color: var(--text); box-shadow: inset 0 0 0 1px var(--border-control); }
-.scan + .form .submit:hover:not(:disabled) { background: var(--surface-hover); }
+.scan + form .submit:not([aria-busy="true"]) { background: transparent; color: var(--text); box-shadow: inset 0 0 0 1px var(--border-control); }
+.scan + form .submit:hover:not(:disabled) { background: var(--surface-hover); }
 .submit:disabled { opacity: .5; cursor: default; }
 /* While a card is being found the button fills with gold instead of greying out. */
 .submit[aria-busy="true"] { position: relative; isolation: isolate; overflow: hidden; opacity: 1; background: color-mix(in oklch, var(--section-value) 22%, var(--surface)); color: var(--section-value); }
@@ -27,27 +20,12 @@
 @keyframes fill { from { transform: translateX(-100%); } to { transform: translateX(0); } }
 @media (prefers-reduced-motion: reduce) { .submit[aria-busy="true"]::before { animation: none; } }
 
-/* Suggestions as you type: a raised list under the field. */
-.suggestions { position: absolute; z-index: 20; inset: calc(100% + 6px) 0 auto; margin: 0; padding: var(--space-1); list-style: none; display: grid;
-    border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--surface-raised); box-shadow: var(--lift); max-height: min(24rem, 60vh); overflow-y: auto; }
-.suggestions li { display: flex; align-items: baseline; gap: var(--space-3); min-height: var(--tap); padding: var(--space-2) var(--space-3); border-radius: var(--radius-control); cursor: pointer; }
-.suggestions li[aria-selected="true"] { background: var(--surface-selected); }
-.suggestions span { font-weight: 650; }
-.suggestions small { color: var(--text-muted); font-size: var(--text-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
-/* With a phone's keyboard up, the box moves to the top and its suggestions get all the room that's left. */
-.field[data-keyboard-top] { scroll-margin-top: var(--space-2); }
+/* With a phone's keyboard up, there is room to move the box to the top. */
 :global(:root[data-keyboard]) .lookup { padding-bottom: 60vh; }
-:global(:root[data-keyboard]) .suggestions { max-height: min(24rem, calc(100dvh - 5.5rem - env(safe-area-inset-top))); }
 
-.status { display: flex; align-items: center; gap: var(--space-3); color: var(--text-soft); font-size: var(--text-md); }
-.spinner { width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--border); border-top-color: var(--foil-cyan); animation: spin .8s linear infinite; }
-@keyframes spin { to { rotate: 1turn; } }
-@media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
 .read { color: var(--text-muted); font-size: var(--text-sm); }
 .hint { color: var(--text-muted); font-size: var(--text-sm); }
 .problem { color: var(--error-text); font-size: var(--text-md); }
-.srOnly { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
 /* Phones and tablets only: the scan button leads, big, in thumb reach. It is the page's one filled button. */
 .scan { display: flex; align-items: center; gap: var(--space-4); width: 100%; min-height: 76px; padding: var(--space-3) var(--space-5); border: 0;
@@ -66,9 +44,6 @@
 
 @media (max-width: 40rem) {
     .lookup { gap: var(--space-4); padding-top: var(--space-3); }
-    .field input { min-height: 52px; font-size: var(--text-md); }
     .submit { min-height: 52px; padding: 0 var(--space-4); }
 }
-/* Phones keep the button beside the field, so the suggestions never cover it. */
-@media (max-width: 30rem) { .submit { padding: 0 var(--space-3); font-size: var(--text-sm); } .field input { padding-right: var(--space-2); } }
 .wide { white-space: pre; } @media (max-width: 40rem) { .wide { display: none; } }
