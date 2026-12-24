@@ -163,9 +163,12 @@ export interface ListingOfferRefresh {
     reasons: string[];
 }
 
-/** A stamp added to the card, not the set code every copy has beside its number. */
+/** A note that only describes wear, such as "deep fold creases cross the card front", names no stamp. */
+const describesWear = (evidence: string) => /\b(?:creas\w*|fold\w*|crumpl\w*|bend\w*|bent|dent\w*|scratch\w*|scuff\w*|whitening|wear|tears?|torn|stains?)\b/i.test(evidence) &&
+    !/\b(?:stamp\w*|logo|emblem|staff|winner|prerelease|league|promo\w*|symbol|print\w*|text|letter\w*|foil)\b/i.test(evidence);
+/** A stamp added to the card, not wear or the set code every copy has beside its number. */
 export const isAddedStamp = ({ feature, value, evidence }: PrintingAssessment["observations"][number]) =>
-    feature === "variant-stamp" && value === "present" && !describesSetCode(evidence);
+    feature === "variant-stamp" && value === "present" && !describesSetCode(evidence) && !describesWear(evidence);
 /** One legible close-up can clear glare in another view. A positive stamp
  * always wins, including on a resumed or previously ranked review. */
 export function variantStampState(assessment: PrintingAssessment | undefined, photos: ListingReview["photos"]) {

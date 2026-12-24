@@ -31,7 +31,7 @@ import { listingSourceFingerprint } from "./listing-source.ts";
 import { citeOriginal, enlargedPrint } from "./print-strip.ts";
 import { CONDITION_SCHEMA, DUAL_GRADE_CONDITION_SCHEMA, DUAL_GRADE_CONDITION_INSTRUCTIONS, validateConditionAssessment, unknownCondition, validConditionShape, validDualGradeConditionShape } from "./listing-condition.ts";
 import { withoutConditionSpecifics, withoutConditionWording } from "../../shared/condition-wording.ts";
-import { FULL_PRINTING_SCHEMA, PRINTING_SCHEMA, validatePrintingAssessment, printingGateForSet, namedOriginal, unknownPrinting, observedBaseSetEdition, rawBaseSetEdition, shadowlessYearsOpen, copyrightPrint, anniversaryMarkState, editionStamps } from "./listing-printing.ts";
+import { FULL_PRINTING_SCHEMA, PRINTING_SCHEMA, validatePrintingAssessment, printingGateForSet, namedOriginal, unknownPrinting, observedBaseSetEdition, rawBaseSetEdition, shadowlessYearsOpen, copyrightPrint, anniversaryMarkState, editionStamps, isAnniversarySet } from "./listing-printing.ts";
 import { readReviewContext, repeatsWithheldReview, saveReviewContext, withheldFullReview, type ReviewPhotoEvidence } from "./review-context.ts";
 import { normalizedPhoto } from "../../shared/listing-evidence.ts";
 import { DELIVERY_UNKNOWN, withDelivery } from "../../shared/deals.ts";
@@ -466,6 +466,16 @@ function withEarlyPrintUnsettled(reading: Extraction, title: string): Extraction
             item.feature === "copyright-line" || item.feature === "artwork-shadow" ? { ...item, value: "unreadable" as const } : item) } };
 }
 
+/** An anniversary logo that the same first look places beside the requested set's own symbol is left to the full check: a Neo Genesis
+ * Pichu 12/111 was removed for a logo that isn't on it. */
+function withLogoUnsettled(reading: Extraction, criteria: Required<CardSearchRequest>): Extraction {
+    const printing = reading.printingAssessment, set = normalizedValue("set", criteria.set);
+    if (criteria.grader !== "raw" || !printing || !set || isAnniversarySet(set) || anniversaryMarkState(printing) !== "present" ||
+        !printing.observations.some(item => item.feature === "expansion-symbol" && item.value === "present" && (" " + norm(item.evidence) + " ").includes(" " + set + " ") && !/\b(?:no|not|without)\b/i.test(item.evidence))) return reading;
+    return { ...reading, printingAssessment: { ...printing, release: "unknown", observations: printing.observations.map(item =>
+        item.feature === "anniversary-mark" && item.value === "present" ? { ...item, value: "unreadable" as const } : item) } };
+}
+
 /** The first look sees one small photo, where the 1st Edition stamp can be too small to read. When the title says 1st Edition, a
  * missing stamp there is unsettled, and the full check decides from every photo at full size. All other readings stand. */
 function withEditionUnsettled(reading: Extraction, criteria: Required<CardSearchRequest>, title: string): Extraction {
@@ -506,7 +516,10 @@ export function currentTerms(details: ListingDetails, at: string, destination: s
 /** The reader flags a special printing for the stamp it saw. When that stamp is only the set code, the flag goes with it. */
 function printingIssues({ issues, printingAssessment }: Extraction): Extraction["issues"] {
     const stamps = printingAssessment?.observations.filter(item => item.feature === "variant-stamp" && item.value === "present") ?? [];
-    const explained = stamps.length > 0 && !stamps.some(isAddedStamp) && anniversaryMarkState(printingAssessment!) === "absent";
+    const inspected = printingAssessment?.observations.some(item => item.feature === "variant-stamp" && item.value !== "unreadable");
+    // The 1st Edition stamp is the ordinary print's own, and a set code or a crease is no stamp at all.
+    const ordinary = stamps.length > 0 || printingAssessment?.observations.some(item => item.feature === "edition-stamp" && item.value === "present");
+    const explained = inspected && ordinary && !stamps.some(isAddedStamp) && anniversaryMarkState(printingAssessment!) === "absent";
     return explained ? issues.filter(issue => issue !== "special-printing") : issues;
 }
 /** Team Rocket's symbol is a letter R, and photo notes often describe it without the set's name. */
@@ -526,6 +539,9 @@ function catalogFrontViews(reading: Extraction, photos: ListingReview["photos"],
 
 export function reconcileListingReading(reading: Extraction, details: ListingDetails, criteria: Required<CardSearchRequest>, photos: ListingReview["photos"], at: string, destination: string | null = null, catalogCard?: CatalogChoice, views: LabelView[] = [], finishCard: CatalogChoice | null | undefined = catalogCard): ListingReview {
     const requiresBaseSet = normalizedValue("set", criteria.set) === "base set";
+    // "Non-holo" beside a note that the illustration shows foil means an ordinary holo, whose card face has none.
+    reading = { ...reading, observations: reading.observations.map(item => item.field === "finish" && item.source === "photo" && normalizeObservedFinish(item.value) === "non-holo" &&
+        item.evidence.split(/[.;,]|\bbut\b/i).some(clause => /\b(?:holo)?foil\b.*\b(?:illustration|artwork|art)\b/i.test(clause) && !/\b(?:no|non|not|without|absent|lacks?)\b/i.test(clause)) ? { ...item, value: "holo" } : item) };
     const frontViews = criteria.grader === "raw" ? catalogFrontViews(reading, photos, finishCard ?? undefined) : [];
     const catalogBaseFront = requiresBaseSet && frontViews.length > 0 && same("set", finishCard!.set, "Base Set");
     // The photographed name and full x/102 number, with no photo disagreeing.
@@ -672,7 +688,7 @@ export function reconcileListingReading(reading: Extraction, details: ListingDet
         !stated.some(item => item.field === "set" && conflicts("set", item.value, finishCard.set)) &&
         !otherSet && !printing?.conflict && stamp === "absent" && reading.issues.every(issue => issue === "special-printing") &&
         !stated.some(item => item.field === "finish" && item.source !== "photo" && conflicts("finish", item.value, catalogFinish)) &&
-        (!stated.some(item => item.field === "finish" && item.source === "photo") || photographedFinish && photographedSet)) {
+        (!stated.some(item => item.field === "finish" && item.source === "photo") || photographedFinish && (photographedSet || !symbols.length))) {
         const prior = resolvedIdentity.findIndex(item => item.field === "finish");
         if (prior === -1 || conflicts("finish", resolvedIdentity[prior]!.value, catalogFinish)) {
             if (prior !== -1) resolvedIdentity.splice(prior, 1);
@@ -1277,7 +1293,11 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
             const photographicProof = (review: ListingReview, reading: Extraction) => review.printingStatus === "conflicting" ||
                 review.resolvedIdentity?.some(item => item.source === "catalog" && item.field === "finish" && criteria.finish !== "any" && conflicts("finish", item.value, criteria.finish)) ||
                 review.observations.some(item => item.source === "photo" && item.relation === "conflicts") ||
-                printingIssues(reading).some(issue => ["multiple-cards", "stock-photo"].includes(issue) || issue === "special-printing" &&
+                printingIssues(reading).some(issue => issue === "multiple-cards" ||
+                    // A stock picture rarely comes with a gallery of its own, so with several photos the flag proves nothing.
+                    issue === "stock-photo" && (graded || details.images.length < 3) ||
+                    // An ungraded copy needs a stamp or logo that was seen, which the printing check above rules out by itself.
+                    issue === "special-printing" && (graded || mode === "verify") &&
                     !(review.printingStatus === "supported" && ["celebrations", "base-set-2", "evolutions"].includes(reading.printingAssessment?.release ?? "")) &&
                     // An isolated flag on a catalog-confirmed finish still needs
                     // the full stamp-area inspection before it can rule a copy out.
@@ -1407,7 +1427,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
             if (mode !== "initial") {
                 resultMode = "deep";
                 const priorReading = !reusedReading ? { observations: [], issues: [] } :
-                    identityAnalysis === "full-photo-assessment" ? reusedReading : withEditionUnsettled(reusedReading, criteria, details.title);
+                    identityAnalysis === "full-photo-assessment" ? reusedReading : withEditionUnsettled(withLogoUnsettled(reusedReading, criteria), criteria, details.title);
                 const priorIdentity = await reconcile(priorReading, reusedReading ? photos : []);
                 identityTriage = photographicConflict(priorIdentity, priorReading) ? "rejected" : reusedReading ? "plausible" : undefined;
                 if (identityTriage === "plausible" && priorIdentity.verdict === "conflicting-evidence") priorIdentity.verdict = "unclear";
@@ -1656,7 +1676,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 const again = await askAgain(identityRequest, identityPhotoInput, readFirstLook);
                 reading = again ?? recoverIdentityEvidence(output, details, images.length); valid = Boolean(again);
             }
-            const firstLook = identityAnalysis === "full-photo-assessment" ? reading : withEditionUnsettled(reading, criteria, details.title);
+            const firstLook = identityAnalysis === "full-photo-assessment" ? reading : withEditionUnsettled(withLogoUnsettled(reading, criteria), criteria, details.title);
             const identity = await reconcile(firstLook, identityPhotos);
             const rejected = photographicConflict(identity, firstLook);
             identityTriage = rejected ? "rejected" : valid ? "plausible" : undefined;
