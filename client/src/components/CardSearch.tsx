@@ -806,11 +806,12 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start }: { st
     const copyCard = (listing: Listing) => ({ listing, review: reviewControls(listing), onRefineSearch: refineSearch,
         onAsk: (question: string, history: ListingChatMessage[]) => askAboutListing(listing, question, history),
         chatDisabled: !freshResults || !listingChatReady(listing, reviewStates[listing.id], busy) });
+    const askWhen = !freshResults ? "You changed the search. Search again to ask about this copy." : busy ? "You can ask when the search is done." : "This copy's photos weren't checked, so there's nothing to answer from.";
     const pickCard = (index: number) => {
         const { listing, label, reason, alternative } = recommendations[index]!;
-        return { ...copyCard(listing), openRequest: openInList?.id === listing.id ? openInList.request : undefined, provisional: pickProvisional, recommendation: label, alternative, whyThisPick: reason, explanation: explanations.get(listing.id), chatDisabledReason: "Waiting for this listing’s current details." };
+        return { ...copyCard(listing), openRequest: openInList?.id === listing.id ? openInList.request : undefined, provisional: pickProvisional, recommendation: label, alternative, whyThisPick: reason, explanation: explanations.get(listing.id), chatDisabledReason: askWhen };
     };
-    const otherCard = (listing: Listing) => ({ ...copyCard(listing), discovery: result?.mode === "discovery", recommendation: null, chatDisabledReason: "Chat becomes available after automatic photo identification." });
+    const otherCard = (listing: Listing) => ({ ...copyCard(listing), discovery: result?.mode === "discovery", recommendation: null, chatDisabledReason: askWhen });
     const openPick = recommendations.findIndex(item => item.listing.id === openId);
     const openListing = result && [...result.verified, ...result.candidates].find(item => item.id === openId);
     const openCard = openPick >= 0 ? pickCard(openPick) : openListing ? otherCard(openListing) : null;
