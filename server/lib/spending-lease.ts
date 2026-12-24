@@ -88,9 +88,12 @@ function acquire(): Owner {
         verify();
         // The same fresh inode, flush, independent handle and marker checks as
         // above. A slow SMB round trip must not stall every worker's event loop.
-        const checkAsync = async () => {
+        // Every check must pass. Only the flush has to come before the probe, so the rest run beside them.
+        const verifyInode = async () => {
             const current = await fs.promises.stat(file, { bigint: true });
             if (current.dev !== expected.dev || current.ino !== expected.ino) throw new Error("Lease file replaced");
+        };
+        const verifyHeld = async () => {
             if (hosted) {
                 await flush(fd);
                 const probe = await fs.promises.open(file, "r");
@@ -104,8 +107,8 @@ function acquire(): Owner {
                     if (!blocked) throw new Error("The SMB mount did not enforce the spending lock");
                 } finally { await probe.close(); }
             }
-            await verifyIdentityAsync();
         };
+        const checkAsync = async () => { await Promise.all([verifyInode(), verifyHeld(), verifyIdentityAsync()]); };
         return { check: verify, checkAsync };
     } catch (error) { fs.closeSync(fd); throw error; }
 }

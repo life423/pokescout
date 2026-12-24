@@ -275,13 +275,16 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now,
         pause: boolean;
     }
     interface Change {
+        /** Books new money, so it needs proof of ownership and the current settings. */
+        books: boolean;
         apply: (edit: Edit) => Promise<() => void>;
         reject: (error: unknown) => void;
     }
     let pending: Change[] | undefined;
-    function updateLedger<T>(run: (edit: Edit) => Promise<T>): Promise<T> {
+    function updateLedger<T>(run: (edit: Edit) => Promise<T>, books = false): Promise<T> {
         return new Promise<T>((resolve, reject) => {
             const change: Change = {
+                books,
                 async apply(edit) {
                     try {
                         const result = await run(edit);
@@ -304,8 +307,11 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now,
                 // Only this sealed transaction can share its probe. Enqueue before
                 // awaiting ownership so pauses retain their exact FIFO boundary.
                 let ownership: Promise<void> | undefined;
-                const edit: Edit = { records: await book(), authorize: () => ownership ??= requireSpendingLeaseAsync(),
-                    settings: () => controlRead ??= control(), dirty: false, pause: false };
+                const authorize = () => ownership ??= requireSpendingLeaseAsync(), settings = () => controlRead ??= control();
+                // All three are read fresh under this lease, and each is still awaited before any hold is booked.
+                // Reading them side by side saves about half the trips to network storage in a row.
+                if (group.some(item => item.books)) for (const read of [authorize(), settings()]) read.catch(() => {});
+                const edit: Edit = { records: await book(), authorize, settings, dirty: false, pause: false };
                 const notify: (() => void)[] = [];
                 for (const item of group) notify.push(await item.apply(edit));
                 if (edit.dirty) await writeJsonAtomic(bookFile, edit.records);
@@ -314,7 +320,11 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now,
                     if (settings) await writeJsonAtomic(controlFile, { ...settings, paused: true,
                         pauseReason: "Paid AI paused itself: a request cost well over its estimate. Check the costs before turning it back on." });
                 }
-                return notify;
+                // Saved. Nobody needs to wait for the lock file to be removed, except the next group.
+                // A database's save isn't final until its lock closes, so there the answers wait.
+                if (sqlDocument(bookFile)) return notify;
+                for (const done of notify) done();
+                return [];
             }, { timeoutError: () => new AiSpendingError("AI_ACCOUNTING", "Spending records are busy. Try again shortly.") }))
                 .then(notify => { for (const done of notify) done(); }, error => {
                     close();
@@ -406,7 +416,7 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now,
             current.heldUsd = money(current.heldUsd + estimate); current.open[attemptId] = estimate; current.attempts++;
             edit.dirty = true;
             return reservation;
-        });
+        }, true);
     }
     return {
         useOpeningSearches(lookup: typeof openingSearches) { openingSearches = lookup; },
