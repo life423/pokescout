@@ -25,6 +25,7 @@ import { searchRecordings, type RecordedJob, type SearchRecording, type SearchRe
 import { currentTerms, reviewListing, refreshListingOffer, ListingReviewError, CONDITION_PHOTO_LIMIT } from "./listing-review.ts";
 import { createRoom } from "../lib/concurrency.ts";
 import { evaluateCurrentDeals } from "./deal-evaluation.ts";
+import { saveAskingPrices } from "./asking-prices.ts";
 import { admitSearchReview, loadSearchInventory, saveSearchInventory, saveSearchWorkPlan } from "./search-work-plan.ts";
 import { selectGradedOffers } from "./graded/run.ts";
 import { runDealWorkflow, SEARCH_REVIEW_WORKERS, type WorkflowServices } from "./deal-workflow.ts";
@@ -79,6 +80,7 @@ export interface SearchRunDependencies {
     compare: typeof evaluateCurrentDeals;
     graded: typeof selectGradedOffers;
     inventory: typeof loadSearchInventory;
+    asks: typeof saveAskingPrices;
     workers?: number;
     /** Internal benchmark dependency only. Never accept a window from a request. */
     reviewTimeMs?: number;
@@ -89,7 +91,7 @@ export interface SearchRunDependencies {
     speed?: () => number;
 }
 const defaults: SearchRunDependencies = { search: searchCards, review: reviewListing, admit: admitSearchReview, refresh: refreshListingOffer,
-    compare: evaluateCurrentDeals, graded: selectGradedOffers, inventory: loadSearchInventory, workers: SEARCH_REVIEW_WORKERS,
+    compare: evaluateCurrentDeals, graded: selectGradedOffers, inventory: loadSearchInventory, asks: saveAskingPrices, workers: SEARCH_REVIEW_WORKERS,
     recordings: searchRecordings, replay: () => replayMode(), record: () => recordingEnabled(), speed: () => replaySpeed() };
 
 /** Photos that full checks may hold in memory at once, over all searches. Each is about half a megabyte and is held
@@ -405,6 +407,10 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
                 if (!run.replaySource) console.info("search-timing-ms", JSON.stringify({ searchId, status: outcomeStatus(run), ...run.metrics.timing, spend: run.metrics.spend?.byCall }));
                 run.done = true; run.listeners.clear(); workingRuns--;
                 if (!run.replaySource) void auditSearch(run).catch(() => {});
+                const last = run.events.at(-1);
+                // However the search ended, its checked copies are real asking prices. A stopped one checked too few.
+                if (!run.replaySource && deps.replay!() === "off" && last?.type === "outcome" && run.data)
+                    void deps.asks(searchId, last.outcome, run.data).catch(() => console.error("The day's asking prices weren't saved"));
                 if (recording) void keep(recording, run, job).catch(() => console.warn("This search could not be recorded for replay.", { searchId }));
                 shutdownSignal?.removeEventListener("abort", stop);
                 setTimeout(() => { if (runs.get(searchId) === run) runs.delete(searchId); }, KEEP_FINISHED_MS).unref?.();

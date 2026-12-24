@@ -138,14 +138,19 @@ export function sellerPrivacy(directory: string, now = Date.now, saveEvery = 5_0
             const parents = sellerParents(entry?.data);
             if (parents.length) scrub(entry, blockedKeys(await receipts()), now(), parents);
         },
-        async write(file: string, entry: Entry) {
+        /** What a save holds: with sellers in it, a copy that says when they must be gone. */
+        stamp<T extends Entry>(entry: T): T {
             const parents = sellerParents(entry.data);
-            if (!parents.length) return writeJsonAtomic(file, entry);
+            if (!parents.length) return entry;
             // Reusing a previously read seller in a fresh cache wrapper must
             // not extend its retention. Do not mutate the caller's objects.
             const sellerExpiresAt = parents.reduce((end, parent) =>
-                Math.min(end, expiry.get(parent.seller as object) ?? end), now() + week);
-            const copy = { ...entry, sellerExpiresAt, data: structuredClone(entry.data) };
+                Math.min(end, expiry.get(parent.seller as object) ?? end), Math.min(entry.sellerExpiresAt ?? Infinity, now() + week));
+            return { ...entry, sellerExpiresAt, data: structuredClone(entry.data) };
+        },
+        async write(file: string, entry: Entry) {
+            const copy = this.stamp(entry);
+            if (copy === entry) return writeJsonAtomic(file, entry);
             const item = { file, entry: copy, clock: now, failure: undefined as { error: unknown } | undefined };
             await writes.enqueue(journal, item, take => lease(async () => {
                 const batch = take();

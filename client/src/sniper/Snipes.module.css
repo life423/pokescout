@@ -148,7 +148,7 @@
 .button:hover:enabled { border-color: var(--focus); color: var(--text); }
 .ghost { border-color: transparent; color: var(--link); padding-inline: var(--space-2); min-height: 2rem; }
 .button:disabled, .primary:disabled, .ghost:disabled { opacity: .55; cursor: default; }
-.segment { display: inline-flex; gap: 2px; padding: 2px; border-radius: var(--radius-pill); background: var(--surface); margin-left: auto; }
+.segment { display: inline-flex; gap: 2px; padding: 2px; border-radius: var(--radius-pill); background: var(--surface); box-shadow: inset 0 0 0 1px var(--border-control); margin-left: auto; }
 .segment button {
     padding: var(--space-1) var(--space-3);
     border: 0;
@@ -159,7 +159,7 @@
     font-size: var(--text-sm);
     cursor: pointer;
 }
-.segment button[aria-pressed="true"] { background: var(--surface-selected-strong); color: var(--text); }
+.segment button[aria-pressed="true"] { color: var(--chosen); background: var(--chosen-fill); box-shadow: inset 0 0 0 1.5px var(--chosen); }
 
 /* ---- sheet ---- */
 .sheet { display: grid; gap: var(--space-3); padding: var(--space-4); }

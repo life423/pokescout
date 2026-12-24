@@ -2,7 +2,7 @@ import path from "node:path";
 import { DATA_DIR } from "../lib/paths.ts";
 import { writeJsonAtomic } from "../lib/atomic-json.ts";
 import { readDataFile } from "../storage/data-file.ts";
-import { listKey, MOVER_DIRECTIONS, MOVER_WINDOWS, type MoverRow, type MoversSnapshot, type MoverWindow } from "../../shared/movers/types.ts";
+import { listKey, MOVER_DIRECTIONS, MOVER_WINDOWS, type MarketDay, type MarketMove, type MoverRow, type MoversSnapshot, type MoverWindow } from "../../shared/movers/types.ts";
 import type { Candidate } from "./rank.ts";
 
 // Each daily scan's Near Mint price for every card that could make a list, kept for 31 days, so
@@ -77,6 +77,38 @@ export function daysBefore(day: string, count: number): string {
     const date = new Date(day + "T12:00:00Z");
     date.setUTCDate(date.getUTCDate() - count);
     return date.toISOString().slice(0, 10);
+}
+
+const BANDS: [string, number, number][] = [["all", 0, Infinity], ["30-100", 0, 100], ["100-500", 100, 500], ["500+", 500, Infinity]];
+/** Cards are grouped by the midpoint of their two prices, and the midpoint must reach this. The scan only sees
+ * cards at $20 and up, so without it cards that rose past $20 would count while those that fell below it vanish. */
+const MIN_MIDPOINT = 30;
+
+/** How every scanned card moved since 1, 7 and 30 days ago, from the prices the scans themselves saved. */
+export function marketDay(history: PriceHistory, today: string): MarketDay {
+    const now = history.days.indexOf(today), moves: MarketDay["moves"] = {};
+    for (const back of now === -1 ? [] : Object.values(WINDOW_DAYS)) {
+        const then = history.days.indexOf(daysBefore(today, back));
+        if (then === -1) continue;
+        const pairs = Object.values(history.prices).flatMap(list => {
+            const from = list[then], to = list[now];
+            if (typeof from !== "number" || typeof to !== "number") return [];
+            const midpoint = Math.sqrt(from * to);
+            return midpoint >= MIN_MIDPOINT ? [{ midpoint, change: (to / from - 1) * 100 }] : [];
+        });
+        const groups: Record<string, MarketMove> = {};
+        for (const [name, low, high] of BANDS) {
+            const changes = pairs.filter(pair => pair.midpoint >= low && pair.midpoint < high).map(pair => pair.change).sort((a, b) => a - b);
+            if (!changes.length) continue;
+            const at = (share: number) => {
+                const place = (changes.length - 1) * share, below = Math.floor(place);
+                return Math.round((changes[below]! + (changes[Math.ceil(place)]! - changes[below]!) * (place - below)) * 100) / 100;
+            };
+            groups[name] = { cards: changes.length, up: changes.filter(n => n > 0).length, down: changes.filter(n => n < 0).length, low: at(.25), middle: at(.5), high: at(.75) };
+        }
+        if (groups.all) moves[back] = groups;
+    }
+    return { day: today, moves };
 }
 
 /** One row's 31-day price line: stored daily prices, plus the window starts its changes imply. */

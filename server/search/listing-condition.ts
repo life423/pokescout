@@ -151,8 +151,11 @@ function photoClaim(part: string): string {
         .replace(/\b(?:creas(?:e[ds]?|ing)|bend(?:s|ing)?|bent|fold(?:ed|s|ing)?)\b/g, "fold")
         // "Neither face shows a crease" says there is none. Only this plain form: "neither corner is clean and a crease shows" is damage.
         .replace(/\bneither (?:face|side|photo|surface|(?:the )?front nor (?:the )?back)(?: of the card)?(?: clearly| obviously| definitely)? (?:shows?|has|displays?|reveals?)(?= )/g, "no")
+        // A line the grader looked at and did not find to be a crease. Its grade already allows for it: withholding
+        // the grade for this wording refused sound grades on slabs from PSA 4 to 10.
+        .replace(/\b(?:does|do|did) not (?:clearly )?(?:establish|confirm|prove|show)(?= )|\bnot (?:confirmed|established) as(?= )/g, "no")
         .replace(/\bnone of the (?:photos|views|images)(?: clearly)? shows?(?= )/g, "no")
-        .replace(/\b(?:no|without|not a|not an)\s+(?:(?:a|an|any|other|evidence of|visible|definite|clear|obvious|distinct|clearly|identifiable|discernible|observed|apparent|deep|severe|major|minor|large|noticeable|prominent|card|corner|surface|holo|foil|scratch(?:es)?|scuffs?|marks?|stains?|dents?|damage|fold|or|and)[\s,]+){0,12}fold\b(?![- ]like\b)/g, "no mark")
+        .replace(/\b(?:no|without|not a|not an)\s+(?:(?:a|an|any|other|evidence of|visible|definite|clear|obvious|distinct|clearly|identifiable|discernible|observed|apparent|deep|severe|major|minor|large|noticeable|prominent|card|corner|surface|holo|foil|scratch(?:es)?|scuffs?|marks?|stains?|dents?|splits?|tears?|peel(?:ing)?|damage|fold|or|and)[\s,]+){0,12}fold\b(?![- ]like\b)/g, "no mark")
         .replace(/\b(card|copy) in (?:a |the )?(?:clear )?(?:sleeve|holder|toploader)\b/g, "$1");
 }
 

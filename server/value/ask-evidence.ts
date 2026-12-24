@@ -17,6 +17,8 @@ export interface ObservedAsk extends MarketAsk, Copy {
     source: "final-read" | "summary";
     format: "fixed" | "auction";
     available: boolean;
+    /** When the item first went on sale, when eBay says so. */
+    listedAt?: string | null;
     /** Includes separate front and back, no unresolved issues or seller disagreement. */
     photoVerified: boolean;
     /** Latest time at which price, availability AND all eligibility evidence were known. */

@@ -1,5 +1,4 @@
 import { clearStampArea } from "./printing-fixture.ts";
-import { askDayObservation, rememberAskPrinting, type AskSummary } from "../../server/value/ask-day.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createDealEvaluator, parseDealSales, loadDealMarketComparisons, MARKET_CONTEXT_BUDGET_MS } from "../../server/search/deal-evaluation.ts";
@@ -43,74 +42,6 @@ function review(details: ListingDetails, grade = 8): ListingReview {
 }
 const pick = (listingId: string, reasonCode = "quality-for-price", comparisonListingId: string | null = null, findingIndex: number | null = 0) => ({ listingId, reasonCode, comparisonListingId, findingIndex });
 const request = (listingIds = [id(1), id(2)]) => ({ searchId, criteria, listingIds });
-
-test("Find saves a private daily asking-price sample from all the verified offers without a separate search", async () => {
-    const rows = Array.from({ length: 7 }, (_, i) => {
-        const row = listing(i + 1, 100 + i);
-        row.images = row.images.map(url => url.replace("/g/", "/g/" + i));
-        row.seller = { ...row.seller!, username: "fixture-" + i };
-        row.retrievedAt = at;
-        return row;
-    });
-    const captured: AskSummary[] = [];
-    const f = fixture(rows, rows.map(() => 8), { market: async () => {
-        const results = [];
-        rememberAskPrinting(results, { catalogId: "pkmnprices-3", name: "Mewtwo", set: "Base Set", number: "10/102",
-            finish: "holo", edition: "unlimited", variant: "Holofoil" });
-        return results;
-    }, saveAsk: row => { captured.push(row); } });
-    const result = await f.evaluate(request(rows.map(r => r.id)));
-    assert.ok(result.recommendations.length <= 5);
-    assert.equal(captured.length, 1);
-    const [s] = captured;
-    assert.deepEqual([s.lowest, s.middle, s.sellers], [100, 103, 7]);
-    assert.doesNotMatch(JSON.stringify(s), /fixture-|76133|https:|listingId|photos/);
-    // A later search the same day takes the day's row; the next day and another condition get their own.
-    const key = (change: Partial<AskSummary>) => askDayObservation({ ...s, ...change }).key;
-    assert.equal(key({ lowest: 107, asOf: s.day + "T23:00:00.000Z" }), key({}));
-    assert.notEqual(key({ day: "2030-01-01" }), key({}));
-    assert.notEqual(key({ condition: "LP" }), key({}));
-    const saved = askDayObservation(s);
-    assert.deepEqual([saved.table, saved.seller, saved.item, saved.search], ["value_snapshots", undefined, undefined, undefined]);
-});
-
-test("the day's asking prices include copies priced from the search page, and drop one that failed its last price check", async () => {
-    const rows = Array.from({ length: 4 }, (_, i) => {
-        const row = listing(i + 1, 100 + i * 10);
-        row.images = row.images.map(url => url.replace("/g/", "/g/" + i));
-        row.seller = { ...row.seller!, username: "fixture-" + i };
-        row.retrievedAt = at;
-        return { ...row, fromSearchSummary: true };
-    });
-    const captured: AskSummary[] = [];
-    const run = (saveAsk: (row: AskSummary) => void, mint?: string) => {
-        const f = fixture(rows, rows.map(() => 8), {
-        summary: async (listingId: string) => rows.find(row => row.id === listingId)!,
-        // The first copy's price has changed by the time it is checked again.
-        finalist: async (listingId: string) => {
-            const row = rows.find(item => item.id === listingId)!;
-            return { ...row, fromSearchSummary: undefined, price: row.id === id(1) ? 75 : row.price };
-        },
-        select: async () => ({ picks: [pick(id(1)), pick(id(2))] }),
-        market: async () => {
-            const results: any[] = [];
-            rememberAskPrinting(results, { catalogId: "pkmnprices-3", name: "Mewtwo", set: "Base Set", number: "10/102",
-                finish: "holo", edition: "unlimited", variant: "Holofoil" });
-            return results;
-        }, saveAsk });
-        if (mint) f.reviews.get(mint)!.conditionAssessment!.condition = "mint";
-        return f.evaluate(request(rows.map(r => r.id)));
-    };
-    const result = await run(row => { captured.push(row); });
-    assert.ok(!result.recommendations.some(p => p.listingId === id(1)));
-    assert.deepEqual(captured.map(s => [s.lowest, s.middle, s.sellers]), [[110, 120, 3]]);
-    captured.length = 0;
-    await run(row => { captured.push(row); }, id(4));
-    assert.deepEqual(captured.map(s => [s.condition, s.lowest, s.sellers]), [["NM", 110, 3], ["Mint", 130, 1]]);
-    // A save that fails leaves the search result as it was.
-    const unsaved = await run(() => { throw new Error("database is asleep"); });
-    assert.deepEqual(unsaved, result);
-});
 
 test("five supported choices can be ranked without requiring each alternative to beat the winner", async () => {
     const rows = Array.from({ length: 5 }, (_, index) => listing(index + 1, 100 + index));
@@ -817,7 +748,7 @@ test("unavailable optional price data still permits the one current-listing comp
 });
 
 const catalogCard = (edition = "unlimited", cardId = 123) => ({ status: "matched" as const, truncated: false, candidates: [{ catalogId: `pkmnprices-${cardId}`, provider: "PKMNPrices" as const,
-    name: "Mewtwo", number: "10/102", set: "Base Set", year: null, finishes: ["holo" as const], edition: edition as "unlimited" | "first-edition",
+    name: "Mewtwo", number: "10/102", set: "Base Set", year: null, finishes: ["holo" as const], edition: edition as "unlimited" | "first-edition" | "shadowless",
     sourceUrl: `https://api.pkmnprices.com/v1/cards/${cardId}` }] });
 const soldPage = (path: string, edition = "Unlimited") => {
     const query = new URLSearchParams(path.split("?")[1]);
@@ -846,7 +777,8 @@ test("an unrestricted edition uses accepted photographed editions and researches
         catalog: async (query: any) => { catalogCalls.push(query.edition); return catalogCard(query.edition, query.edition === "unlimited" ? 123 : 124); },
         get: async (path: string) => { calls.push(path); return soldPage(path, path.includes("/124/") ? "1st Edition" : "Unlimited"); }, now: () => new Date(at),
     });
-    assert.deepEqual(catalogCalls, ["unlimited", "first-edition"]); assert.equal(calls.length, 2); assert.equal(values.length, 2);
+    // Base Set's 1st Edition is priced on the catalog's Shadowless record.
+    assert.deepEqual(catalogCalls, ["unlimited", "shadowless"]); assert.equal(calls.length, 2); assert.equal(values.length, 2);
     assert.deepEqual([...new Set(values.map(value => value.identity.edition))], ["unlimited", "first-edition"]);
 });
 

@@ -96,7 +96,7 @@ test("every text color reads on every surface (WCAG 2 AA and APCA)", () => {
 });
 
 test("text placed on filled colors reads", () => {
-    for (const [text, fill] of [["on-deal", "deal"], ["on-primary", "primary"], ["on-flip-action", "flip-action"], ["grade-label-ink", "grade-label"], ["grade-label-muted", "grade-label"]]) {
+    for (const [text, fill] of [["on-deal", "deal"], ["on-primary", "primary"], ["on-flip-action", "flip-action"], ["grade-label-ink", "grade-label"], ["grade-label-muted", "grade-label"], ["on-primary", "primary-hover"], ["on-primary", "foil-lavender"], ["chosen", "chosen-fill"], ["text", "chosen-fill"], ["text-soft", "chosen-fill"], ["text-muted", "chosen-fill"], ["primary", "surface-selected-strong"], ["deal", "deal-fill"], ["text-soft", "deal-fill"]]) {
         assert.ok(wcag(text, fill) >= 4.5, `--${text} on --${fill}: WCAG ${wcag(text, fill).toFixed(2)}`);
         assert.ok(apca(text, fill) >= 60, `--${text} on --${fill}: APCA Lc ${apca(text, fill).toFixed(1)}`);
     }
@@ -105,7 +105,7 @@ test("text placed on filled colors reads", () => {
 });
 
 test("control outlines and signal colors reach 3:1 against the surfaces they sit on", () => {
-    for (const background of surfaces) for (const signal of ["border-control", "error", "focus", "deal", "warning"]) {
+    for (const background of surfaces) for (const signal of ["border-control", "error", "focus", "deal", "warning", "primary", "chosen", "deal-edge"]) {
         assert.ok(wcag(signal, background) >= 3, `--${signal} on --${background}: ${wcag(signal, background).toFixed(2)}`);
     }
 });

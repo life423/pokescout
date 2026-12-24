@@ -1,50 +1,33 @@
-// The Pokescout estimate as the Value graph draws it. Nothing here works out a price: the days arrive already
-// priced, and these helpers only decide how they are drawn and worded.
+import type { CheckedSale, DailyPrice, PokescoutPrice, ValueTarget } from "../../../shared/market-value.ts";
+import { pokescoutPrice } from "../../../shared/pokescout-price.ts";
 
-import type { EstimateDay } from "../../../shared/market-value.ts";
-export type { EstimateDay };
-/** A day on the line. A day without its own estimate keeps the last one, and says which day that came from. */
-export type LineDay = EstimateDay | { date: string; price: number; evidence: "kept"; from: string };
+// Pokescout's line on the Value graph and the words for what each day rests on. The price itself is shared with the
+// server (shared/pokescout-price.ts).
 
-const DAY_MS = 86_400_000;
+export interface PokescoutDay extends DailyPrice { basis: PokescoutPrice["basis"]; salesUsed: number; lastSale: string | null }
 
-function validDay(date: string): boolean {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return false;
-    const time = Date.parse(date);
-    return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === date;
-}
-
-/** One entry for every day from the first estimate to today, so the line never breaks. It isn't stretched back to
- * before the first estimate. A price that isn't a positive number counts as no estimate. */
-export function estimateLine(days: EstimateDay[], start: string, today: string): LineDay[] {
-    if (!validDay(start) || !validDay(today) || start > today) return [];
-    // A conflict has no reliable winner. Never let input order or an invalid observation set a carried price.
-    const known = new Map<string, EstimateDay | null>();
-    for (const day of days) {
-        if (!day || !validDay(day.date) || day.date > today || !Number.isFinite(day.price) || day.price <= 0) continue;
-        if (day.evidence !== "sales" && !(day.evidence === "offers" && Number.isSafeInteger(day.offers) && day.offers > 0)) continue;
-        const prior = known.get(day.date);
-        if (prior === undefined) known.set(day.date, day);
-        else if (prior && (prior.price !== day.price || prior.evidence !== day.evidence ||
-            (prior.evidence === "offers" && day.evidence === "offers" && prior.offers !== day.offers))) known.set(day.date, null);
-    }
-    let last: EstimateDay | undefined;
-    for (const day of known.values()) if (day && day.date < start && (!last || day.date > last.date)) last = day;
-    const line: LineDay[] = [];
-    for (let time = Date.parse(start); time <= Date.parse(today); time += DAY_MS) {
-        const date = new Date(time).toISOString().slice(0, 10), own = known.get(date);
-        if (own) line.push(last = own);
-        else if (last) line.push({ date, price: last.price, evidence: "kept", from: last.date });
-    }
+/** One price for every day from the first one that can be priced to today, so the line never breaks; it ends on the price
+ * the server gave. The market price behind each earlier day is today's, moved the way TCGplayer's daily price moved. */
+export function pokescoutLine(target: ValueTarget, counted: readonly CheckedSale[], today: PokescoutPrice, tcgplayer: readonly DailyPrice[], days: readonly string[]): PokescoutDay[] {
+    const daily = new Map(tcgplayer.map(day => [day.date, day.price])), latest = tcgplayer.at(-1)?.price;
+    const point = (date: string, { price, basis, salesUsed, lastSale }: PokescoutPrice) => ({ date, price, basis, salesUsed, lastSale });
+    const line: PokescoutDay[] = [];
+    days.forEach((date, index) => {
+        if (index === days.length - 1) { line.push(point(date, today)); return; }
+        const then = daily.get(date), known = then !== undefined && !!latest;
+        const market = today.market === null ? null : known ? today.market * then / latest : today.market;
+        const price = pokescoutPrice(target, counted, date, market);
+        // Nothing sold yet and no price on record for the day: today's market price says nothing about it.
+        if (price && (price.basis !== "market" || known)) line.push(point(date, price));
+    });
     return line;
 }
 
-export function evidenceText(day: LineDay, dayLabel: (date: string) => string): string {
-    if (day.evidence === "sales" && day.salesUsed && day.lastSale)
-        return `${day.salesUsed} ${day.salesUsed === 1 ? "sale" : "sales"} · Last sold ${dayLabel(day.lastSale)}${day.limited ? " · Limited history" : ""}`;
-    return day.evidence === "sales" ? "Recent sales only"
-        : day.evidence === "offers" ? `Backed by ${day.offers} checked live ${day.offers === 1 ? "offer" : "offers"}`
-        : `No new estimate, kept from ${dayLabel(day.from)}`;
+const KINDS = { "buy-it-now": "Buy It Now ", "all-sales": "eBay ", market: "" } as const;
+/** "37 Buy It Now sales · newest Dec 22": what a price rests on. */
+export function basisText({ basis, salesUsed, lastSale }: Pick<PokescoutPrice, "basis" | "salesUsed" | "lastSale">, dayLabel: (date: string) => string): string {
+    return basis === "market" || !lastSale ? "TCGplayer market price, no sales yet"
+        : `${salesUsed.toLocaleString("en-US")} ${KINDS[basis]}${salesUsed === 1 ? "sale" : "sales"} · newest ${dayLabel(lastSale)}`;
 }
 
 /** Moves labels that would overlap apart, keeping their order and staying between `top` and `bottom`. */

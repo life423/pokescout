@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { createHistoryStore, daysBefore, HISTORY_DAYS, recordDay, rowHistory, type PriceHistory } from "../../server/movers/history.ts";
+import { createHistoryStore, daysBefore, HISTORY_DAYS, marketDay, recordDay, rowHistory, type PriceHistory } from "../../server/movers/history.ts";
 import type { Candidate } from "../../server/movers/rank.ts";
 import type { MoverRow } from "../../shared/movers/types.ts";
 
@@ -49,4 +49,22 @@ test("history.json survives a round trip and a damaged file reads as empty", asy
     assert.deepEqual(await store.load(), doc);
     await fs.writeFile(path.join(dir, "history.json"), "{not json");
     assert.deepEqual(await store.load(), { version: 1, days: [], prices: {} });
+});
+
+test("the market's day uses saved prices, by price band, and leaves out days without a scan", () => {
+    const history: PriceHistory = { version: 1, days: ["2026-12-14", "2026-12-20", "2026-12-21"], prices: {
+        "1|holofoil": [40, null, 50], "2|holofoil": [50, 50, 40], "3|holofoil": [200, 200, 200], "4|holofoil": [null, null, 900],
+        // Rose from just over the scan's floor: its fall would have gone unseen, so neither counts.
+        "5|holofoil": [21, 21, 35],
+    } };
+    const { day, moves } = marketDay(history, "2026-12-21");
+    assert.equal(day, "2026-12-21");
+    assert.deepEqual(Object.keys(moves), ["1", "7"], "nothing was saved 30 days back");
+    assert.deepEqual(moves["7"], {
+        all: { cards: 3, up: 1, down: 1, low: -10, middle: 0, high: 12.5 },
+        "30-100": { cards: 2, up: 1, down: 1, low: -8.75, middle: 2.5, high: 13.75 },
+        "100-500": { cards: 1, up: 0, down: 0, low: 0, middle: 0, high: 0 },
+    });
+    assert.equal(moves["1"]!.all!.cards, 2);
+    assert.deepEqual(marketDay(history, "2026-12-22").moves, {});
 });

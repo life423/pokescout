@@ -528,3 +528,16 @@ test("the written summary comes from the ratings shown, so it can't disagree wit
     assert.equal(creased.psa, 3);
     assert.match(creased.summary, /^The card has a crease\. Heavy wear on the surface\./);
 });
+
+test("wear that slabs below PSA 6 share limits the grade, and a possible crease says what to photograph", () => {
+    const clean = (area: string, photo: number) => ({ area, detail: `Clean ${area}.`, photoIndices: [photo], severity: "none-visible" });
+    const grade = (edges: string, corners: string, front = "Clean front.") => photoGradeResult("id", answer({ conditionAssessment: assessment({ grade: 8, cgcGrade: 8, findings: [{ ...clean("front", 1), detail: front }, clean("back", 2), clean("surface", 1),
+        { area: "edges", detail: "White nicks at the back top edge.", photoIndices: [2], severity: edges }, { area: "corners", detail: "White tips on the back.", photoIndices: [2], severity: corners }] }) }), ["front", "back"]);
+    assert.equal(grade("minor", "trace").psa, 8);
+    assert.deepEqual([grade("minor", "minor").psa, grade("minor", "minor").cgc], [6, 6.5]);
+    const repeated = grade("moderate", "none-visible");
+    assert.deepEqual([repeated.psa, repeated.cgc, repeated.condition], [4, 4.5, "MP"]);
+    const unsure = grade("minor", "trace", "A pale line crosses the text, which may be a crease.");
+    assert.equal(unsure.psa, null);
+    assert.match(unsure.summary, /could be a crease/);
+});

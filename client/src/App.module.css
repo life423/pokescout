@@ -39,8 +39,8 @@
 @media (min-width: 80rem) { .header { flex-wrap: nowrap; } .nav { margin-left: var(--space-3); } .navButton { padding-inline: 14px; } }
 @media (min-width: 118.75rem) { .nav { margin-left: var(--space-5); } .navButton { padding-inline: 16px; } }
 /* Find a card widens once there is room for its summary rail; the other pages keep their own width. */
-@media (min-width: 73.75rem) { .shell:is([data-page="search"], [data-page="flip"], [data-page="movers"], [data-page="auctions"]) .main { max-width: 82.5rem; } }
-@media (min-width: 118.75rem) { .shell:is([data-page="search"], [data-page="flip"], [data-page="movers"], [data-page="auctions"]) .main { max-width: 117.5rem; padding-inline: 64px; } }
+@media (min-width: 73.75rem) { .shell:is([data-page="search"], [data-page="value"], [data-page="flip"], [data-page="movers"], [data-page="auctions"]) .main { max-width: 82.5rem; } }
+@media (min-width: 118.75rem) { .shell:is([data-page="search"], [data-page="value"], [data-page="flip"], [data-page="movers"], [data-page="auctions"]) .main { max-width: 117.5rem; padding-inline: 64px; } }
 .drawerSection { display: grid; gap: var(--space-3); }
 .drawerSection h3 { font-size: var(--text-sm); color: var(--quiet-action); }
 .drawerSection + .drawerSection { margin-top: var(--space-5); padding-top: var(--space-5); border-top: 1px solid var(--border-soft); }
@@ -55,8 +55,8 @@
     /* While typing, the tabs would sit on top of the keyboard and cover what the box suggests. */
     :global(:root[data-keyboard]) .nav { display: none; }
     .navIndicator { display: none; }
-    .navButton { flex: 1; flex-direction: column; gap: 4px; min-height: 56px; padding: 4px; border-radius: 10px; font-size: var(--text-xs); }
-    .navPill { width: 64px; height: 32px; border-radius: var(--radius-pill); transition: background-color 260ms var(--ease-out); }
+    .navButton { flex: 1; min-width: 0; flex-direction: column; gap: 4px; min-height: 56px; padding: 4px; border-radius: 10px; font-size: var(--text-xs); }
+    .navPill { width: 100%; max-width: 64px; height: 32px; border-radius: var(--radius-pill); transition: background-color 260ms var(--ease-out); }
     .navButton[aria-current] .navPill { background: color-mix(in oklch, var(--accent) 16%, transparent); }
     .navIcon { width: 22px; height: 22px; }
     .navLong { display: none; }

@@ -7,7 +7,7 @@ import popular from "../popular-cards.json" with { type: "json" };
 import { closeKeyboard } from "../keyboard.ts";
 import { CameraCapture } from "./CameraCapture";
 import { CardValueLookup } from "./ScanValue";
-import type { ValueSuggestion } from "./CardValue";
+import { NEAR_MINT, type ValueSuggestion } from "./CardValue";
 import type { ListedCard } from "../../../shared/movers/types.ts";
 import styles from "./ValueLookup.module.css";
 import { ValueLoading } from "./ValueLoading";
@@ -82,8 +82,8 @@ export function ValueLookup({ initialQuery, initialCard }: { initialQuery?: stri
 
         <header className={styles.intro}>
             <h2 id="value-title">Check a card's <span className={styles.gold}>value</span></h2>
-            <p className={styles.lede}>{scanner ? "Scan the card or type it. Two prices come up side by side: TCGplayer's, and ours from what copies recently sold for on eBay. Both come from PKMNPrices, a card price service."
-                : "Type any card the way you'd say it: a name and set, a card number, even a nickname. Two prices come up side by side: TCGplayer's, and ours from what copies recently sold for on eBay. Both come from PKMNPrices, a card price service."}</p>
+            <p className={styles.lede}>{scanner ? "Scan the card or type it to see our price, what copies recently sold for on eBay, and TCGplayer's price. The sales and prices come from PKMNPrices, a card price service."
+                : "Type any card the way you'd say it: a name and set, a card number, even a nickname. You'll see our price, what copies recently sold for on eBay, and TCGplayer's price. The sales and prices come from PKMNPrices, a card price service."}</p>
         </header>
         <div className={styles.ways}>
             {scanner && <button type="button" className={styles.scan} onClick={startScan}>
@@ -100,7 +100,7 @@ export function ValueLookup({ initialQuery, initialCard }: { initialQuery?: stri
         {found && <>
             {found.notes.length > 0 && <p className={styles.read}>{found.notes.join(" ")}</p>}
             {found.options.length
-                ? <CardValueLookup key={typed!.phase === "done" ? typed!.id : 0} card={{ name: found.input }} preset={found.options} target={found.target ?? undefined} more={found.truncated} />
+                ? <CardValueLookup key={typed!.phase === "done" ? typed!.id : 0} card={{ name: found.input }} preset={found.options} target={found.target ?? NEAR_MINT} more={found.truncated} />
                 : <p className={styles.hint}>No card in the price catalog matches “{typed!.text}”. Try the name with its set, like “Lugia Neo Genesis”, or the number from the bottom corner, like 4/102.</p>}
         </>}
 

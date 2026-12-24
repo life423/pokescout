@@ -28,13 +28,13 @@
 .subtitle span { color: var(--text-muted); }
 .updated { margin: 2px 0 0; font-size: var(--text-sm); color: var(--text-muted); }
 .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end; }
-.segment { display: flex; gap: 2px; padding: 3px; border-radius: var(--radius-pill); background: var(--surface-panel); box-shadow: inset 0 0 0 1px var(--border); }
+.segment { display: flex; gap: 2px; padding: 3px; border-radius: var(--radius-pill); background: var(--surface-panel); box-shadow: inset 0 0 0 1px var(--border-control); }
 .segment button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 32px; padding: 0 12px; border: 0; border-radius: var(--radius-pill);
     background: transparent; color: var(--text-muted); font-size: .875rem; font-weight: 600; white-space: nowrap; transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
 .segment button:hover { color: var(--text); }
-.segment button[aria-pressed="true"] { color: var(--text); font-weight: 750; background: var(--surface-hover); }
-.segment button[data-direction="up"][aria-pressed="true"] { color: var(--up); background: color-mix(in oklch, var(--up) 16%, transparent); box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--up) 40%, transparent); }
-.segment button[data-direction="down"][aria-pressed="true"] { color: var(--down); background: color-mix(in oklch, var(--down) 16%, transparent); box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--down) 40%, transparent); }
+.segment button[aria-pressed="true"] { color: var(--primary); background: var(--surface-selected-strong); box-shadow: inset 0 0 0 1.5px var(--primary); font-weight: 750; }
+.segment button[data-direction="up"][aria-pressed="true"] { color: var(--up); background: color-mix(in oklch, var(--up) 16%, transparent); box-shadow: inset 0 0 0 1.5px var(--up); }
+.segment button[data-direction="down"][aria-pressed="true"] { color: var(--down); background: color-mix(in oklch, var(--down) 16%, transparent); box-shadow: inset 0 0 0 1.5px var(--down); }
 /* Pickers: a button and a small menu under it. */
 .picker { position: relative; display: inline-flex; }
 .picker > button { display: inline-flex; align-items: center; padding: 0; border: 0; background: transparent; }

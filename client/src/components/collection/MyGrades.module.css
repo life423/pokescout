@@ -14,8 +14,8 @@
 .primary, .secondary, .danger, .primarySmall, .quiet { min-height: 44px; padding: 0 var(--space-4); border-radius: 10px; font-weight: 700; font-size: var(--text-sm); cursor: pointer; }
 .primary, .primarySmall { border: 0; background: var(--primary); color: var(--on-primary); }
 .primary { min-height: 52px; font-size: var(--text-md); }
-.secondary { border: 1px solid var(--border); background: var(--surface); }
-.secondary[aria-pressed="true"] { border-color: var(--foil-cyan); }
+.secondary { border: 1px solid var(--border-control); background: var(--surface); }
+.secondary[aria-pressed="true"] { border-color: var(--chosen); color: var(--chosen); background: var(--chosen-fill); }
 .danger { border: 1px solid color-mix(in oklch, var(--error) 60%, transparent); background: transparent; color: var(--error-text); }
 .quiet { border: 0; background: transparent; color: var(--text-soft); padding: 0 var(--space-2); }
 :is(.primary, .primarySmall, .danger):disabled { opacity: .5; cursor: default; }
@@ -26,10 +26,10 @@
 .rows { display: grid; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
 .row { position: relative; display: grid; grid-template-columns: 44px minmax(0, 1fr) auto 44px; align-items: center; gap: var(--space-3); min-height: 72px;
     padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3); border: 1px solid var(--border-soft); border-radius: 12px; background: var(--surface-panel); }
-.row[data-checked] { border-color: var(--foil-cyan); }
+.row[data-checked] { border-color: var(--chosen); }
 .thumb { width: 36px; height: 50px; border-radius: 4px; object-fit: cover; background: var(--surface-raised); border: 1px solid var(--border); }
 .check { display: grid; place-items: center; width: 44px; height: 44px; cursor: pointer; }
-.check input { width: 20px; height: 20px; accent-color: var(--foil-cyan); }
+.check input { width: 20px; height: 20px; accent-color: var(--chosen); }
 .open { display: grid; gap: 2px; min-width: 0; min-height: 44px; padding: 0; border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; }
 .name { overflow: hidden; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
 .open:hover .name { text-decoration: underline; text-underline-offset: 3px; }

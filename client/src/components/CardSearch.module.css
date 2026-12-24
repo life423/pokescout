@@ -113,7 +113,7 @@
 .catalogChoices { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr)); gap: var(--space-2); margin-top: var(--space-4); }
 .catalogChoices button { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-1); min-height: 52px; padding: var(--space-3); background: transparent; border: 1px solid var(--border-soft); border-radius: 12px; color: var(--text); text-align: left; cursor: pointer; }
 .catalogChoices button:hover { border-color: var(--border-control); background: var(--surface-raised); }
-.catalogChoices button[aria-pressed="true"] { border-color: var(--focus); background: var(--surface-selected); }
+.catalogChoices button[aria-pressed="true"] { border-color: var(--chosen); background: var(--chosen-fill); }
 .catalogChoices span { color: var(--quiet-action); font-size: var(--text-sm); }
 /* Card picker: a quiet nudge toward the one required next step. */
 .catalogChoices button { flex-direction: row; align-items: center; gap: var(--space-3); transition: transform 180ms ease, border-color 180ms ease, background 180ms ease; }

@@ -21,6 +21,7 @@ import { bestCeiling, ceilingFor, liquidCards, peekSavedSales, type CeilingRow, 
 import { FLIP_CONDITIONS, matchListings, type FlipItem, type FlipKind, type MatchedListing } from "./match.ts";
 import { flipPrices, type ResaleKey, type ResaleResult } from "./price.ts";
 import { askSeller, checkPhotos } from "./photos.ts";
+import { countBy, logStage } from "./stages.ts";
 import { byWorth, FLIP_CARDS, flipParameters, PHOTO_CHECKS, type FlipCandidate } from "./search.ts";
 
 // One flip search: set a buy ceiling from saved sales, ask eBay only for copies
@@ -217,6 +218,7 @@ export async function startFlips(query: string, searchId: string, signal?: Abort
         const target = searchTarget(query, found.target, settings);
         const liquid = await liquidCards(byWorth(found.cards).slice(0, FLIP_CARDS), target, settings, peek, now().toISOString().slice(0, 10));
         const wanted = liquid.cards, searchedAt = now().toISOString();
+        logStage(searchId, "cards", { label: found.label, kind: target.kind, found: found.cards.length, searched: wanted.map(({ printings }) => `${printings[0]!.printing.name} ${printings[0]!.printing.number}`) });
         const failures: unknown[] = [];
         let stopped = false, answered = 0;
         const funnel = (): FlipFunnel => ({ candidates: wanted.length, underMaxBuy: 0, photoCheck: 0, verified: 0 });
@@ -231,8 +233,14 @@ export async function startFlips(query: string, searchId: string, signal?: Abort
                 const cap = best ? (best.source === "saved" ? best.maxBuyCents : best.breakEvenCents ?? best.maxBuyCents) : null;
                 const page = await inTime(() => browse(flipParameters(candidate, target, cap), signal), soon);
                 answered++;
-                const matched = matchListings(page.itemSummaries ?? [], candidate.printings, target, now(), quoteShipping)
-                    .filter(match => underCeiling(match, liquid.ceilings.get(candidate.cardId), settings));
+                const items = page.itemSummaries ?? [], out: string[] = [], { printing } = candidate.printings[0]!;
+                const matched = matchListings(items, candidate.printings, target, now(), quoteShipping, (_, reason) => { out.push(reason); })
+                    .filter(match => {
+                        if (underCeiling(match, liquid.ceilings.get(candidate.cardId), settings)) return true;
+                        out.push("over the buy ceiling");
+                        return false;
+                    });
+                logStage(searchId, "listings", { card: `${printing.name} ${printing.number}`, set: printing.set, read: items.length, kept: matched.length, noCondition: matched.filter(({ stated }) => !stated).length, leftOut: countBy(out) });
                 return [{ candidate, matched }];
             } catch (error) {
                 signal?.throwIfAborted();
@@ -280,18 +288,22 @@ export async function startFlips(query: string, searchId: string, signal?: Abort
             await Promise.all(promising.map(group => pricing(async () => {
                 if (outOfCredits || soon?.aborted) return;
                 signal?.throwIfAborted();
+                // A price that arrives after time is up still counts in the next round.
+                const { printing } = group.entry, card = `${printing.name} ${printing.number} ${printing.variant}`;
                 try {
                     await inTime(async () => {
                         const saved = liquid.ceilings.get(group.candidate.cardId)?.some(row => row.source === "saved");
-                        if (saved) {
-                            const pricesFromCeiling = Object.fromEntries((liquid.ceilings.get(group.candidate.cardId) ?? []).map(row => [row.condition, { cents: row.resaleCents, source: "pokescout", sales: row.sales, windowDays: row.windowDays }]));
-                            priced.set(group, { prices: pricesFromCeiling, image: group.entry.printing.image });
-                        } else priced.set(group, await prices(group.entry.printing, target, signal));
+                        const result = saved
+                            ? { prices: Object.fromEntries((liquid.ceilings.get(group.candidate.cardId) ?? []).map(row => [row.condition, { cents: row.resaleCents, source: "pokescout", sales: row.sales, windowDays: row.windowDays }])), image: group.entry.printing.image }
+                            : await prices(printing, target, signal);
+                        priced.set(group, result);
+                        logStage(id, "price", { card, copies: Object.fromEntries([...group.copies].map(([key, all]) => [key, all.length])), prices: result.prices });
                     }, soon);
                 } catch (error) {
                     signal?.throwIfAborted();
                     if (error instanceof OutOfTime) return;
                     errors.push(error);
+                    logStage(id, "price", { card, failed: error instanceof Error ? error.name : "unknown" });
                     if (error instanceof PriceResearchBudgetError) outOfCredits = true;
                     else failed.set(group, (failed.get(group) ?? 0) + 1);
                 }
@@ -300,8 +312,14 @@ export async function startFlips(query: string, searchId: string, signal?: Abort
 
             const live = snapshot(undefined, 0, [], outOfCredits);
             publish({ ...live, cards: [] });
-            const { stops, shown, unchecked } = await checkFlips(progress, target, opens, (group, listing) => photos(group.entry.printing, target, listing, id, signal), listing => seller(listing, signal), signal, soon, () => publish(snapshot(undefined, 0, [], outOfCredits)));
+            const { stops, shown, unchecked } = await checkFlips(progress, target, opens, (group, listing) => photos(group.entry.printing, target, listing, id, signal), async listing => {
+                const said = await seller(listing, signal);
+                logStage(id, "seller", { itemId: listing, said });
+                return said;
+            }, signal, soon, () => publish(snapshot(undefined, 0, [], outOfCredits)));
             const market = snapshot(shown, unchecked, stops, outOfCredits);
+            const best = market.cards.map(card => cardFlips(card, settings)).flatMap(({ best, limitCents }) => best ? [{ itemId: best.copy.itemId, verdict: best.verdict, limitCents, profitCents: best.profitCents, days: best.daysToSell }] : []);
+            logStage(id, "answer", { ...(id !== searchId && { continues: searchId }), groups: groups.length, priced: priced.size, notPriced: open().length, unchecked, flips: best });
             publish(market);
             return market;
         };

@@ -10,6 +10,11 @@ export function trackSharedWork<T>(work: Promise<T>): Promise<T> {
     return tracked;
 }
 
+/** Saves something nobody needs to wait for. Shutdown still waits for it, and a failure is logged, not thrown. */
+export function saveInBackground(work: Promise<unknown>, failure: string): void {
+    void trackSharedWork(work.catch(() => { console.error(failure); }));
+}
+
 // Shutdown must wait for the underlying jobs, not their abortable browser
 // consumers. This includes accepted-response accounting, SQL claims and caches.
 // Waiting never cancels a job, releases a claim or authorizes replacement work.

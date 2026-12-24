@@ -145,7 +145,19 @@ test("an inspected Shadowless scan shows for Shadowless only, and the page accep
     const choice = { ...pikachu, set: "Base Set (Shadowless)", edition: "shadowless" as const, image: stock };
     assert.deepEqual(catalogPhotosForEdition(choice, "any"), [shown[0]]);
     assert.deepEqual(catalogPhotosForEdition({ ...pikachu, edition: undefined }, "shadowless"), [shown[0]]);
-    assert.equal(printingPhoto({ name: "Machop", number: "52/102", set: "Base Set" }, "unlimited"), null, "a card with only a Shadowless scan has no Unlimited one");
+});
+
+test("every Base Set card has its own picture in each edition, except Machamp", () => {
+    const names = [["Ivysaur", 30], ["Farfetch'd", 27], ["Nidoran ♂", 55], ["Nidoran M", 55], ["Pokemon Breeder", 76], ["Imposter Professor Oak", 73], ["Impostor Professor Oak", 73], ["Water Energy", 102]] as const;
+    for (const [name, number] of names) for (const [edition, mark] of [["unlimited", "u"], ["shadowless", "s"]] as const) {
+        const url = printingPhoto({ name, number: `${number}/102`, set: "Base Set" }, edition);
+        assert.equal(url, `https://images.scrydex.com/pokemon/base1-${number}${mark}/large`);
+        assert.ok(isVerifiedCatalogPhoto(url));
+    }
+    assert.equal(printingPhoto({ name: "Water Energy", number: "102/102", set: "Base Set" }, "first-edition"), "https://assets.tcgdex.net/en/base/base1/102/high.webp");
+    for (const edition of ["unlimited", "shadowless"] as const) assert.equal(printingPhoto({ name: "Machamp", number: "8/102", set: "Base Set" }, edition), null);
+    // Base Set 2 is another set.
+    assert.equal(printingPhoto({ name: "Ivysaur", number: "44/130", set: "Base Set 2" }, "unlimited"), null);
 });
 
 test("a card its catalog has no photo of asks the other one, only when it was printed in one edition", async () => {

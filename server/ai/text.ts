@@ -2,7 +2,7 @@ import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { DATA_DIR } from "../lib/paths.ts";
 import { readCache, writeCache } from "../lib/cache.ts";
-import { createSharedWork } from "../lib/shared-work.ts";
+import { createSharedWork, saveInBackground } from "../lib/shared-work.ts";
 import { requireLiveAi } from "../lib/saved-provider-evidence.ts";
 import { StorageUnavailableError } from "../storage/index.ts";
 import { aiSpending, requestTier, type SearchSpendStage } from "./spending.ts";
@@ -65,13 +65,17 @@ const responseKey = (prefix: string, body: Record<string, unknown>) =>
  * its exact property order, including the original image bytes and schema. */
 async function readAnswer(prefix: string, body: Record<string, unknown>, key: string) {
     type Answer = { version: number; output: unknown };
-    let saved = await readCache<Answer>(key, Infinity);
-    if (saved === null && body.model === "gpt-6-luna") {
+    const current = readCache<Answer>(key, Infinity);
+    let earlier: Promise<Answer | null> | null = null;
+    if (body.model === "gpt-6-luna") {
         const { model, service_tier, prompt_cache_options, ...rest } = body;
         const step = (rest.metadata as { app_step: string }).app_step;
         const previous = { model: PREVIOUS_MODEL, service_tier, prompt_cache_key: `pokescout:${step}`, ...rest };
-        saved = await readCache<Answer>(responseKey(prefix, previous), Infinity);
+        earlier = readCache<Answer>(responseKey(prefix, previous), Infinity);
     }
+    // Both are looked up at once: a new listing has neither, and each look is a trip to storage.
+    earlier?.catch(() => {});
+    const saved = await current ?? await earlier;
     if (saved !== null && (saved.version !== 1 || !Object.hasOwn(saved, "output")))
         throw new StorageUnavailableError("Saved AI evidence is invalid. No replacement analysis was started.");
     return saved;
@@ -199,12 +203,15 @@ export async function runPublicListingAnalysis(request: VisualRequest, signal?: 
     const grade = gradeRequestFor(content, request.images);
     return shared(key, async active => {
         const fresh = process.env.POKESCOUT_AI_FRESH === "1";
+        // Looked up beside the grade, because a new listing has neither.
+        const answered = fresh ? null : readAnswer(prefix, content, key);
+        answered?.catch(() => {});
         const stored = fresh ? null : await gradeStore.find(grade);
         if (stored) {
-            await logUsage({ step, model: stored.model, images: request.images.length, reused: true, gradeStore: stored.id });
+            logUsage({ step, model: stored.model, images: request.images.length, reused: true, gradeStore: stored.id });
             return stored.output;
         }
-        const prior = fresh ? null : await readAnswer(prefix, content, key);
+        const prior = await answered;
         if (prior !== null) {
             await gradeStore.save(grade, prior.output, { source: "saved-answer" });
             return prior.output;
@@ -216,7 +223,9 @@ export async function runPublicListingAnalysis(request: VisualRequest, signal?: 
         let receipt: GradeReceipt | null = null;
         const output = await runStructured(body, prefix, step, "Listing analysis",
             analysisMode === "verify" ? "verify" : "review", active, publicListingDispatch, settled => { receipt = settled; });
-        await Promise.all([writeCache(key, { version: 1, output }), gradeStore.save(grade, output, { receipt })]);
+        // The paid answer itself is already saved. Until these copies are, the same question finds that one.
+        saveInBackground(Promise.all([writeCache(key, { version: 1, output }), gradeStore.save(grade, output, { receipt })]),
+            "A photo check could not be added to the shared grades. Its paid answer is saved.");
         return output;
     }, signal);
 }
@@ -238,7 +247,7 @@ export function setBatchCollector(collector: ((item: DeferredAnalysis) => void) 
 /** Saves one Batch API answer like a live one: spending ledger at the batch price, usage log, saved answer and grade store. */
 export async function saveBatchAnswer(item: ReservedAnalysis, result: any): Promise<boolean> {
     await aiSpending.settle(item.reservation, { ...result, service_tier: "batch" });
-    await logUsage({ step: item.step, model: String(item.body.model), images: item.images, status: 200, tier: "batch", usage: result?.usage ?? null, batch: true });
+    logUsage({ step: item.step, model: String(item.body.model), images: item.images, status: 200, tier: "batch", usage: result?.usage ?? null, batch: true });
     let output: unknown;
     try { output = parseStructuredAiResponse(result, "Listing analysis"); }
     catch (error) {
@@ -328,10 +337,10 @@ async function flexCapacityRejection(response: Response): Promise<boolean> {
     return [reply.error.code, reply.error.type].some(code => code === "resource_unavailable" || code === "flex_unavailable");
 }
 /** Diagnostics are append-only; the spending ledger remains authoritative. */
-async function logUsage(entry: Record<string, unknown>) {
+function logUsage(entry: Record<string, unknown>) {
     const at = new Date().toISOString(), file = path.join(DATA_DIR, "ai-usage", `${at.slice(0, 10)}.ndjson`);
-    try { await appendEvidence(file, JSON.stringify({ ...getBudgetContext(), at, ...entry }) + "\n"); }
-    catch { console.error("AI usage diagnostics could not be recorded; the spending ledger was retained."); }
+    saveInBackground(appendEvidence(file, JSON.stringify({ ...getBudgetContext(), at, ...entry }) + "\n"),
+        "AI usage diagnostics could not be recorded; the spending ledger was retained.");
 }
 async function runStructured(body: Record<string, unknown>, prefix: string, step: string, label: string, stage: SearchSpendStage, signal?: AbortSignal, dispatch = sqlAiDispatch,
     onSettled?: (receipt: GradeReceipt) => void, usable: (output: unknown) => boolean = () => true): Promise<unknown> {
@@ -349,7 +358,7 @@ async function runStructured(body: Record<string, unknown>, prefix: string, step
         const rejected = saved !== null && !usable(saved.output);
         if (saved !== null && !rejected) {
             // A saved answer costs nothing; log it so a warm repeat search does not look like missing work.
-            await logUsage({ step, images, inputHash: hash, reused: true });
+            logUsage({ step, images, inputHash: hash, reused: true });
             return saved.output;
         }
         active.throwIfAborted();
@@ -427,7 +436,7 @@ async function runStructured(body: Record<string, unknown>, prefix: string, step
             recordStep(searchId, "slot", slotMs); recordStep(searchId, "reserve", reserveMs);
             if (countElapsedMs !== undefined) recordStep(searchId, "count", countElapsedMs);
             recordStep(searchId, "provider", received - sentAt); recordStep(searchId, "settle", settled - received);
-            await logUsage({ step, model: String(body.model), images, inputHash: hash, elapsedMs: Math.round(settled - sentAt), flexElapsedMs, flexFallback,
+            logUsage({ step, model: String(body.model), images, inputHash: hash, elapsedMs: Math.round(settled - sentAt), flexElapsedMs, flexFallback,
                 slotMs, reserveMs, responseMs: Math.round(received - sentAt), settlementMs: Math.round(settled - received),
                 ...(processing && /^\d{1,9}$/.test(processing) && { providerMs: Number(processing) }),
                 ...(countElapsedMs !== undefined && { inputTokensPreflight: countedTokens, countElapsedMs }),

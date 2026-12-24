@@ -8,7 +8,7 @@
 .filter { display: inline-flex; align-items: center; gap: var(--space-2); min-height: calc(var(--tap) - 8px); padding: 0 var(--space-3); border: 0; border-radius: var(--radius-pill);
     background: transparent; color: var(--text-soft); font: inherit; font-size: var(--text-sm); cursor: pointer; }
 .filter:hover { background: var(--surface-hover); }
-.filter[aria-pressed="true"] { background: var(--surface-selected-strong); color: var(--text); font-weight: 650; }
+.filter[aria-pressed="true"] { color: var(--chosen); background: var(--chosen-fill); box-shadow: inset 0 0 0 1.5px var(--chosen); font-weight: 650; }
 .count { font-variant-numeric: tabular-nums; color: var(--text-muted); }
 
 .layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(20rem, 26rem); gap: var(--space-6); align-items: start; }
@@ -31,7 +31,7 @@
     border: 1px solid var(--border-control); border-radius: var(--radius-control); background: var(--surface); color: var(--text); font: inherit; cursor: pointer;
     transition: background var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out); }
 .segment button:hover { background: var(--surface-hover); }
-.segment button[aria-pressed="true"] { border-color: var(--border-selected); background: var(--surface-selected-strong); font-weight: 650; }
+.segment button[aria-pressed="true"] { border-color: var(--chosen); color: var(--chosen); background: var(--chosen-fill); font-weight: 650; }
 .gradeRow { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: flex-start; }
 .gradeRow .segment { flex: 1 1 14rem; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); }
 .gradeRow .segment button { padding: 0 var(--space-1); }

@@ -10,7 +10,7 @@
     background: var(--surface); color: var(--text); font: inherit; text-align: left; cursor: pointer; transition: background var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out); }
 .option:hover { background: var(--surface-hover); border-color: var(--border-control); }
 .option:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.option[aria-pressed="true"] { border-color: var(--border-selected); background: var(--surface-selected); }
+.option[aria-pressed="true"] { border-color: var(--chosen); background: var(--chosen-fill); }
 .option img, .noArt { flex: none; width: 64px; aspect-ratio: 63 / 88; object-fit: cover; border-radius: 4px; background: var(--surface-image); }
 .optionText { display: grid; gap: 2px; min-width: 0; }
 .optionText strong { font-size: var(--text-md); font-weight: 700; }
@@ -20,11 +20,11 @@
 .editionPanel { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: var(--space-2) var(--space-4); }
 .editionTitle { font-size: var(--text-sm); font-weight: 700; color: var(--text-soft); }
 .editions { display: flex; flex-wrap: wrap; gap: 6px; }
-.edition { min-height: var(--tap); min-width: 7.5rem; padding: 0 var(--space-3); border-radius: var(--radius-control); border: 1px solid var(--border-soft);
+.edition { min-height: var(--tap); min-width: 7.5rem; padding: 0 var(--space-3); border-radius: var(--radius-control); border: 1px solid var(--border-control);
     background: transparent; color: var(--text-soft); font: inherit; font-size: var(--text-sm); cursor: pointer; }
 .edition:hover { border-color: var(--border-control); color: var(--text); }
 .edition:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.edition[aria-pressed="true"] { border-color: var(--focus); background: var(--surface-selected-strong); color: var(--text); font-weight: 650; }
+.edition[aria-pressed="true"] { border-color: var(--chosen); color: var(--chosen); background: var(--chosen-fill); font-weight: 650; }
 .editionNote { grid-column: 1 / -1; color: var(--quiet-action); font-size: var(--text-sm); line-height: 1.55; }
 @media (max-width: 40rem) {
     .editionPanel { grid-template-columns: 1fr; }

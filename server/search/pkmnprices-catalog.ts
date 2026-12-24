@@ -18,8 +18,15 @@ const object = (value: unknown): value is RecordValue => value !== null && typeo
 const id = (value: unknown): value is number => Number.isSafeInteger(value) && Number(value) > 0;
 const text = (value: unknown, length = 160): value is string => typeof value === "string" && value.trim().length > 0 && value.length <= length;
 const empty = (status: CatalogResolution["status"], truncated = false): CatalogResolution => ({ status, candidates: [], truncated });
-const sameSet = (left: string, right: string) => setKey(left) === setKey(right) || setKey(catalogSetName(left)) === setKey(catalogSetName(right)) ||
+export const sameSet = (left: string, right: string) => setKey(left) === setKey(right) || setKey(catalogSetName(left)) === setKey(catalogSetName(right)) ||
     [left, right].every(value => /^(?:celebrations(?: classic collection)?|classic collection)$/.test(setKey(value)));
+/** A lookup for a card whose photos are already checked. A name often leaves off the EX or GX printed after it. The set
+ * and the full number belong to one card, so with both of them known that word doesn't have to be written. */
+export type PriceQuery = CatalogQuery & { formOptional?: boolean };
+export function namesCatalogCard(found: string, query: Pick<PriceQuery, "name" | "set" | "number" | "formOptional">) {
+    return sameCatalogName(found, query.name) || Boolean(query.formOptional && query.set && query.number?.includes("/")) &&
+        sameCatalogName(found.replace(/[\s-]+(?:ex|gx|v|vmax|vstar)$/i, ""), query.name);
+}
 export interface PkmnCatalogDependencies { get: (path: string) => Promise<unknown> }
 
 /** Provider-documented reference CDN only; never an arbitrary remote image. */
@@ -101,7 +108,7 @@ export async function pkmnPricesPicture({ name, set, number }: { name: string; s
  * Official contract: https://www.pkmnprices.com/docs/cards and /openapi.json.
  * All calls go through the existing cached, accounted transport under one scope.
  */
-export async function resolvePkmnPricesCatalog(query: CatalogQuery, signal?: AbortSignal,
+export async function resolvePkmnPricesCatalog(query: PriceQuery, signal?: AbortSignal,
     dependencies: PkmnCatalogDependencies = { get: pkmnPricesGet }): Promise<CatalogResolution | null> {
     // PKMNPrices does not expose a release-year field or year search. Avoid a
     // paid broad name page that cannot answer this query; TCGdex can resolve it.
@@ -152,10 +159,16 @@ export async function resolvePkmnPricesCatalog(query: CatalogQuery, signal?: Abo
                 params.delete("rarity");
                 listed = page(await get("/cards?" + params), perPage);
             }
+            // "Charizard-EX" is filed as "Charizard EX", and the catalog matches a name as written.
+            const spaced = query.name.replace(/-(?=(?:ex|gx)$)/i, " ");
+            if (!listed.rows.length && spaced !== query.name) {
+                params.set("name", spaced);
+                listed = page(await get("/cards?" + params), perPage);
+            }
             truncated ||= listed.truncated;
             for (const brief of listed.rows) {
                 if (!card(brief)) throw new ProviderError("The card catalog returned invalid card identity.");
-                if (!sameCatalogName(printedCatalogName(brief), query.name) || query.set && !sameSet(brief.set.name, query.set) || specialPrinting(brief)) continue;
+                if (!namesCatalogCard(printedCatalogName(brief), query) || query.set && !sameSet(brief.set.name, query.set) || specialPrinting(brief)) continue;
                 const edition = catalogEdition(brief.set.name);
                 if (query.edition && query.edition !== "any" && edition && edition !== query.edition) continue;
                 const number = collectorNumber(brief);

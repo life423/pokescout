@@ -12,6 +12,7 @@ import { listingSourceFingerprint } from "../search/listing-source.ts";
 import { printedName } from "../identity/catalog-name.ts";
 import type { FlipKind, FoilPrinting } from "./match.ts";
 import { printedNumber } from "./number.ts";
+import { logStage } from "./stages.ts";
 
 // Find's own photo checks on a would-be flip: is it this card, and what condition do the photos
 // show? A title can promise more than the card delivers, and a flip bought on that loses money.
@@ -58,31 +59,35 @@ export function withKnownAnswers(review: ListingReview, listing: ListingDetails,
 
 /** The copy's condition and current price from its photos and full listing, whichever of them says it's in worse shape, or null when it shouldn't be bought as this card. */
 export async function checkPhotos(printing: FoilPrinting, target: FlipKind, listingId: string, searchId: string, signal?: AbortSignal, { review, details, passes, number }: PhotoDependencies = LIVE): Promise<PhotoCheck | null> {
+    const no = (why: string, facts: object = {}) => { logStage(searchId, "photos", { itemId: listingId, passed: false, why, ...facts }); return null; };
     const criteria = flipCriteria(printing, target), input = { criteria, listingId, searchId };
     const ruledOut = (result: ListingReview) => result.preflightExcluded || result.identityTriage === "rejected" || result.identityStatus === "conflicting" ||
         // A copy without foil is still another card.
         printing.onlyFoil === true && Boolean(result.observations?.some(({ field, value }) => field === "finish" && normalizeObservedFinish(value) === "non-holo"));
     let result = await review({ ...input, mode: "initial" }, signal);
-    if (ruledOut(result)) return null;
+    if (ruledOut(result)) return no("another card or printing", { look: "first" });
     if (target.kind === "raw") result = await review({ ...input, mode: "deep" }, signal);
-    if (ruledOut(result)) return null;
+    if (ruledOut(result)) return no("another card or printing", { look: "full" });
     // An answer that couldn't be used, or photos that didn't download, say nothing about the copy.
     if (result.analysisOutcome === "invalid-response" || result.analysisOutcome === "no-usable-photos" && (result.photoCoverage?.failed ?? 0) > 0) throw new Error("The photos couldn't be checked this time.");
     // The full listing holds the seller's notes, and shows whether the photos changed since they were checked.
     const listing = await details(listingId, { maxAgeHours: 1, signal });
-    if (result.sourceFingerprint && listingSourceFingerprint(listing) !== result.sourceFingerprint) return null;
-    if (listing.price === null || !passes(listing, withKnownAnswers(result, listing, printing.onlyFoil), criteria, Date.now())) return null;
+    if (result.sourceFingerprint && listingSourceFingerprint(listing) !== result.sourceFingerprint) return no("the listing changed since its photos were checked");
+    const known = withKnownAnswers(result, listing, printing.onlyFoil);
+    if (listing.price === null || !passes(listing, known, criteria, Date.now())) return no("Find's photo checks", { verdict: known.verdict, open: known.remainingQuestions, condition: known.conditionAssessment?.condition });
     const assessment = target.kind === "raw" ? result.conditionAssessment : null;
     const seen = assessment ? conditionCode(assessment.condition) : null, said = sellerCondition(listing.cardCondition);
-    if (target.kind === "raw" && !seen) return null;
+    if (target.kind === "raw" && !seen) return no("the photos don't show its condition");
     // Last, because it costs a photo read: the same card under another number can be worth far less.
     const front = result.observations?.find(({ field, source, photoIndex }) => field === "number" && source === "photo" && photoIndex)?.photoIndex;
     const photo = result.photos?.find(({ index }) => index === front)?.url;
     if (target.kind === "raw") {
         const printed = photo ? await number(photo, signal) : null;
         // The whole number has to be read: a "5" alone could be half of a guess.
-        if (!printed || printing.number.includes("/") && !printed.includes("/") || compareCardNumbers(printed, printing.number) !== true) return null;
+        if (!printed || printing.number.includes("/") && !printed.includes("/") || compareCardNumbers(printed, printing.number) !== true) return no("the card number", { printed, wanted: printing.number });
     }
     const condition = seen && WORST_FIRST.find(code => code === seen || code === said)!;
-    return { condition, itemCents: Math.round(listing.price * 100), shippingCents: listing.shipping === null ? null : Math.round(listing.shipping * 100) };
+    const found = { condition, itemCents: Math.round(listing.price * 100), shippingCents: listing.shipping === null ? null : Math.round(listing.shipping * 100) };
+    logStage(searchId, "photos", { itemId: listingId, passed: true, seen, said, ...found });
+    return found;
 }

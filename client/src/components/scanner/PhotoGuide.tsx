@@ -31,7 +31,7 @@ export const GUIDE_STEPS: readonly ShotKind[] = STEPS.map(step => step.kind);
 
 /**
  * The seven suggested photos as a numbered guide. The front and back are needed; each step shows a
- * small drawing of which part to shoot, and a thumbnail with Retake once taken. On a phone the
+ * small drawing of which part to shoot, and a thumbnail marked Added once taken. On a phone the
  * steps open the guided camera; on a computer they open the file picker, and photos can be dropped.
  */
 export function PhotoGuide({ photos, camera, onStep, onStart, onUpload, onFiles, onRemove, onGrade, gradeNote, generic }: {
@@ -94,10 +94,12 @@ export function PhotoGuide({ photos, camera, onStep, onStart, onUpload, onFiles,
                                     <span className={styles.stepName}>{index + 1}. {extra ?? (mixed ? step.spoken : step.title)}{step.required && !photo && <span className={styles.need}>Needed</span>}</span>
                                     <span className={styles.stepHow}>{extra ? "Show the same detail clearly" : HOW[step.kind]}</span>
                                 </span>
-                                <span className={styles.stepAction} data-ok={photo ? true : undefined}>{photo ? <><CheckIcon />Retake</> : camera ? "Take" : "Add"}</span>
+                                <span className={styles.stepAction} data-ok={photo ? true : undefined}>{photo ? <><CheckIcon />Added</> : camera ? "Take" : "Add"}</span>
                             </button>
-                            {photo && onRemove && <button type="button" className={styles.remove} aria-label={"Remove " + (extra ?? step.spoken)}
-                                onClick={() => onRemove(step.kind)}>Remove</button>}
+                            {photo && onRemove && <>
+                                <button type="button" className={styles.photoAction} aria-label={"Retake " + (extra ?? step.spoken)} onClick={() => onStep(step.kind)}>Retake</button>
+                                <button type="button" className={styles.photoAction} aria-label={"Remove " + (extra ?? step.spoken)} onClick={() => onRemove(step.kind)}>Remove</button>
+                            </>}
                         </li>;
                     })}
                 </ol>

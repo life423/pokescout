@@ -56,6 +56,7 @@ export interface ResolvedListingQuestion {
     photoIndex: number | null;
     evidence: string;
 }
+export const PRICE_OUTSIDE_SEARCH = "The refreshed total is outside your selected price range.";
 /** The right card, turned away only because its photographed condition isn't the one searched for. */
 export const CONDITION_OUTSIDE_SEARCH = "The visible condition does not meet your selected condition.";
 

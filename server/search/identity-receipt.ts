@@ -6,7 +6,7 @@ import type { CatalogChoice } from "../../shared/search-plan.ts";
 import type { ListingImage } from "./listing-images.ts";
 import type { PhotoWear } from "../ebay/holder.ts";
 import { normalizedPhoto } from "../../shared/listing-evidence.ts";
-import { readCache, writeCache } from "../lib/cache.ts";
+import { readRecentCache, writeRecentCache } from "../lib/cache.ts";
 import { createKeyedLock } from "../lib/keyed-lock.ts";
 import { StorageUnavailableError } from "../storage/index.ts";
 
@@ -46,7 +46,7 @@ export const identityEvidenceStrength = (analysis: ListingReview["identityAnalys
     ["standard", "full-photo-reasoning", "full-photo-assessment"].indexOf(analysis ?? "standard");
 
 export async function readIdentityReceipt(source: string, version: string): Promise<IdentityReceipt | null> {
-    const saved = await readCache<IdentityReceipt>(key(source, version), Infinity);
+    const saved = await readRecentCache<IdentityReceipt>(key(source, version), Infinity);
     if (!saved) return null;
     if (saved.version !== 1 || saved.sourceFingerprint !== source || saved.analysisVersion !== version ||
         !Array.isArray(saved.extraction?.observations) || !Array.isArray(saved.extraction?.issues) || !Array.isArray(saved.photos) || !saved.photos.length ||
@@ -65,7 +65,7 @@ export async function saveIdentityReceipt(receipt: IdentityReceipt): Promise<voi
         const hashes = new Map(receipt.photos.map(photo => [normalizedPhoto(photo.url), photo.hash]));
         const sameBytes = previous?.photos.every(photo => hashes.get(normalizedPhoto(photo.url)) === photo.hash);
         if (sameBytes && identityEvidenceStrength(previous?.identityAnalysis) > identityEvidenceStrength(receipt.identityAnalysis)) return;
-        await writeCache(key(receipt.sourceFingerprint, receipt.analysisVersion), receipt);
+        await writeRecentCache(key(receipt.sourceFingerprint, receipt.analysisVersion), receipt);
     });
 }
 

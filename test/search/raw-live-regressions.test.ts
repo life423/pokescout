@@ -177,7 +177,7 @@ test("verified Raichu scans are edition specific even with a padded catalog numb
     const card = { name: "Raichu", set: "Base Set", number: "014/102" };
     assert.match(catalogPhotosForEdition(card, "unlimited")[0]!, /072b5132f453d89a/);
     assert.match(catalogPhotosForEdition(card, "first-edition")[0]!, /base1\/14/);
-    assert.match(catalogPhotosForEdition(card, "shadowless")[0]!, /cb8b8720/);
+    assert.match(catalogPhotosForEdition(card, "shadowless")[0]!, /base1-14s/);
 });
 
 test("Dark Gyarados 8/82 gives Team Rocket priority over its same-number reprint and keeps both", () => {

@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { pkmnCatalogImage, resolvePkmnPricesCatalog } from "../../server/search/pkmnprices-catalog.ts";
-import { askDayObservation, askPrinting, summarizeAsks, type AskSummary } from "../../server/value/ask-day.ts";
-import { loadDealMarketComparisons } from "../../server/search/deal-evaluation.ts";
+import { askDayObservation, summarizeAsks, type AskSummary } from "../../server/value/ask-day.ts";
+import { pricedPrinting } from "../../server/search/priced-printing.ts";
 import { parseCardSearch } from "../../server/search/card-search.ts";
 import { getProviderContext, withProviderContext } from "../../server/lib/provider-context.ts";
 import { getPriceResearchSignal } from "../../server/pricing/research-budget.ts";
@@ -234,12 +234,9 @@ test("catalog-bound edition-only commons save distinct daily asks even when ther
         const prices = [{ variant: "Unlimited" }, { variant: "1st Edition" }];
         const provider = fixture({ briefs: [brief], detail: { ...brief, prices }, set });
         const criteria = parseCardSearch({ name, set: setName, number: local + "/" + total, edition, finish: "non-holo" });
-        const comparisons = await loadDealMarketComparisons(criteria, [{ conditionAssessment: { grade: 7 } }], undefined, {
-            catalog: (query, signal) => resolvePkmnPricesCatalog(query, signal, provider),
-            get: async () => ({ data: [] }), now: () => new Date(asOf),
-        });
-        assert.deepEqual(comparisons, []);
-        const printing = askPrinting(comparisons, criteria);
+        const priced = await pricedPrinting(criteria, criteria, undefined, (query, signal) => resolvePkmnPricesCatalog(query, signal, provider));
+        assert.equal(priced?.labeled, true, setName);
+        const printing = { ...priced!.card, cardId: 10, edition, finish: "non-holo" as const, variant: priced!.variant, image: null };
         assert.equal(printing?.variant, variant, setName);
         const ask = { id: "300000000001", seller: "a", photos: ["front", "back"], band: "NM", printing, price: 2,
             shipping: 1, total: 3, quotedAt: asOf, observedAt: asOf, destination: "local", currency: "USD",
@@ -251,4 +248,58 @@ test("catalog-bound edition-only commons save distinct daily asks even when ther
     assert.equal(new Set(saved.map(s => askDayObservation(s).key)).size, cases.length);
     assert.deepEqual(saved.map(s => [s.printing.set, s.printing.edition, s.lowest, s.middle, s.sellers]).sort(),
         cases.map(([,set,,,edition]) => [set, edition, 2, 2, 1]).sort());
+});
+
+// The catalog's own rows, matched the way it matches them: a name and a number, as written.
+function shelf(cards: { id: number; name: string; number: string; total: string; set: string; labels: string[]; rarity?: string }[]) {
+    const names: string[] = [];
+    const rows = cards.map(({ id, name, number, total, set, labels, rarity = "Holo Rare" }) => card({ id, name, number, total_set_number: total, rarity,
+        set: { id, name: set }, prices: labels.map(variant => ({ variant })) }));
+    return { names, get: async (path: string) => {
+        const url = new URL(path, "https://api.pkmnprices.com");
+        if (url.pathname === "/cards") {
+            names.push(url.searchParams.get("name")!);
+            return page(rows.filter(row => row.name.toLowerCase().includes(url.searchParams.get("name")!.toLowerCase()) && row.number === url.searchParams.get("number")));
+        }
+        const found = rows.find(row => url.pathname.endsWith("/" + row.id))!;
+        return url.pathname.startsWith("/sets/") ? { ...found.set, language: "English" } : found;
+    } };
+}
+const priceOf = async (request: Record<string, unknown>, cards: Parameters<typeof shelf>[0]) => {
+    const criteria = parseCardSearch({ finish: "holo", edition: "unlimited", condition: "any", ...request }), from = shelf(cards);
+    const priced = await pricedPrinting(criteria, criteria, undefined, (query, signal) => resolvePkmnPricesCatalog(query, signal, from));
+    return priced && [priced.card.catalogId, priced.card.set, priced.variant];
+};
+
+test("each Base Set edition is priced from the record that has it", async () => {
+    const pikachu = (set: string, id: number, labels: string[]) => ({ id, name: "Pikachu", number: "58", total: "102", set, labels, rarity: "Common" });
+    const cards = [pikachu("Base Set", 1, ["Normal"]), pikachu("Base Set (Shadowless)", 2, ["1st Edition", "Unlimited"])];
+    const price = (edition: string, from = cards) => priceOf({ name: "Pikachu", number: "58/102", set: "Base Set", finish: "non-holo", edition }, from);
+    assert.deepEqual(await price("unlimited"), ["pkmnprices-1", "Base Set", "Normal"]);
+    assert.deepEqual(await price("first-edition"), ["pkmnprices-2", "Base Set (Shadowless)", "1st Edition"]);
+    assert.deepEqual(await price("shadowless"), ["pkmnprices-2", "Base Set (Shadowless)", "Unlimited"]);
+    // A plain record alone never stands in for a 1st Edition.
+    assert.equal(await price("first-edition", cards.slice(0, 1)), null);
+});
+
+test("a set's short name finds the record filed under its full one", async () => {
+    const holo = (id: number, name: string, number: string, total: string, set: string) => ({ id, name, number, total, set, labels: ["Holofoil"] });
+    assert.deepEqual(await priceOf({ name: "Mew ex", number: "151/165", set: "151" }, [holo(3, "Mew ex", "151", "165", "SV: Scarlet & Violet 151")]),
+        ["pkmnprices-3", "SV: Scarlet & Violet 151", "Holofoil"]);
+    for (const set of ["Expedition", "Expedition Base Set"]) assert.deepEqual(await priceOf({ name: "Charizard", number: "6/165", set },
+        [holo(4, "Charizard", "6", "165", "Expedition"), holo(5, "Charizard", "6", "165", "Skyridge")]), ["pkmnprices-4", "Expedition", "Holofoil"]);
+});
+
+test("an EX or GX left off or hyphenated still finds the one card with that set and number", async () => {
+    const cards = [{ id: 6, name: "Charizard EX", number: "12", total: "106", set: "XY - Flashfire", labels: ["Holofoil"] }];
+    const flashfire = { number: "12/106", set: "Flashfire" };
+    for (const name of ["Charizard EX", "Charizard-EX", "Charizard"]) assert.deepEqual(await priceOf({ name, ...flashfire }, cards), ["pkmnprices-6", "XY - Flashfire", "Holofoil"], name);
+    // Another Pokémon, or the bare name in a search that has not checked the photos or number, is still a different card.
+    assert.equal(await priceOf({ name: "Mega Charizard", ...flashfire }, cards), null);
+    for (const loose of [{ number: "12", formOptional: true }, { number: "12/106" }])
+        assert.equal((await resolvePkmnPricesCatalog({ name: "Charizard", set: "Flashfire", ...loose }, undefined, shelf(cards)))?.status, "not-found");
+    // A hyphen that belongs to the name stays.
+    const porygon = shelf([]);
+    await resolvePkmnPricesCatalog({ name: "Porygon-Z", number: "6/100", set: "Stormfront" }, undefined, porygon);
+    assert.deepEqual(porygon.names, ["Porygon-Z"]);
 });

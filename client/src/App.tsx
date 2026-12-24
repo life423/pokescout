@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AdminPanel } from "./components/AdminPanel";
 import { SnipesPage } from "./sniper/SnipesPage";
 import { Drawer } from "./components/Drawer";
@@ -11,6 +11,9 @@ import { ReplayBanner } from "./components/ReplayBanner";
 import { PhotoGrader } from "./components/PhotoGrader";
 import { ValueLookup } from "./components/ValueLookup";
 import { MoversPage } from "./components/movers/MoversPage.tsx";
+// Every page ships in the one script: a page fetched on demand is gone once an update replaces the files an open tab knows.
+import { FlipPage } from "./components/flips/FlipPage.tsx";
+import { PageBoundary } from "./components/PageBoundary";
 import { valueQuery } from "./components/movers/format.ts";
 import { TrainingReview } from "./components/TrainingReview";
 import { entryState, pushEntry, type EntryState } from "./back.ts";
@@ -18,8 +21,6 @@ import { watchKeyboard } from "./keyboard.ts";
 import { useWide } from "./phone.ts";
 import { fetchAccount, signOut, type AccountState } from "./api";
 import styles from "./App.module.css";
-
-const FlipPage = lazy(() => import("./components/flips/FlipPage.tsx").then(module => ({ default: module.FlipPage })));
 
 // The search a signed-out visitor typed survives the trip to Google and back.
 const PENDING_SEARCH = "pokescout:search-after-sign-in";
@@ -173,15 +174,18 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
             </section>}
             {account && !signedOut && <>
                 {/* Signing in remounts the search so it loads the account's settings. */}
-                <div hidden={page !== "search"}><CardSearch key={(signedOut ? "signed-out" : "signed-in") + (findSearch ? `-find-${findSearch.at}` : "")} onShippingSettings={() => setSettingsOpen(true)} gate={gate} startQuery={findSearch?.query} /></div>
+                <div hidden={page !== "search"}><PageBoundary><CardSearch key={(signedOut ? "signed-out" : "signed-in") + (findSearch ? `-find-${findSearch.at}` : "")} onShippingSettings={() => setSettingsOpen(true)} gate={gate} startQuery={findSearch?.query} /></PageBoundary></div>
+                {(page === "grade" || graderOpened) && <div hidden={page !== "grade"}><PageBoundary><PhotoGrader active={page === "grade"} /></PageBoundary></div>}
+                {/* Keyed by page, so leaving a broken page and coming back tries it again. */}
+                <PageBoundary key={page}>
                 {page === "value" && <ValueLookup key={valueSearch.value ?? ""} initialQuery={valueSearch.value} initialCard={valueSearch.card} />}
-                {page === "flip" && <Suspense fallback={null}><FlipPage /></Suspense>}
+                {page === "flip" && <FlipPage />}
                 {page === "movers" && <MoversPage onCheckValue={row => openPage("value", { value: valueQuery(row), card: { tcgplayerId: row.tcgplayerId, printing: row.printing } })}
                     onFindCard={row => { setFindSearch({ query: valueQuery(row), at: Date.now() }); openPage("search"); }} />}
-                {(page === "grade" || graderOpened) && <div hidden={page !== "grade"}><PhotoGrader active={page === "grade"} /></div>}
                 {page === "admin" && <AdminPanel onChange={refreshAccount} />}
                 {page === "training" && <TrainingReview />}
                 {page === "auctions" && <SnipesPage allowSandbox={!!account?.isAdmin} returnNotice={ebayReturnNotice} />}
+                </PageBoundary>
             </>}
             {/* /terms and /privacy are whole pages the server renders (server/legal), open without sign-in. */}
             {account && <footer className={styles.footer}>

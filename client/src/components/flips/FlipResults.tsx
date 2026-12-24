@@ -92,7 +92,7 @@ export function FlipResults({ market, entries, settings, onOpen, ...carryOn }: {
     const split = firstOffer >= 0 && flips[0].best!.verdict === "buy" ? firstOffer : rest.length;
     const list = (from: number, to: number) => <ol className={styles.rows}>{rest.slice(from, to).map((entry, index) => <Row key={entry.card.id} entry={entry} rank={from + index + 2} onOpen={onOpen} />)}</ol>;
     return <>
-        <div className={styles.titleRow}><h1 tabIndex={-1}>{flips.length} flip{flips.length === 1 ? "" : "s"} in {label}</h1></div>
+        <div className={styles.titleRow}><div><p className={styles.section}>Flip a card</p><h1 tabIndex={-1}>{flips.length} flip{flips.length === 1 ? "" : "s"} in {label}</h1></div></div>
         <Checked market={market} onAgain={carryOn.onAgain} />
         <div className={styles.results}>
             <Hero entry={flips[0]} onOpen={onOpen} />
@@ -128,7 +128,7 @@ function NoFlips({ market, entries, settings, ...carryOn }: Parameters<typeof Fl
     const closest = near.length === 0 ? "" : near.length === 1 ? " This one is the closest." : ` These ${near.length === 2 ? "two" : "three"} are the closest.`;
     return <>
         <div className={styles.empty}>
-            <h1 tabIndex={-1}>No flips in {label} {coverage ? "so far" : "today"}</h1>
+            <div><p className={styles.section}>Flip a card</p><h1 tabIndex={-1}>No flips in {label} {coverage ? "so far" : "today"}</h1></div>
             <p className={styles.lead}>{coverage?.priced === 0 ? "Time ran out before any card was priced. What's for sale is saved, so you can carry on from here."
                 : <>Nothing {coverage ? "checked so far" : "for sale right now"} makes {dollars(minProfitCents)} and {wholePercent(minReturn)} within {wait(sellWithinDays)}, after fees, tax and postage.{closest}</>}</p>
             <Checked market={market} onAgain={carryOn.onAgain} />

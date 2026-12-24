@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { justTcgSource, soldSummaries } from "../../server/value/sold.ts";
+import { justTcgSource, quoteDayObservation, soldSummaries } from "../../server/value/sold.ts";
 
 const value = {
     estimate: { price: 12.34, estimated: false, salesUsed: 4, windowDays: 30 },
@@ -85,4 +85,34 @@ test("Value delivers the primary result before a delayed JustTCG patch on the sa
         buffer += part.value;
     }
     assert.equal(JSON.parse(buffer).sold[1].periods[0].sales, 0);
+});
+
+test("our records keep every English condition and grade of the printing, with 90 days of sales, from the one request", async t => {
+    const market = (price, periods, status = "current") => [{ region: "US", currency: "USD", price_status: status, price, periods }];
+    const sold = (sales_count, avg) => ({ sales_count, avg, min: avg - 1, max: avg + 1 });
+    const row = { printing: "Holofoil", language: "English", type: "raw" };
+    const request = t.mock.method(globalThis, "fetch", async () => Response.json({ data: [{ external_ids: { tcgplayer: "44" }, variants: [
+        { ...row, condition: "Near Mint", markets: market(12, { "7d": sold(2, 11), "90d": sold(30, 10) }) },
+        { ...row, condition: "Damaged", markets: market(0, {}, "stale") },
+        { ...row, condition: null, type: "graded", grading: { company: "PSA", grade: 9, qualifier: null, grade_label: null }, markets: market(80, { "90d": sold(3, 75) }) },
+        { ...row, condition: "Near Mint", language: "Japanese", markets: market(5, {}) },
+        { ...row, condition: "Near Mint", printing: "Reverse Holofoil", markets: market(50, {}) },
+    ] }] }));
+    const source = justTcgSource(44, undefined, "fixture");
+    await source.summarize(value);
+    const quotes = await source.quotes({ variant: "Holofoil" });
+    const window = (days, sales, average) => ({ days, sales, average, low: average - 1, high: average + 1 });
+    assert.deepEqual(quotes, [
+        { condition: "Near Mint", price: 12, status: "current", windows: [window(7, 2, 11), window(90, 30, 10)] },
+        { grader: "PSA", grade: 9, price: 80, status: "current", windows: [window(90, 3, 75)] },
+    ]);
+    assert.equal(request.mock.callCount(), 1);
+
+    const card = { catalogId: "pkmnprices-44", cardId: 44, name: "Mew", number: "1/2", set: "Set", finish: "holo", edition: null, variant: "Holofoil", image: null };
+    const at = (time, change = {}) => quoteDayObservation({ ...card, ...change }, time, quotes);
+    const saved = at("2026-12-24T01:00:00.000Z");
+    assert.deepEqual([saved.table, saved.data.kind, saved.data.day], ["value_snapshots", "justtcg-day", "2026-12-24"]);
+    assert.equal(at("2026-12-24T23:00:00.000Z").key, saved.key, "a later lookup the same day takes the day's row");
+    assert.notEqual(at("2026-12-25T01:00:00.000Z").key, saved.key);
+    assert.notEqual(at("2026-12-24T01:00:00.000Z", { variant: "Reverse Holofoil" }).key, saved.key);
 });

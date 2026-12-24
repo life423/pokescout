@@ -1,0 +1,44 @@
+import type { CheckedSale, PokescoutPrice, ValueTarget } from "./market-value.ts";
+import { daysBetween, priceOn } from "./sale-price.ts";
+import type { ConditionCode } from "./photo-grade.ts";
+
+// Pokescout's own price for one condition or grade: what a copy sells for with Buy It Now. The server uses it for the
+// price, and the page for the chart's violet line, so the line always ends on the price shown above it.
+//  1. The middle eBay sale, newer ones counting more (sale-price.ts). Auctions close well under Buy It Now, so with
+//     enough Buy It Now sales they alone set it; with fewer, every counted sale does.
+//  2. A raw card's TCGplayer-side market price counts as one more sale. It matters with one or two sales and fades with more.
+// It never mixes conditions, and a graded card rests on its own grade's sales alone.
+
+/** With fewer sales of a kind than this, that kind has no price of its own. */
+export const KIND_SALES = 5;
+/** Fewer sales than this and the price says "Estimated". */
+export const ESTIMATED_BELOW = { raw: 10, graded: 5 } as const;
+/** So does a price whose newest sale is older than this. */
+export const STALE_DAYS = 30;
+/** How the market price of each condition compares with what copies in it sell for on eBay, measured on past sales. */
+const MARKET_LEVEL: Record<ConditionCode, number> = { NM: 0.98, LP: 0.91, MP: 1.03, HP: 1.03, DMG: 1.03 };
+
+/** Counted sales by how they sold. An accepted offer was a Buy It Now listing; a sale of unknown kind is in neither. */
+export const salesByType = (counted: readonly CheckedSale[]) => ({
+    auction: counted.filter(sale => sale.saleType === "auction"),
+    fixed: counted.filter(sale => sale.saleType && sale.saleType !== "auction"),
+});
+const cents = (value: number) => Math.round(value * 100) / 100;
+
+/** The price on a day, from that day's market price and the counted sales up to it. Null when there is neither, and
+ * for "any condition": a worn and a clean copy have no price in common. */
+export function pokescoutPrice(target: ValueTarget, counted: readonly CheckedSale[], day: string, market: number | null): PokescoutPrice | null {
+    if (target.kind === "raw" && target.condition === "any") return null;
+    const known = counted.filter(sale => sale.soldOn <= day), { auction, fixed } = salesByType(known);
+    const own = fixed.length >= KIND_SALES ? fixed : known, sold = priceOn(own, day);
+    const level = target.kind === "raw" && market !== null && Number.isFinite(market) && market > 0 ? market * MARKET_LEVEL[target.condition as ConditionCode] : null;
+    if (!sold && level === null) return null;
+    const count = sold?.count ?? 0;
+    const price = !sold ? level! : level === null ? sold.price : Math.exp((count * Math.log(sold.price) + Math.log(level)) / (count + 1));
+    const lastSale = own.map(sale => sale.soldOn).sort().at(-1) ?? null;
+    const basis = !sold ? "market" as const : own.every(sale => sale.saleType && sale.saleType !== "auction") ? "buy-it-now" as const : "all-sales" as const;
+    const atAuction = auction.length >= KIND_SALES ? priceOn(auction, day) : null;
+    return { price: cents(price), basis, salesUsed: count, lastSale,
+        estimated: basis !== "buy-it-now" || count < ESTIMATED_BELOW[target.kind] || daysBetween(lastSale!, day) > STALE_DAYS,
+        auction: atAuction && { price: atAuction.price, sales: atAuction.count }, market: target.kind === "raw" ? market : null };
+}

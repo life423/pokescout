@@ -1,6 +1,6 @@
 import { MAX_NOTES_LENGTH } from "../../shared/scanner/grade-notes.ts";
 import { parseCaptureHints, type CaptureHint } from "../../shared/scanner/capture-bundle.ts";
-import { CONDITION_LIMITS, FINE_SEVERITIES, DUAL_GRADE_CONDITION_INSTRUCTIONS, DUAL_GRADE_CONDITION_SCHEMA, validateConditionAssessment, validDualGradeConditionShape, observedCrease } from "../search/listing-condition.ts";
+import { CONDITION_LIMITS, FINE_SEVERITIES, DUAL_GRADE_CONDITION_INSTRUCTIONS, DUAL_GRADE_CONDITION_SCHEMA, validateConditionAssessment, validDualGradeConditionShape, observedCrease, unresolvedPhotoFold } from "../search/listing-condition.ts";
 import { gradeStore as defaultGradeStore, sha256, type GradeReceipt, type GradeRequest, type GradeStore } from "../ai/grade-store.ts";
 import { runUserPhotoGrade, GRADE_MODEL } from "../ai/text.ts";
 import { MAX_CLOSE_UPS, PHOTO_PROBLEMS, areaNotes, conditionCode, wearSummary, type PhotoGradeResult, type PhotoProblem, type PhotoRole } from "../../shared/photo-grade.ts";
@@ -213,6 +213,17 @@ function missingPerimeter(reading: Reading): number | null {
     return null;
 }
 
+/** Limits for the Grade page only, for wear that slabs below PSA 6 often show and better ones rarely do: worn corners
+ * together with worn edges, and wear repeating along the edges. On 96 new slabs they put 11 more on the exact grade,
+ * and none of the 20 from PSA 8 up changed. */
+function withWearLimits(assessment: Reading): Reading {
+    const worn = (area: string, levels: string[]) => assessment.findings.some(item => item.area === area && item.photoIndices.length > 0 && levels.includes(item.severity));
+    const limit = worn("edges", ["moderate", "major"]) ? 4 : worn("edges", ["minor"]) && worn("corners", ["minor", "moderate", "major"]) ? 6 : 10;
+    if (typeof assessment.grade !== "number" || assessment.grade <= limit) return assessment;
+    return { ...assessment, grade: limit, ...(typeof assessment.cgcGrade === "number" && { cgcGrade: Math.min(assessment.cgcGrade, limit + 0.5) }),
+        condition: limit === 4 && ["mint", "near-mint", "lightly-played"].includes(assessment.condition!) ? "moderately-played" : assessment.condition };
+}
+
 /** The result shown to the user, from a validated answer. */
 export function photoGradeResult(id: string, output: unknown, roles: PhotoRole[]): Omit<PhotoGradeResult, "reused" | "savedForTraining" | "costUsd" | "allowance"> {
     const photoCount = roles.length;
@@ -222,7 +233,7 @@ export function photoGradeResult(id: string, output: unknown, roles: PhotoRole[]
     const value = output as { photoCheck: { usable: boolean; problems: PhotoProblem[]; retakePhoto: number | null; advice: string };
         card: { name: string | null; number: string | null; set: string | null }; conditionAssessment: { coverage: Record<"front" | "back", boolean> } };
     const card = value.card.name || value.card.number || value.card.set ? value.card : null;
-    const assessment = validateConditionAssessment(value.conditionAssessment, photoCount);
+    const assessment = withWearLimits(validateConditionAssessment(value.conditionAssessment, photoCount));
     const check = value.photoCheck;
     const target = check.retakePhoto ?? obscuredPhoto(assessment, check.advice);
     function retry(photo: number | null, status: "retake" | "ungradable" = "retake", reason?: string) {
@@ -236,7 +247,8 @@ export function photoGradeResult(id: string, output: unknown, roles: PhotoRole[]
     }
     if (!check.usable) return retry(target);
     const graded = assessment.condition !== null && typeof assessment.grade === "number";
-    if (!graded) return retry(target, "ungradable");
+    if (!graded) return retry(target, "ungradable", unresolvedPhotoFold(value.conditionAssessment as Reading)
+        ? "One line on this card could be a crease. Add a close-up of it from another angle." : undefined);
     if (!faceShown(assessment, value.conditionAssessment, "front") || !faceShown(assessment, value.conditionAssessment, "back") || roles[0] !== "front" || roles[1] !== "back")
         return retry(target);
     // A clear face cannot cancel an explicitly obscured region on the other

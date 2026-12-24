@@ -35,9 +35,14 @@
     --border-selected: oklch(40% 0.07 232);
 
     /* The primary action at rest is neutral off-white; color is saved for outcomes. */
-    --primary: var(--text);
-    --primary-hover: oklch(99.5% 0.006 294);
+    /* The main action is one flat cyan, the only filled button in view. Everything beside it is an outline. */
+    --primary: var(--foil-cyan);
+    --primary-hover: oklch(91% 0.09 207);
     --on-primary: var(--bg);
+    /* What is chosen, in every switch and chip: green, like a switch that is on. Movers' time switches stay cyan, because
+       green there already means a price went up. Find's own choices keep the color of the word they write. */
+    --chosen: var(--move-up);
+    --chosen-fill: oklch(30% 0.065 152);
 
     /* Outcomes: mint, gold and red, spread in hue (168 / 90 / 22) and in lightness (83 / 80 / 66)
        so they stay apart for protanopia, deuteranopia and tritanopia too, and always paired with
@@ -45,6 +50,10 @@
        lighter --error-text, which reads on every surface. */
     --deal: oklch(83% 0.175 168);
     --deal-hover: oklch(78% 0.165 168);
+    /* The best flip's edge, the light around it, and the panel behind what it makes. */
+    --deal-edge: oklch(60% 0.115 168);
+    --deal-glow: oklch(83% 0.175 168 / 0.36);
+    --deal-fill: oklch(29.5% 0.045 172);
     --on-deal: oklch(26% 0.055 168);
     --warning: oklch(80% 0.16 90);
     --error: oklch(66% 0.17 22);
@@ -103,7 +112,15 @@
         radial-gradient(70% 520px at 8% -80px, oklch(86.5% 0.115 207 / 0.16), transparent 70%),
         radial-gradient(60% 600px at 96% -40px, oklch(80.5% 0.09 293 / 0.18), transparent 70%),
         radial-gradient(50% 500px at 50% 110%, oklch(82.3% 0.11 346 / 0.09), transparent 70%);
-    /* Check value is lit in its own gold instead of cyan and pink. */
+    --bg-ambient-flip:
+        radial-gradient(70% 520px at 8% -80px, oklch(72% 0.14 250 / 0.22), transparent 70%),
+        radial-gradient(60% 600px at 96% -40px, oklch(80.5% 0.09 293 / 0.18), transparent 70%),
+        radial-gradient(50% 500px at 50% 110%, oklch(72% 0.14 250 / 0.09), transparent 70%);
+    --bg-ambient-grade:
+        radial-gradient(70% 520px at 8% -80px, oklch(74% 0.14 293 / 0.24), transparent 70%),
+        radial-gradient(60% 600px at 96% -40px, oklch(80.5% 0.09 293 / 0.18), transparent 70%),
+        radial-gradient(50% 500px at 50% 110%, oklch(74% 0.14 293 / 0.09), transparent 70%);
+    /* Check value is lit in its own gold instead of cyan and pink, Flip in its blue and Grade in its lavender. */
     --bg-ambient-value:
         radial-gradient(70% 520px at 8% -80px, oklch(78% 0.15 84 / 0.2), transparent 70%),
         radial-gradient(60% 600px at 96% -40px, oklch(80.5% 0.09 293 / 0.18), transparent 70%),

@@ -158,7 +158,7 @@ export function FlipPage({ load = loadFlips }: {
         {market?.partial && <p className={styles.sample}><b>Some cards are missing.</b> This search stopped early. Search again in a few minutes.</p>}
         {!place.query ? <>
             <section className={styles.intro}>
-                <h1>Buy it now.<br />Resell it for more.</h1>
+                <h1>Buy it now.<br />Resell it for <span className={styles.gain}>more.</span></h1>
                 <p className={styles.lead}>See what to buy on eBay today, what it should resell for, and the most to pay. Start with the cards that sell most often, or pick a set or card.</p>
                 <button type="button" className={`${styles.primary} ${styles.start}`} onClick={() => search(POPULAR_QUERY)}>Check fast-selling cards</button>
                 {box}
