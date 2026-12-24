@@ -219,6 +219,8 @@ const builtPage: express.RequestHandler = (_req, res) => {
 };
 if (isProduction) {
     app.use(builtClient);
+    // A script or stylesheet from an older version is missing, not the home page.
+    app.use("/assets", (_req, res) => { res.sendStatus(404); });
     app.get(/.*/, builtPage);
 } else {
     // The React client, served by Vite inside this server, with hot

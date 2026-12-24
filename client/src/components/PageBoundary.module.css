@@ -1,0 +1,5 @@
+.broken { display: grid; justify-items: center; gap: var(--space-3); width: 100%; max-width: 26rem; margin: var(--space-7) auto 0; padding: var(--space-5); text-align: center; }
+.broken h2 { margin: 0; font-size: var(--text-lg); font-weight: 650; }
+.broken p { margin: 0; color: var(--text-muted); }
+.broken button { min-height: var(--tap); margin-top: var(--space-2); padding: var(--space-2) var(--space-5); border: 1px solid var(--focus); border-radius: var(--radius-control); background: var(--surface-selected); font-weight: 600; cursor: pointer; }
+.broken button:is(:hover, :active) { background: var(--surface-selected-strong); }

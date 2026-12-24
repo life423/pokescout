@@ -1,6 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
+import { PageBoundary } from "./components/PageBoundary";
 import "./styles/tokens.css";
 import "./styles/base.css";
 
@@ -20,7 +21,7 @@ const signInNotice = signInResult === "declined" ? "Sign-in was cancelled. You c
 if (signInResult !== null) { url.searchParams.delete("signin"); history.replaceState(history.state, "", url); }
 createRoot(document.getElementById("root")!).render(
     <StrictMode>
-        <App ebayReturnNotice={ebayReturnNotice} signInNotice={signInNotice} />
+        <PageBoundary whole><App ebayReturnNotice={ebayReturnNotice} signInNotice={signInNotice} /></PageBoundary>
     </StrictMode>
 );
 
