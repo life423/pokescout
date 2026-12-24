@@ -1,5 +1,6 @@
 import type { CardSearchRequest, SearchListing } from "../../../shared/card-search.ts";
 import { plainText } from "../../../shared/text.ts";
+import { claimsFirstEdition } from "../listing-title.ts";
 import { GRADE_WORDS } from "./label-read.ts";
 
 // Every rule a graded search applies to a seller's title, in one place. Titles are
@@ -24,7 +25,7 @@ const OTHER_PRODUCTS: [RegExp, string, RegExp?][] = [
     [/\b(?:celebrations?|classic coll(?:ection)?|25th anniversary)\b/, "Celebrations", /celebrations?|classic collection|25th/],
     [/\bbase (?:set )?(?:2|ii)\b/, "Base Set 2", /\bbase (?:set )?(?:2|ii)\b/],
 ];
-export function titleNamesOtherProduct(row: SearchListing, criteria: CardSearchRequest): string | null {
+export function namedOtherProduct(row: SearchListing, criteria: CardSearchRequest): string | null {
     // Fractions and "#2" stay one word, so "Base Set 2/102" or "Base Set #2" never reads as Base Set 2.
     const title = plainText(row.title.replace(/(\d+)\s*\/\s*(\d+)/g, "$1of$2").replace(/#\s*(\d+)/g, "no$1")), set = plainText(criteria.set ?? "");
     for (const [pattern, product, requested] of OTHER_PRODUCTS) {
@@ -32,6 +33,11 @@ export function titleNamesOtherProduct(row: SearchListing, criteria: CardSearchR
         // "not Celebrations" or "no Topps" says the opposite.
         if (match && !(requested?.test(set)) && !/\b(?:not|no|non|vs)\s+(?:\w+\s+)?$/.test(title.slice(0, match.index))) return product;
     }
+    return null;
+}
+export function titleNamesOtherProduct(row: SearchListing, criteria: CardSearchRequest): string | null {
+    const product = namedOtherProduct(row, criteria);
+    if (product) return product;
     // A later set's numbering, such as 2/130 for Base Set 2, when another total was requested.
     const total = criteria.number?.match(/\/\s*(\d+)/)?.[1];
     const other = total && [...row.title.matchAll(/\b\d{1,3}\s*\/\s*(\d{2,3})\b/g)].find(match => match[1] !== total && Number(match[1]) >= 30 && Number(match[1]) > Number(match[0].split("/")[0]));
@@ -47,3 +53,7 @@ export function sellerSuggestsOtherPrinting(row: SearchListing, criteria: CardSe
     const years = [...title.matchAll(YEAR)].map(match => Number(match[1]));
     return Boolean(criteria.year && years.length && !years.includes(criteria.year) && years.every(year => year > criteria.year! + 1));
 }
+
+/** A 1st Edition search checks titles that say so before the rest. A silent title stays in line: some sellers leave the edition out. */
+export const lacksRequestedEdition = (row: SearchListing, criteria: CardSearchRequest) =>
+    criteria.edition === "first-edition" && !claimsFirstEdition(row.title);

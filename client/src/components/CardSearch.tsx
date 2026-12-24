@@ -587,7 +587,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
                     // A resumed search replays its saved checks without a "started" event.
                     if (!listing?.image) return previous;
                     return [...previous, { id, image: listing.image, title: listing.title,
-                        look: entry.result?.reviewStage === "condition" ? "condition" : "identity", ...verdict }];
+                        look: entry.result?.reviewStage === "condition" ? "condition" : "identity", ...verdict, ...entry.otherCard && { filed: true } }];
                 });
                 const snapshot = entry.result?.listingSnapshot, searchId = workflow.current.data.searchId;
                 if (snapshot) setResult(previous => previous?.searchId === searchId ? applyListingSnapshot(previous, snapshot) : previous);
@@ -753,7 +753,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
     const deferredCount = ranked?.rows.filter(deferred).length ?? 0;
     const priceOnlyCount = ranked?.rows.filter(priceOnly).length ?? 0;
     const setAside = ranked?.rows.filter(item => !priceOnly(item) && !deferred(item) && !checkedCopy(item.id) && !recommendations.some(pick => pick.listing.id === item.id)) ?? [];
-    const identifiedCount = Object.values(reviewStates).filter(entry => entry.result).length;
+    const identifiedCount = Object.values(reviewStates).filter(entry => entry.result || entry.otherCard).length;
     const assessedCount = Object.values(reviewStates).filter(entry => entry.result?.reviewStage === "condition" && entry.result.analysisOutcome === "assessed").length;
     const conditionLabel = !slab ? conditionNames[shown.condition as RawConditionFilter] : `${slab.grader} ${slab.grade}`;
     const editionLabel = editionLabels[form.edition] ?? form.edition;

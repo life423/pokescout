@@ -1,0 +1,40 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { parseCardSearch } from "../../server/search/card-search.ts";
+import { titleNamesOtherCard } from "../../server/search/title-screen.ts";
+import type { CardSearchRequest, SearchListing } from "../../shared/card-search.ts";
+
+const row = (title: string) => ({ title }) as SearchListing;
+const want = (name: string, number: string, set: string, changes: Partial<CardSearchRequest> = {}) =>
+    parseCardSearch({ name, number, set, finish: "holo", edition: "unlimited", ...changes });
+
+test("titles that plainly name another card are skipped before a photo check", () => {
+    const raichu = want("Dark Raichu", "83/82", "Team Rocket"), charizard = want("Charizard", "4/102", "Base Set");
+    for (const [title, target, reason] of [
+        ["Dark Raichu 83/82 Team Rocket Japanese Holo", raichu, /isn't in English/], ["Dunkles Raichu Dark Raichu German 1. Auflage", raichu, /isn't in English/],
+        ["わるいライチュウ Dark Raichu Holo", raichu, /isn't in English/], ["Dark Raichu and Dark Golbat 24/82 Team Rocket", raichu, /24\/82/],
+        ["Charizard 006/165 Expedition", charizard, /006\/165/], ["Charizard Celebrations Classic Collection 4/102", charizard, /Celebrations/],
+        ["Charizard 4/102 1st Edition Base Set", charizard, /1st Edition/],
+        ["1999 Topps Charizard", charizard, /Topps/],
+    ] as const) assert.match(titleNamesOtherCard(row(title), target) ?? "", reason, title);
+});
+
+test("a title that is unclear, mistyped or only mentions another card still gets its photo check", () => {
+    const stay = (target: CardSearchRequest, ...titles: string[]) => { for (const title of titles) assert.equal(titleNamesOtherCard(row(title), target), null, title); };
+    // Real listings whose photos showed the requested card.
+    stay(want("Meganium", "10/111", "Neo Genesis"), "Meganium 11/111 Neo Genesis Unlimited Holo Rare Pokemon TCG 2000 EN");
+    stay(want("Charmeleon", "24/102", "Base Set", { finish: "non-holo" }), "POKEMON CHARMELEON 124/102 UNCOMMON BASE SET LP CARD", "Charmeleon Uncommon Base Set 2 035/130 MP");
+    stay(want("Alakazam", "1/130", "Base Set 2"), "Alakazam 001/102 Base Set 2 Holo NM");
+    stay(want("Articuno", "17/62", "Fossil", { finish: "non-holo" }), "003PK17 - Articuno- 17/82 - Fossil - Rare =");
+    stay(want("Chansey", "3/102", "Base Set"), "CHANSEY HOLO 3/102 POKÉMON BASE SET 2", "Chancey 1999 Pokemon Base Set Reverse Holo Card 3/102 LP");
+    stay(want("Hitmonchan", "7/102", "Base Set"), "Hitmonchan 7/102 Base Set Holo HP - PSA 1 Contender!");
+    stay(want("Dark Raichu", "83/82", "Team Rocket"), "Dark Raichu 083/082", "Dark Raichu #83 Team Rocket", "Dark Raichu Team Rocket Holo", "Dark Raichu 9/10 condition 12/24",
+        "Dark Raichu 83/82 not Japanese", "Dark Raichu English, also have Japanese", "Dark Raichu 83/82 not 1st Edition", "Dark Raichu 83/82 1st Edition?", "Dark Raichu 5/82 or 83/82",
+        "Dark Raichu 83/82 Gym Challenge 2002");
+    stay(want("Pichu", "12/111", "Neo Genesis"), "Pichu 39/108 Neo Genesis");
+    stay(want("Umbreon", "80/149", "Sun & Moon"), "Umbreon GX 80/149 Sun & Moon Base Set");
+    stay(want("Dark Raichu", "83/82", "Team Rocket", { edition: "first-edition" }), "Dark Raichu 1st Edition 83/82", "Dark Raichu 83/82 Unlimited");
+    stay(want("Dark Raichu", "83/82", "Team Rocket", { edition: "any" }), "Dark Raichu 1st Edition 83/82");
+    stay(want("Mew", "8", "Wizards Black Star Promos", { edition: "any" }), "Mew 151/165 promo");
+    stay(want("Charizard", "4/102", "Base Set", { grader: "PSA", grade: "9" }), "Charizard Japanese PSA 9 1st Edition");
+});

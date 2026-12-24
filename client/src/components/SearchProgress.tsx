@@ -49,12 +49,12 @@ function useSettled(photos: CheckedPhoto[]) {
     useEffect(() => {
         for (const photo of photos) {
             const key = `${photo.id}:${photo.verdict}`;
-            if (!ruledOut(photo) || settled.has(key) || timers.current.has(key)) continue;
+            if (!ruledOut(photo) || photo.filed || settled.has(key) || timers.current.has(key)) continue;
             timers.current.set(key, window.setTimeout(() => { timers.current.delete(key); setSettled(previous => new Set(previous).add(key)); }, reducedMotion() ? 0 : LEAVE_MS));
         }
     }, [photos, settled]);
     useEffect(() => () => { for (const timer of timers.current.values()) clearTimeout(timer); }, []);
-    return (photo: CheckedPhoto) => settled.has(`${photo.id}:${photo.verdict}`);
+    return (photo: CheckedPhoto) => photo.filed || settled.has(`${photo.id}:${photo.verdict}`);
 }
 
 /** How long the lens holds a finished card's verdict before it moves to the next card under review. */

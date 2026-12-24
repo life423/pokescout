@@ -1153,6 +1153,33 @@ test("the lead-photo check screens wrong copies before any quote or label read",
     assert.deepEqual(result.evaluation?.recommendations.map(p => p.total), [110, 130, 140]);
 });
 
+test("an ungraded search pays for no photo check of a title that names another card", async () => {
+    const f = harness(Array.from({ length: 6 }, () => card()));
+    f.rows.forEach((row, i) => { row.title = i < 2 ? "Venusaur Japanese Holo" : "Venusaur Holo"; });
+    const reported: string[] = [], reviewed = f.events.reviewed;
+    f.events.reviewed = (id, entry, completed) => { if (entry.otherCard) reported.push(id); reviewed(id, entry, completed); };
+    const result = await runDealWorkflow(f.data, exact(card()), f.services, f.events, new AbortController().signal);
+    const skipped = f.rows.slice(0, 2).map(row => row.id);
+    assert.equal(result.status, "complete", result.note);
+    assert.deepEqual(reported.sort(), skipped.sort(), "the panel hears about each one once");
+    assert.ok(!f.calls.some(call => skipped.includes(call.id!)));
+    assert.equal(f.calls.filter(call => call.stage === "initial").length, 4);
+    assert.ok(result.evaluation?.recommendations.length);
+});
+
+test("a graded 1st Edition search checks titles that say so first, and a cheaper silent title still wins", async () => {
+    const f = gradedFixture([100, 110, 120, 200, 210]);
+    f.target.edition = "first-edition";
+    const read = f.services.review;
+    f.services.review = async (...args) => { const result = await read(...args); result.slabLabel!.edition = "first-edition"; return result; };
+    f.data.candidates.forEach((row, i) => { row.price = [100, 110, 120, 200, 210][i]!; row.title = i > 2 ? "Venusaur 1st Edition PSA 9" : "Venusaur PSA 9"; });
+    const checked: string[] = [];
+    f.hooks.check = async row => { checked.push(row.id); return { plausible: row.id !== f.ids[0] }; };
+    const result = await runDealWorkflow(f.data, f.target, f.services, f.events, new AbortController().signal);
+    assert.deepEqual(checked, [f.ids[3], f.ids[4], f.ids[0], f.ids[1], f.ids[2]]);
+    assert.deepEqual(result.evaluation?.recommendations.map(p => p.total), [110, 120, 200]);
+});
+
 test("immediate photo results wait for slow label reads instead of racing above the picks", async () => {
     const f = gradedFixture(Array.from({ length: 30 }, (_, i) => 100 + i * 10));
     // Free shipping: each summary price is the delivered total.
@@ -1468,7 +1495,7 @@ for (const issue of ["surface hidden by holder", "offer sold", "price increased"
         assert.equal(rawPriceCeilingReached(challenger, rows, reviews, criteria), false);
     });
 
-test("raw 1st Edition queue finds exact claims among cheaper editions while preserving exploratory slots", () => {
+test("a raw 1st Edition search checks every title that says so first, then keeps exploratory slots", () => {
     const target = { ...broad, name: "Eevee", number: "051/64", set: "Jungle", edition: "first-edition" as const };
     const make = (i: number, label: string) => ({ ...listing(i), title: "Eevee 51/64 Jungle " + label });
     const unrestricted = Array.from({ length: 150 }, (_, i) => make(i, i % 2 ? "Unlimited" : ""));
@@ -1477,8 +1504,7 @@ test("raw 1st Edition queue finds exact claims among cheaper editions while pres
     matching[2]!.id = "v1|123000000000|0";
     const rows = [...unrestricted, ...matching, other];
     const scheduled = prioritizeRawListings(rows, target);
-    assert.deepEqual(scheduled.slice(0, 4), [matching[1], matching[2], unrestricted[0], other]);
-    assert.ok(scheduled.indexOf(matching[0]!) < 6);
+    assert.deepEqual(scheduled.slice(0, 7), [matching[1], matching[2], matching[0], ...unrestricted.slice(0, 3), other]);
     assert.deepEqual(prioritizeRawListings([...rows].reverse(), target), scheduled);
     assert.deepEqual(scheduled.length, rows.length);
     assert.deepEqual(new Set(scheduled), new Set(rows));
@@ -1486,7 +1512,7 @@ test("raw 1st Edition queue finds exact claims among cheaper editions while pres
     assert.deepEqual(prioritizeRawListings(rows, { ...target, edition: "any" }).slice(0, 3), unrestricted.slice(0, 3));
 });
 
-test("raw edition hints ignore contradictory claims and never override price bounds or unknown shipping", () => {
+test("raw edition hints ignore contradictory claims, never override price bounds and place a missing delivery cost by its item price", () => {
     const row = (i: number, label: string) => ({ ...listing(i), title: "Gastly Base Set 50/102 " + label });
     for (const edition of ["shadowless", "first-edition"] as const) {
         const criteria = { ...broad, name: "Gastly", number: "50/102", set: "Base Set", edition };
@@ -1497,9 +1523,22 @@ test("raw edition hints ignore contradictory claims and never override price bou
         const exact = row(10, cue);
         const unknown = { ...row(7, cue), shipping: null, total: null };
         const input = [...ambiguous, unknown, exact];
-        assert.equal(prioritizeRawListings(input, criteria)[0], exact);
-        assert.deepEqual(prioritizeRawListings(input, { ...criteria, maxPrice: 108 }), [...ambiguous, unknown, exact]);
+        assert.deepEqual(prioritizeRawListings(input, criteria), [unknown, exact, ...ambiguous]);
+        assert.deepEqual(prioritizeRawListings(input, { ...criteria, maxPrice: 108 }), [unknown, ...ambiguous, exact]);
+        assert.deepEqual(prioritizeRawListings(input, { ...criteria, maxPrice: 105 }), [...ambiguous, unknown, exact], "over the maximum before delivery");
     }
+});
+
+test("a 1st Edition title without a number goes after the numbered ones and before the rest; another card's number doesn't", () => {
+    const target = { ...broad, name: "Dark Raichu", number: "83/82", set: "Team Rocket", edition: "first-edition" as const };
+    const make = (i: number, title: string) => ({ ...listing(i), title });
+    const silent = make(1, "Dark Raichu 83/82 Team Rocket Holo"), questioned = make(2, "Dark Raichu 83/82 1st Edition?");
+    const otherCard = make(3, "Dark Raichu and Dark Dragonite 5/82 1st Edition"), otherName = make(4, "Dark Blastoise 1st Edition Team Rocket");
+    const reprint = make(5, "Dark Raichu 83/82 1st Edition style Celebrations"), bare = make(6, "Dark Raichu First Edition Team Rocket NM");
+    const partial = make(7, "1st Ed. Dark Raichu 083/082 Secret Rare"), exactly = make(8, "Dark Raichu 1st Edition 83/82");
+    const scheduled = prioritizeRawListings([silent, questioned, otherCard, otherName, reprint, bare, partial, exactly], target);
+    assert.deepEqual(scheduled.slice(0, 3), [partial, exactly, bare]);
+    assert.equal(scheduled.length, 8, "nothing is removed");
 });
 
 test("an incorrect title alone cannot prevent a photographed Pichu from recovering shipping", async () => {

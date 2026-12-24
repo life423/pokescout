@@ -82,6 +82,8 @@ export async function autoReviewListings(items: SearchListing[], review: (item: 
 export type ReviewEntry = { result?: ListingReview; offerChecked?: boolean; error?: string;
     /** `error` says why a wrong or unavailable copy was set aside before its label read; nothing failed. */
     screened?: boolean;
+    /** The listing's own title names another card, so an ungraded search ruled it out without a photo check. */
+    otherCard?: boolean;
     /** Admitted before interruption, without a matching receipt for this stage. */
     unresolvedStage?: "initial" | "deep" };
 

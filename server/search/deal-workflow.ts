@@ -8,7 +8,8 @@ import { applyListingSnapshot, applyOfferRefresh, autoReviewListings, groupIdent
 import { usesGradedQueue, type GradedEvent, type GradedOutcome } from "../../shared/graded-queue.ts";
 import { replaySavedAiOnly } from "../lib/dev-replay.ts";
 import { plainText } from "../../shared/text.ts";
-import { foreignLanguageTitle } from "./listing-title.ts";
+import { claimsFirstEdition, foreignLanguageTitle, numberInTitle, titleNumberConflict } from "./listing-title.ts";
+import { titleNamesOtherCard } from "./title-screen.ts";
 import { DELIVERY_LOOKUP_CAP } from "../ebay/search-budget.ts";
 
 /** A ceiling needs five cheaper, genuinely near-mint assessed copies. */
@@ -47,7 +48,8 @@ export function rawPriceCeilingReached(listing: SearchListing, all: readonly Sea
     return stronger >= PRICE_CEILING_COPIES && Math.round(listing.total * 100) > Math.round(cheapest * PRICE_CEILING_BUFFER * 100);
 }
 
-/** Title hints affect scheduling only. Keep one in four opportunities for mislabeled copies. */
+/** Title hints affect scheduling only. Copies whose titles name the requested early print go first, at any price in range.
+ * Among the rest, one in four opportunities goes to mislabeled copies. */
 export function prioritizeRawListings(rows: SearchListing[], criteria: CardSearchRequest): SearchListing[] {
     const bound = (value: unknown) => value == null || typeof value === "string" && !value.trim() ? null : Number(value);
     const minimum = bound(criteria.minPrice), maximum = bound(criteria.maxPrice);
@@ -64,18 +66,26 @@ export function prioritizeRawListings(rows: SearchListing[], criteria: CardSearc
         const cents = Math.round(row.total * 100);
         (cents >= lower && cents <= upper ? within : outside).push(row);
     }
-    return [within, unknown, outside].flatMap(group => orderByPrinting(group, criteria));
+    // A missing delivery cost must not send a named early print to the back: its item price places it.
+    const early = [...within, ...unknown.filter(row => row.price == null || Math.round(row.price * 100) <= upper)]
+        .filter(row => namesEarlyPrint(row, criteria)).sort(byLowestCost);
+    const first = new Set([...early.filter(row => numberInTitle(row.title).length), ...early]);
+    return [...first, ...[within, unknown, outside].flatMap(group => orderByPrinting(group.filter(row => !first.has(row)), criteria))];
 }
 
+const namesCard = (row: SearchListing, criteria: CardSearchRequest) => row.title.toLowerCase().includes(criteria.name.trim().toLowerCase());
+
 function matchesPrintingTitle(row: SearchListing, criteria: CardSearchRequest, number: RegExpMatchArray): boolean {
-    const title = row.title.toLowerCase();
-    const exact = title.includes(criteria.name.trim().toLowerCase()) && [...title.matchAll(/\b0*(\d+)\s*\/\s*0*(\d+)\b/g)]
+    return namesCard(row, criteria) && !suggestsOtherPrinting(row, criteria) && [...row.title.matchAll(/\b0*(\d+)\s*\/\s*0*(\d+)\b/g)]
         .some(match => match[1] === number[1] && match[2] === number[2]);
+}
+
+function suggestsOtherPrinting(row: SearchListing, criteria: CardSearchRequest): boolean {
+    const title = row.title.toLowerCase();
     // The Celebrations reprint reuses the original collector number.
     const reprint = /\b(?:celebrations|25th anniversary|classic collection)\b/i;
-    const conflict = (!!criteria.set && !reprint.test(criteria.set) && reprint.test(title)) || /\b(?:german|italian|french|not english|promo|rev(?:er|e)se holo)\b/.test(title)
+    return (!!criteria.set && !reprint.test(criteria.set) && reprint.test(title)) || /\b(?:german|italian|french|not english|promo|rev(?:er|e)se holo)\b/.test(title)
         || criteria.edition === "unlimited" && /\b(?:1st edition|first edition|shadowless)\b/.test(title);
-    return exact && !conflict;
 }
 
 // Keep delivered offers ahead of unknown shipping. For two unquoted offers the
@@ -105,11 +115,15 @@ function editionHint(row: SearchListing, criteria: CardSearchRequest): boolean {
     const title = plainText(row.title).replace(/\b(1st|first)ed(?:ition)?\b/g, "$1 edition");
     if (/\bunlimited\b|\b(?:not|no|non|without)\s+(?:a\s+)?(?:first|1st|shadowless)\b/.test(title) ||
         foreignLanguageTitle(title)) return false;
-    if (criteria.edition === "first-edition") return /\b(?:first|1st) ed(?:ition)?\b/.test(title);
+    if (criteria.edition === "first-edition") return claimsFirstEdition(row.title);
     // First Edition Base Set can also say "Shadowless". A standalone
     // Shadowless request is for the unstamped printing.
     return /\bshadowless\b/.test(title) && !/\b(?:first|1st)\b/.test(title);
 }
+
+/** The title names this card in the requested early print. A missing number is fine; only other cards' numbers are not. */
+const namesEarlyPrint = (row: SearchListing, criteria: CardSearchRequest) => editionHint(row, criteria) && namesCard(row, criteria) &&
+    !suggestsOtherPrinting(row, criteria) && !titleNumberConflict(numberInTitle(row.title), criteria.number ?? "");
 
 function interleave(preferred: SearchListing[], rest: SearchListing[], count: number): SearchListing[] {
     if (!preferred.length) return rest;
@@ -126,15 +140,10 @@ function orderByPrinting(rows: SearchListing[], criteria: CardSearchRequest): Se
     const number = criteria.number?.match(/^0*(\d+)\s*\/\s*0*(\d+)$/);
     const sorted = [...rows].sort(byTotal);
     if (!number) return sorted;
-    const declared: SearchListing[] = [], relevant: SearchListing[] = [], other: SearchListing[] = [];
-    for (const row of sorted) {
-        if (!matchesPrintingTitle(row, criteria, number)) other.push(row);
-        else if (editionHint(row, criteria)) declared.push(row);
-        else relevant.push(row);
-    }
-    // Within the existing three matching slots, keep one for a missing
-    // or mislabeled edition. The fourth still explores other titles.
-    return interleave(interleave(declared, relevant, 2), other, 3);
+    const relevant: SearchListing[] = [], other: SearchListing[] = [];
+    for (const row of sorted) (matchesPrintingTitle(row, criteria, number) ? relevant : other).push(row);
+    // Three matching titles, then one that says something else.
+    return interleave(relevant, other, 3);
 }
 
 /** Maximum reviews one search can keep in flight. */
@@ -366,7 +375,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         const wake = () => { for (const notify of waiters) notify(); waiters.clear(); };
         wakeForTimeLimit = wake;
         const append = (batch: CardSearchResponse) => {
-            const prior = seen.size;
+            const prior = seen.size, screened: string[] = [];
             data = batch; all = [...batch.verified, ...batch.candidates];
             for (const listing of reviewCandidates(batch)) if (!seen.has(listing.id)) {
                 seen.add(listing.id);
@@ -380,10 +389,20 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
                 // A copy with no delivery cost needs two photos and a usable item price to become a pick.
                 if (looksUpDelivery()) identities.splice(0, identities.length, ...identities.filter(row => row.total != null ||
                     row.price != null && row.price > 0 && (criteria.maxPrice == null || row.price <= criteria.maxPrice) && (row.images?.length ?? 0) >= 2));
+                identities.splice(0, identities.length, ...identities.filter(row => {
+                    const reason = reviews[row.id]?.result ? null : titleNamesOtherCard(row, criteria);
+                    if (!reason) return true;
+                    reviews[row.id] = { error: reason, screened: true, otherCard: true, offerChecked: false };
+                    screened.push(row.id);
+                    return false;
+                }));
                 const first = identities.slice(0, 20);
                 console.info("raw-queue", { added: seen.size - prior, first: first.length, priced: first.filter(row => row.total != null).length });
             }
-            events.received?.(batch); wake();
+            events.received?.(batch);
+            // Another card's title costs no photo check.
+            for (const id of screened) events.reviewed(id, reviews[id]!, completed);
+            wake();
         };
         append(data); events.phase("reviewing", seen.size);
         signal.addEventListener("abort", wake);

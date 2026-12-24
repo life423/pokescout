@@ -26,6 +26,7 @@ test("the right card in another condition is ruled out for that, never left unsu
 
 test("the progress strip gives each checked listing a calm, plain reason", () => {
     assert.deepEqual(photoCheckNote({}), { verdict: "unchecked", note: "Skipped" });
+    assert.deepEqual(photoCheckNote({ error: "The title says this card isn't in English.", screened: true, otherCard: true }), { verdict: "fail", note: "Different card" });
     assert.deepEqual(photoCheckNote(review({ analysisOutcome: "no-usable-photos" })), { verdict: "unchecked", note: "Skipped" });
     assert.deepEqual(photoCheckNote(review({})), { verdict: "pass", note: "Your card" });
     assert.equal(photoCheckNote(review({ conditionAssessment: { condition: "near-mint" } as ListingReview["conditionAssessment"] })).note, "AI condition: Near mint");

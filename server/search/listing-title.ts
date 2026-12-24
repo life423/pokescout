@@ -11,3 +11,7 @@ export function numberInTitle(title: string): string[] {
 export function titleNumberConflict(numbers: string[], target: string): boolean {
     return numbers.length > 0 && numbers.every(number => compareCardNumbers(number, target) === false);
 }
+
+/** Whether the title says 1st Edition, in words or as "1st Ed", without denying or questioning it. */
+export const claimsFirstEdition = (title: string) => [...title.matchAll(/\b(?:1st|first)[ -]*ed(?:ition)?\b/gi)].some(match =>
+    !/\b(?:not|non|no|without)(?: an?)?[\s-]*$/i.test(title.slice(0, match.index)) && !/^\.?\s*\?/.test(title.slice(match.index + match[0].length)));

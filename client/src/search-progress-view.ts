@@ -9,6 +9,8 @@ export interface CheckedPhoto {
     findings?: Partial<Record<InspectedArea, string>>;
     /** Passed its last check and is back for another: still in the running, so it keeps its place in cards to beat. */
     kept?: boolean;
+    /** Ruled out by its title, with no photo check to show: it goes straight to the tray. */
+    filed?: boolean;
     /** The condition the AI read from the photos, once it has. */
     condition?: string;
 }

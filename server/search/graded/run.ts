@@ -22,7 +22,7 @@ import { readReviewContext } from "../review-context.ts";
 import { loadGradedInventory, scheduleGradedBatch } from "../search-work-plan.ts";
 import { rankSlabs } from "./rank.ts";
 import { checkListingPhoto, type PhotoCheck } from "./photo-check.ts";
-import { sellerSuggestsOtherPrinting, titleNamesOtherProduct } from "./title-rules.ts";
+import { lacksRequestedEdition, sellerSuggestsOtherPrinting, titleNamesOtherProduct } from "./title-rules.ts";
 
 type Emit = (event: GradedEvent) => void;
 interface Services {
@@ -51,6 +51,8 @@ export async function runGradedSelection(data: CardSearchResponse, input: CardSe
     const pending = new Map<string, SearchListing>();
     const unchecked: SearchListing[] = [];
     const doubtful = new Set<string>();
+    // Checked after the likelier titles, so label reads don't wait for them. A doubtful copy is always one of these.
+    const later = new Set<string>();
     function enqueue(rows: SearchListing[]) {
         for (const row of rows) {
             if ((row.gradedQuote || row.detailStatus !== "summary") && !meetsSellerFeedbackFloor(row)) continue;
@@ -60,9 +62,10 @@ export async function runGradedSelection(data: CardSearchResponse, input: CardSe
             } else if (services.check) {
                 unchecked.push(row);
                 if (sellerSuggestsOtherPrinting(row, criteria)) doubtful.add(row.id);
+                if (doubtful.has(row.id) || lacksRequestedEdition(row, criteria)) later.add(row.id);
             } else pending.set(row.id, row);
         }
-        unchecked.sort((a, b) => Number(doubtful.has(a.id)) - Number(doubtful.has(b.id)) || priceFloor(a) - priceFloor(b) || a.id.localeCompare(b.id));
+        unchecked.sort((a, b) => Number(doubtful.has(a.id)) - Number(doubtful.has(b.id)) || Number(later.has(a.id)) - Number(later.has(b.id)) || priceFloor(a) - priceFloor(b) || a.id.localeCompare(b.id));
     }
     enqueue([...listings.values()].filter(row => allowed.has(row.id)));
     const checking = new Map<string, SearchListing>(), quoting = new Map<string, SearchListing>();
@@ -188,7 +191,7 @@ export async function runGradedSelection(data: CardSearchResponse, input: CardSe
         return unchecked.findIndex(row => cutoff === undefined || priceFloor(row) <= cutoff);
     };
     const plan = (free: number) => planGradedWork({ pending: [...pending.values()], accepted: [...accepted.values()], reviewing, misses, free,
-        unsettled: [...checking.values(), ...quoting.values(), ...unchecked].filter(row => !doubtful.has(row.id)),
+        unsettled: [...checking.values(), ...quoting.values(), ...unchecked].filter(row => !later.has(row.id)),
         now: services.now(), maxAge: OFFER_QUOTE_MAX_AGE_MS });
     // Copies lined up for a label read: passed and waiting for a quote or read, or still
     // in a photo check. Copies with no usable quote never reach a read, so they don't count.
