@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Peel the corner</title>
+<meta name="claude:search" content="A working prototype of a phone menu: the top-right corner of the page folds back like paper to show links underneath. The page starts flat with a normal menu button; tapping it folds the page back. Dark app screen with a rainbow foil fold. Similar to a page peel, page curl or dog-ear menu.">
+<style>
+:root { color-scheme: dark; --bg: oklch(16.3% .019 279); --panel: oklch(21.4% .028 278); --line: oklch(30.6% .043 278); --text: oklch(96.9% .016 294); --soft: oklch(88% .024 285); --muted: oklch(80% .034 278);
+  --cyan: oklch(86.5% .115 207); --mint: oklch(87% .13 155); --gold: oklch(92.4% .115 96); --pink: oklch(82.3% .11 346); --lavender: oklch(80.5% .09 293); --under: oklch(23% .055 281); }
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; background: oklch(11% .012 279); color: var(--text); font: 16px/1.5 Archivo, system-ui, sans-serif; overscroll-behavior: none; }
+button { font: inherit; color: inherit; border: 0; background: none; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+:focus-visible { outline: 3px solid oklch(82.8% .101 230); outline-offset: 2px; }
+.phone { position: relative; height: 100dvh; margin: 0 auto; overflow: hidden; background: var(--bg); }
+@media (min-width: 500px) and (min-height: 600px) { .phone { width: 390px; height: min(844px, calc(100dvh - 32px)); margin-top: 16px; border-radius: 36px; box-shadow: 0 0 0 1px var(--line); } }
+
+/* The sample page. */
+.page { height: 100%; padding: 14px 16px 110px; overflow-y: auto; overscroll-behavior: contain; background: radial-gradient(70% 420px at 8% -80px, oklch(86.5% .115 207 / .16), transparent 70%), radial-gradient(60% 460px at 96% -40px, oklch(80.5% .09 293 / .18), transparent 70%); }
+.brand { margin: 0; font-size: 1.375rem; font-weight: 800; background: linear-gradient(100deg, var(--gold), var(--pink) 45%, var(--lavender) 70%, var(--cyan)); background-clip: text; color: transparent; width: max-content; }
+h1 { margin: 52px 0 8px; font-size: 2.75rem; line-height: 1.05; letter-spacing: -.02em; }
+.lead { margin: 0 0 24px; color: var(--muted); }
+.box { display: flex; align-items: center; justify-content: space-between; height: 60px; padding: 0 8px 0 16px; border: 1px solid var(--cyan); border-radius: 18px; color: var(--muted); }
+.box b { padding: 10px 18px; border-radius: 13px; background: var(--cyan); color: var(--bg); }
+h2 { margin: 40px 0 12px; font-size: 1rem; }
+.row { display: flex; align-items: center; gap: 14px; margin-bottom: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 16px; background: var(--panel); }
+.row i { width: 46px; height: 64px; border-radius: 5px; background: linear-gradient(150deg, var(--c), oklch(30% .05 280)); }
+.row span { flex: 1; display: grid; color: var(--muted); font-size: .875rem; } .row strong { color: var(--text); font-size: 1rem; }
+.tabs { position: absolute; inset: auto 0 0; display: flex; padding: 34px 8px 10px; background: linear-gradient(transparent, var(--bg) 62%); font-size: .75rem; font-weight: 650; text-align: center; color: var(--soft); pointer-events: none; }
+.tabs span { flex: 1; display: grid; justify-items: center; gap: 4px; }
+
+/* The menu. Three layers over the page: what lies under the corner, the fold itself, and the button in the corner. */
+.shade { position: absolute; inset: 0; background: oklch(8% .01 279); opacity: 0; pointer-events: none; }
+.shade[data-on] { pointer-events: auto; }
+.under { position: absolute; inset: 0; background: radial-gradient(circle at 100% 0, oklch(36% .085 285), var(--under) 62%); clip-path: polygon(0 0, 0 0, 0 0); }
+.links { position: absolute; top: 68px; right: 10px; margin: 0; padding: 0; list-style: none; display: grid; justify-items: end; }
+.links button { display: flex; align-items: center; gap: 16px; min-height: min(4rem, (100dvh - 84px) / 5); padding: 0 12px 0 18px; border-radius: 18px; font-size: min(1.5625rem, 8vw); letter-spacing: -.01em; font-weight: 700; white-space: nowrap; }
+.links li:nth-child(n+3) button { font-weight: 550; color: var(--soft); }
+.links button:active, .links button[aria-current] { background: oklch(100% 0 0 / .13); }
+.links svg { flex: none; color: var(--c); }
+.fold { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+/* The menu button everyone knows. Open, it is an X in the same spot. */
+.corner { position: absolute; top: 12px; right: 16px; width: 44px; height: 44px; padding: 0; border-radius: 50%; background: oklch(100% 0 0 / .12); }
+.corner svg { position: absolute; inset: 0; margin: auto; transition: opacity .18s, rotate .3s; }
+.corner .x { opacity: 0; rotate: -90deg; } [aria-expanded=true] .x { opacity: 1; rotate: 0deg; } [aria-expanded=true] .bars { opacity: 0; rotate: 90deg; }
+svg.i { fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+@media (prefers-reduced-motion: reduce) { .corner svg { transition: none; } }
+</style>
+</head>
+<body>
+<div class="phone" id="phone">
+  <main class="page" id="page">
+    <p class="brand">Pokescout</p>
+    <h1 id="title" tabindex="-1">Find the best copy.</h1>
+    <p class="lead" id="lead">Tap the menu button in the top-right corner. This is a sample page.</p>
+    <div class="box">Try a card name <b>Find</b></div>
+    <h2>Recent cards</h2><div id="rows"></div>
+  </main>
+  <div class="tabs" aria-hidden="true" id="tabs"></div>
+  <div class="shade" id="shade"></div>
+  <!-- The button comes first, so the keyboard goes from the corner straight into the links. -->
+  <div class="under" id="under"></div>
+  <svg class="fold" id="fold" aria-hidden="true">
+    <defs>
+      <linearGradient id="foil" gradientUnits="userSpaceOnUse"></linearGradient>
+      <linearGradient id="bend" gradientUnits="userSpaceOnUse"></linearGradient>
+      <linearGradient id="cast" gradientUnits="userSpaceOnUse"></linearGradient>
+    </defs>
+    <polygon id="castShape" fill="url(#cast)"/><polygon id="foilShape" fill="url(#foil)"/><polygon id="bendShape" fill="url(#bend)"/>
+  </svg>
+  <button class="corner" id="corner" aria-label="Menu" aria-expanded="false" aria-controls="links">
+    <svg class="i bars" width="22" height="22" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+    <svg class="i x" width="22" height="22" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>
+  </button>
+  <nav aria-label="More pages"><ul class="links" id="links" inert></ul></nav>
+</div>
+<script>
+{
+const $ = id => document.getElementById(id);
+const LINKS = [
+  ["Recent cards", "var(--cyan)", '<circle cx="12" cy="12" r="8.5"/><path d="M12 7v5.2l3.5 2"/>'],
+  ["Movers", "oklch(80% .13 50)", '<path d="m3 17 6-6 4 4 8-8"/><path d="M15 7h6v6"/>'],
+  ["Settings", "var(--soft)", '<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/>'],
+  ["Admin", "var(--soft)", '<path d="M12 3 5 6v5.5c0 4.4 2.9 7.8 7 9.5 4.1-1.7 7-5.1 7-9.5V6z"/><path d="m9 12 2.2 2.2 4-4.2"/>'],
+  ["Sign out", "var(--soft)", '<path d="M14 4H6.5A1.5 1.5 0 0 0 5 5.5v13A1.5 1.5 0 0 0 6.5 20H14"/><path d="M10 12h10.5M17 8.5l3.5 3.5-3.5 3.5"/>'],
+];
+const icon = (d, size = 28) => `<svg class="i" width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
+$("links").innerHTML = LINKS.map(([name, color, d]) => `<li style="--c:${color}"><button type="button">${name}${icon(d)}</button></li>`).join("");
+$("rows").innerHTML = [["Sample card one", "var(--cyan)"], ["Sample card two", "var(--pink)"], ["Sample card three", "var(--mint)"], ["Sample card four", "var(--gold)"]].map(([name, color]) => `<div class="row"><i style="--c:${color}"></i><span><strong>${name}</strong>Made-up card</span></div>`).join("");
+$("tabs").innerHTML = [["Find", '<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/>'], ["Value", '<path d="M4 4h8l8.5 8.5-8 8L4 12z"/>'], ["Flip", '<path d="M4 8h15l-3-3M20 16H5l3 3"/>'], ["Grade", '<rect x="3.5" y="7" width="17" height="13" rx="2"/><circle cx="12" cy="13.5" r="3.5"/>']].map(([name, d]) => `<span>${icon(d, 24)}${name}</span>`).join("");
+
+/* ---------- The fold ----------
+   Paper folded so that its corner lands on a point P has its crease exactly halfway between the corner and P, at a right angle
+   to the line joining them.
+   So one point, P, is the whole state, and a spring moves it. It rests in two places only: shut, with the page flat, or fully open. */
+const phone = $("phone"), corner = $("corner"), links = $("links"), under = $("under"), shade = $("shade");
+const calm = matchMedia("(prefers-reduced-motion: reduce)");
+let W = 0, H = 0, open = false, at = { x: 0, y: 0 }, speed = { x: 0, y: 0 }, frame = 0, last = 0;
+/** Where the corner lands, measured from the corner itself, for a crease that cuts `across` px of the top edge and `down` px of the side. */
+const landing = (across, down) => { const k = 2 * across * down / (across * across + down * down); return { x: -k * down, y: k * across }; };
+const closedAt = () => landing(1, 1);
+/** Open always means every link is in full view: the crease is placed from the size of the words, so larger text folds the page further. */
+let opened = { x: 0, y: 0 };
+function fit() {
+  const rows = [...links.children].map(row => ({ needs: row.firstChild.offsetWidth + 10 + 20, bottom: links.offsetTop + row.offsetTop + row.offsetHeight }));
+  const down = across => Math.max(H * .62, ...rows.map(({ needs, bottom }) => across > needs + 8 ? bottom / (1 - needs / across) : Infinity));
+  let across = W * 1.04; while (down(across) > H * .86 && across < W * 6) across *= 1.06;
+  opened = landing(across, Math.min(down(across), H * 3));
+}
+const openAt = () => opened;
+const target = () => open ? openAt() : closedAt();
+
+/** Keeps the paper attached to both edges while the spring overshoots. */
+function held({ x, y }) {
+  x = Math.min(x, -4); y = Math.max(y, 4);
+  return { x: Math.min(x, -y * .3), y: Math.max(y, -x * .3) };
+}
+const stops = list => list.map(([offset, color, alpha = 1]) => `<stop offset="${offset}" style="stop-color:${color};stop-opacity:${alpha}"/>`).join("");
+$("foil").innerHTML = stops([[0, "var(--lavender)"], [.22, "var(--cyan)"], [.42, "var(--mint)"], [.6, "var(--gold)"], [.8, "var(--pink)"], [1, "var(--lavender)"]]);
+// The bend: dark in the crease, a bright line where the paper turns to the light, then dark enough to stay quiet.
+$("bend").innerHTML = stops([[0, "oklch(18% .05 281)", .75], [.05, "white", .55], [.13, "oklch(24% .06 281)", .3], [.55, "oklch(20% .05 281)", .72], [.9, "oklch(20% .05 281)", .82], [1, "white", .25]]);
+$("cast").innerHTML = stops([[0, "black", .55], [1, "black", 0]]);
+const line = (id, a, b) => { for (const [name, value] of [["x1", a[0]], ["y1", a[1]], ["x2", b[0]], ["y2", b[1]]]) $(id).setAttribute(name, value.toFixed(1)); };
+const shape = (id, points) => $(id).setAttribute("points", points.map(p => p.map(n => n.toFixed(1)).join()).join(" "));
+
+function draw() {
+  const { x, y } = at, d = x * x + y * y, across = d / (2 * -x), down = d / (2 * y);
+  const A = [W - across, 0], B = [W, down], P = [W + x, y], mid = [W + x / 2, y / 2];
+  under.style.clipPath = `polygon(${A[0]}px 0, 100% 0, 100% ${down}px)`;
+  shape("foilShape", [A, B, P]); shape("bendShape", [A, B, P]);
+  line("bend", mid, P);
+  // The foil's colors run along the crease and slide as it moves, the way foil does when it is tilted.
+  const along = [(B[0] - A[0]), (B[1] - A[1])], slide = -.25 * openness();
+  line("foil", [A[0] + along[0] * slide, A[1] + along[1] * slide], [B[0] + along[0] * (slide + .25), B[1] + along[1] * (slide + .25)]);
+  // The turned part's shadow on the page: the same triangle, a little larger, fading outward.
+  const reach = 1.1, S = [mid[0] + (P[0] - mid[0]) * reach - 4, mid[1] + (P[1] - mid[1]) * reach + 10];
+  shape("castShape", [[A[0] - 8, 0], [W, down + 18], S]); line("cast", [mid[0] + (P[0] - mid[0]) * .7, mid[1] + (P[1] - mid[1]) * .7], S);
+  const o = openness();
+  $("fold").style.visibility = under.style.visibility = o > .004 ? "visible" : "hidden";
+  shade.style.opacity = .5 * o;
+  links.style.opacity = Math.max(0, Math.min(1, o * 2 - .7));
+  links.style.transform = `translate(${(1 - o) * 14}px, ${(o - 1) * 10}px)`;
+}
+/** 0 closed, 1 open, from how much of the way the corner has travelled. */
+function openness() { const a = closedAt(), b = openAt(), far = Math.hypot(b.x - a.x, b.y - a.y); return Math.max(0, Math.min(1, Math.hypot(at.x - a.x, at.y - a.y) / far)); }
+
+function tick(now) {
+  // Small fixed steps, so a slow phone draws fewer frames of the same movement.
+  let left = Math.min(.05, (now - last) / 1000); last = now;
+  const to = target(), stiff = open ? 170 : 260, drag = open ? 21 : 31;
+  while (left > 0) { const dt = Math.min(left, .004); left -= dt; for (const k of ["x", "y"]) { speed[k] += ((to[k] - at[k]) * stiff - speed[k] * drag) * dt; at[k] += speed[k] * dt; } }
+  at = held(at);
+  if (Math.hypot(to.x - at.x, to.y - at.y) < .4 && Math.hypot(speed.x, speed.y) < 8) { at = to; speed = { x: 0, y: 0 }; frame = 0; } else frame = requestAnimationFrame(tick);
+  draw();
+}
+function settle() {
+  if (frame) return;
+  if (calm.matches) { at = target(); speed = { x: 0, y: 0 }; draw(); if (open) links.animate?.([{ opacity: 0 }, { opacity: 1 }], 140); return; }
+  last = performance.now(); frame = requestAnimationFrame(tick);
+}
+
+/* ---------- Opening and closing ---------- */
+let stepped = false;                               // an open menu is a step that Android's Back undoes
+function set(next, { focus = false, back = false } = {}) {
+  if (next !== open) {
+    open = next;
+    corner.setAttribute("aria-expanded", open); corner.setAttribute("aria-label", open ? "Close menu" : "Menu");
+    links.inert = !open; $("page").inert = open; shade.toggleAttribute("data-on", open);
+    if (open) { try { history.pushState({ peel: true }, ""); stepped = true; } catch { stepped = false; } }
+    else if (stepped && !back) { stepped = false; history.back(); } else stepped = false;
+    if (focus) (open ? links.querySelector("button") : corner).focus({ preventScroll: true });
+  }
+  settle();
+}
+addEventListener("popstate", () => { if (open) set(false, { back: true, focus: true }); });
+addEventListener("keydown", event => { if (event.key === "Escape" && open) set(false, { focus: true }); });
+shade.addEventListener("click", () => set(false));
+links.addEventListener("click", event => {
+  const button = event.target.closest("button"); if (!button) return;
+  for (const other of links.querySelectorAll("button")) other.toggleAttribute("aria-current", other === button);
+  button.setAttribute("aria-current", "page");
+  $("title").textContent = button.textContent; $("lead").textContent = `You chose ${button.textContent}. In the app, that page would open here.`;
+  set(false); $("title").focus({ preventScroll: true });
+});
+
+// `detail` is 0 when the keyboard or a screen reader presses it, so only they get the focus moved.
+corner.addEventListener("click", event => { set(!open, { focus: event.detail === 0 }); });
+
+const measure = () => { W = phone.clientWidth; H = phone.clientHeight; fit(); at = target(); speed = { x: 0, y: 0 }; draw(); };
+const resized = new ResizeObserver(measure); resized.observe(phone); resized.observe(links);
+measure();
+}
+</script>
+</body>
+</html>
