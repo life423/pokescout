@@ -1,5 +1,5 @@
-/* Biggest movers. Green for rising, coral for falling, used only on the figures that move;
-   everything else stays neutral. Every move also carries ▲/▼ and a +/− sign, so color is
+/* Biggest movers. Green for rising, coral for falling, on the percent the list is ranked by;
+   its dollars and everything else stay neutral. Tints are mixed in oklab, because oklch turns them teal over violet. Every move also carries ▲/▼ and a +/− sign, so color is
    never the only cue. */
 .page {
     --up: var(--move-up);
@@ -21,9 +21,10 @@
 .intro { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-4) var(--space-5); padding-top: var(--space-3); }
 .intro[data-layout="sentence"] { display: none; }
 .titles { flex: 1 1 22rem; }
+.section { margin: 0 0 var(--space-2); color: var(--accent); font-size: var(--text-sm); font-weight: 750; letter-spacing: .1em; line-height: 1.3; text-transform: uppercase; }
 .title { display: flex; align-items: center; gap: 12px; margin: 0; font-size: 2.75rem; line-height: 1.05; letter-spacing: -.03em; font-weight: 850; font-stretch: 88%; }
 .mark { flex: none; display: inline-grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; color: var(--dir);
-    background: color-mix(in oklch, var(--dir) 16%, transparent); box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--dir) 30%, transparent); }
+    background: color-mix(in oklab, var(--dir) 16%, transparent); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--dir) 30%, transparent); }
 .subtitle { margin: var(--space-2) 0 0; font-size: var(--text-md); line-height: 1.5; color: var(--text-soft); }
 .subtitle span { color: var(--text-muted); }
 .updated { margin: 2px 0 0; font-size: var(--text-sm); color: var(--text-muted); }
@@ -33,8 +34,8 @@
     background: transparent; color: var(--text-muted); font-size: .875rem; font-weight: 600; white-space: nowrap; transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
 .segment button:hover { color: var(--text); }
 .segment button[aria-pressed="true"] { color: var(--primary); background: var(--surface-selected-strong); box-shadow: inset 0 0 0 1.5px var(--primary); font-weight: 750; }
-.segment button[data-direction="up"][aria-pressed="true"] { color: var(--up); background: color-mix(in oklch, var(--up) 16%, transparent); box-shadow: inset 0 0 0 1.5px var(--up); }
-.segment button[data-direction="down"][aria-pressed="true"] { color: var(--down); background: color-mix(in oklch, var(--down) 16%, transparent); box-shadow: inset 0 0 0 1.5px var(--down); }
+.segment button[data-direction="up"][aria-pressed="true"] { color: var(--up); background: color-mix(in oklab, var(--up) 16%, transparent); box-shadow: inset 0 0 0 1.5px var(--up); }
+.segment button[data-direction="down"][aria-pressed="true"] { color: var(--down); background: color-mix(in oklab, var(--down) 16%, transparent); box-shadow: inset 0 0 0 1.5px var(--down); }
 /* Pickers: a button and a small menu under it. */
 .picker { position: relative; display: inline-flex; }
 .picker > button { display: inline-flex; align-items: center; padding: 0; border: 0; background: transparent; }
@@ -76,8 +77,8 @@
 .thumb img, .dollarThumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
 
 /* Ranked rows: one list, top to bottom, with aligned figure columns. */
-.ranked { --cols: 40px 72px minmax(0, 1fr) 104px 104px 96px 88px; display: flex; flex-direction: column; gap: var(--space-2); }
-.ranked[data-spark="true"] { --cols: 40px 72px minmax(0, 1fr) 120px 104px 104px 96px 88px; }
+.ranked { --cols: 40px 72px minmax(0, 1fr) 104px 124px 96px 88px; display: flex; flex-direction: column; gap: var(--space-2); }
+.ranked[data-spark="true"] { --cols: 40px 72px minmax(0, 1fr) 120px 104px 124px 96px 88px; }
 .ranked:not([data-spark="true"]) .colSpark { display: none; }
 .rowHead, .row { display: grid; grid-template-columns: var(--cols); align-items: center; column-gap: var(--space-4); }
 .rowHead { padding: 0 var(--space-5) 0 var(--space-3); font-size: .8125rem; font-weight: 600; color: var(--text-muted); }
@@ -89,20 +90,20 @@
     transition: background var(--dur-fast) var(--ease-out); }
 .row:hover { background: var(--surface); }
 /* Nos. 1-3: the same columns, taller, with a 3px edge and a wash in the direction color. */
-.row[data-top] { --wash: 8%; min-height: 120px; padding-top: 12px; padding-bottom: 12px;
-    background: linear-gradient(90deg, color-mix(in oklch, var(--dir) var(--wash), transparent), transparent 70%); box-shadow: inset 3px 0 0 var(--dir); }
-.row[data-top="1"] { --wash: 14%; }
+.row[data-top] { --wash: 11%; min-height: 120px; padding-top: 12px; padding-bottom: 12px;
+    background: linear-gradient(90deg, color-mix(in oklab, var(--dir) var(--wash), transparent), transparent 70%); box-shadow: inset 3px 0 0 var(--dir); }
+.row[data-top="1"] { --wash: 22%; }
 /* The card whose details are open. */
 /* The open card: its row and details read as one block, with an edge and a ring in the direction color. */
 .list > li[data-open] { position: relative; background: var(--surface); }
 .list > li[data-open]::after { content: ""; position: absolute; inset: 0; pointer-events: none; z-index: 1;
-    box-shadow: inset 3px 0 0 var(--dir), inset 0 0 0 1px color-mix(in oklch, var(--dir) 45%, transparent); }
+    box-shadow: inset 3px 0 0 var(--dir), inset 0 0 0 1px color-mix(in oklab, var(--dir) 45%, transparent); }
 .row[data-selected], .row[data-selected]:hover { background: transparent; }
-.row[data-top]:hover { background: linear-gradient(90deg, color-mix(in oklch, var(--dir) var(--wash), transparent), transparent 70%), var(--surface); }
+.row[data-top]:hover { background: linear-gradient(90deg, color-mix(in oklab, var(--dir) var(--wash), transparent), transparent 70%), var(--surface); }
 .row[data-top] .rank { color: var(--dir); font-size: 1.125rem; font-weight: 800; }
 .row[data-top] .thumb { width: 72px; height: 100px; padding: 5px; }
 .row[data-top] .cardText strong { font-size: 1.1875rem; font-weight: 750; }
-.row[data-top] .colPct { font-size: 1.375rem; font-weight: 850; letter-spacing: -.01em; }
+.row[data-top] .colPct { justify-self: end; padding: 4px 10px; border-radius: 9px; background: color-mix(in oklab, var(--dir) 18%, var(--surface-panel)); font-size: 1.375rem; font-weight: 850; letter-spacing: -.01em; }
 .row[data-top] .colPct svg { width: 13px; height: 13px; }
 .rank { font-weight: 700; font-size: .9375rem; font-variant-numeric: tabular-nums; color: var(--text-muted); text-align: right; padding-right: 4px; }
 .thumb { justify-self: center; width: 56px; height: 78px; border-radius: 5px; padding: 4px; }
@@ -114,7 +115,7 @@
 .colPrice, .colPct, .colUsd, .colSales { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .colPrice { font-size: var(--text-md); font-weight: 650; }
 .colPct { display: inline-flex; align-items: center; justify-content: flex-end; gap: 4px; font-size: var(--text-md); font-weight: 750; color: var(--dir); }
-.colUsd { font-size: var(--text-sm); font-weight: 600; color: color-mix(in oklch, var(--dir) 70%, var(--text-soft)); }
+.colUsd { font-size: var(--text-sm); font-weight: 600; color: var(--text-soft); }
 /* Phones have no $ change column: the dollars sit under the price. */
 .phoneUsd { display: none; }
 .colSales { font-size: var(--text-sm); color: var(--text-muted); }
@@ -172,12 +173,13 @@
     .rowHead, .row { column-gap: var(--space-5); }
 }
 @container movers (max-width: 900px) {
-    .ranked, .ranked[data-spark="true"] { --cols: 32px 60px minmax(0, 1fr) 88px 80px 80px; }
+    .ranked, .ranked[data-spark="true"] { --cols: 32px 60px minmax(0, 1fr) 88px 104px 80px; }
     .colSpark, .colSales { display: none !important; }
     .rowHead, .row { column-gap: var(--space-3); }
     .row { min-height: 82px; padding-right: var(--space-4); }
     .thumb { width: 48px; height: 67px; padding: 3px; }
     .row[data-top] { min-height: 104px; }
+    .row[data-top] .colPct { padding: 3px 8px; font-size: 1.1875rem; }
     .row[data-top] .thumb { width: 60px; height: 84px; padding: 4px; }
     .title { font-size: 2.375rem; }
 }
@@ -197,8 +199,9 @@
     .row[data-top] { grid-template-columns: 24px 52px minmax(0, 1fr) auto; min-height: 92px; padding-top: 10px; padding-bottom: 10px; }
     .row[data-top] > .thumb { width: 52px; height: 72px; }
     .row[data-top] .cardText strong { font-size: 1.0625rem; }
-    .row[data-top] .colPct { font-size: 1.1875rem; }
+    /* No pill here: it would cut the card's name short. */
+    .row[data-top] .colPct { padding: 0; background: none; }
     .colUsd { display: none; }
-    .phoneUsd { display: block; margin-top: 1px; color: color-mix(in oklch, var(--dir) 70%, var(--text-soft)); }
+    .phoneUsd { display: block; margin-top: 1px; color: var(--text-muted); }
     .rowHead { display: none; }
 }

@@ -120,7 +120,11 @@
         radial-gradient(70% 520px at 8% -80px, oklch(74% 0.14 293 / 0.24), transparent 70%),
         radial-gradient(60% 600px at 96% -40px, oklch(80.5% 0.09 293 / 0.18), transparent 70%),
         radial-gradient(50% 500px at 50% 110%, oklch(74% 0.14 293 / 0.09), transparent 70%);
-    /* Check value is lit in its own gold instead of cyan and pink, Flip in its blue and Grade in its lavender. */
+    --bg-ambient-movers:
+        radial-gradient(70% 520px at 8% -80px, oklch(74% 0.15 50 / 0.2), transparent 70%),
+        radial-gradient(60% 600px at 96% -40px, oklch(80.5% 0.09 293 / 0.18), transparent 70%),
+        radial-gradient(50% 500px at 50% 110%, oklch(74% 0.15 50 / 0.08), transparent 70%);
+    /* Check value is lit in its own gold instead of cyan and pink, Flip in its blue, Grade in its lavender and Movers in its ember. */
     --bg-ambient-value:
         radial-gradient(70% 520px at 8% -80px, oklch(78% 0.15 84 / 0.2), transparent 70%),
         radial-gradient(60% 600px at 96% -40px, oklch(80.5% 0.09 293 / 0.18), transparent 70%),
