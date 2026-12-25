@@ -113,8 +113,9 @@ const DELIVERY_CHOICE = 16;
 export const SEARCH_REVIEW_WORKERS = 96;
 /** How many full condition checks an ungraded search runs at a time. Each one sends up to ten large photos. More at
  * once pays for copies that a grade already under way would have ruled out: at 22, replays of 138 saved searches cost
- * about 4 cents more each and found no better picks. The global queue and spending caps still apply. */
-export const RAW_REVIEW_WORKERS = 12;
+ * about 4 cents more each and found no better picks. 16 is a little faster than 12, for under half a cent more and
+ * equal picks. The global queue and spending caps still apply. */
+export const RAW_REVIEW_WORKERS = 16;
 /** First looks send one small photo each and mostly wait for the reply, so more of them overlap. At 56, a search
  * looked at copies that the first grades would have spared. */
 export const RAW_FIRST_LOOK_WORKERS = 24;
