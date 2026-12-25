@@ -1382,19 +1382,6 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 const remainingQuestions = [...result.remainingQuestions!, "No usable seller photos were available. Open the listing to inspect the available evidence."];
                 return finish({ ...result, summary: "No usable seller photos were available. No photo check was run.", remainingQuestions, warnings: remainingQuestions, eligibleForComparison: false }, unknownCondition("Assessment unavailable: no seller images could be loaded. Retry the image downloads."), "no-usable-photos", resultMode === "deep" ? "condition" : "identity");
             }
-            // rankOffers already excludes a complete single-photo gallery from raw
-            // grading. Skip paid triage only after loading that entire held gallery.
-            // Broad searches still need identity for grouping, even on one photo.
-            if (mode === "initial" && !graded && criteria.set && criteria.number &&
-                details.fromSearchSummary && details.buyingOption === "FIXED_PRICE" &&
-                !receipt && (!savedContext || savedContext.review.preflightExcluded) && !replaySavedAiOnly() &&
-                details.images.length === 1 && images.length === 1 && photoCoverage.failed === 0 && photoCoverage.omitted === 0) {
-                identityTriage = "rejected";
-                listingSnapshot.match = "candidate";
-                const result = reconcileListingReading({ observations: [], issues: [] }, details, criteria, [], at, destination);
-                const summary = "Only one seller photo was available. A condition check needs two views.";
-                return finish({ ...result, preflightExcluded: true, summary, remainingQuestions: [summary], eligibleForComparison: false });
-            }
             photoEvidence = { version: 1, photos: images.map(image => ({ url: image.url, hash: identityPhotoHash(image) })) };
             if (!graded && savedContext && repeatsWithheldReview(savedContext, criteria, sourceFingerprint, photoEvidence)) {
                 const known = normalizeSavedCondition(criteria, { ...savedContext.review, listingSnapshot, refreshedTerms: freshTerms });
@@ -1580,9 +1567,9 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                     const capped = normalizeSavedCondition(criteria, { ...settled, checkedAt: at, listingSnapshot });
                     return settled === prior && capped.photoAssessment === prior.photoAssessment ? prior : dependencies.save(searchId, criteria, capped, photoEvidence);
                 }
-                // One photo cannot show both sides of the card. A copy whose back is
-                // not shown is never recommended, so the paid condition check is skipped.
-                if (images.length < 2) return finish({ ...priorIdentity, summary: "Only one seller photo is available, so the back of the card is not shown. No condition check was run.",
+                // One photo rarely shows both sides, so an ungraded copy that has no other can only count as worn (cautious-grade.ts).
+                // Photos that failed to load may load next time, and a slab's grade is on its label: neither gets a condition check.
+                if (images.length < 2 && (graded || photoCoverage.failed > 0 || photoCoverage.omitted > 0)) return finish({ ...priorIdentity, summary: "Only one seller photo is available, so the back of the card is not shown. No condition check was run.",
                     eligibleForComparison: false }, unknownCondition("Only one seller photo is available; the back of the card is not shown."), "no-usable-photos", "condition");
                 // Prior guesses are not part of the public body. Changing the
                 // user's target or accepting this response cannot change its key.
@@ -1677,7 +1664,9 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 const firstFinish = receipt && independentValue(receipt.extraction, "finish"), fullFinish = independentValue(reading, "finish");
                 fullCorrectedFinish = Boolean(firstFinish && fullFinish && conflicts("finish", firstFinish, fullFinish));
                 const gallery = photoEvidence;
-                const keepFinish = (reading: Extraction) => retainPhotographedFinish(reading, receipt, gallery, details, url =>
+                // A finish the catalog already overruled was a misreading, so it isn't carried over to speak against the copy again.
+                const overruled = priorIdentity.observations.some(item => item.field === "finish" && item.source === "photo" && item.supersededByCatalog);
+                const keepFinish = async (reading: Extraction) => overruled ? reading : retainPhotographedFinish(reading, receipt, gallery, details, url =>
                     dependencies.images([url], signal, { maxImages: 1, tolerateFailures: true, evidenceVersion: sourceFingerprint, rendition: TRIAGE_PHOTO_RENDITION }));
                 reading = await keepFinish(reading);
                 signal?.throwIfAborted();
@@ -1737,7 +1726,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 condition = { ...condition, concerns: withoutSellerMistakes(condition.concerns, result) };
                 // The card or its grade is still open. Uncertainty never rules a copy out, so look again at just that.
                 const aim = condition.concerns.length ? null : yearsOpen ? "printing" : result.verdict === "conflicting-evidence" ? null
-                    : result.verdict === "unclear" ? "printing" : condition.assessment.condition === null ? "wear" : null;
+                    : result.verdict === "unclear" ? "printing" : condition.assessment.condition === null && images.length > 1 ? "wear" : null;
                 const closer = aim && await lookCloser(aim, yearsOpen);
                 if (closer) {
                     const card = identifiedCard, copy = identifiedCopy, resolved = resolvedCriteria;

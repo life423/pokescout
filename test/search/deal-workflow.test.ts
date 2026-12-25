@@ -14,7 +14,7 @@ import { createSearchInterpreter } from "../../server/search/interpret.ts";
 import type { CardSearchRequest, CardSearchResponse, SearchListing } from "../../shared/card-search.ts";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
 import { CONDITION_OUTSIDE_SEARCH, type ConditionAssessment, type ListingReview } from "../../shared/listing-review.ts";
-import { withStrongGrade } from "../../server/search/strong-grade.ts";
+import { withCautiousGrade, withStrongGrade } from "../../server/search/strong-grade.ts";
 import { prospect, rival, settled } from "../../server/search/grade-need.ts";
 import { normalizeSavedCondition } from "../../server/search/review-context.ts";
 import { dealCriteriaKey, dealEvidenceKey, type DealEvaluation } from "../../shared/deals.ts";
@@ -825,24 +825,26 @@ test("a full assessment outside the requested condition is excluded while the ot
     assert.deepEqual(outcome.evaluation!.evaluatedListingIds, [f.rows[1]!.id]);
 });
 
-test("Dark Gyarados single-photo matches never take a second review slot or turn an otherwise complete search partial", async () => {
-    const f = harness([card(), card()]), review = f.services.review;
-    const single = f.rows[0]!, other = f.rows[1]!;
-    single.images = [single.image!];
-    f.services.review = async (...args) => {
-        const value = await review(...args);
-        if (args[0].id === single.id && args[2] === "deep") return { ...value, analysisOutcome: "no-usable-photos",
-            reviewStatus: "insufficient-evidence", conditionStatus: "failed", eligibleForComparison: false, conditionAssessment: undefined };
-        if (args[2] !== "initial") return value;
-        const availablePhotoCount = args[0].images!.length;
-        return { ...value, availablePhotoCount, reviewedPhotoCount: 1,
-            photoCoverage: { attempted: 1, failed: 0, omitted: availablePhotoCount - 1, duplicates: 0 } };
-    };
-    const result = await runDealWorkflow(f.data, exact(card()), f.services, f.events, new AbortController().signal);
-    assert.equal(result.status, "complete");
-    assert.deepEqual(f.calls.filter(c => c.id === single.id).map(c => c.stage), ["initial"]);
-    assert.deepEqual(result.evaluation?.evaluatedListingIds, [other.id]);
-    assert.deepEqual(result.evaluation?.recommendations.map(r => r.listingId), [other.id]);
+test("a copy with one photo is checked only to fill up the picks, and then stays in the comparison", async () => {
+    for (const others of [2, 8]) {
+        const f = harness(Array.from({ length: others + 1 }, () => card())), review = f.services.review, one = f.rows[0]!;
+        // The cheapest copy, and its title promises near mint. One photo can't prove that.
+        one.images = [one.image!]; one.title += " NM";
+        f.rows.forEach((row, i) => { if (i) row.images = [row.image!, row.image! + "?back"]; });
+        f.services.review = async (...args) => {
+            const value = await review(...args);
+            return args[0].id === one.id ? { ...value, availablePhotoCount: 1, reviewedPhotoCount: 1, photoCoverage: { attempted: 1, failed: 0, omitted: 0, duplicates: 0 } } : value;
+        };
+        const asked = regraded(f, f.rows.map(() => ["near-mint", 8]), exact(card())), grade = f.services.regrade!;
+        f.services.regrade = async (...args) => {
+            const strong = await grade(...args), checked = f.completed[args[0].id]!.result!;
+            return args[0].id === one.id ? withCautiousGrade({ ...checked, conditionAssessment: { ...checked.conditionAssessment!, coverage: { front: true, back: false, surface: true } } }, exact(card()), null) : strong;
+        };
+        const result = await runDealWorkflow(f.data, exact(card()), f.services, f.events, new AbortController().signal);
+        assert.equal(result.status, "complete");
+        assert.equal(asked.includes(one.id), others < 5, `${others} others`);
+        assert.equal(result.evaluation!.evaluatedListingIds.includes(one.id), others < 5, `${others} others`);
+    }
 });
 
 test("an unusable per-card assessment excludes that listing without stopping other cards or buying a repair", async () => {

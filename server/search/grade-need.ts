@@ -50,8 +50,11 @@ export const onlyOneCondition = (criteria: Pick<CardSearchRequest, "condition">)
     !["any", "exclude-damaged", "lightly-played-or-better", "moderately-played-or-better"].includes(criteria.condition ?? "any");
 
 /** What a copy could turn out to be, from its title and, once there is one, its full check. */
-export function prospect(listing: Pick<SearchListing, "title" | "condition">, cents: number, criteria: Pick<CardSearchRequest, "condition" | "set">, review?: ListingReview): Prospect {
+export function prospect(listing: Pick<SearchListing, "title" | "condition" | "images">, cents: number, criteria: Pick<CardSearchRequest, "condition" | "set">, review?: ListingReview): Prospect {
     const { title, condition } = listing, lastResort = sellerSaysOutside(title, condition, criteria);
+    // One photo proves a heavily played copy at best, whatever the title says, so it only helps to fill up the picks.
+    if (listing.images?.length === 1 && !["heavily-played", "damaged"].includes(criteria.condition ?? "any"))
+        return { cents, best: 0, claimed: false, lastResort: true, longShot: onlyOneCondition(criteria), rivals: 1 };
     if (onlyOneCondition(criteria)) {
         // Every copy that fits a search for one condition is as good as the next. The others may still fit, whatever their titles say.
         const claimed = sellerSaysWithin(title, condition, criteria);
