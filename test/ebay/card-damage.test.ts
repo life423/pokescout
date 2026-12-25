@@ -126,3 +126,27 @@ test("flaws joined by or on a line of their own are the rest of a list, not a fl
     for (const text of ["<p>No major</p><p>creases or bends</p>", "Creases or bends.", "Scratches, or major dents"]) assert.deepEqual(sellerDescriptionNotes({ description: text }), [], text);
     for (const text of ["Creases and bends", "Crease on the back", "Card has creases or bends on the corner"]) assert.equal(sellerDescriptionNotes({ description: text }).length, 1, text);
 });
+
+test("what a seller rules out after a crease doesn't take the crease back", () => {
+    // Italian listing 397831958476, December 25.
+    for (const text of ["Little crease on right corner, no bends, no water damage", "Small crease on the back and no scratches"])
+        assert.equal(sellerDisclosesCardCrease([text]), true, text);
+    for (const text of ["No scratches, creases, no bends", "No creases, no bends, no water damage", "No scratches, no creases and no dents", "Without scratches, creases or dents, no stains"])
+        assert.equal(sellerDisclosesCardCrease([text]), false, text);
+});
+
+test("a crease described in Italian, German, French or Spanish counts like one in English", () => {
+    for (const text of ["Leggera piega", "starker Knick in der Karte", "La carta presenta una piega in alto a destra", "alcune piccole grinze nella parte frontale",
+        "Leggera piega, nessun graffio", "Die Karte hat einen Knick oben links", "Karte ist leicht geknickt, keine Kratzer", "Hat noch einen Knick", "La carte a une pliure au dos",
+        "Petit pli dans le coin", "La carta tiene un doblez en la esquina", "Nessun graffio ma una piega sul retro"])
+        assert.equal(sellerDisclosesCardCrease(["Seller description: " + text]), true, text);
+    for (const text of ["Nessuna piega", "Senza graffi, pieghe o ammaccature", "La carta non presenta pieghe", "La bustina ha una piega", "Le carte possono avere pieghe",
+        "Keine Knicke", "Karte ohne Kratzer, Knicke oder Falten", "Bitte nicht knicken", "Die H\u00fclle hat einen Knick", "Lo stato delle carte",
+        "Aucun pli", "Carte sans pliure ni rayure", "Envoi sous pli suivi", "Exp\u00e9di\u00e9 dans un pli cartonn\u00e9", "Sin dobleces", "Knick knacks and toys"])
+        assert.equal(sellerDisclosesCardCrease(["Seller description: " + text]), false, text);
+});
+
+test("a description keeps its foreign crease, and accents written as codes don't cut words in two", () => {
+    assert.deepEqual(sellerDescriptionNotes({ description: "<p>Spedizione veloce.</p><p>La carta presenta una piega in alto a destra</p>" }), ["Seller description: La carta presenta una piega in alto a destra"]);
+    assert.deepEqual(sellerDescriptionNotes({ description: "<p>Die H&uuml;lle hat einen Knick</p>" }), []);
+});

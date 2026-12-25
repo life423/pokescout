@@ -1,6 +1,8 @@
 import type { ListingReview } from "../../shared/listing-review.ts";
 import { sellerDamageWarning } from "../../shared/condition-wording.ts";
+import { SELLER_NOTE } from "../../shared/ebay-condition-notes.ts";
 import { structuralDamage } from "../search/structural-damage.ts";
+import { foreignCrease } from "./foreign-crease.ts";
 
 export function sellerDisclosesCardTape(notes: readonly string[]): boolean {
     return notes.some(note => note.split(/[.!?;]|\b(?:but|however)\b/i).some(part =>
@@ -41,11 +43,11 @@ export function stripInspectionAdvice(text: string): string {
 }
 
 export function sellerDisclosesCardCrease(notes: readonly string[]): boolean {
-    // English cards can carry localized condition descriptors. Only accept a
-    // standalone crease field or an explicit reference to the card itself.
-    const german = /^(?:seller description:\s*)?(?:(?:starke[rn]?|leichte[rn]?|mehrere) )?knicke?(?: (?:in|auf) der karte)?[.!]?$/i;
-    const italian = /^(?:seller description:\s*)?(?:(?:fort[ei]|legger[ae]|liev[ei]|evident[ei]|più) )?(?:sgualcitur[ae]|piega|pieghe)(?: (?:sulla|della) carta)?[.!]?$/i;
-    return notes.some(note => german.test(note.trim()) || italian.test(note.trim()) || structuralDamage(stripInspectionAdvice(note).replace(/\bto prevent bending\b/gi, "")));
+    return notes.some(note => {
+        // "Little crease on right corner, no bends": what a seller goes on to rule out doesn't take back the crease.
+        const text = stripInspectionAdvice(note).replace(/\bto prevent bending\b/gi, "").replace(/\s*,?\s*(?:,|\band\b)\s*(?=(?:no|without)\s+\w)/gi, "; ");
+        return structuralDamage(text) || foreignCrease(note.replace(SELLER_NOTE, ""));
+    });
 }
 
 /** A card peel needs a photographic resolution before it can be recommended.
