@@ -157,6 +157,15 @@ test("printing layer: a silent unlabeled sale priced like the 1st Edition is unc
     assert.deepEqual(calls.get(sales[7]!.id), { ok: false, reason: "unclear-printing" });
 });
 
+test("printing layer: a clean Unlimited copy isn't taken for a worn 1st Edition", () => {
+    // Dark Blastoise 3/82: the Near Mint copies cost more than most Unlimited ones only because those are worn.
+    const sales = [dark(90, "Unlimited MP"), dark(95, "Unlimited MP"), dark(65, "Unlimited HP"), dark(180, "1st Edition MP"), dark(230, "1st Edition LP"), dark(190, "1st Edition MP"),
+        dark(175, "Holo Near Mint"), dark(175, "Holo HP")];
+    const counted = checkSales(sales, darkCharizard, raw("NM"));
+    const reason = (index: number) => counted.find(row => row.id === sales[index]!.id)!.reason;
+    assert.deepEqual([reason(6), reason(7)], [null, "unclear-printing"]);
+});
+
 test("printing layer: Shadowless takes an unlabeled sale only when its title says Shadowless", () => {
     const shadowless: CardPrinting = { ...printing, catalogId: "pkmnprices-19079", cardId: 19079, name: "Blastoise", number: "2/102", set: "Base Set (Shadowless)", edition: "shadowless", variant: "Unlimited Holofoil" };
     const unlabeled = (title: string) => sale(500, "2026-12-10", { title, variant: null, attribution: "unknown" });
