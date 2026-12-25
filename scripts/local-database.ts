@@ -24,8 +24,8 @@ import { privateFiles, type PrivateFiles } from "../server/storage/private-files
 const GROWING = new Set(["dbo.listing_verdicts", "dbo.search_decisions", "dbo.shared_assessments", "dbo.ai_costs"]);
 // The live database's own list of moved files, kept exactly as it is there.
 const MIRRORED = new Set(["dbo.history_files", "dbo.history_sellers"]);
-// Listing copies that must expire, and the live app's own work lists.
-const SKIPPED = new Set(["dbo.saved_search_copies", "dbo.cost_jobs", "dbo.schema_version"]);
+// The live app's own work lists.
+const SKIPPED = new Set(["dbo.cost_jobs", "dbo.schema_version"]);
 // Photos stay in files, found by blob_path.
 const PHOTO_BYTES = new Set(["media.photo_files.image_bytes", "training.card_photos.jpeg"]);
 // Pictures named by their own hash (a rule in the table), so one that is already here is never read again.
@@ -100,6 +100,8 @@ function save(table: Table) {
     const identity = table.columns.some(c => c.identity), same = table.columns.filter(c => c.key).map(c => `old.[${c.name}]=new.[${c.name}]`).join(" AND ");
     if (!same) throw Error(`${table.name} has no key.`);
     return `SET XACT_ABORT ON; BEGIN TRANSACTION;
+        ${table.name === LISTINGS ? `INSERT ${REPLACED_LISTINGS} (${names(table)}) SELECT ${table.columns.map(c => `old.[${c.name}]`).join(",")} FROM ${LISTINGS} old JOIN ${staging(table)} new ON ${same}
+            WHERE old.read_at<>new.read_at OR old.copy_json<>new.copy_json COLLATE Latin1_General_BIN2;` : ""}
         ${MIRRORED.has(table.name) ? `DELETE ${table.name};` : `DELETE old FROM ${table.name} old JOIN ${staging(table)} new ON ${same};`}
         ${table.name === "dbo.search_runs" /* A newer save of a search can replace its key. */ ? `DELETE old FROM ${table.name} old JOIN ${staging(table)} new ON old.search_id=new.search_id;` : ""}
         ${identity ? `SET IDENTITY_INSERT ${table.name} ON;` : ""}
@@ -155,6 +157,13 @@ async function takeTurn(local: sql.ConnectionPool) {
     const { recordset: [lock] } = await local.request().query("DECLARE @got int; EXEC @got=sp_getapplock @Resource='refresh', @LockMode='Exclusive', @LockOwner='Session', @LockTimeout=0; SELECT @got got;");
     if (lock.got < 0) throw Error("Another refresh is running.");
 }
+// Saving a past search again gives new listings the same places as the old ones, which move here.
+const LISTINGS = "dbo.saved_search_copies", REPLACED_LISTINGS = "refresh.replaced_listings";
+/** Replacing a past search here must not take its listings along: the live database may no longer have them. */
+const keepListings = (local: sql.ConnectionPool) => local.request().batch(`IF OBJECT_ID('dbo.fk_saved_search_copies') IS NOT NULL
+        ALTER TABLE ${LISTINGS} DROP CONSTRAINT fk_saved_search_copies;
+    IF OBJECT_ID('${REPLACED_LISTINGS}') IS NULL CREATE TABLE ${REPLACED_LISTINGS} (owner_id char(64) NOT NULL, search_id uniqueidentifier NOT NULL,
+        position int NOT NULL, seller_key char(64) NOT NULL, read_at datetime2(3) NOT NULL, copy_json nvarchar(max) NOT NULL, replaced_at datetime2(0) NOT NULL DEFAULT SYSUTCDATETIME());`);
 /** Where the live database's list of changed rows stands now, or null while it isn't kept. */
 const changeVersion = async (live: sql.ConnectionPool) => (await live.request().query<{ version: string | null }>("SELECT CONVERT(varchar(20),CHANGE_TRACKING_CURRENT_VERSION()) version")).recordset[0]!.version;
 const finished = (local: sql.ConnectionPool, version: string | null) => local.request().input("version", sql.VarChar(20), version).query("INSERT refresh.runs(version) VALUES(CONVERT(bigint,@version))");
@@ -179,6 +188,7 @@ export async function sync(live: sql.ConnectionPool, local: sql.ConnectionPool, 
     // A restored database starts counting from an earlier point.
     if (here!.version === null || here!.layout !== there!.layout || BigInt(here!.version) > BigInt(there!.version)) return { ...await refresh(live, local, files, options), full: true };
     await takeTurn(local);
+    await keepListings(local);
     const tables = await describe(local), changed = new Set<string>();
     const { recordset: listed } = await live.request().input("tables", sql.NVarChar(sql.MAX), JSON.stringify(tables.map(t => t.name))).query<{ name: string; oldest: string | null }>(
         "SELECT value name, CONVERT(varchar(20),CHANGE_TRACKING_MIN_VALID_VERSION(OBJECT_ID(value))) oldest FROM OPENJSON(@tables)");
@@ -199,8 +209,25 @@ export async function sync(live: sql.ConnectionPool, local: sql.ConnectionPool, 
         rows += count;
     }
     if (changed.has("dbo.history_files")) await loadFiles(local, tables, files);
+    if (options.removeClosedSellers && (changed.has("dbo.seller_erasure") || changed.has("dbo.grade_erasure"))) await closedSellers(live, local, tables, true);
     await finished(local, there!.version);
     return { rows, full: false };
+}
+
+/** Rows here of sellers who closed their eBay account: removed along with deleted grades when `remove` is set, else only counted. */
+async function closedSellers(live: sql.ConnectionPool, local: sql.ConnectionPool, tables: Table[], remove: boolean) {
+    const gone = async (name: string, key: string) => JSON.stringify((await live.request().query<{ gone: string }>(`SELECT ${key} gone FROM ${name}`)).recordset.map(row => row.gone));
+    if (remove) await local.request().input("gone", sql.NVarChar(sql.MAX), await gone("dbo.grade_erasure", "grade_key")).query("DELETE dbo.grade_results WHERE row_key IN (SELECT value FROM OPENJSON(@gone))");
+    const closed = await gone("dbo.seller_erasure", "fingerprint"), counts: Record<string, number> = {};
+    const named = tables.filter(({ name, columns }) => !MIRRORED.has(name) && columns.some(c => c.name === "seller_key")).map(table => table.name);
+    for (const name of [...named, REPLACED_LISTINGS]) {
+        const from = `FROM ${name} WHERE seller_key IN (SELECT CONVERT(char(64),value) FROM OPENJSON(@gone))`;
+        const { recordset: [{ rows }] } = await local.request().input("gone", sql.NVarChar(sql.MAX), closed).query(`SELECT COUNT(*) rows ${from}`);
+        if (!rows) continue;
+        counts[name] = rows;
+        if (remove) await local.request().input("gone", sql.NVarChar(sql.MAX), closed).query(`DELETE ${from}`);
+    }
+    return counts;
 }
 
 export async function refresh(live: sql.ConnectionPool, local: sql.ConnectionPool, files: PrivateFiles, { log = () => {}, removeClosedSellers = false }: { log?: (line: string) => void; removeClosedSellers?: boolean } = {}) {
@@ -213,6 +240,7 @@ export async function refresh(live: sql.ConnectionPool, local: sql.ConnectionPoo
     if (version > schema.at(-1)!.version) throw Error("The live database is newer than this checkout. Update it first.");
     await applySchema(local, schema.filter(file => file.version <= version));
     for (const name of ["refresh", "work"]) await local.request().batch(`IF SCHEMA_ID('${name}') IS NULL EXEC('CREATE SCHEMA ${name}')`);
+    await keepListings(local);
     await local.request().batch(`IF OBJECT_ID('refresh.loaded_files') IS NULL CREATE TABLE refresh.loaded_files (path varchar(120) PRIMARY KEY);
         IF OBJECT_ID('refresh.runs') IS NULL CREATE TABLE refresh.runs (finished_at datetime2(0) NOT NULL DEFAULT SYSUTCDATETIME());
         IF COL_LENGTH('refresh.runs','version') IS NULL ALTER TABLE refresh.runs ADD version bigint NULL;`);
@@ -229,17 +257,7 @@ export async function refresh(live: sql.ConnectionPool, local: sql.ConnectionPoo
     await local.request().query(save(history));
     const loaded = await loadFiles(local, tables, files);
     // Read last for the same reason.
-    const gone = async (name: string, key: string) => JSON.stringify((await live.request().query<{ gone: string }>(`SELECT ${key} gone FROM ${name}`)).recordset.map(row => row.gone));
-    if (removeClosedSellers) await local.request().input("gone", sql.NVarChar(sql.MAX), await gone("dbo.grade_erasure", "grade_key")).query("DELETE dbo.grade_results WHERE row_key IN (SELECT value FROM OPENJSON(@gone))");
-    const closed = await gone("dbo.seller_erasure", "fingerprint"), closedSellerRows: Record<string, number> = {};
-    for (const { name, columns } of tables) {
-        if (MIRRORED.has(name) || !columns.some(c => c.name === "seller_key")) continue;
-        const from = `FROM ${name} WHERE seller_key IN (SELECT CONVERT(char(64),value) FROM OPENJSON(@gone))`;
-        const { recordset: [{ rows }] } = await local.request().input("gone", sql.NVarChar(sql.MAX), closed).query(`SELECT COUNT(*) rows ${from}`);
-        if (!rows) continue;
-        closedSellerRows[name] = rows;
-        if (removeClosedSellers) await local.request().input("gone", sql.NVarChar(sql.MAX), closed).query(`DELETE ${from}`);
-    }
+    const closedSellerRows = await closedSellers(live, local, tables, removeClosedSellers);
     await finished(local, changes);
     return { tables: tables.length, files: loaded, closedSellerRows, removed: removeClosedSellers };
 }
