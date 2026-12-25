@@ -77,8 +77,13 @@ function yearOf(value: unknown): number | null {
     const year = Number(value.slice(0, 4));
     return year >= 1996 && year <= 2100 ? year : null;
 }
-function finishesOf(variants: unknown): CatalogCard["finishes"] {
+/** Pokémon GX, EX, ex, BREAK and gold stars are always foil, but the catalog lists those of its XY and Sun & Moon sets as plain. */
+const ALWAYS_HOLO = /[\s-](?:ex|gx|break)$|[\u2605\u2606]$/i;
+const foilListedPlain = ({ name, variants }: RecordValue) => ALWAYS_HOLO.test(String(name).trim()) && object(variants) && variants.normal === true && !variants.holo && !variants.reverse;
+function finishesOf(card: RecordValue): CatalogCard["finishes"] {
+    const { variants } = card;
     if (!object(variants)) return [];
+    if (foilListedPlain(card)) return ["holo"];
     const finishes: CatalogCard["finishes"] = [];
     if (variants.holo === true) finishes.push("holo");
     if (variants.reverse === true) finishes.push("reverse-holo");
@@ -89,7 +94,7 @@ function finishesOf(variants: unknown): CatalogCard["finishes"] {
 function exclusiveFinishOf(card: RecordValue, finishes: CatalogCard["finishes"]) {
     if (finishes.length !== 1 || !["normal", "holo", "reverse"].every(key => typeof card.variants?.[key] === "boolean") ||
         card.variants.wPromo !== false) return undefined;
-    const type = { "non-holo": "normal", "holo": "holo", "reverse-holo": "reverse" }[finishes[0]!];
+    const type = foilListedPlain(card) ? "normal" : { "non-holo": "normal", "holo": "holo", "reverse-holo": "reverse" }[finishes[0]!];
     if (card.variants_detailed !== undefined && (!Array.isArray(card.variants_detailed) ||
         card.variants_detailed.some((variant: unknown) => !object(variant) || variant.type !== type))) return undefined;
     return finishes[0];
@@ -149,7 +154,7 @@ function cachedNumbersMatchQuery(result: CatalogResolution, query: CatalogQuery)
     return result.candidates.every(card => matchesRequestedNumber(query.number, card.number));
 }
 function cacheKey(query: CatalogQuery) {
-    return "tcgdex:search-identity:v1:" + createHash("sha256").update(JSON.stringify({
+    return "tcgdex:search-identity:v2:" + createHash("sha256").update(JSON.stringify({
         name: canonicalCatalogName(query.name), set: query.set ? setKey(query.set) : null, number: query.number?.toUpperCase() ?? null,
         year: query.year ?? null, finish: query.finish ?? "any",
     })).digest("hex");
@@ -243,7 +248,7 @@ async function resolveCatalogProviders(query: CatalogQuery, options: Partial<Cat
     if (!preferred || !validQuery(query)) return resolveTcgDexCatalog(query, options, scope);
     const dependencies = { ...catalogDefaults, ...options };
     // v5 stores primary artwork first. Reuse previously checked metadata.
-    const key = cacheKey(query).replace("tcgdex:search-identity:v1:", "catalog:search-identity:v5:") +
+    const key = cacheKey(query).replace("tcgdex:search-identity:v2:", "catalog:search-identity:v5:") +
         (scope ? ":sets:" + scope.join(",") : "");
     const stored = await dependencies.read(key, 24);
     if (stored !== null) {
@@ -402,7 +407,7 @@ async function resolveTcgDexCatalog(query: CatalogQuery, options: Partial<Catalo
                     // The e-Card holos H1 to H32 print their own total. The catalog writes H9 as H09 and leaves the total out.
                     const holo = /^ecard[23]-H0?(\d{1,2})$/.exec(card.id);
                     const number = holo ? `H${holo[1]}/H32` : cardNumber(card, set);
-                    const finishes = finishesOf(card.variants);
+                    const finishes = finishesOf(card);
                     if (!matchesRequestedNumber(query.number, number) || query.finish && query.finish !== "any" && !finishes.includes(query.finish)) return null;
                     const image = catalogImage(card.image, false), exclusiveFinish = exclusiveFinishOf(card, finishes);
                     return { catalogId: card.id, name: card.name, number, set: set.name, year, finishes,

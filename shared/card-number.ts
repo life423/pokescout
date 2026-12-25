@@ -8,7 +8,9 @@ function parseNumberPart(part: string | undefined) {
 }
 
 export function normalizeCardNumber(value: unknown) {
-    const text = String(value ?? "").toUpperCase().replace(/\s+/g, "").replace(/^#/, "");
+    const text = String(value ?? "").toUpperCase().replace(/\s+/g, "").replace(/^#/, "")
+        // Newer cards print a regulation letter and a set code beside the number: "E 095/203", "PFL EN 125/094". No number starts that way.
+        .replace(/^(?:[A-J]|[A-J]?[A-Z0-9]{3}EN)(?=\d{3}\/\d{3}$)/, "");
     if (!text) return null;
 
     const parts = text.split("/");

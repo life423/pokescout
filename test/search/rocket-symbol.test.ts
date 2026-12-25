@@ -41,8 +41,10 @@ test("a holo whose foil doesn't show in the photo is kept when the catalog has n
 });
 
 test("Team Rocket's R symbol lets the catalog's one finish correct a false holo reading", () => {
-    for (const symbol of ["Team Rocket R symbol beside the text box", "Rocket R symbol beside text box", "Black R symbol below the art", "Rocket's R expansion symbol"])
+    for (const symbol of ["Team Rocket R symbol beside the text box", "Rocket R symbol beside text box", "Black R symbol below the art", "Rocket's R expansion symbol",
+        // Dark Machamp 27/82, December 25: three right cards, ruled out as holo. No holo has that number, whatever the symbol is called.
+        "Star rarity symbol", "A small symbol beside the number"])
         assert.equal(review(symbol).verdict, "likely-match", symbol);
-    for (const symbol of ["Fossil symbol beside the text box", "Team Rocket Returns R symbol", "Not the Rocket R symbol", "Star rarity symbol", "A small symbol beside the number"])
+    for (const symbol of ["Fossil symbol beside the text box", "Team Rocket Returns R symbol", "Not the Rocket R symbol"])
         assert.equal(review(symbol).verdict, "conflicting-evidence", symbol);
 });
