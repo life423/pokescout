@@ -129,6 +129,7 @@ test("Movers resolves a reviewed library image only for one unambiguous complete
     for (const change of [{ number: "50" }, { number: "50/100" }, { edition: "shadowless" }, { name: "Other" }, { finish: null }])
         assert.equal(lib.lookupPrinting({ ...printing, ...change }), undefined);
     assert.equal(moverPhotoPrinting({ ...moving, printing: "Cosmos Holofoil" }).finish, null);
+    for (const [printing, finish] of [["Unlimited", "non-holo"], ["1st Edition", "non-holo"], ["Unlimited Holofoil", "holo"], ["1st Edition Holofoil", "holo"]] as const) assert.equal(moverPhotoPrinting({ ...moving, printing }).finish, finish, printing);
     rows = [row, { ...row, catalogId: "pkmnprices-248" }];
     now += 300_000;
     await lib.refresh();
