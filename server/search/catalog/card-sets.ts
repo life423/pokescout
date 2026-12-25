@@ -9,19 +9,20 @@ import { backupScan, deadPictureScan } from "./backup-scans.ts";
 import { withProviderContext } from "../../lib/provider-context.ts";
 
 const FIRST_YEAR = 1999, SET_HOURS = 24 * 7, CARD_HOURS = 24 * 7, MAX_CARDS = 500;
-interface SetInfo { id: string; name: string; year: number; cardCount?: { official?: number } }
-type Dependencies = Pick<CatalogDependencies, "fetch"> & {
+export interface SetInfo { id: string; name: string; year: number; cardCount?: { official?: number; total?: number } }
+export type Dependencies = Pick<CatalogDependencies, "fetch"> & {
     read: (key: string, maxAgeHours: number) => Promise<unknown>; write: (key: string, value: unknown) => Promise<void>; now: () => Date };
 
 /** Filled in after the saved answer is read, so answers saved without a picture get one too. */
-const pictured = (card: CardPrinting): CardPrinting => { const scan = card.image ? deadPictureScan(card.image) : backupScan(card.id); return scan ? { ...card, image: scan.small } : card; };
+export const pictured = (card: CardPrinting): CardPrinting => { const scan = card.image ? deadPictureScan(card.image) : backupScan(card.id); return scan ? { ...card, image: scan.small } : card; };
 
-/** Every English set a named card is in, oldest first, from the free catalog. It never asks a paid one. */
-export function createCardSets({ fetch, read, write, now }: Dependencies = { ...catalogDefaults, write: catalogDefaults.write as Dependencies["write"], now: () => new Date() }) {
+export const setDefaults: Dependencies = { ...catalogDefaults, write: catalogDefaults.write as Dependencies["write"], now: () => new Date() };
+/** Every printed English set by its id, oldest first. */
+export function createSetReader({ fetch, read, write, now }: Dependencies = setDefaults) {
     let loading: Promise<Map<string, SetInfo>> | null = null;
     /** The catalog's card list names no set or year, so the sets are read once a week: one short list for each year. */
     async function readSets(signal: AbortSignal) {
-        const last = now().getUTCFullYear(), key = `tcgdex:set-years:v1:${last}`;
+        const last = now().getUTCFullYear(), key = `tcgdex:set-years:v2:${last}`;
         const saved = await read(key, SET_HOURS) as SetInfo[] | null;
         if (Array.isArray(saved) && saved.length) return new Map(saved.map(set => [set.id, set]));
         const pocket = await fetch(`${BASE}series/tcgp`, signal) as { sets?: { id: string }[] };
@@ -29,13 +30,18 @@ export function createCardSets({ fetch, read, write, now }: Dependencies = { ...
         const digital = new Set((pocket.sets ?? []).map(set => set.id));
         const years = Array.from({ length: last - FIRST_YEAR + 1 }, (_, index) => FIRST_YEAR + index), sets: SetInfo[] = [];
         for (let at = 0; at < years.length; at += 6) sets.push(...(await Promise.all(years.slice(at, at + 6).map(async year =>
-            list(await fetch(page("sets", { releaseDate: String(year) }, 100), signal)).map(({ id, name, cardCount }) => ({ id, name, year, cardCount: { official: cardCount?.official } }))))).flat());
+            list(await fetch(page("sets", { releaseDate: String(year) }, 100), signal)).map(({ id, name, cardCount }) => ({ id, name, year, cardCount: { official: cardCount?.official, total: cardCount?.total } }))))).flat());
         const printed = sets.filter(set => !digital.has(set.id));
         if (printed.length) await write(key, printed);
         return new Map(printed.map(set => [set.id, set]));
     }
-    const setsById = () => loading ??= readSets(AbortSignal.timeout(20_000)).finally(() => { loading = null; });
+    return () => loading ??= readSets(AbortSignal.timeout(20_000)).finally(() => { loading = null; });
+}
+export const allSets = createSetReader();
 
+/** Every English set a named card is in, oldest first, from the free catalog. It never asks a paid one. */
+export function createCardSets(dependencies: Dependencies = setDefaults, setsById = createSetReader(dependencies)) {
+    const { fetch, read, write } = dependencies;
     return async (input: { name?: unknown }, signal: AbortSignal = AbortSignal.timeout(10_000)): Promise<CardPrinting[]> => {
         const name = typeof input.name === "string" ? input.name.trim() : "", wanted = canonicalCatalogName(name).split(" ").filter(Boolean);
         if (name.length > 120) throw new SearchInputError("Check the card's name.");
@@ -60,7 +66,7 @@ export function createCardSets({ fetch, read, write, now }: Dependencies = { ...
         return cards.map(pictured);
     };
 }
-export const cardSets = createCardSets();
+export const cardSets = createCardSets(setDefaults, allSets);
 
 const PICTURES = 24, AT_ONCE = 4;
 /** Pictures from the second catalog for the sets shown without one: an address, or null when it has none either. A card

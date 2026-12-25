@@ -112,8 +112,9 @@ export type EstimateDay = { date: string; price: number } &
 /** Pokescout's own price for one condition or grade (pokescout-price.ts). */
 export interface PokescoutPrice {
     price: number;
-    /** What it rests on: Buy It Now sales alone, every counted sale, or only the market price when nothing has sold. */
-    basis: "buy-it-now" | "all-sales" | "market";
+    /** What it rests on: Buy It Now sales alone, every counted sale, or, when nothing has sold, only the market price or
+     * what the nearest conditions sell for. */
+    basis: "buy-it-now" | "all-sales" | "market" | "nearby";
     salesUsed: number;
     lastSale: string | null;
     estimated: boolean;
@@ -121,7 +122,13 @@ export interface PokescoutPrice {
     auction: { price: number; sales: number } | null;
     /** The day's TCGplayer-side market price that counted as one more sale. */
     market: number | null;
+    /** What it came to by itself, when it broke the order of the conditions and was moved to keep it. */
+    alone?: number;
+    /** The price worked out from the nearest conditions, when it counted in the market price's place. */
+    nearby?: NearbyPrice;
 }
+/** What one condition should sell for, going by the conditions beside it. */
+export interface NearbyPrice { price: number; lastSale: string; from: { condition: ConditionCode; sales: number }[] }
 
 export interface CardValue {
     /** Absent for any condition, and null when nothing has sold and no market price is known. */

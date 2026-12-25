@@ -1,5 +1,5 @@
-import type { ConditionCode } from "../../../../shared/photo-grade.ts";
-import type { CheckedSale, DailyPrice, PokescoutPrice, ValueTarget } from "../../../../shared/market-value.ts";
+import { CONDITION_NAMES, type ConditionCode } from "../../../../shared/photo-grade.ts";
+import type { CheckedSale, DailyPrice, NearbyPrice, PokescoutPrice, ValueTarget } from "../../../../shared/market-value.ts";
 import { pokescoutPrice } from "../../../../shared/pokescout-price.ts";
 
 // Pokescout's line on the Value graph and the words for what each day rests on. The price itself is shared with the
@@ -24,27 +24,34 @@ function marketMoves(daily: readonly DailyPrice[]): Map<string, number> {
 }
 
 /** One price for every day from the first one that can be priced to today, so the line never breaks; it ends on the price
- * the server gave. The market price behind each earlier day is today's, moved the way TCGplayer's daily price moved. */
+ * the server gave. The market price (or nearby conditions' price) behind each earlier day is today's, moved the way TCGplayer's daily price moved.
+ * A price moved to stay in order with the other conditions moves its earlier days as much, so the line has no jump at its end. */
 export function pokescoutLine(target: ValueTarget, counted: readonly CheckedSale[], today: PokescoutPrice, tcgplayer: readonly DailyPrice[], days: readonly string[]): PokescoutDay[] {
-    const moves = marketMoves(tcgplayer);
+    const moves = marketMoves(tcgplayer), inOrder = today.price / (today.alone ?? today.price);
     const point = (date: string, { price, basis, salesUsed, lastSale }: PokescoutPrice) => ({ date, price, basis, salesUsed, lastSale });
     const line: PokescoutDay[] = [];
     days.forEach((date, index) => {
         if (index === days.length - 1) { line.push(point(date, today)); return; }
         const move = moves.get(date), known = move !== undefined;
         const market = today.market === null ? null : today.market * (move ?? 1);
-        const price = pokescoutPrice(target, counted, date, market);
-        // Nothing sold yet and no price on record for the day: today's market price says nothing about it.
-        if (price && (price.basis !== "market" || known)) line.push(point(date, price));
+        const price = pokescoutPrice(target, counted, date, market, today.nearby && { ...today.nearby, price: today.nearby.price * (move ?? 1) });
+        // Nothing sold yet and no price on record for the day: today's says nothing about it.
+        if (price && (price.salesUsed > 0 || known)) line.push(point(date, { ...price, price: Math.round(price.price * inOrder * 100) / 100 }));
     });
     return line;
 }
 
-const KINDS = { "buy-it-now": "Buy It Now ", "all-sales": "eBay ", market: "" } as const;
-/** "37 Buy It Now sales · newest Dec 22": what a price rests on, naming the market price beside the sales when asked. */
-export function basisText({ basis, salesUsed, lastSale }: Pick<PokescoutPrice, "basis" | "salesUsed" | "lastSale">, dayLabel: (date: string) => string, withMarket = false): string {
-    return basis === "market" || !lastSale ? "TCGplayer market price, no sales yet"
-        : `${salesUsed.toLocaleString("en-US")} ${KINDS[basis]}${salesUsed === 1 ? "sale" : "sales"}${withMarket ? " and TCGplayer's price" : ""} · newest ${dayLabel(lastSale)}`;
+const KINDS = { "buy-it-now": "Buy It Now ", "all-sales": "eBay ", market: "", nearby: "" } as const;
+/** "37 Buy It Now sales · newest Dec 22": what a price rests on, naming what counted beside the sales when asked. */
+export function basisText({ basis, salesUsed, lastSale }: Pick<PokescoutPrice, "basis" | "salesUsed" | "lastSale">, dayLabel: (date: string) => string, beside = ""): string {
+    return basis === "nearby" ? "Nearby conditions, no sales yet" : basis === "market" || !lastSale ? "TCGplayer market price, no sales yet"
+        : `${salesUsed.toLocaleString("en-US")} ${KINDS[basis]}${salesUsed === 1 ? "sale" : "sales"}${beside && ` and ${beside}`} · newest ${dayLabel(lastSale)}`;
+}
+
+/** "15 Lightly Played and 9 Moderately Played sales". */
+export function nearbyText({ from }: NearbyPrice): string {
+    const last = from.at(-1)!;
+    return `${from.map(({ condition, sales }) => `${sales.toLocaleString("en-US")} ${CONDITION_NAMES[condition]}`).join(" and ")} ${last.sales === 1 ? "sale" : "sales"}`;
 }
 
 /** Moves labels that would overlap apart, keeping their order and staying between `top` and `bottom`. */

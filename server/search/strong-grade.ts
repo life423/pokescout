@@ -1,3 +1,4 @@
+import { compareCardNumbers, normalizeCardNumber } from "../../shared/card-number.ts";
 import { type CardSearchRequest, matchesRawCondition } from "../../shared/card-search.ts";
 import { heavyPlayWord, listedAsDamaged, sellerConditionClass } from "../../shared/condition-wording.ts";
 import { anyCondition, supportedReview } from "../../shared/deals.ts";
@@ -8,11 +9,14 @@ import { withAiUsageContext } from "../ai/usage-context.ts";
 import { sellerDisclosesCardCrease, sellerDisclosesCardInk, sellerDisclosesCardPeel, sellerDisclosesCardTape, sellerDisclosesDamagedCondition,
     sellerDisclosesMintConflict, sellerDisclosesSevereDamage, unresolvedEdgeMark } from "../ebay/card-damage.ts";
 import type { ListingDetails } from "../ebay/listings.ts";
-import { gradeListingPhotos } from "../grading/photo-grade.ts";
+import { bestDealGrader, gradeListingPhotos } from "../grading/photo-grade.ts";
 import { withProviderContext } from "../lib/provider-context.ts";
+import { lookupFinishPrinting } from "./catalog/catalog.ts";
 import { cornersHidden, withoutCorners } from "./cropped-photos.ts";
+import { type FoilFinish, foilFinish, isFoilFinish, soldInBothFoils } from "./foil-area.ts";
 import { observedCrease } from "./listing-condition.ts";
 import { loadListingImages } from "./listing-images.ts";
+import { printedNumber } from "./printed-number.ts";
 import { normalizeSavedCondition, readReviewContext, saveReviewContext } from "./review-context.ts";
 
 // The cheap full check settles which card a copy is, but its grade hardly tells a clean copy from a worn one. The Grade
@@ -28,6 +32,10 @@ export const sellerNamesDamage = (notes: readonly string[]) =>
 /** The seller names a crease that the photo grade didn't find. */
 const unseenCrease = (notes: readonly string[], assessment: ConditionAssessment | undefined) =>
     sellerDisclosesCardCrease(notes) && !assessment?.findings.some(observedCrease);
+
+/** The seller's own words that rule a copy out, for the server log. */
+export const damagingWords = (notes: readonly string[]) =>
+    (notes.find(note => sellerNamesDamage([note]) || sellerDisclosesCardCrease([note])) ?? "condition").slice(0, 160);
 
 /** Whether the seller's words leave a copy's photo grade believable. They never set a grade. */
 export function sellerWordsAllow({ title, cardCondition, conditionNotes }: Pick<ListingDetails, "title" | "cardCondition" | "conditionNotes">, review: ListingReview): boolean {
@@ -110,6 +118,9 @@ export function withStrongGrade(review: ListingReview, criteria: CardSearchReque
     return normalizeSavedCondition(criteria, { ...anyCondition(review), conditionAssessment, photoAssessment: undefined, strongGrade: true });
 }
 
+/** Run paid AI work on one copy as part of its search. */
+const charged = <T>(searchId: string, listingId: string, work: () => Promise<T>) =>
+    withProviderContext({ searchId, listingId }, () => withAiUsageContext({ searchId, listingId, rawSearch: true }, work));
 const usable = (result: Awaited<ReturnType<typeof gradeListingPhotos>> | null) => result?.status === "graded" && result.assessment ? result.assessment : null;
 /** The photos in which a check saw wear. */
 const wornPhotos = (assessment: ConditionAssessment | null | undefined) => [...new Set((assessment?.findings ?? [])
@@ -118,16 +129,22 @@ const look = { images: loadListingImages, grade: gradeListingPhotos };
 /** What the strong grader makes of a checked copy's full-size front and back, and the photos it was sent. When those can't be
  * graded, the copy's other photos get one try. All the photos are looked at when the two sides look near
  * mint, or better than the first check found with photos the grader wasn't sent: a crease or a scratch often shows only in a
- * close-up, and a mark seen in a single photo passes for a reflection. A better grade that never saw them doesn't count. `assessment` is missing when no grade came back. */
-export async function strongLook(review: ListingReview, searchId: string, signal: AbortSignal, deps: typeof look = look): Promise<{ assessment?: ConditionAssessment; photos: readonly number[]; status: string; problems?: string[] }> {
+ * close-up, and a mark seen in a single photo passes for a reflection. A better grade that never saw them doesn't count. `assessment` is missing when no grade came back. `numbers` are the collector
+ * numbers it read, each from the photos alone. `everyPhoto` looks at all the photos whatever
+ * the two sides show, or at as many as the search can still pay for. */
+export async function strongLook(review: ListingReview, searchId: string, signal: AbortSignal, deps: typeof look = look, everyPhoto = false): Promise<{ assessment?: ConditionAssessment; photos: readonly number[]; status: string; problems?: string[]; numbers?: string[] }> {
     const { listingId } = review;
     const load = async (photos: readonly number[]) => {
         const urls = photos.flatMap(index => review.photos.find(photo => photo.index === index)?.url ?? []);
         return urls.length < photos.length ? null : (await deps.images(urls, signal, { maxImages: urls.length })).map(image => image.dataUrl);
     };
-    const ask = async (images: string[] | null) => images && withProviderContext({ searchId, listingId }, () =>
-        withAiUsageContext({ searchId, listingId, rawSearch: true }, () => deps.grade(images, { signal })));
-    const pair = sides(review);
+    const numbers: string[] = [];
+    const ask = async (images: string[] | null) => {
+        const result = images && await charged(searchId, listingId, () => deps.grade(images, { signal }));
+        if (result?.card?.number) numbers.push(result.card.number);
+        return result;
+    };
+    const [first, second] = review.strongGradePhotos ?? [], pair: [number, number] = first && second ? [first, second] : sides(review);
     /** Every photo the grader has looked at, a blurry one it turned down included. */
     const sent = new Set<number>(pair);
     let photos: readonly number[] = pair, images = await load(photos);
@@ -142,10 +159,16 @@ export async function strongLook(review: ListingReview, searchId: string, signal
     const before = review.photoAssessment ?? review.conditionAssessment, worn = wornPhotos(before);
     /** A better grade than the first check's, given without all the photos in which that check saw wear. */
     const unseen = () => (usable(result)?.grade ?? 0) > (before?.grade ?? 10) && worn.some(index => !sent.has(index));
-    const closeUps = [...new Set([...worn, ...review.photos.map(photo => photo.index)])].filter(index => !photos.includes(index)).slice(0, MAX_CLOSE_UPS);
-    if (photos.length === 2 && closeUps.length && ((usable(result)?.grade ?? 0) >= NEAR_MINT_GRADE || unseen())) {
+    let closeUps = [...new Set([...worn, ...review.photos.map(photo => photo.index)])].filter(index => !photos.includes(index)).slice(0, MAX_CLOSE_UPS);
+    if (photos.length === 2 && closeUps.length && (everyPhoto || (usable(result)?.grade ?? 0) >= NEAR_MINT_GRADE || unseen())) {
         try {
-            const all = [...photos, ...closeUps], views = await load(all), second = await ask(views);
+            let all = [...photos, ...closeUps], views = await load(all), second: typeof result = null;
+            for (;;) try { second = await ask(views); break; } catch (error) {
+                // Each photo needs money set aside, so a search near its limit looks at half as many.
+                if (!everyPhoto || closeUps.length < 2 || !(aiSpendingFailure(error) instanceof SearchCostLimitError)) throw error;
+                closeUps = closeUps.slice(0, Math.floor(closeUps.length / 2));
+                all = [...photos, ...closeUps]; views = views && views.slice(0, all.length);
+            }
             if (usable(second)) { photos = all; all.forEach(index => sent.add(index)); images = views; result = second; }
         } catch (error) {
             // The first grade is paid for and still stands. Only broken accounting stops the work; a cost limit stops the next copy.
@@ -156,25 +179,99 @@ export async function strongLook(review: ListingReview, searchId: string, signal
     }
     if (unseen()) return { photos, status: "unseen-wear" };
     if (result?.status !== "graded" || !result.assessment) return { photos, status: result?.status ?? "no-photo", problems: result?.retake?.problems };
-    return { photos, status: "graded", assessment: images && await cornersHidden(images) ? withoutCorners(result.assessment) : result.assessment };
+    return { photos, status: "graded", numbers, assessment: images && await cornersHidden(images) ? withoutCorners(result.assessment) : result.assessment };
 }
 
-const live = { ...look, read: readReviewContext, save: saveReviewContext };
-/** Grade one checked copy again with the strong grader, charged to its search. Null when no grade came back. */
-export function createStrongGrader(overrides: Partial<typeof live> = {}) {
+const live = { ...look, number: printedNumber, foil: foilFinish, printing: lookupFinishPrinting, read: readReviewContext, save: saveReviewContext };
+/** How many photos of the front are enlarged to read its number. */
+const NUMBER_PHOTOS = 3;
+/** How many photos of the front are looked at to see where its foil is. */
+const FOIL_PHOTOS = 2;
+/** The addresses of the copy's front photos, best first. */
+function frontUrls(review: ListingReview, field: "number" | "finish", photos: readonly number[]): string[] {
+    const cited = review.observations.filter(item => item.source === "photo" && item.field === field).map(item => item.photoIndex);
+    const fronts = review.conditionAssessment?.findings.filter(item => item.area === "front").flatMap(item => item.photoIndices) ?? [];
+    return [...new Set([photos[0], ...cited, ...fronts])].flatMap(index => review.photos.find(photo => photo.index === index)?.url ?? []);
+}
+/** Whether the number printed on a copy is the searched card's. The full check reads the photos together with the seller's title
+ * and can repeat a wrong number from it: an ordinary Jolteon 20/64 sold as the holo 4/64 became the best deal. The strong grader
+ * never sees the title. When it read none, the enlarged front decides. When it read another number, the searched one needs more
+ * readings than the others: one enlarged reading put 29/132 back as 14/132. A number nobody could read says nothing against the
+ * copy. `enlarged` are the numbers read from the enlarged fronts, `printed` the number that decided. */
+async function numberAgrees(review: ListingReview, wanted: string, numbers: readonly string[], photos: readonly number[], read: (url: string) => Promise<string | null>) {
+    const agrees = (printed: string) => compareCardNumbers(printed, wanted) === true;
+    if (numbers.length && numbers.every(agrees)) return { agrees: true };
+    const other = numbers.findLast(number => !agrees(number)), enlarged: string[] = [];
+    let lead = numbers.reduce((sum, number) => sum + (agrees(number) ? 1 : -1), 0);
+    for (const url of frontUrls(review, "number", photos).slice(0, NUMBER_PHOTOS)) {
+        const printed = await read(url);
+        if (!printed) continue;
+        enlarged.push(printed);
+        // A promo 22 read as a bare 2 is no proof of 2/62.
+        if (agrees(printed) && normalizeCardNumber(wanted)?.total != null && normalizeCardNumber(printed)?.total == null) continue;
+        lead += agrees(printed) ? 1 : -1;
+        if (lead) return { agrees: lead > 0, printed: lead > 0 || !agrees(printed) ? printed : other, enlarged };
+    }
+    return { agrees: !other, printed: other, enlarged };
+}
+/** The same check of a copy that turned out to be another card. */
+function anotherCard(review: ListingReview, field: "number" | "finish", value: string, note: string): ListingReview {
+    const observations = review.observations.map(item => item.source === "photo" && item.field === field
+        ? { ...item, value, evidence: note, relation: "conflicts" as const } : item);
+    return { ...review, observations, verdict: "conflicting-evidence", identityStatus: "conflicting", identityTriage: "rejected", eligibleForComparison: false, summary: note, warnings: [note], remainingQuestions: [] };
+}
+/** Whether the strong grade came from every photo the copy has, as far as one look can hold them. */
+export const sawEveryPhoto = ({ photos, strongGradePhotos = [] }: ListingReview) =>
+    strongGradePhotos.length >= 2 + MAX_CLOSE_UPS || photos.every(photo => strongGradePhotos.includes(photo.index));
+/** Grade one checked copy again with the strong grader, charged to its search. Null when no grade came back. A copy whose printed
+ * number isn't the searched one comes back as another card. With `everyPhoto`, a copy graded from its front and back only is
+ * graded again from all its photos: a crease often shows in just one of them. */
+export function createStrongGrader(overrides: Partial<typeof live> = {}, everyPhoto = false) {
     const deps = { ...live, ...overrides };
     return async (searchId: string, listingId: string, signal: AbortSignal): Promise<ListingReview | null> => {
         const saved = await deps.read(searchId, listingId);
         if (!saved || !confirmedCard(saved.review, saved.criteria)) return null;
-        if (saved.review.strongGrade) return saved.review;
+        const before = saved.review.strongGrade ? saved.review.photoAssessment ?? saved.review.conditionAssessment : undefined;
+        if (before && (!everyPhoto || sawEveryPhoto(saved.review))) return saved.review;
         const ungraded = (status: string, problems: string[] = []) => {
             console.warn("strong-grade-missing", { searchId, listingId, status, problems });
             return null;
         };
         try {
-            const { assessment, photos, status, problems } = await strongLook(saved.review, searchId, signal, deps);
+            const { assessment, photos, status, problems, numbers = [] } = await strongLook(saved.review, searchId, signal, deps, everyPhoto);
             if (!assessment) return ungraded(status, problems);
-            const review = withStrongGrade(saved.review, saved.criteria, assessment, photos);
+            // An extra photo that only made the grader less sure takes nothing away from the grade it gave before.
+            if (before && assessment.confidence === "low" && (assessment.grade ?? 0) >= (before.grade ?? 0)) return null;
+            const wanted = saved.criteria.number ?? saved.review.resolvedCriteria?.number;
+            if (wanted && normalizeCardNumber(wanted)?.number != null) {
+                const { agrees, printed, enlarged } = await numberAgrees(saved.review, wanted, numbers, photos, url => charged(searchId, listingId, () => deps.number(url, signal)));
+                if (printed || !numbers.length) console.info("strong-grade-number", { searchId, listingId, wanted, numbers, enlarged, printed, agrees });
+                // The catalog's one finish or set stood in for what the photos or the seller say. That holds only with a number read without the title.
+                const assumed = saved.review.observations.some(item => item.supersededByCatalog) ||
+                    saved.review.resolvedIdentity?.some(item => item.field === "set" && item.source === "catalog" && item.sellerCorrections.length > 0);
+                if (assumed && !numbers.length && !enlarged?.length) return ungraded("number-unread");
+                if (!agrees && printed) return await deps.save(searchId, saved.criteria, anotherCard(saved.review, "number", printed, `The number printed on this card is ${printed}.`));
+            }
+            // The same card is often sold as a holo and as a reverse holo, and the full check can mix them up.
+            const finish = saved.criteria.finish;
+            if (wanted && isFoilFinish(finish)) {
+                let seen: FoilFinish | null = null;
+                try {
+                    if (soldInBothFoils(await deps.printing(saved.criteria.name, wanted, signal))) for (const url of frontUrls(saved.review, "finish", photos).slice(0, FOIL_PHOTOS)) {
+                        seen = await charged(searchId, listingId, () => deps.foil(url, signal));
+                        if (seen) break;
+                    }
+                } catch (error) {
+                    // The grade is paid for and stands without this look. Only broken accounting stops the work.
+                    signal.throwIfAborted();
+                    if (aiSpendingFailure(error)?.code === "AI_ACCOUNTING") throw error;
+                    console.warn("strong-grade-foil-failed", { searchId, listingId, error: error instanceof Error ? error.name : "unknown" });
+                }
+                console.info("strong-grade-foil", { searchId, listingId, wanted: finish, seen });
+                if (seen && seen !== finish) return await deps.save(searchId, saved.criteria, anotherCard(saved.review, "finish", seen,
+                    seen === "holo" ? "Holo: the foil is in the artwork." : "Reverse holo: the foil is around the artwork."));
+            }
+            const review = { ...withStrongGrade(saved.review, saved.criteria, assessment, photos), strongGradePhotos: [...photos] };
             // A grade and condition that contradict each other are no grade.
             return review.conditionAssessment?.grade ? await deps.save(searchId, saved.criteria, review) : ungraded("contradictory");
         } catch (error) {
@@ -188,3 +285,4 @@ export function createStrongGrader(overrides: Partial<typeof live> = {}) {
     };
 }
 export const gradeStrongly = createStrongGrader();
+export const gradeEveryPhoto = createStrongGrader({ grade: (images, options) => gradeListingPhotos(images, { ...options, grade: bestDealGrader }) }, true);

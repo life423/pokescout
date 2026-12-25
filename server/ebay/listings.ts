@@ -240,6 +240,21 @@ function priceDetails(item: EbayItem) {
     };
 }
 
+const CONDITION_HEADINGS: [string, RegExp][] = [["mint", /^(?:gem )?mint\b/i], ["nm", /^(?:nm|near[ -]?mint)\b/i], ["lp", /^(?:lp|light(?:ly)?[ -]?play(?:ed)?|excellent)\b/i],
+    ["mp", /^(?:mp|moderate(?:ly)?[ -]?play(?:ed)?)\b/i], ["hp", /^(?:hp|heav(?:y|ily)[ -]?play(?:ed)?)\b/i], ["dmg", /^(?:dmg|damaged|poor)\b/i]];
+/** Where a seller starts explaining what each condition means: three or more of them, each opening a line. "DMG = Damaged: major
+ * creases, tears" describes a grade, not this card. Infinity when there is no such list. */
+function conditionGuideStart(parts: string[]): number {
+    const found = new Map<string, number>();
+    parts.forEach((part, index) => {
+        const line = part.replace(/^[^a-z]+/i, "");
+        for (const [name, heading] of CONDITION_HEADINGS) if (heading.test(line) && /^[^=:\u2013\u2014]{0,40}(?:[=:\u2013\u2014]|\s-|$)/.test(line) && !found.has(name)) found.set(name, index);
+    });
+    return found.size >= 3 ? Math.min(...found.values()) : Infinity;
+}
+/** Words that tie a line to the copy for sale, not to a grade. */
+const OF_THIS_COPY = /\b(?:this|the card|your card|see|shown|pictured|there (?:is|are|was)|has|have|front|back|top|bottom|left|right|middle|cent(?:er|re)|actual)\b|^\W*(?:card )?condition\b/i;
+
 // Only retain short condition statements. Seller HTML also contains policies,
 // shipping instructions, templates and sometimes an entire grading guide.
 export function sellerDescriptionNotes(item: EbayItem): string[] {
@@ -250,13 +265,17 @@ export function sellerDescriptionNotes(item: EbayItem): string[] {
             .replace(/<\/?(?:br|p|div|li)\b[^>]*>/gi, "\n").replace(/<[^>]*>/g, " ")
             .replace(/&(?:nbsp|amp|quot|apos|#39|#160);/gi, " ");
         const includesGuide = /\bflaws may include\b/i.test(plain);
-        for (const part of plain.split(/[.!?;\n]+/)) {
+        const parts = plain.split(/[.!?;\n]+/).map(part => part.trim()).filter(Boolean), guide = conditionField ? Infinity : conditionGuideStart(parts);
+        for (const [index, part] of parts.entries()) {
+            if (index >= guide && !OF_THIS_COPY.test(part)) continue;
             const note = stripInspectionAdvice(part.replace(/\s+/g, " ").trim());
             if (/^(?:we (?:will )?request photos of (?:the )?)?damaged or incorrect items?(?: to expedite the process)?\s*:?$/i.test(note)) continue;
             if (/^(?:(?:slam|teleport blast|mind shock)\s*[-:\u2013\u2014]\s*\d+\s*[x\u00d7]?\s*damage|this attack does \d+ damage times the number of heads|\(?do the damage before switching the pok[e\u00e9]mon\)?)$/i.test(note)) continue;
             // A generic grade definition is not a finding on this individual copy.
             if (/^(?:MP|HP|LP|NM|DMG)\s*[-:\u2013\u2014]\s*[a-z ]{2,30} cards will have\b/i.test(note) &&
                 !/\b(?:this|actual|specific|listed) (?:card|copy)\b/i.test(note)) continue;
+            // Nor is a list of what a grade allows, such as "major edge chipping, tears, or paper loss".
+            if (/,.*\bor\b/i.test(note) && !/\b(?:cards?|copy|this|it|has|have|with|shows?|there|front|back|corners?|see|note)\b/i.test(note)) continue;
             // Extract direct disclosures before dropping routine return or shipping
             // text. Keep the note limit but reserve space for buyer protections.
             if (note && note.length <= 600 && !includesGuide) {

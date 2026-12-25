@@ -162,7 +162,7 @@ export function valueRoutes(deps = { value: valueCard, prices: cardPrices, find:
         const signal = abortOnClose(res);
         try { await sendPrintings(req, res, signal, await deps.scan(photo, signal)); }
         catch (error) {
-            if (error instanceof CardScanUnreadable) { res.status(422).json({ error: error.message }); return; }
+            if (error instanceof CardScanUnreadable) { res.status(422).json({ error: error.message, code: "PHOTO_UNREADABLE" }); return; }
             const spending = aiSpendingFailure(error);
             if (spending) { res.status(spending.code === "AI_BUDGET" ? 402 : 503).json({ error: spending.message }); return; }
             failure(res, error, signal);

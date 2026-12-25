@@ -144,7 +144,7 @@ test("learning photo checks leave the final comparison room inside the same 25 c
     // preserve both the outstanding cost and the learning scope.
     await guard.reserve({ ...body, max_output_tokens: 380_000 }, ctx, "review", undefined, 1000);
     const after = open(), resumed = { searchId: ctx.searchId, rawSearch: true };
-    const next = { ...body, max_output_tokens: 30_000 };
+    const next = { ...body, max_output_tokens: 100_000 };
     for (const stage of ["review", "verify"] as const) {
         await assert.rejects(after.reserve(next, resumed, stage, undefined, 1000), { code: "AI_BUDGET" });
     }
@@ -167,6 +167,13 @@ test("an ungraded Find search may use a dollar, keeps five cents for its compari
     assert.ok(results.some(r => r.status === "rejected" && r.reason.code === "AI_BUDGET"), "photo checks still stop");
     const checked = await guard.summary(find.searchId);
     assert.ok(checked.committedUsd > 0.80 && checked.committedUsd <= 0.95, String(checked.committedUsd));
+    // The last look at the best deal may use all but the comparison's own share.
+    const lastLook = { ...body, max_output_tokens: 100_000 };
+    await assert.rejects(guard.reserve(lastLook, find, "verify", undefined, 1000), { code: "AI_BUDGET" });
+    await guard.reserve(lastLook, find, "best-deal", undefined, 1000);
+    await assert.rejects(guard.reserve(lastLook, find, "best-deal", undefined, 1000), { code: "AI_BUDGET" });
+    const looked = await guard.summary(find.searchId);
+    assert.ok(looked.committedUsd <= 0.985, String(looked.committedUsd));
     // A restarted app and later work without the flag keep this search's own limit.
     await open().reserve({ ...body, max_output_tokens: 4000 }, { searchId: find.searchId, rawSearch: true }, "compare");
     const after = await open().summary(find.searchId);

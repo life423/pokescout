@@ -59,8 +59,8 @@ test("two tabs share one free search across sign-outs and respect the shared dai
         return { status: response.status, location: response.headers.get("location"), body: response.headers.get("content-type")?.includes("json") ? JSON.parse(text) : null };
     }
     async function signIn() {
-        const start = await send("/api/account/google/start", {});
-        const params = new URL(start.body.authorizationUrl).searchParams;
+        const start = await send("/account/google/start");
+        const params = new URL(start.location!).searchParams;
         nonce = params.get("nonce");
         const back = await send(`/account/google/callback?code=offline&state=${params.get("state")}`);
         assert.equal(back.location, "/?signin=ok");

@@ -246,8 +246,7 @@ if (steps.includes("rules")) {
 
 if (steps.includes("menu")) {
     await page.getByRole("button", { name: /account/i }).first().click(); await page.waitForTimeout(300); await shoot(page, "07-account-menu");
-    await page.getByRole("button", { name: "Sniper" }).click(); await settled(page);
-    if (!(await page.locator('[aria-current="page"]').count()) && !(await page.getByText(/sniper/i).count())) errors.push("Sniper didn't open from the account menu");
+    if (await page.getByText(/snip/i).count()) errors.push("The hidden Sniper shows in the account menu");
 }
 if (steps.includes("signedout")) {
     // A signed-out visitor following a Check value link gets Find a card and Sign in, never a blank page.

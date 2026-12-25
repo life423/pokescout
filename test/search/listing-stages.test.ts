@@ -453,6 +453,48 @@ test("Find checks an apparent foil against the photographed plain printing befor
     assert.equal(await review([fossil, { photoIndices: [2], evidence: "A small symbol beside the number." }], false), true, "an unnamed symbol is not another set");
 });
 
+test("a holo read as a reverse holo gets a separate look at its foil before it is ruled out", async () => {
+    // Charizard 6/165, December 25: a real holo was read as the reverse holo and removed.
+    const name = "Charizard", number = "6/165", set = "Expedition Base Set";
+    const run = async (seen: "holo" | "reverse-holo" | null, { title = "Charizard 6/165 Holo Expedition eSeries Pokemon", finishes = ["holo", "reverse-holo"], read = "reverse-holo", finish = "holo" as "holo" | "reverse-holo", printed = number } = {}) => {
+        const looked: string[] = [], offer = { ...details, title, aspects: { Set: set } };
+        const photo = { ...identity(), unreadableFields: ["year", "grade", "edition"], printingAssessment: { ...originalPrinting(), release: "other", observations: [
+            { feature: "anniversary-mark", value: "absent", photoIndices: [1], evidence: "No anniversary logo." }] },
+            observations: [["name", name], ["number", printed], ["language", "English"], ["finish", read], ["grader", "raw"]]
+                .map(([field, value]) => ({ field, value, source: "photo", photoIndex: 1, evidence: field === "finish" ? "Foil visible on the card" : value })) };
+        const cache = analysisCache(request => request.schemaName === "listing_full_assessment_v2" ? fullOutput(photo) : photo);
+        const reviewer = createListingReviewer({ ...base, ...cache, ...receiptStore(), details: async () => offer, finishPrinting: async () => ({ name, number, set, catalogId: "ecard1-6", finishes }) as any,
+            foil: async url => { looked.push(url); return seen; } });
+        const target = parseCardSearch({ name, set, number, finish });
+        const first = await reviewer({ ...input, criteria: target }), full = first.identityTriage === "plausible" ? await reviewer({ ...input, criteria: target, mode: "deep" }) : null;
+        return { looked: looked.length > 0, kept: full?.identityTriage === "plausible" };
+    };
+    assert.deepEqual(await run("holo"), { looked: true, kept: true });
+    assert.deepEqual(await run("reverse-holo"), { looked: true, kept: false });
+    assert.deepEqual(await run(null), { looked: true, kept: false }, "an unclear photo leaves the first reading");
+    assert.deepEqual(await run("holo", { title: "Charizard 6/165 Reverse Holo Expedition" }), { looked: false, kept: false }, "the seller and the photo agree");
+    assert.deepEqual(await run("holo", { finishes: ["holo"] }), { looked: false, kept: false });
+    assert.deepEqual(await run("holo", { printed: "39/165" }), { looked: false, kept: false }, "another card needs no look");
+    assert.deepEqual(await run("reverse-holo", { read: "holo", finish: "reverse-holo", title: "Charizard 6/165 Expedition" }), { looked: true, kept: true });
+});
+
+test("a full look that loses sight of the foil doesn't rule out a card printed only as a holo", async () => {
+    // Dark Gengar 6/105, December 24: the first look saw its foil, the full one called it non-holo.
+    const name = "Dark Gengar", number = "6/105", set = "Neo Destiny", offer = { ...details, title: "Dark Gengar 6/105 Neo Destiny", aspects: { Set: set } };
+    const reading = (finish: string): any => ({ ...identity(), unreadableFields: ["year", "grade", "edition"], printingAssessment: { ...originalPrinting(), release: "other", observations: [
+        ["anniversary-mark", "absent", "No Pikachu anniversary logo on the front."], ["expansion-symbol", "present", "A small star symbol by the number."],
+        ["edition-stamp", "absent", "The stamp area is blank."], ["variant-stamp", "absent", "No extra stamp."]].map(([feature, value, evidence]) => ({ feature, value, photoIndices: [1], evidence })) },
+        observations: [["name", name], ["number", number], ["language", "English"], ["finish", finish], ["grader", "raw"]]
+            .map(([field, value]) => ({ field, value, source: "photo", photoIndex: 1, evidence: field === "finish" ? value === "holo" ? "Reflective illustration" : "Flat illustration" : value })) });
+    for (const [first, full, only, kept] of [["holo", "non-holo", "holo", true], ["non-holo", "holo", "non-holo", false]] as const) {
+        const reviewer = createListingReviewer({ ...base, ...receiptStore(), ...analysisCache(request => request.schemaName === "listing_full_assessment_v2" ? fullOutput(reading(full)) : reading(first)), details: async () => offer,
+            finishPrinting: async () => ({ name, number, set, year: 2002, catalogId: "neo4-6", finishes: [only], exclusiveFinish: only, sourceUrl: "https://api.tcgdex.net/v2/en/cards/neo4-6" }) as any });
+        const local = { ...input, criteria: parseCardSearch({ name, set, number, finish: only }) };
+        await reviewer(local);
+        assert.equal((await reviewer({ ...local, mode: "deep" })).eligibleForComparison, kept, `${first} then ${full}`);
+    }
+});
+
 test("the full gallery can reject a card accepted by lightweight triage", async () => {
     const wrong = { ...identity(), observations: identity().observations.map(item => item.field === "name" ? { ...item, value: "Charizard", evidence: "Printed name Charizard." } :
         item.field === "number" ? { ...item, value: "4/102", evidence: "Printed number 4/102." } : item) };
@@ -1682,9 +1724,16 @@ test("a title without the set is settled by the photographed name and full numbe
         ["another set's symbol", only, photo => { observed(photo, "expansion-symbol").evidence = "Team Rocket symbol below the artwork."; }],
         ["language not read", only, photo => { photo.observations = photo.observations.filter((item: any) => item.field !== "language"); }],
         ["number without its total", only, photo => { photo.observations.find((item: any) => item.field === "number").value = "12"; }],
-        ["the seller names another set", only, undefined, { ...offer, aspects: { Set: "Neo Destiny" } as any }],
+        ["a wrong set and a third set's symbol", only, photo => { observed(photo, "expansion-symbol").evidence = "Team Rocket symbol below the artwork."; }, { ...offer, aspects: { Set: "Neo Destiny" } as any }],
+        ["a wrong set and no single card in the catalog", undefined, undefined, { ...offer, aspects: { Set: "Neo Destiny" } as any }],
     ];
     for (const [why, record, change, listed] of open) assert.equal((await review(record, change, listed)).eligibleForComparison, false, why);
+    // Dark Gengar 6/105, December 24: four sellers wrote Team Rocket, a set that ends at 82, and the reader named the tiny symbol after them.
+    for (const symbol of ["A small star symbol below the artwork.", "Small Team Rocket symbol visible after the collector number."]) {
+        const wrong = await review(only, photo => { observed(photo, "expansion-symbol").evidence = symbol; }, { ...offer, title: "Pichu 12/111 Team Rocket Holo", aspects: { Set: "Team Rocket" } as any });
+        assert.equal(wrong.eligibleForComparison, true, `${symbol} ${wrong.warnings.join(" | ")}`);
+        assert.ok(wrong.resolvedIdentity?.find(item => item.field === "set")?.sellerCorrections.length, "the strong grader has to read the number itself");
+    }
 });
 
 test("a copy whose first grade misses the searched condition still waits for its delivery cost", async () => {

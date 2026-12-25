@@ -127,6 +127,20 @@ test("the grade result reads on its lavender panels, and the amber area on its t
     }
 });
 
+test("a mover's percent reads on its pill, and its words on the lit first row", () => {
+    const css = fs.readFileSync(path.join(root, "client/src/components/movers/MoversPage.module.css"), "utf8");
+    const pill = css.match(/\.colPct \{[^}]*color-mix\(in oklab, var\(--dir\) (\d+)%, var\(--surface-panel\)\)/), wash = css.match(/\[data-top="1"\] \{ --wash: (\d+)%/);
+    assert.ok(pill && wash, "the top rows are tinted with the direction color");
+    for (const direction of ["move-up", "move-down"]) {
+        const row = mix(direction, Number(wash[1]), "surface-panel");
+        for (const [text, background] of [[direction, mix(direction, Number(pill[1]), "surface-panel")], [direction, row], ["text", row], ["text-muted", row]] as [string, Paint][]) {
+            assert.ok(wcag(text, background) >= 4.5, `--${text}, ${direction}: WCAG ${wcag(text, background).toFixed(2)}`);
+            // The rank and percent are 18px or more and extra bold, where APCA asks for Lc 45.
+            assert.ok(apca(text, background) >= (text === direction ? 45 : 60), `--${text}, ${direction}: APCA Lc ${apca(text, background).toFixed(1)}`);
+        }
+    }
+});
+
 test("control outlines and signal colors reach 3:1 against the surfaces they sit on", () => {
     for (const background of surfaces) for (const signal of ["border-control", "error", "focus", "deal", "warning", "primary", "chosen", "deal-edge"]) {
         assert.ok(wcag(signal, background) >= 3, `--${signal} on --${background}: ${wcag(signal, background).toFixed(2)}`);

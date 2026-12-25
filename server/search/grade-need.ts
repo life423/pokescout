@@ -10,6 +10,9 @@ import { sellerSaysOutside, sellerSaysWithin } from "./strong-grade.ts";
 export const PICKS_WANTED = 5;
 /** The most one step of condition is worth in the final ranking (raw-rank.ts), so a dearer copy that only might be cleaner stops mattering there. */
 export const STEP_PREMIUM = 1.6;
+/** A pick that costs this many times what a waiting copy probably offers for the money isn't good enough to stop looking. One
+ * search showed played copies at $35 and $48 while others at $15 to $21 waited, settled by a single one at $11. */
+const POOR_VALUE = 1.5;
 /** After this many copies in a row that only might have been better and weren't, the search stops looking for one among the rest. */
 export const DRY_STREAK = 12;
 
@@ -31,6 +34,9 @@ export interface Prospect {
     lastResort: boolean;
     /** Nothing but its photos could make it fit a search for one condition. */
     longShot: boolean;
+    /** Its title promises nothing, but its full check found it lightly played or better. Counting a first grade of 5 too cost
+     * five cents more a search in replays, for no better best deals. */
+    promising?: boolean;
     /** How many graded copies at least as good, for no more money, settle this one. */
     rivals: number;
 }
@@ -57,7 +63,7 @@ export function prospect(listing: Pick<SearchListing, "title" | "condition">, ce
         const worn = first <= WORN_GRADE;
         return { cents, best: worn ? 0 : 1, claimed, lastResort: lastResort || worn, longShot: false, rivals: 1 };
     }
-    return { cents, best: claimed || (first ?? 0) >= 7 ? 3 : 2, claimed, lastResort, longShot: false, rivals: 1 };
+    return { cents, best: claimed || (first ?? 0) >= 7 ? 3 : 2, claimed, lastResort, longShot: false, promising: !claimed && gradeLevel(first ?? 0) >= 2, rivals: 1 };
 }
 
 /** Whether a graded copy counts toward the dry streak: true for a miss, false for a find, null when its title already said what to expect. */
@@ -79,14 +85,22 @@ export function expected(copy: Prospect, weight: number): Rival {
 
 /** No grade this copy could get would change the picks, going by the copies graded so far.
  * Without `fill`, a copy that could only make up the number of picks counts as settled too. */
-export function settled(copy: Prospect, rivals: Iterable<Rival>, dry = 0, fill = true): boolean {
-    let shown = 0, sound = 0, better = 0, usual = 0, cheaper = 0;
+export function settled(copy: Prospect, graded: Iterable<Rival>, dry = 0, fill = true): boolean {
+    const rivals = [...graded];
+    // A $232 played Lugia settled a promising one at $390, and the best deal became a $487 copy no better than that one might be.
+    if (copy.promising && !copy.lastResort) {
+        const asGood = rivals.filter(other => other.level !== null && other.level >= copy.best);
+        if (asGood.length && asGood.every(other => other.cents > copy.cents)) return false;
+    }
+    let shown = 0, fair = 0, better = 0, usual = 0, cheaper = 0;
     /** The least a miss usually comes to: a copy that might have been clean often turns out played, not only lightly played. */
     const miss = Math.min(copy.best - 1, 1);
+    /** What the copy will probably come to: what its title says, or a step less than the best it could be. */
+    const likely = copy.claimed || copy.best < 2 ? copy.best : copy.best - 1;
     for (const other of rivals) {
         if (other.level === null) continue;
         shown += other.weight;
-        if (other.level > 0) sound += other.weight;
+        if (other.level > 0 && other.cents <= copy.cents * POOR_VALUE * STEP_PREMIUM ** (other.level - likely)) fair += other.weight;
         // A copy sold as clean is worth finding at any price until clean ones that cost less are known.
         const premium = other.level >= copy.best ? 1 : copy.claimed ? Infinity : STEP_PREMIUM ** (copy.best - other.level);
         if (other.cents * premium <= copy.cents) better += other.weight;
@@ -94,9 +108,9 @@ export function settled(copy: Prospect, rivals: Iterable<Rival>, dry = 0, fill =
         if (other.level >= miss && other.cents <= copy.cents) cheaper += other.weight;
     }
     // A long run of misses says this copy probably misses too. Where such misses can still be picks, it matters if it costs less than those found.
-    if (!copy.claimed && dry >= (copy.longShot || sound >= PICKS_WANTED ? DRY_STREAK : 2 * DRY_STREAK) && (copy.longShot || !usual || cheaper >= 1)) return true;
+    if (!copy.claimed && dry >= (copy.longShot || fair >= PICKS_WANTED ? DRY_STREAK : 2 * DRY_STREAK) && (copy.longShot || !usual || cheaper >= 1)) return true;
     if (copy.lastResort) return !fill || shown >= PICKS_WANTED;
-    return (!fill || sound >= PICKS_WANTED) && better >= copy.rivals;
+    return (!fill || fair >= PICKS_WANTED) && better >= copy.rivals;
 }
 
 /** The copies most likely to matter come first: a fair price for the condition they probably have. */

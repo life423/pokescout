@@ -4,7 +4,7 @@ import { chromium } from "playwright-core";
 import { build } from "vite";
 
 const ORIGIN = "https://pokescout.test";
-const PAGES = ["Check value", "Flip a card", "Movers", "Grade a card", "Sniper", "Admin", "Find a card"];
+const PAGES = ["Check value", "Flip a card", "Movers", "Grade a card", "Admin", "Find a card"];
 
 /** The built app, signed in as an administrator, with every other API call refused. */
 async function openApp(t) {
@@ -39,7 +39,7 @@ test("a tab left open through an update can still open every page", async t => {
     state.updated = true;
     for (const name of PAGES) {
         await nav(name).click();
-        if (name === "Flip a card") await page.getByRole("button", { name: "Check fast-selling cards", exact: true }).waitFor();
+        if (name === "Flip a card") await page.getByRole("button", { name: "Fast-selling cards", exact: true }).waitFor();
         await page.locator('header [aria-current="page"]', { hasText: name }).waitFor();
         assert.equal(await page.getByRole("alert").filter({ hasText: "didn’t open" }).count(), 0, name);
     }
@@ -62,7 +62,7 @@ test("a page that breaks says so and leaves the rest of the app working", async 
     await broken.waitFor({ state: "detached" });
     state.breakFlips = false;
     await nav("Flip a card").click();
-    await page.getByRole("button", { name: "Check fast-selling cards", exact: true }).waitFor();
+    await page.getByRole("button", { name: "Fast-selling cards", exact: true }).waitFor();
     // Reloading stays on the page that broke.
     state.breakFlips = true;
     await nav("Movers").click();
@@ -70,5 +70,5 @@ test("a page that breaks says so and leaves the rest of the app working", async 
     await broken.waitFor();
     state.breakFlips = false;
     await broken.getByRole("button", { name: "Reload Pokescout" }).click();
-    await page.getByRole("button", { name: "Check fast-selling cards", exact: true }).waitFor();
+    await page.getByRole("button", { name: "Fast-selling cards", exact: true }).waitFor();
 });

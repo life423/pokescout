@@ -1,8 +1,8 @@
 /* The search box: the request in plain words, its prompts, and the Find button.
    Each kind keeps one color here and in its choices: cyan is the card, lavender its condition, gold its price. */
-.box { composes: orbit from "./Orbit.module.css"; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-height: 76px; padding: 10px 10px 10px 24px; border-radius: 22px;
-    background: var(--surface-panel); border: 1px solid color-mix(in oklch, var(--section-find) 55%, var(--border-control));
-    box-shadow: var(--lift), 0 0 34px -6px color-mix(in oklch, var(--section-find) 30%, transparent); }
+.box { --section: var(--section-find); composes: orbit from "./Orbit.module.css"; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-height: 76px; padding: 10px 10px 10px 24px; border-radius: 22px;
+    background: var(--surface-panel); border: 1px solid color-mix(in oklch, var(--section) 55%, var(--border-control));
+    box-shadow: var(--lift), 0 0 34px -6px color-mix(in oklch, var(--section) 30%, transparent); }
 .box:has(textarea:focus) { outline: 2px solid var(--focus); outline-offset: 1px; }
 /* One line of foil at rest; the orbit takes over while the box is lit. */
 .box::after { content: ""; position: absolute; left: 22px; right: 22px; bottom: -1px; height: 2px; background: var(--foil); opacity: .95; pointer-events: none; transition: opacity 600ms var(--ease-out); }
@@ -43,6 +43,7 @@
 /* What the search covers right now, as cards: a fan while anything goes, one card once it is settled. */
 .covers { position: relative; flex: none; width: 92px; height: 60px; margin-right: 8px; }
 .covers img { position: absolute; left: 25px; top: 1px; width: 41px; aspect-ratio: 63 / 88; object-fit: cover; border-radius: 3px; box-shadow: 0 2px 8px color-mix(in oklab, var(--bg) 80%, transparent); transform-origin: 50% 130%; animation: covers 320ms var(--ease-out); }
+.covers img[hidden] { display: none; }
 .covers img:nth-child(1):not(:last-child) { transform: rotate(-20deg); }
 .covers img:nth-child(3) { transform: rotate(20deg); }
 @keyframes covers { from { transform: none; opacity: 0; } }

@@ -77,11 +77,11 @@ test("Check value and Buy on eBay leave Movers for the right page, and Back retu
     // Forward, and a refresh there, look the same card up again.
     await page.goForward(); await stays("Value");
     await start(); await stays("Value");
-    await page.waitForFunction(() => document.querySelector("input[type=search]")?.value.includes("Jirachi"));
+    await page.waitForFunction(() => document.querySelector("section[aria-labelledby=value-title] textarea")?.value.includes("Jirachi"));
     assert.deepEqual(finds.at(-1).card, { tcgplayerId: "86550", printing: "Holofoil" });
     // The Value tab itself starts empty.
     await tabs.getByRole("button", { name: "Value" }).click();
-    await page.waitForFunction(() => document.querySelector("input[type=search]")?.value === "");
+    await page.waitForFunction(() => document.querySelector("section[aria-labelledby=value-title] textarea")?.value === "");
 
     await page.goBack(); await stays("Movers");
     await details.getByRole("button", { name: "Buy on eBay" }).click();

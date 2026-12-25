@@ -61,7 +61,25 @@ const GRADES: [RegExp, RawConditionFilter, RawConditionFilter][] = [
 const wear = GRADES.map(([form]) => form.source).join("|");
 const OR_BETTER = new RegExp(`(?:\\bat least\\s+(${wear})\\b|\\b(${wear})(?:\\s*\\+(?!\\w)|\\s+(?:or|and)\\s+(?:better|higher|nicer|above|up)\\b))`, "gi");
 const MINT_PAIR = /\b(?:mint\s*(?:or|\/|and)\s*(?:near[ -]mint|nm)|(?:near[ -]mint|nm)\s*(?:or|\/|and)\s*mint)\b/gi;
-const NOT_DAMAGED = /\b(?:(?:no|not|without|exclude|excluding|except|(?:any|anything) but)\s+(?:damaged?|dmg)|undamaged|non[ -]?damaged)\b/gi;
+// Words that turn a request around. "No 4" is a card number.
+const REFUSED = String.raw`(?:(?:(?:do|does|is|are|must|should)\s+)?not|no(?!\s*\d)|nor|never|none|nothing|without|exclud(?:e[sd]?|ing)|except(?:\s+for)?|avoid(?:ing)?|skip(?:ping)?|minus|(?:any|anything|everything|all)\s+but|(?:other|rather)\s+than|instead\s+of|[a-z]+n['’]t|(?:is|are|was|do|does|ca|wo)nt)`;
+// Words that can stand between the refusal and "damaged" without changing what is refused.
+const FILLER = String.raw`(?:an?|the|any|be|to|me|want|show|include|too|very|really|overly|visibly|heavily|badly|severely|seriously|visible|obvious|major|heavy|severe|serious)`;
+const FLAW = String.raw`(?:creas(?:es?|ed|ing)|bends?|bent|fold(?:s|ed)?|scratch(?:es|ed)?|scuff(?:s|ed)?|dent(?:s|ed)?|stain(?:s|ed)?|tears?|torn|marks?|marked|whitening|peeling|ink(?:ed)?|writing|stamp(?:s|ed)?|wear)`;
+// "No creases, bends or damaged" refuses the whole list. "No stamp, damaged" does not: its comma starts a new wish.
+const FLAWS = String.raw`(?:${FLAW}(?:\s*,\s*(?:${FILLER}\s+)*${FLAW})*\s*,?\s*(?:\b(?:or|and|nor)\b|[/&])\s*)`;
+const NOT_DAMAGED = new RegExp(String.raw`\b${REFUSED}\s+(?:${FILLER}\s+)*(?:${FLAWS}(?:${FILLER}\s+)*)?(?:damaged?|damages|dmg)\b|\b(?:un|non)[ -]?damaged\b|\bdamage[ -]free\b|(?<=\s)[-−](?:damaged|dmg)\b`, "gi");
+const NOT_GRADE_OR_DAMAGED = new RegExp(String.raw`\b(?:not|no|without|exclud(?:e|ing)|except|avoid)\s+((?:${wear})(?:\s*,\s*(?:${wear}))*)\s*,?\s*(?:\b(?:or|and|nor)\b|[/&])\s*(?:damaged|dmg)\b`, "gi");
+const REFUSED_BEFORE = new RegExp(String.raw`\b${REFUSED}\b[^,;.!?]*$`, "i");
+
+/** What the words say about damaged copies. "unclear" is a refusal that may or may not reach the word "damaged":
+ * guessing there could search for exactly the copies the person wants left out. */
+export function damageWish(text: string): "damaged" | "exclude-damaged" | "unclear" | null {
+    const wishes = [...text.matchAll(/\b(?:damaged|dmg)\b/gi)];
+    if (!wishes.length) return null;
+    if (text.search(NOT_DAMAGED) >= 0) return "exclude-damaged";
+    return wishes.some(match => REFUSED_BEFORE.test(text.slice(0, match.index))) ? "unclear" : "damaged";
+}
 const NOT_MINT = new RegExp(`\\b(?:not|isn['’]?t|exclude|excluding|except|(?:any|anything) but)\\s+(?:${wear})\\b`, "gi");
 const PLAIN = new RegExp(`\\b(${wear})\\b`, "gi");
 const gradeFor = (words: string) => GRADES.find(([form]) => new RegExp(`^(?:${form.source})$`, "i").test(words))!;
@@ -104,22 +122,27 @@ function find(text: string): Found[] {
     // A slab's grade is its condition.
     if (!found.some(word => word.fields.grader)) {
         const one = (matches: Iterable<RegExpMatchArray>, word: (match: RegExpMatchArray) => Omit<Found, "start" | "end" | "kind"> | null) => {
-            if (found.some(item => item.kind === "condition")) return;
+            if (found.some(item => item.kind === "condition" && item.fields.condition)) return;
             for (const match of matches) {
                 const next = word(match);
                 if (next && free(match.index!, match.index! + match[0].length)) { add(match.index!, match[0].length, { kind: "condition", ...next }); return; }
             }
         };
-        one(text.matchAll(NOT_DAMAGED), () => ({ takes: true, fields: { condition: "exclude-damaged" } }));
-        one(text.matchAll(NOT_MINT), match => ({ takes: true, fields: {}, note: `Find can't leave out one condition, so “${match[0]}” isn't used. Every condition is included.` }));
-        one(text.matchAll(OR_BETTER), match => healthPoints(text, match) ? null : { takes: true, fields: { condition: gradeFor((match[1] ?? match[2])!)[2] } });
-        one(text.matchAll(MINT_PAIR), () => ({ fields: { condition: "mint-or-near-mint" } }));
         // Near mint before mint, then down the scale, the order the server settles a list in.
         const plain = [...text.matchAll(PLAIN)].filter(match => !healthPoints(text, match) && !NEGATED.test(text.slice(0, match.index)))
             .sort((a, b) => GRADES.indexOf(gradeFor(a[1]!)) - GRADES.indexOf(gradeFor(b[1]!)));
+        one(text.matchAll(NOT_GRADE_OR_DAMAGED), match => /^(?:heavily[ -]played|hp)$/i.test(match[1]!)
+            ? { takes: true, fields: { condition: "moderately-played-or-better" } }
+            : { takes: true, fields: { condition: "exclude-damaged" }, note: `Damaged copies are left out. Find can't leave out “${match[1]}” as well, so those are included.` });
+        // "Near mint, not damaged" is a search for near mint: the grade already leaves damaged copies out.
+        one(text.matchAll(NOT_DAMAGED), match => /^\s+(?:corners?|edges?|borders?|back|front|surface)\b/i.test(text.slice(match.index! + match[0].length)) ? null
+            : { takes: true, fields: plain.length ? {} : { condition: "exclude-damaged" } });
+        one(text.matchAll(NOT_MINT), match => ({ takes: true, fields: {}, note: `Find can't leave out one condition, so “${match[0]}” isn't used. Every condition is included.` }));
+        one(text.matchAll(OR_BETTER), match => healthPoints(text, match) ? null : { takes: true, fields: { condition: gradeFor((match[1] ?? match[2])!)[2] } });
+        one(text.matchAll(MINT_PAIR), () => ({ fields: { condition: "mint-or-near-mint" } }));
         one(plain, match => ({ fields: { condition: gradeFor(match[1]!)[1] } }));
-        one(text.matchAll(/\b(?:damaged|dmg)\b/gi), match => /\b(?:not|no|without|exclud\w*|except|rather than|instead of)\b[^,;.!?]*$/i.test(text.slice(0, match.index)) ? null : { fields: { condition: "damaged" } });
-    }
+        if (damageWish(text) === "damaged") one(text.matchAll(/\b(?:damaged|dmg)\b/gi), () => ({ fields: { condition: "damaged" } }));
+    } else for (const match of text.matchAll(NOT_DAMAGED)) add(match.index, match[0].length, { kind: "condition", takes: true, fields: {} });
     for (const [form, edition, plain] of [[/\b(?:1st|first)[ -]ed(?:ition|n)?\b\.?/i, "first-edition", "1st edition"], [/\bshadowless\b/i, "shadowless"], [/\bunlimited\b/i, "unlimited"]] as const) {
         const match = form.exec(text);
         if (!match || NEGATED.test(text.slice(0, match.index))) continue;

@@ -40,11 +40,33 @@ test("a copy that only might be cleaner stops mattering at the most a condition 
     assert.equal(settled(copy("HP", 80), cheapWorn), true, "it can't be better than the played copies that cost less");
 });
 
+test("a copy whose full check looked better than played matters while every graded copy as good costs more", () => {
+    // Lugia 9/111, December 24: a $390 copy with a first grade of 6 got no delivered price, and the best deal was a 6 at $487.
+    const lugia = (first?: number) => prospect({ title: "Lugia 9/111 Neo Genesis Holo", condition: "" }, 39_000, any,
+        first ? { conditionAssessment: { grade: first } } as Parameters<typeof prospect>[3] : undefined);
+    const played = [232, 306, 355, 400, 450].map(price => graded(price, 1)), found = [...played, graded(487, 2)];
+    assert.equal(settled(lugia(6), new Map(found.map(row => [row.cents, row])).values()), false, "the best deal costs more and may be no better");
+    assert.equal(settled(lugia(6), found, 2 * DRY_STREAK), false);
+    assert.equal(settled(lugia(5), found), true, "a first grade of 5 is no such promise");
+    assert.equal(settled(lugia(), found), true, "nobody has looked at this one closely yet");
+    assert.equal(settled(lugia(6), played), true, "no graded copy is as good, so the price of a played one decides");
+    assert.equal(settled(lugia(6), new Map([...found, graded(380, 2)].map(row => [row.cents, row])).values()), true, "one as good costs less");
+});
+
 test("no copy is settled until five can be shown, and damaged ones wait for that", () => {
     assert.equal(settled(copy("", 500), cheapWorn.slice(0, 4)), false);
     assert.equal(settled(copy("", 500), cheapWorn.slice(0, 4), 0, false), true, "unless it could only fill up the picks");
     assert.equal(settled(copy("Damaged", 10), cheapWorn.slice(0, 4)), false);
     assert.equal(settled(copy("Damaged", 10), cheapWorn), true);
+});
+
+test("a played copy still matters while a pick costs far more for the same condition", () => {
+    // Vaporeon 12/64: one cheap played copy, two dear ones and two clean ones filled the picks while cheaper played copies waited.
+    const found = [graded(10.78, 1), graded(34.99, 1), graded(47.69, 1), graded(50, 2), graded(53.86, 3)];
+    for (const title of ["HP", "MP", ""]) for (const dry of [0, DRY_STREAK]) assert.equal(settled(copy(title, 17.99), found, dry), false, `${title || "unlabelled"} after ${dry} misses`);
+    assert.equal(settled(copy("HP", 17.99), found, DRY_STREAK, false), true, "it could only fill up the picks");
+    const fair = [graded(10.78, 1), graded(14.95, 1), graded(16.48, 1), graded(19.31, 1), graded(21.35, 1)];
+    assert.equal(settled(copy("HP", 17.99), fair), true, "a little dearer is no reason to go on");
 });
 
 test("a long run of misses ends the hunt for unlabelled copies, not for those sold as clean", () => {

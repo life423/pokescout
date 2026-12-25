@@ -8,7 +8,7 @@ import { fixtureServer } from "./fixture-server.mjs";
 const shots = process.env.POKESCOUT_SHOTS;
 
 async function open(t, view, { width, buyer = { configured: true, connected: false } }) {
-    const server = await fixtureServer(t);
+    const server = await fixtureServer(t, { sniper: view === "sniper" });
     const browser = await chromium.launch({ channel: "chrome" });
     t.after(() => browser.close());
     // The Sniper page sends 127.0.0.1 to localhost, for eBay's sign-in return.
@@ -104,7 +104,7 @@ for (const width of [390, 2560]) {
 }
 
 test("Save ZIP sits inside the open Settings drawer at every width", async t => {
-    const { page } = await open(t, "sniper", { width: 1920 });
+    const { page } = await open(t, "search", { width: 1920 });
     for (const [width, height] of [[1920, 1072], [2560, 1300], [1440, 900], [390, 844], [360, 740]]) {
         await page.setViewportSize({ width, height });
         if (width >= 1280) await page.getByRole("navigation", { name: "Tools and account" }).getByRole("button", { name: "Settings" }).click();

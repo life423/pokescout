@@ -10,6 +10,7 @@ import type { IdentityField, IdentityObservation, ListingReview, ResolvedListing
 import type { CardSearchRequest } from "../../shared/card-search.ts";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
 import { lookupFinishPrinting } from "./catalog/catalog.ts";
+import { foilFinish, isFoilFinish, soldInBothFoils } from "./foil-area.ts";
 import { createHash } from "node:crypto";
 import { normalizeCardNumber, sameCardNumber } from "../../shared/card-number.ts";
 import { DETAILS_MAX_AGE_HOURS, getCurrentOfferDetails, getListingDetails, readSellerPage, searchSummaryDetails, type ListingDetails } from "../ebay/listings.ts";
@@ -422,6 +423,8 @@ function sellerReadings(details: ListingDetails, criteria: Required<CardSearchRe
     const keys: Partial<Record<IdentityField, string[]>> = { name: ["Card Name", "Pokemon Name"], number: ["Card Number"], set: ["Set"], language: ["Language"],
         finish: ["Finish"], edition: ["Edition"], year: ["Year Manufactured", "Year"], grader: ["Professional Grader", "Grading Company"], grade: ["Grade"] };
     const readings: Reading[] = Object.entries(keys).flatMap(([field, names]) => Object.entries(details.aspects).filter(([key]) => names.some(name => norm(key) === norm(name)))
+        // eBay's form offers "Regular" as a finish, and sellers pick it for holos too.
+        .filter(([, value]) => field !== "finish" || !/^(?:regular|normal|standard)$/i.test(value.trim()))
         .map(([key, value]) => ({ field: field as IdentityField, value, source: "item-specifics" as const, photoIndex: null, evidence: `${key}: ${value}` })));
     for (const item of readings) if (item.field === "name" && criteria.number) {
         const suffix = item.value.match(/\s+#?([a-z]*\d+[a-z]*(?:\s*\/\s*[a-z]*\d+[a-z]*)?)$/i);
@@ -680,7 +683,9 @@ export function reconcileListingReading(reading: Extraction, details: ListingDet
     // A symbol that names a different set means the gallery shows another card, so no finish can be attached.
     const otherSet = finishCard && symbols.some(item => namesAnotherExpansion(item.evidence, finishCard.set));
     // A symbol read on any other photo has to name the same set. Otherwise the
-    // listing may show two cards, and this front cannot speak for both.
+    // listing may show two cards, and this front cannot speak for both. An
+    // unnamed one on this front is enough for a holo: flat photos often hide
+    // foil, but foil that was seen needs better proof to be called a mistake.
     const photographedSet = finishCard && symbols.every(namesSet) && (front("set", finishCard.set) ||
         catalogBaseFront && marks?.release === "original-base-set" || symbols.some(item => item.photoIndices.some(index => frontViews.includes(index))));
     if (finishCard && catalogFinish && marks && marks.confidence !== "low" && anniversaryMarkState(marks) === "absent" &&
@@ -688,7 +693,7 @@ export function reconcileListingReading(reading: Extraction, details: ListingDet
         !stated.some(item => item.field === "set" && conflicts("set", item.value, finishCard.set)) &&
         !otherSet && !printing?.conflict && stamp === "absent" && reading.issues.every(issue => issue === "special-printing") &&
         !stated.some(item => item.field === "finish" && item.source !== "photo" && conflicts("finish", item.value, catalogFinish)) &&
-        (!stated.some(item => item.field === "finish" && item.source === "photo") || photographedFinish && (photographedSet || !symbols.length))) {
+        (!stated.some(item => item.field === "finish" && item.source === "photo") || photographedFinish && (photographedSet || (catalogFinish === "holo" || !symbols.length) && symbols.every(item => item.photoIndices.every(index => frontViews.includes(index)) && !/\b(?:no|not|without)\b/i.test(item.evidence))))) {
         const prior = resolvedIdentity.findIndex(item => item.field === "finish");
         if (prior === -1 || conflicts("finish", resolvedIdentity[prior]!.value, catalogFinish)) {
             if (prior !== -1) resolvedIdentity.splice(prior, 1);
@@ -852,6 +857,8 @@ interface Dependencies {
     saveReceipt: typeof saveIdentityReceipt;
     catalog: typeof resolveObservedIdentity;
     finishPrinting: typeof lookupFinishPrinting;
+    /** Where the foil in a photo is, asked only when the reading and the search disagree about it. */
+    foil: typeof foilFinish;
     readSaved: typeof readReviewContext;
     now: () => Date;
     save: typeof saveReviewContext;
@@ -965,6 +972,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
         saveReceipt: overrides.read && !overrides.saveReceipt ? async () => {} : saveIdentityReceipt,
         catalog: overrides.read && !overrides.catalog ? async () => ({ status: "not-found", candidates: [], truncated: false }) : resolveObservedIdentity,
         finishPrinting: overrides.read ? async () => undefined : lookupFinishPrinting,
+        foil: overrides.read ? async () => null : foilFinish,
         readSaved: overrides.read && !overrides.readSaved ? async () => null : readReviewContext,
         now: () => new Date(), save: saveReviewContext, ...overrides };
     /** secondLook: the graded queue's one extra label read of a copy whose first
@@ -1040,6 +1048,25 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 if (photographed && target.set && target.number && (target.finish === "any" || same("finish", photographed, target.finish))) return undefined;
                 return completePrinting(name, number);
             };
+            /** A holo read as a reverse holo, or the other way round, is ruled out. Before that, a separate look decides where its foil
+             * is, unless the seller names the same finish as the reading or the card is sold in only one of them. */
+            const settleFoil = async (reading: Extraction, photos: ListingReview["photos"]): Promise<Extraction> => {
+                const read = normalizeObservedFinish(independentValue(reading, "finish")), wanted = criteria.finish, number = independentValue(reading, "number");
+                if (graded || receiptOnly || replaySavedAiOnly() || !isFoilFinish(wanted) || !isFoilFinish(read) || read === wanted || !criteria.number || !number || !same("number", number, criteria.number) ||
+                    [...reading.observations, ...titleReadings(details.title)].some(item => item.field === "finish" && item.source !== "photo" && same("finish", item.value, read))) return reading;
+                const url = photos.find(photo => reading.observations.some(item => item.field === "finish" && item.source === "photo" && item.photoIndex === photo.index))?.url;
+                try {
+                    if (!url || !soldInBothFoils(await completePrinting(criteria.name, criteria.number)) || await dependencies.foil(url, signal) !== wanted) return reading;
+                } catch (error) {
+                    signal?.throwIfAborted();
+                    const spending = aiSpendingFailure(error);
+                    if (spending && !(spending instanceof SearchCostLimitError) || error instanceof StorageUnavailableError || error instanceof SpendingLeaseError) throw error;
+                    return reading;
+                }
+                console.info("foil-area-corrected", { searchId, listingId, read, wanted });
+                const evidence = wanted === "holo" ? "Holo: the foil is in the artwork, not around it" : "Reverse holo: the foil is around the artwork, not in it";
+                return { ...reading, observations: reading.observations.map(item => item.field === "finish" && item.source === "photo" ? { ...item, value: wanted, evidence } : item) };
+            };
             /** The listing as read. A closer look adds the item specifics from the seller's full page. */
             let seller = details;
             const reconcile = async (reading: Extraction, photos: ListingReview["photos"], views: LabelView[] = []): Promise<ListingReview> => {
@@ -1082,16 +1109,27 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 });
                 identifiedCopy = Boolean(identifiedCard && name && number && same("name", name, identifiedCard.name) && same("number", number, identifiedCard.number) &&
                     !photoConflict && !reading.issues.some(issue => ["multiple-cards", "stock-photo"].includes(issue)) && (!actualPrinting || actualPrinting.supported));
-                let finishCard: CatalogChoice | null | undefined = fullCorrectedFinish ? null : identifiedCard;
-                if (!fullCorrectedFinish && !finishCard?.exclusiveFinish && resolvedCriteria.set && resolvedCriteria.number)
+                let finishCard: CatalogChoice | null | undefined = identifiedCard;
+                if (!finishCard?.exclusiveFinish && resolvedCriteria.set && resolvedCriteria.number)
                     finishCard = await finishPrintingFor(reading, resolvedCriteria);
+                // The full look took back the first one's finish. That stands, except when it lost sight of the foil of a holo.
+                if (fullCorrectedFinish && finishCard?.exclusiveFinish !== "holo") finishCard = null;
                 const result = reconcileListingReading(reading, seller, resolvedCriteria, photos, at, destination, identifiedCard, views, finishCard);
+                // Why a holo's missing foil still ruled it out, so the rule can be checked against real copies.
+                if (finishCard?.exclusiveFinish === "holo" && result.observations.some(item => item.field === "finish" && item.source === "photo" && item.relation === "conflicts"))
+                    console.info("holo-ruled-out", { searchId, listingId, number, confidence: reading.printingAssessment?.confidence, issues: reading.issues,
+                        marks: reading.printingAssessment?.observations.map(item => `${item.feature} ${item.value} ${item.photoIndices}: ${item.evidence}`.slice(0, 120)) });
                 // A seller who leaves out the set leaves only that open. The photographed name and full number settle it when
                 // the catalog has one such card. A reprint keeps its original number, so its mark and symbol must be ruled out.
                 const marks = reading.printingAssessment, set = resolvedCriteria.set;
-                if (graded || identifiedCard || !set || !name || !number || !normalizeCardNumber(number)?.total || result.unresolvedFields?.join() !== "set" ||
-                    result.verdict === "conflicting-evidence" || independentValue(reading, "language")?.toLowerCase() !== "english" || !marks || anniversaryMarkState(marks) !== "absent" ||
-                    marks.observations.some(item => item.feature === "expansion-symbol" && item.value === "present" && namesAnotherExpansion(item.evidence, set))) return result;
+                // A seller who names the wrong set is overruled the same way: Dark Gengar 6/105 sold as Team Rocket, which ends at 82.
+                const claimed = result.observations.filter(item => item.relation === "conflicts");
+                const wrongSet = claimed.length > 0 && claimed.every(item => item.field === "set" && item.source !== "photo");
+                if (graded || identifiedCard || !set || !name || !number || !normalizeCardNumber(number)?.total || !wrongSet && result.unresolvedFields?.join() !== "set" ||
+                    result.verdict === "conflicting-evidence" && !wrongSet || independentValue(reading, "language")?.toLowerCase() !== "english" || !marks || anniversaryMarkState(marks) !== "absent" ||
+                    marks.observations.some(item => item.feature === "expansion-symbol" && item.value === "present" && namesAnotherExpansion(item.evidence, set) &&
+                        // The reader takes a tiny symbol's name from the seller's text, so an echo of it proves nothing.
+                        !claimed.some(claim => !namesAnotherExpansion(item.evidence, claim.value)))) return result;
                 const card = await completePrinting(name, number);
                 return card && same("set", card.set, set) ? reconcileListingReading(reading, seller, resolvedCriteria, photos, at, destination, card, views, finishCard) : result;
             };
@@ -1560,6 +1598,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                     if (!again) return finish({ ...priorIdentity, summary: "The full photo assessment could not be validated. Earlier usable evidence was retained.", eligibleForComparison: false }, unknownCondition("Assessment unavailable: the response could not be validated. This is a processing failure, not a condition finding."), "invalid-response", "condition");
                     ({ output, reading } = again);
                 }
+                reading = await settleFoil(reading, photos);
                 const firstFinish = receipt && independentValue(receipt.extraction, "finish"), fullFinish = independentValue(reading, "finish");
                 fullCorrectedFinish = Boolean(firstFinish && fullFinish && conflicts("finish", firstFinish, fullFinish));
                 const gallery = photoEvidence;
@@ -1687,6 +1726,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 const again = await askAgain(identityRequest, identityPhotoInput, readFirstLook);
                 reading = again ?? recoverIdentityEvidence(output, details, images.length); valid = Boolean(again);
             }
+            reading = await settleFoil(reading, identityPhotos);
             const firstLook = identityAnalysis === "full-photo-assessment" ? reading : withEditionUnsettled(withLogoUnsettled(reading, criteria), criteria, details.title);
             const identity = await reconcile(firstLook, identityPhotos);
             const rejected = photographicConflict(identity, firstLook);

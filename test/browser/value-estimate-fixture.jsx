@@ -44,6 +44,9 @@ function value(target) {
     if (caseName === "other-conditions" && target.condition === "LP") return { printing, pokescout: null, tcgplayer, target, sales: [], anyConditionSaleIds: [], mix: { MP: 1 }, notes: [], checkedAt: TODAY + "T12:00:00Z",
         conditions: [["any", 21], ["NM", 0], ["LP", 0], ["MP", 12], ["HP", 1], ["DMG", 8]].map(([condition, salesUsed]) => ({ condition, salesUsed, price: salesUsed ? 10 : null, estimated: true, windowDays: 90 })),
         estimate: { price: null, estimated: true, basis: "", salesUsed: 0, inCondition: 0, windowDays: null } };
+    // And one where sales in the conditions beside it can price it.
+    if (caseName === "nearby" && target.condition === "LP") return { printing, pokescout: pokescoutPrice(target, [], TODAY, null, { price: 412.5, lastSale: TODAY, from: [{ condition: "MP", sales: 15 }, { condition: "NM", sales: 9 }] }), tcgplayer, target, sales: [], anyConditionSaleIds: [], mix: { MP: 1 }, notes: [],
+        checkedAt: TODAY + "T12:00:00Z", conditions: [], estimate: { price: null, estimated: true, basis: "", salesUsed: 0, inCondition: 0, windowDays: null } };
     return { printing, pokescout: pokescoutPrice(target, sales, TODAY, market), tcgplayer: target.kind === "raw" ? tcgplayer : [], target, sales, anyConditionSaleIds: [], mix: { LP: 1 },
         conditions: caseName === "over-sales" ? tcgplayer.map(({ condition }) => ({ condition, price: trend(0) * FACTOR[condition], estimated: false, salesUsed: sales.length, windowDays: 90 })) : [], notes: [], checkedAt: TODAY + "T12:00:00Z",
         estimate: { price: trend(0) * factor, estimated: sales.length < 10, basis: "", salesUsed: sales.length, inCondition: sales.length, windowDays: caseName === "short-sample" ? 180 : 90 },

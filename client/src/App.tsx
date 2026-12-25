@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AdminPanel } from "./components/account/AdminPanel";
 import { SnipesPage } from "./sniper/SnipesPage";
+import { SNIPER_SHOWN } from "./sniper/shown.ts";
 import { Drawer } from "./components/common/Drawer";
 import { ShippingDestination } from "./components/account/ShippingDestination";
 import { CardSearch, type SearchGate, type SearchStart } from "./components/find/CardSearch";
@@ -35,7 +36,7 @@ const PAGES = [
     { view: "flip", label: "Flip a card", short: "Flip", icon: PAGE_ICONS.flip },
     { view: "movers", label: "Movers", short: "Movers", icon: PAGE_ICONS.movers },
     { view: "grade", label: "Grade a card", short: "Grade", icon: PAGE_ICONS.grade },
-    // Only where the bar has room; elsewhere Sniper is in the menu.
+    // Hidden for now (sniper/shown.ts). When shown, it is on the bar where there is room and in the menu elsewhere.
     { view: "auctions", label: "Sniper", short: "Sniper", icon: PAGE_ICONS.auctions },
 ] as const;
 const VIEWS = ["search", "value", "flip", "movers", "grade", "auctions", "history", "admin", "training"] as const;
@@ -107,10 +108,10 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
     // Real flip searches are switched on per account by the server; development shows the page on sample prices without it.
     const canFlip = import.meta.env.DEV || Boolean(account?.flips);
     const wide = useWide(), phone = usePhone(), recentInBar = useRecentInBar();
-    const pages = PAGES.filter(item => item.view === "flip" ? canFlip : item.view === "auctions" ? wide : true);
+    const pages = PAGES.filter(item => item.view === "flip" ? canFlip : item.view === "auctions" ? SNIPER_SHOWN && wide : true);
     // A phone's bar has room for four: Movers opens from Check value's start screen there, so that tab stays lit on it.
     const tabs = phone ? pages.filter(item => item.view !== "movers") : pages;
-    const barred = (view === "admin" || view === "training") && !account?.isAdmin || view === "flip" && !canFlip;
+    const barred = (view === "admin" || view === "training") && !account?.isAdmin || view === "flip" && !canFlip || view === "auctions" && !SNIPER_SHOWN;
     const page = signedOut || barred ? "search" : view;
     const tab = phone && page === "movers" ? "value" : page;
     const showValue = (row: MoverRow) => openPage("value", { value: valueQuery(row), card: { tcgplayerId: row.tcgplayerId, printing: row.printing } });
@@ -185,7 +186,7 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
                 : <div className={styles.corner}>
                     {recentInBar && <button type="button" className={styles.recent} aria-current={history.current ? "page" : undefined} onClick={history.onSelect}>{HISTORY_NAME}</button>}
                     <AccountMenu account={account.account} balanceLine={balance} onSignOut={leave}
-                    items={[...recentInBar ? [] : [history], ...phone ? [{ label: "Movers", current: page === "movers", onSelect: () => openPage("movers") }] : [], { label: "Sniper", current: page === "auctions", onSelect: () => openPage("auctions") }, ...tools]} /></div>)}
+                    items={[...recentInBar ? [] : [history], ...phone ? [{ label: "Movers", current: page === "movers", onSelect: () => openPage("movers") }] : [], ...SNIPER_SHOWN ? [{ label: "Sniper", current: page === "auctions", onSelect: () => openPage("auctions") }] : [], ...tools]} /></div>)}
         </>}</header>
         <main className={styles.main}>
             {/* Signed out, the only thing on the page is sign-in: every API call needs the owner's session. */}
@@ -213,7 +214,7 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
                 {page === "admin" && <AdminPanel onChange={refreshAccount} />}
                 {/* The owner's labeling tool, in no menu: it opens at ?view=training on the computer that holds the photos. */}
                 {page === "training" && <TrainingReview />}
-                {page === "auctions" && <SnipesPage allowSandbox={!!account?.isAdmin} returnNotice={ebayReturnNotice} />}
+                {SNIPER_SHOWN && page === "auctions" && <SnipesPage allowSandbox={!!account?.isAdmin} returnNotice={ebayReturnNotice} />}
                 </PageBoundary>
             </>}
             {/* /terms and /privacy are whole pages the server renders (server/legal), open without sign-in. */}
