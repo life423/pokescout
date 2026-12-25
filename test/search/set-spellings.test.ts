@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { isExpansionName, setsAgree } from "../../shared/sets.ts";
+import { isExpansionName, isModernSet, setsAgree } from "../../shared/sets.ts";
 import { conflicts } from "../../server/search/identity-values.ts";
 
 test("a set matches however sellers write it, and never another set", () => {
@@ -15,4 +15,9 @@ test("a set matches however sellers write it, and never another set", () => {
         ["EX Dragon", "Dragon Frontiers"], ["Black & White", "Plasma Storm"], ["Aquapolis", "Expedition Base Set"], ["Platinum", "Arceus"]] as const)
         assert.equal(conflicts("set", written, catalog), true, `${written}, ${catalog}`);
     assert.equal(isExpansionName("Deoxys"), false, "alone it is a card");
+});
+
+test("sets from the XY era on are modern, however the catalog writes them", () => {
+    for (const set of ["SWSH07: Evolving Skies", "SM - Team Up", "XY - Evolutions", "SV: Scarlet & Violet 151", "ME: 30th Celebration", "Champion's Path", "Celebrations: Classic Collection", "Surging Sparks", "SM Base Set"]) assert.equal(isModernSet(set), true, set);
+    for (const set of ["Base Set", "Team Rocket", "EX Dragon", "Expedition", "Legendary Collection", "Black & White", "Some New Set"]) assert.equal(isModernSet(set), false, set);
 });

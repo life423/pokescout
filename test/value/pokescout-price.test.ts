@@ -90,3 +90,28 @@ test("nearby conditions price one with no sales and no market price, and stand i
     assert.equal(pokescoutPrice(nm, [sale(400)], DAY, null, nearby)!.price, 600);
     assert.equal(pokescoutPrice(psa, [], DAY, null, nearby), null);
 });
+
+test("a slab's Buy It Now sales stop setting its price alone once they are old", () => {
+    const at = (count: number, price: number, type: SaleType, soldOn: string) => Array.from({ length: count }, () => sale(price, type, soldOn));
+    // Rayquaza ex 97/97 PSA 8: the price fell, and only the auctions are recent enough to show it.
+    const old = at(6, 2400, "fixed_price", "2026-10-01"), auctions = at(8, 1450, "auction", "2026-12-15");
+    assert.deepEqual([pokescoutPrice(psa, [...old, ...auctions, ...at(2, 1500, "fixed_price", "2026-12-18")], DAY, null)!.basis, pokescoutPrice(psa, [...old, ...auctions], DAY, null)!.price], ["all-sales", 1450]);
+    assert.equal(pokescoutPrice(psa, [...old, ...auctions, ...at(3, 1500, "fixed_price", "2026-12-18")], DAY, null)!.basis, "buy-it-now");
+    // Raw auctions close far lower, so there the older Buy It Now sales still lead.
+    assert.equal(pokescoutPrice(lp, [...old, ...auctions], DAY, null)!.price, 2400);
+});
+
+test("five sales overrule a market price three times off, either way", () => {
+    // Charizard 6/165 Expedition: Lightly Played listed at $105, sold at $900.
+    const wrong = pokescoutPrice(lp, many(5, 900), DAY, 105)!;
+    assert.deepEqual([wrong.price, wrong.market], [900, null]);
+    assert.equal(pokescoutPrice(lp, many(5, 100), DAY, 400)!.price, 100);
+    assert.equal(pokescoutPrice(lp, many(4, 900), DAY, 105)!.market, 105);
+    assert.equal(pokescoutPrice(lp, many(5, 900), DAY, 400)!.market, 400);
+});
+
+test("modern cards lose less to wear when a nearby condition sets the price", () => {
+    const sales = (code: string) => code === "NM" ? many(10, 700) : [];
+    assert.deepEqual([false, true].map(modern => Math.round(nearbyPrice("DMG", sales, DAY, modern)!.price)), [203, 406]);
+    assert.equal(pokescoutPriceInOrder("DMG", sales, DAY, () => null, true)!.price, 406);
+});

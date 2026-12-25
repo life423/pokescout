@@ -111,16 +111,20 @@ export function needsRead(sales: readonly SoldSale[], printing: CardPrinting, ta
 /** Filters 1 and 2, the printing call and each raw sale's condition. Sales come back newest first. */
 export function checkSales(input: readonly SoldSale[], printing: CardPrinting, target: ValueTarget, reads: ReadonlyMap<number, TitleRead> = new Map()): CheckedSale[] {
     const items = [...input].sort((a, b) => b.soldOn.localeCompare(a.soldOn) || b.id - a.id);
-    const printings = decidePrintings(items, printing, sale => reads.get(sale.id)?.edition ?? null);
-    const seenItems = new Set<string>();
-    const checked: CheckedSale[] = items.map(sale => {
-        const read = reads.get(sale.id), stated = target.kind === "raw" ? titleCondition(sale.title) : null;
+    const stated = new Map(items.map(sale => [sale.id, target.kind === "raw" ? titleCondition(sale.title) : null]));
+    const conditionOf = (sale: SoldSale) => {
+        if (target.kind !== "raw") return null;
+        const read = reads.get(sale.id)?.condition;
         // Generic praise such as "Nice!" isn't a claim of Near Mint. Apply
         // this to saved reads too, without paying to classify the title again.
-        const inferred = read?.condition === "NM" && !/\b(?:pack[ -]?fresh|gem|minty|n\s*\.\s*m\.?)\b/i.test(sale.title)
-            ? "unknown" : read?.condition;
-        const condition = target.kind !== "raw" ? null : stated ?? inferred ?? "unknown";
-        const base = { ...sale, counted: false, note: null, weight: 0, condition, conditionFrom: stated ? "title" as const : condition && condition !== "unknown" ? "read" as const : null };
+        const inferred = read === "NM" && !/\b(?:pack[ -]?fresh|gem|minty|n\s*\.\s*m\.?)\b/i.test(sale.title) ? "unknown" : read;
+        return stated.get(sale.id) ?? inferred ?? "unknown";
+    };
+    const printings = decidePrintings(items, printing, sale => reads.get(sale.id)?.edition ?? null, conditionOf);
+    const seenItems = new Set<string>();
+    const checked: CheckedSale[] = items.map(sale => {
+        const read = reads.get(sale.id), condition = conditionOf(sale);
+        const base = { ...sale, counted: false, note: null, weight: 0, condition, conditionFrom: stated.get(sale.id) ? "title" as const : condition && condition !== "unknown" ? "read" as const : null };
         const call = printings.get(sale.id);
         if (call && !call.ok) return { ...base, reason: call.reason, graph: false };
         const problem = identityProblem(sale, printing, target, read);

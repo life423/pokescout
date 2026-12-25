@@ -127,7 +127,7 @@ export function withStrongGrade(review: ListingReview, criteria: CardSearchReque
     return normalizeSavedCondition(criteria, { ...beforeGrade(review), conditionAssessment, cautiousGrade: undefined, photoAssessment: undefined, strongGrade: true });
 }
 /** The same check with the best condition the photos prove, for a copy the strong grader can't settle. */
-const withCautiousGrade = (review: ListingReview, criteria: CardSearchRequest, strong?: ConditionAssessment | null) =>
+export const withCautiousGrade = (review: ListingReview, criteria: CardSearchRequest, strong?: ConditionAssessment | null) =>
     normalizeSavedCondition(criteria, { ...beforeGrade(review), conditionAssessment: cautiousAssessment(review.photoAssessment ?? review.conditionAssessment!, strong), photoAssessment: undefined, strongGrade: true, cautiousGrade: true });
 
 /** Run paid AI work on one copy as part of its search. */

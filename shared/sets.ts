@@ -14,6 +14,8 @@ register("Supreme Victors", "Platinum Supreme Victors");
 register("Sun & Moon", "SM Base Set", "SM Base", "Sun & Moon Base Set", "Sun & Moon Base");
 register("Wizards Black Star Promos", "Wizards Black Star Promo", "WoTC Promo", "WoTC Promos", "WoTC Black Star Promo",
     "WoTC Black Star Promos", "Wizards of the Coast Black Star Promo", "Wizards of the Coast Black Star Promos");
+/** Every set from the XY era on, by its registered name. */
+const modernSets = new Set<string>(["SM Black Star Promos", "SWSH Black Star Promos", "XY Black Star Promos"]);
 // Main English expansions in release order, so the position is the printed code.
 for (const { code, era, names } of [
     { code: "SM", era: "Sun & Moon", names: ["Sun & Moon", "Guardians Rising", "Burning Shadows", "Crimson Invasion", "Ultra Prism", "Forbidden Light",
@@ -28,6 +30,7 @@ for (const { code, era, names } of [
 ]) for (const [index, name] of names.entries()) {
     const codes = [code + (index + 1), code + String(index + 1).padStart(2, "0")];
     register(name, ...codes, ...codes.map(numbered => numbered + " " + name), code + " " + name, era + " " + name);
+    modernSets.add(name);
 }
 register("XY", "XY Base Set");
 register("Sword & Shield", "SWSH01 Sword & Shield Base Set", "Sword & Shield Base Set");
@@ -39,7 +42,10 @@ for (const [code, era, names] of [
     ["XY", "XY", ["Generations", "Double Crisis"]],
     ["SV", "Scarlet & Violet", ["Paldean Fates", "Shrouded Fable", "Prismatic Evolutions", "Black Bolt", "White Flare"]],
     ["ME", "Mega Evolution", ["Ascended Heroes", "30th Celebration"]],
-] as [string, string, string[]][]) for (const name of names) register(name, code + " " + name, era + " " + name);
+] as [string, string, string[]][]) for (const name of names) {
+    register(name, code + " " + name, era + " " + name);
+    modernSets.add(name);
+}
 // Promo sets whose cards print the era in their number (SM241, SWSH179), and what the catalog calls them.
 const CODED_PROMOS = new Map<string, string>();
 for (const [name, ...eras] of [["SM", "Sun & Moon"], ["SWSH", "Sword & Shield", "SWSH Sword & Shield"], ["XY"], ["BW", "Black & White", "Black and White"],
@@ -51,6 +57,11 @@ for (const [name, ...eras] of [["SM", "Sun & Moon"], ["SWSH", "Sword & Shield", 
 
 export function knownExpansionName(value: string): string | undefined {
     return expansionNames.get(plainText(value).replace(/^pokemon /, "").replace(/\b(sun|sword) and (moon|shield)\b/, "$1 $2"));
+}
+
+/** Whether a catalog set is from the XY era (2013) or later. A set it can't place counts as older. */
+export function isModernSet(name: string): boolean {
+    return /^(?:XY|SM|SWSH|SV|ME)\d*\s*[:-]|^Celebrations\b/i.test(name.trim()) || modernSets.has(knownExpansionName(name) ?? "");
 }
 
 // Early sets have no code, era or other spelling to register, only a name.
