@@ -1794,7 +1794,7 @@ test("the best deal is graded from all its photos before it is shown, and the ne
     assert.deepEqual([sound.looks, sound.picks[0], sound.changed], [[id(1)], id(1), undefined], "a sound copy costs one look and stays");
     const next = await run([1]);
     assert.deepEqual([next.looks, next.picks[0], next.changed], [[id(1), id(2)], id(2), [id(1)]]);
-    assert.equal(next.picks.at(-1), id(1), "the creased copy comes last");
+    assert.ok(!next.picks.includes(id(1)), "a sound copy at about the same price replaces the creased one");
     assert.deepEqual((await run([1, 2, 3, 4])).looks, [id(1), id(2), id(3)], "three looks at most");
     assert.deepEqual((await run([1], { photos: 2 })).looks, [], "nothing more to see");
     assert.deepEqual((await run([1], { seen: [1, 2, 3] })).looks, [], "already graded from all of them");
