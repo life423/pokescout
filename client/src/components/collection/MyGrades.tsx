@@ -1,7 +1,9 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useBack } from "../../back.ts";
-import { cardLine, displayName, filterGrades, GRADE_SORTS, MAX_TITLE_LENGTH, renameTitle, SORT_LABELS, type GradeSort, type SavedGrade } from "../../../../shared/collection/saved-grade.ts";
+import { cardLine, displayName, filterGrades, GRADE_SORTS, MAX_TITLE_LENGTH, renameTitle, SORT_LABELS, suggestGrades, type GradeSort, type SavedGrade } from "../../../../shared/collection/saved-grade.ts";
 import { CONDITION_NAMES } from "../../../../shared/photo-grade.ts";
+import { SuggestionPanel } from "../common/CardPicks.tsx";
+import { useSuggesting } from "../common/smart-suggest.ts";
 import { GradePhoto } from "./GradePhoto.tsx";
 import styles from "./MyGrades.module.css";
 
@@ -30,6 +32,8 @@ export function MyGrades({ grades, loading = false, error = null, onOpen, onRena
     useBack(selecting, () => { setSelecting(false); setSelected(new Set()); }, list);
     const [confirm, setConfirm] = useState<string[] | null>(null), [busy, setBusy] = useState(false), [actionError, setActionError] = useState<string | null>(null);
     const shown = useMemo(() => filterGrades(grades, query, sort), [grades, query, sort]);
+    const finish = useSuggesting(), suggestions = useMemo(() => finish.typing ? suggestGrades(grades, query) : [], [finish.typing, grades, query]);
+    function find(value: string) { setQuery(value); finish.stop(); }
     const ids = useId();
     useEffect(() => { setSelected(previous => new Set([...previous].filter(id => grades.some(grade => grade.id === id)))); }, [grades]);
 
@@ -54,7 +58,17 @@ export function MyGrades({ grades, loading = false, error = null, onOpen, onRena
         <section ref={list} className={styles.card} aria-busy={loading || undefined}>
             {grades.length > 0 && <div className={styles.tools}>
                 <label className={styles.visuallyHidden} htmlFor={`${ids}-q`}>Search my grades</label>
-                <input id={`${ids}-q`} type="search" className={styles.search} value={query} placeholder="Search by card or set" onChange={event => setQuery(event.target.value)} />
+                <div className={styles.finder}>
+                    <input id={`${ids}-q`} type="search" className={styles.search} value={query} placeholder="Search by card or set" autoComplete="off" enterKeyHint="search"
+                        role="combobox" aria-expanded={suggestions.length > 0} aria-autocomplete="list" aria-controls={finish.id} aria-activedescendant={finish.list.active}
+                        onChange={event => { setQuery(event.target.value); finish.start(); }} onBlur={finish.stop}
+                        onKeyDown={event => {
+                            if (finish.onKey(event, suggestions.length) || event.key !== "Enter" || event.nativeEvent.isComposing) return;
+                            event.preventDefault();
+                            find(suggestions[finish.active]?.value ?? query);
+                        }} />
+                    {suggestions.length > 0 && <SuggestionPanel id={finish.id} items={suggestions} typed={query.trim()} active={finish.active} onPick={item => find(item.value)} />}
+                </div>
                 <label className={styles.visuallyHidden} htmlFor={`${ids}-s`}>Sort</label>
                 <select id={`${ids}-s`} className={styles.sort} value={sort} onChange={event => setSort(event.target.value as GradeSort)}>
                     {GRADE_SORTS.map(value => <option key={value} value={value}>{SORT_LABELS[value]}</option>)}

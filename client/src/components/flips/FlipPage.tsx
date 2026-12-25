@@ -1,21 +1,23 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { bestCards, cardFlips, inConditions, type FlipMarket, type FlipSettings } from "../../../../shared/calculators/market.ts";
 import { typedSlab } from "../../../../shared/card-search.ts";
 import { isNewQuery, NEW_QUERY, POPULAR_QUERY, popularBatch, type FlipCondition, type FlipProgress } from "../../../../shared/flips.ts";
 import { entryState, pushEntry } from "../../back.ts";
 import { calm } from "../../calm.ts";
 import { closeKeyboard } from "../../keyboard.ts";
+import { SmartSearch } from "../common/SmartSearch.tsx";
 import { FlipCardView } from "./FlipCardView.tsx";
 import { FlipBar } from "./FlipBar.tsx";
 import { CostsButton, FlipGoals, type GoalsProps } from "./FlipGoals.tsx";
 import { Checked, FlipResults, LandedFlips, NewFlips, NextSteps, type Continue, type Hunt } from "./FlipResults.tsx";
-import { Icon } from "./parts.tsx";
 import { keepLooking } from "./hunt.ts";
 import { loadFlips, type LoadOptions } from "./load.ts";
 import { readConditions, readSettings, saveConditions, saveSettings } from "./settings.ts";
 import styles from "./Flips.module.css";
 
-const SETS = [
+/** Where to start without typing: the cards that sell most often, then the newest sets. */
+const STARTS = [
+    { name: "Fast-selling cards", query: POPULAR_QUERY, art: ["me6-141", "base1-4", "me55-157"] },
     { name: "Delta Reign", query: "Delta Reign", art: ["me6-136", "me6-138", "me6-117"] },
     { name: "30th Celebration", query: "30th Celebration", art: ["me55-154", "me55-152", "me55-149"] },
     { name: "Classic Collection", query: "30th Celebration: Classic Collection", art: ["me55c-203", "me55c-4", "me55c-58"] },
@@ -200,13 +202,12 @@ export function FlipPage({ load = loadFlips }: {
 
     /** The search in the box is the one on the page, so its button steps back and the page's own next step stands out. */
     const typed = text.trim(), current = Boolean(place.query) && typed === place.query, typing = Boolean(place.query && typed) && !current;
-    const tools = <div className={styles.tools}><form className={styles.search} role="search" onSubmit={(event: FormEvent) => { event.preventDefault(); setEmpty(!typed); if (typed) search(text); else event.currentTarget.querySelector("input")?.focus(); }}>
-        <Icon name="search" size={22} />
-        <input type="search" name="flip-search" value={text} onChange={event => { setText(event.target.value); setEmpty(false); }} aria-describedby={empty ? "flip-search-empty" : undefined} placeholder="Set or card name" aria-label="Set or card name" autoComplete="off" enterKeyHint="search" maxLength={200} />
-        <button type="submit" className={place.query && !typing ? styles.secondary : styles.primary} aria-disabled={!typed || Boolean(run) && current}>Find flips</button>
-    </form>{empty && <p id="flip-search-empty" className={styles.wrong} role="alert">Type a set or a card first.</p>}<FlipGoals {...goals} /></div>;
+    const tools = <div className={styles.tools}>
+        <SmartSearch text={text} onText={value => { setText(value); setEmpty(false); }} onSearch={search} onEmpty={() => setEmpty(true)} section="flip" label="Set or card name" placeholder="Set or card name" describedBy={empty ? "flip-search-empty" : undefined} sets>
+            {() => <button type="submit" aria-label="Find flips" className={`${place.query && !typing ? styles.secondary : styles.primary} ${styles.find}`} aria-disabled={!typed || Boolean(run) && current}>Find<span className={styles.wide}> flips</span></button>}
+        </SmartSearch>{empty && <p id="flip-search-empty" className={styles.wrong} role="alert">Type a set or a card first.</p>}<FlipGoals {...goals} /></div>;
 
-    const sets = <ul className={styles.sets}>{SETS.map(({ name, query, art }) => <li key={name}><button type="button" onClick={() => search(query)}>
+    const sets = <ul className={styles.sets}>{STARTS.map(({ name, query, art }) => <li key={name}><button type="button" onClick={() => search(query)}>
         <span className={styles.fan} aria-hidden="true">{art.map(id => <img key={id} src={`/favorites/${id}.png`} alt="" decoding="async" />)}</span>
         <b>{name}</b>
     </button></li>)}</ul>;
@@ -217,12 +218,11 @@ export function FlipPage({ load = loadFlips }: {
         {!place.query ? <>
             <section className={styles.intro}>
                 <h1>Buy it now.<br />Resell it for <span className={styles.gain}>more.</span></h1>
-                <p className={styles.lead}>See what to buy on eBay today, what it should resell for, and the most to pay. Start with the cards that sell most often, or pick a set or card.</p>
-                <button type="button" className={`${styles.primary} ${styles.start}`} onClick={() => search(POPULAR_QUERY)}>Check fast-selling cards</button>
+                <p className={styles.lead}>See what to buy on eBay today, what it should resell for, and the most to pay. Search a set or card, or start with one below.</p>
                 {tools}
             </section>
             {fresh?.watch && <NewFlips entries={freshEntries} watch={fresh.watch} onOpen={card => openCard(card, NEW_QUERY)} />}
-            <h3>Or start with a set</h3>
+            <h3>Or start here</h3>
             {sets}
         </> : <>
             {(!card || single) && tools}

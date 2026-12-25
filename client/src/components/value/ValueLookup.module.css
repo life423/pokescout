@@ -7,14 +7,7 @@
 .lede { color: var(--text-soft); font-size: clamp(var(--text-md), .4vw + .9rem, 1.1875rem); line-height: 1.5; }
 .ways { display: grid; gap: var(--space-3); }
 
-.form { display: flex; gap: var(--space-2); }
-:global(:root[data-glide]) .form { view-transition-name: scan-search; }
-.field { position: relative; flex: 1; min-width: 0; }
-.searchIcon { position: absolute; left: var(--space-4); top: 50%; translate: 0 -50%; width: 22px; height: 22px; fill: none; stroke: var(--section-value); stroke-width: 2; stroke-linecap: round; pointer-events: none; }
-.field input { width: 100%; min-height: 60px; padding: 0 var(--space-4) 0 calc(var(--space-4) + 32px); border: 1px solid color-mix(in oklab, var(--section-value) 60%, var(--border-control)); border-radius: var(--radius-card);
-    background: var(--surface); box-shadow: 0 0 34px -6px var(--value-glow); color: var(--text); font: inherit; font-size: var(--text-lg); }
-.field input::placeholder { color: var(--text-muted); }
-.field input:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+:global(:root[data-glide]) .ways > form { view-transition-name: scan-search; }
 .submit { flex: none; min-height: 60px; padding: 0 var(--space-6); border: 0; border-radius: var(--radius-card);
     background: var(--primary); color: var(--on-primary); font: inherit; font-size: var(--text-md); font-weight: 750; cursor: pointer; }
 .submit:hover:not(:disabled) { background: var(--primary-hover); }
@@ -28,27 +21,12 @@
 @keyframes fill { from { transform: translateX(-100%); } to { transform: translateX(0); } }
 @media (prefers-reduced-motion: reduce) { .submit[aria-busy="true"]::before { animation: none; } }
 
-/* Suggestions as you type: a raised list under the field. */
-.suggestions { position: absolute; z-index: 20; inset: calc(100% + 6px) 0 auto; margin: 0; padding: var(--space-1); list-style: none; display: grid;
-    border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--surface-raised); box-shadow: var(--lift); max-height: min(24rem, 60vh); overflow-y: auto; }
-.suggestions li { display: flex; align-items: baseline; gap: var(--space-3); min-height: var(--tap); padding: var(--space-2) var(--space-3); border-radius: var(--radius-control); cursor: pointer; }
-.suggestions li[aria-selected="true"] { background: var(--surface-selected); }
-.suggestions span { font-weight: 650; }
-.suggestions small { color: var(--text-muted); font-size: var(--text-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
-/* With a phone's keyboard up, the box moves to the top and its suggestions get all the room that's left. */
-.field[data-keyboard-top] { scroll-margin-top: var(--space-2); }
+/* With a phone's keyboard up, there is room to move the box to the top. */
 :global(:root[data-keyboard]) .lookup { padding-bottom: 60vh; }
-:global(:root[data-keyboard]) .suggestions { max-height: min(24rem, calc(100dvh - 5.5rem - env(safe-area-inset-top))); }
 
-.status { display: flex; align-items: center; gap: var(--space-3); color: var(--text-soft); font-size: var(--text-md); }
-.spinner { width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--border); border-top-color: var(--foil-cyan); animation: spin .8s linear infinite; }
-@keyframes spin { to { rotate: 1turn; } }
-@media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
 .read { color: var(--text-muted); font-size: var(--text-sm); }
 .hint { color: var(--text-muted); font-size: var(--text-sm); }
 .problem { color: var(--error-text); font-size: var(--text-md); }
-.srOnly { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
 .scanned { display: flex; gap: var(--space-3); align-items: center; padding: var(--space-3); border-radius: var(--radius-control); background: var(--surface-panel); }
 .scanned img { flex: none; width: 56px; aspect-ratio: 63 / 88; object-fit: cover; border-radius: 4px; }
@@ -58,21 +36,14 @@
 
 @media (max-width: 40rem) {
     .lookup { gap: var(--space-4); padding-top: var(--space-3); }
-    .field input { min-height: 52px; font-size: var(--text-md); }
     .submit { min-height: 52px; padding: 0 var(--space-4); }
 }
-/* Phones keep the button beside the field, so the suggestions never cover it. */
-@media (max-width: 30rem) { .submit { padding: 0 var(--space-3); font-size: var(--text-sm); } .field input { padding-right: var(--space-2); } }
+.wide { white-space: pre; } @media (max-width: 40rem) { .wide { display: none; } }
 
-/* With a small scan button the field has the whole row to type in, and one button sits inside its right end. */
-.ways[data-scan="small"] { position: relative; }
-.ways[data-scan="small"] .searchIcon, .ways[data-scan="small"] .more { display: none; }
-.ways[data-scan="small"] .field input { min-height: 60px; padding: 0 78px 0 var(--space-4); }
-.ways[data-scan="small"] > :first-child { position: absolute; z-index: 1; top: 6px; right: 6px; }
-.ways[data-scan="small"] .submit { position: absolute; top: 6px; right: 6px; width: 64px; min-height: 48px; padding: 0; border-radius: var(--radius-control); font-size: var(--text-sm); }
-.ways[data-scan="small"]:not([data-typing]) .submit, .ways[data-scan="small"][data-typing] > :first-child { display: none; }
-/* The narrowest phones trim the edges, so a name like "Dark Charizard 4/82 Team Rocket" still shows whole. */
-@media (max-width: 24rem) {
-    .ways[data-scan="small"] .field input { padding: 0 67px 0 12px; letter-spacing: -.015em; }
-    .ways[data-scan="small"] > :first-child, .ways[data-scan="small"] .submit { width: 58px; }
-}
+/* With a small scan button the box has the whole row to type in, and one button sits inside its right end. */
+.ways[data-scan="small"] { --inset: 14px; position: relative; }
+.ways[data-scan="small"] > form > :first-child { padding-right: calc(72px + var(--inset)); }
+.ways[data-scan="small"] > :first-child, .ways[data-scan="small"] .submit { position: absolute; z-index: 1; top: var(--inset); right: var(--inset); width: 64px; }
+.ways[data-scan="small"] .submit { min-width: 0; min-height: 48px; padding: 0; border-radius: var(--radius-control); font-size: var(--text-sm); }
+.ways[data-scan="small"] .wide, .ways[data-scan="small"]:not([data-typing]) .submit, .ways[data-scan="small"][data-typing] > :first-child { display: none; }
+@media (max-width: 40rem) { .ways[data-scan="small"] { --inset: 6px; } }
