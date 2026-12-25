@@ -5,7 +5,8 @@ import type { CapturedShot } from "../../../../shared/scanner/capture-bundle.ts"
 import { isLamp, type ShotKind } from "../../../../shared/scanner/capture-plan.ts";
 import { likelySamePrint } from "../../../../shared/scanner/face-match.ts";
 import { assessShot, faceChange, frameChange, issueText, type LumaFrame, type QualityReport } from "../../../../shared/scanner/quality.ts";
-import type { CameraState } from "./GuidedCapture.tsx";
+import { CameraOff } from "./CameraOff.tsx";
+import type { CameraState } from "./use-camera.ts";
 import { CORNER_TRANSFORM, guideRect, INSET, lumaOf, stillFromFile, stillFromVideo, videoCropFor, type Still } from "./frames.ts";
 import { BackIcon, CheckIcon, TipIcon } from "./icons.tsx";
 import { BLANK_POSTER } from "./video-poster.ts";
@@ -29,8 +30,8 @@ function chipsFor(report: QualityReport | null, kind: ShotKind): Chip[] {
     return chips;
 }
 
-export function Viewfinder({ state, dispatch, camera, reference, rejected, onBack }: {
-    state: CaptureState; dispatch: Dispatch<CaptureAction>; camera: CameraState; reference: LumaFrame | null;
+export function Viewfinder({ state, dispatch, camera, onRetryCamera, reference, rejected, onBack }: {
+    state: CaptureState; dispatch: Dispatch<CaptureAction>; camera: CameraState; onRetryCamera: () => void; reference: LumaFrame | null;
     rejected?: CapturedShot; onBack: () => void;
 }) {
     const index = stepIndex(state), step = state.plan[index]!;
@@ -106,9 +107,13 @@ export function Viewfinder({ state, dispatch, camera, reference, rejected, onBac
         catch (reason) { setError(reason instanceof Error ? reason.message : "That photo couldn't be opened."); }
         finally { picking.current = false; }
     }
-    function chooseFile() {
+    /** Opens the phone's photo library, or its camera app when asked to take one: `capture` skips the library. */
+    function chooseFile(from: "library" | "camera-app") {
+        const input = file.current;
+        if (!input) return;
+        if (from === "camera-app") input.setAttribute("capture", "environment"); else input.removeAttribute("capture");
         picking.current = true;
-        file.current?.click();
+        input.click();
     }
 
     // The live checks, and auto-capture for the steps that take themselves.
@@ -147,6 +152,7 @@ export function Viewfinder({ state, dispatch, camera, reference, rejected, onBac
     const locked = auto && sameFace === false && live?.verdict === "good";
     const unavailable = camera.status === "unavailable";
     const fileOnly = unavailable && camera.reason === "file";
+    const cameraOff = unavailable && !fileOnly || camera.status === "starting" && camera.again ? camera : null;
 
     return <div className={styles.screen}>
         <header className={styles.top}>
@@ -173,31 +179,33 @@ export function Viewfinder({ state, dispatch, camera, reference, rejected, onBac
                 <div className={styles.mini} data-corner={step.corner} aria-hidden="true"><i /></div>
             </>}
             {flash && <div className={styles.flash} />}
-            {(unavailable || camera.status === "starting") && <div className={styles.fallback}>
-                {camera.status === "starting" ? <p>Starting the camera…</p> : <>
-                    <p className={styles.fallbackTitle}>{fileOnly ? `Add a photo of the ${step.title.toLowerCase()}` : camera.reason === "denied" ? "Camera access is off" : "The camera couldn't start"}</p>
-                    <p className={styles.muted}>{fileOnly ? "Choose one from this device, or drop it here." : camera.reason === "denied" ? "Allow the camera for this app in your phone's settings, or take the photo with your camera app." : "Take the photo with your camera app instead."}</p>
-                    <button type="button" className={styles.primary} onClick={chooseFile}>{fileOnly ? "Choose a photo" : "Take a photo"}</button>
-                </>}
+            {camera.status === "starting" && !camera.again && <div className={styles.fallback}><p>Starting the camera…</p></div>}
+            {fileOnly && <div className={styles.fallback}>
+                <p className={styles.fallbackTitle}>Add a photo of the {step.title.toLowerCase()}</p>
+                <p className={styles.muted}>Choose one from this device, or drop it here.</p>
+                <button type="button" className={styles.primary} onClick={() => chooseFile("library")}>Choose a photo</button>
             </div>}
+            {cameraOff && <CameraOff camera={cameraOff} onRetry={onRetryCamera} instead="Or take the photo with your camera app.">
+                <button type="button" className={`${styles.secondary} ${styles.cameraApp}`} onClick={() => chooseFile("camera-app")}>Use my camera app</button>
+            </CameraOff>}
             {chips.length > 0 && <ul className={styles.chips} aria-hidden="true">
                 {chips.map(chip => <li key={chip.text} data-ok={chip.ok || undefined}>{chip.ok ? <CheckIcon /> : <TipIcon />}{chip.text}</li>)}
             </ul>}
         </div>
-        <p className={styles.tip} role="status">{unavailable && !error ? "" : tip}</p>
+        <p className={styles.tip} role="status">{(unavailable || cameraOff) && !error ? "" : tip}</p>
         {step.kind === "slab-label" && <div className={styles.certRow}>
             <label htmlFor="scanner-cert">Cert number (optional)</label>
             <input id="scanner-cert" inputMode="numeric" autoComplete="off" placeholder="Type it, or we read it from the photo" value={state.certText}
                 onChange={event => dispatch({ type: "cert", text: event.target.value })} />
         </div>}
         <div className={styles.controls}>
-            <button type="button" className={styles.quiet} onClick={chooseFile}>Upload</button>
-            {unavailable ? <span className={styles.shutterSpace} /> : <button type="button" ref={shutter} className={styles.shutter} onClick={() => capture("camera")} disabled={!live_ || !ready}
+            <button type="button" className={styles.quiet} onClick={() => chooseFile("library")}>Upload</button>
+            {unavailable || cameraOff ? <span className={styles.shutterSpace} /> : <button type="button" ref={shutter} className={styles.shutter} onClick={() => capture("camera")} disabled={!live_ || !ready}
                 aria-label={step.autoCapture ? `Take the ${step.shortLabel.toLowerCase()} photo now` : `Take the ${step.shortLabel.toLowerCase()} photo`}><span /></button>}
             {step.required ? <span className={styles.spacer} /> : <button type="button" className={styles.quiet} onClick={() => dispatch({ type: "skip" })}>{state.shots[step.kind] ? "Keep photo" : "Skip"}</button>}
         </div>
-        {/* The fallback camera: the phone's own camera app or library, inside the app. It never opens a browser. */}
-        <input ref={file} type="file" accept="image/*" capture={fileOnly ? undefined : "environment"} className={styles.srOnly} tabIndex={-1} aria-hidden="true"
+        {/* The phone's own library or camera app, inside the app. It never opens a browser. */}
+        <input ref={file} type="file" accept="image/*" className={styles.srOnly} tabIndex={-1} aria-hidden="true"
             onChange={event => { void pick(imageFiles(event.target.files)); event.target.value = ""; }} />
     </div>;
 }

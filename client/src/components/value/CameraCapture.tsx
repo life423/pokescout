@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { useBack } from "../../back.ts";
 import { checkFrame, sampleFrame, toPhoto, videoCrop, guideRect, type CardPhoto, type FrameCheck } from "../../photo-capture.ts";
+import { CameraOff } from "../scanner/CameraOff.tsx";
+import { useCamera } from "../scanner/use-camera.ts";
 import { BLANK_POSTER } from "../scanner/video-poster.ts";
 import styles from "./CameraCapture.module.css";
 
@@ -19,19 +21,13 @@ export function CameraCapture({ side, onCapture, onCancel, onUpload, auto = fals
     const [ready, setReady] = useState(false), [error, setError] = useState<string | null>(null), [tip, setTip] = useState(0);
     const [size, setSize] = useState({ width: 0, height: 0 }), [flash, setFlash] = useState(false), [playing, setPlaying] = useState(false);
 
+    const { camera, retry } = useCamera(true);
+    const cameraOff = camera.status === "unavailable" || camera.status === "starting" && camera.again ? camera : null;
     useEffect(() => {
-        let stream: MediaStream | null = null, cancelled = false;
-        navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: "environment" }, width: { ideal: 3840 }, height: { ideal: 2160 } } })
-            .then(media => {
-                if (cancelled) { media.getTracks().forEach(track => track.stop()); return; }
-                stream = media;
-                if (video.current) { video.current.srcObject = media; void video.current.play().catch(() => {}); }
-            })
-            .catch(reason => setError(reason?.name === "NotAllowedError"
-                ? "Camera access is off. Allow the camera for this site, or upload a photo instead."
-                : "The camera couldn't start. Upload a photo instead."));
-        return () => { cancelled = true; stream?.getTracks().forEach(track => track.stop()); };
-    }, []);
+        if (camera.status !== "live" || !video.current) return;
+        video.current.srcObject = camera.stream;
+        void video.current.play().catch(() => {});
+    }, [camera]);
     useEffect(() => {
         const element = box.current;
         if (!element) return;
@@ -89,11 +85,12 @@ export function CameraCapture({ side, onCapture, onCancel, onUpload, auto = fals
         <div className={styles.viewfinder} ref={box}>
             <video ref={video} className={styles.video} poster={BLANK_POSTER} data-playing={playing || undefined} playsInline muted autoPlay
                 onLoadedMetadata={() => setReady(true)} onPlaying={() => setPlaying(true)} aria-hidden="true" />
-            {size.width > 0 && !closeUp && <div className={styles.guide} style={{ left: guide.x, top: guide.y, width: guide.width, height: guide.height }} data-ready={ready || undefined} data-locked={locked || undefined}>
+            {size.width > 0 && !closeUp && !cameraOff && <div className={styles.guide} style={{ left: guide.x, top: guide.y, width: guide.width, height: guide.height }} data-ready={ready || undefined} data-locked={locked || undefined}>
                 <span className={styles.corner} data-corner="tl" /><span className={styles.corner} data-corner="tr" />
                 <span className={styles.corner} data-corner="bl" /><span className={styles.corner} data-corner="br" />
             </div>}
             {flash && <div className={styles.flash} />}
+            {cameraOff && <CameraOff camera={cameraOff} onRetry={retry} instead="Or upload a photo." />}
             <div className={styles.top}>
                 <button type="button" className={styles.close} onClick={onCancel} aria-label="Close camera">
                     <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" /></svg>
@@ -101,11 +98,11 @@ export function CameraCapture({ side, onCapture, onCancel, onUpload, auto = fals
                 <p className={styles.side}>{title ?? LABELS[side]}</p>
                 <span className={styles.spacer} />
             </div>
-            <p className={styles.tip} aria-live="polite" key={tip}>{error ?? autoTip ?? tips[tip]}</p>
+            {!cameraOff && <p className={styles.tip} aria-live="polite" key={tip}>{error ?? autoTip ?? tips[tip]}</p>}
         </div>
         <div className={styles.controls}>
             <button type="button" className={styles.upload} onClick={onUpload}>Upload</button>
-            <button type="button" ref={shutter} className={styles.shutter} onClick={capture} disabled={!ready || !!error} aria-label={auto ? "Take photo now" : "Take photo"}><span /></button>
+            {cameraOff ? <span className={styles.shutterSpace} /> : <button type="button" ref={shutter} className={styles.shutter} onClick={capture} disabled={!ready || !!error} aria-label={auto ? "Take photo now" : "Take photo"}><span /></button>}
             <span className={styles.spacer} />
         </div>
     </div>;

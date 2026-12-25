@@ -1,0 +1,12 @@
+/* The camera didn't open: the reason and the ways on, centred where the picture would be. */
+.off { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: var(--space-3); padding: var(--space-5); text-align: center; }
+.words { display: grid; justify-items: center; gap: var(--space-2); }
+.words p { margin: 0; max-width: 34ch; }
+.title { font-size: var(--text-lg); font-weight: 700; }
+.text { color: var(--text-muted); font-size: var(--text-sm); line-height: 1.5; }
+.retry { min-width: 200px; min-height: 52px; margin-top: var(--space-2); padding: 0 var(--space-4); border: 0; border-radius: 12px; background: var(--primary); color: var(--on-primary);
+    font: inherit; font-size: var(--text-md); font-weight: 700; cursor: pointer; }
+.retry:hover { background: var(--primary-hover); }
+.retry:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.retry[aria-disabled] { opacity: .5; cursor: default; }
+@media (orientation: landscape) and (max-height: 520px) { .off { overflow-y: auto; padding: var(--space-2); gap: var(--space-1); } .retry { min-height: var(--tap); } }
