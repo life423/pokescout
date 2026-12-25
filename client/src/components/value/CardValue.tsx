@@ -7,7 +7,7 @@ import { CONDITION_CODES, CONDITION_NAMES, type ConditionCode } from "../../../.
 import { ESTIMATED_BELOW, KIND_SALES, salesByType } from "../../../../shared/pokescout-price.ts";
 import { endOn, basisText, pokescoutLine, spreadLabels } from "./pokescout-estimate.ts";
 import { rollingMedian, WINDOW_SALES, type LinePoint } from "./sale-line.ts";
-import { dollars, paceSentence, saleSample, dotSentence, typeSentence } from "./sale-sentences.ts";
+import { axisMoney, dollars, paceSentence, saleSample, dotSentence, typeSentence } from "./sale-sentences.ts";
 import { KIND_NAMES, placeDots, type SaleKind } from "./sale-dots.ts";
 import styles from "./CardValue.module.css";
 import { EmptyPhoto } from "../common/EmptyPhoto.tsx";
@@ -645,10 +645,6 @@ function niceScale(min: number, max: number): [number, number, number[]] {
     const ticks: number[] = [];
     for (let tick = low; tick <= high + step / 2; tick += step) ticks.push(Math.round(tick * 100) / 100);
     return [low, high, ticks];
-}
-function axisMoney(value: number) {
-    if (value >= 1000) return `$${(value / 1000).toLocaleString("en-US", { maximumFractionDigits: 1 })}k`;
-    return `$${value.toLocaleString("en-US", { maximumFractionDigits: value < 10 ? 2 : 0 })}`;
 }
 
 const FIRST_SALES = 8;

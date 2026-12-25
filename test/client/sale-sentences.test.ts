@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { dotSentence, paceSentence, saleSample, typeSentence } from "../../client/src/components/value/sale-sentences.ts";
+import { axisMoney, dotSentence, paceSentence, saleSample, typeSentence } from "../../client/src/components/value/sale-sentences.ts";
 import { centralDay } from "../../client/src/central-day.ts";
 import type { CheckedSale, SaleType } from "../../shared/market-value.ts";
 
@@ -23,6 +23,11 @@ test("the dots are named by how the sales were made, and a kind with none in the
     assert.equal(dotSentence({ auction: 0, fixed: null }, "30 days"), "No auction sales in the last 30 days.");
     assert.equal(dotSentence({ auction: 2, fixed: 0 }, "year"), "Each dot is one auction sale. No Buy It Now sales in the last year.");
     assert.equal(dotSentence({ auction: 0, fixed: 0 }, "90 days"), "No auction or Buy It Now sales in the last 90 days.");
+});
+
+test("the chart's scale never rounds a step away", () => {
+    assert.deepEqual([1500, 1750, 2000, 2250, 12_500].map(axisMoney), ["$1.5k", "$1.75k", "$2k", "$2.25k", "$12.5k"]);
+    assert.deepEqual([0, 0.25, 7.5, 12.5, 250].map(axisMoney), ["$0", "$0.25", "$7.50", "$12.50", "$250"]);
 });
 
 test("how often a card sells reads as plain words at every pace", () => {
