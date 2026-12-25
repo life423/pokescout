@@ -213,6 +213,8 @@ const EXPANSIONS = ["Base Set", "Base Set 2", "Jungle", "Fossil", "Team Rocket",
     "Paradox Rift", "Paldean Fates", "Temporal Forces", "Twilight Masquerade", "Shrouded Fable", "Stellar Crown", "Surging Sparks", "Prismatic Evolutions", "Journey Together",
     "Destined Rivals", "Black Bolt", "White Flare", "Mega Evolution", "Phantasmal Flames", "Ascended Heroes"];
 const EXPANSION_NAMES = new Map(EXPANSIONS.map(name => [plainText(name), name]));
+/** Whether a value already read as a set names a real one. Unlike isExpansionName, single words such as "Deoxys" count. */
+export const isSetName = (value: string): boolean => isExpansionName(value) || EXPANSION_NAMES.has(plainText(value));
 const EXPANSION_NAME = new RegExp(`\\b(?:${[...EXPANSION_NAMES.keys()].sort((a, b) => b.length - a.length).join("|")})\\b`, "g");
 
 /** Whether a note about a photographed symbol names an expansion other than this one.

@@ -835,3 +835,16 @@ test("a grade never supplies a missing collector number", () => {
     assert.throws(() => validateInterpretation({ ...psa, number: "8" }, "Charizard PSA 8.5"), /collector number/);
     assert.equal(validateInterpretation({ ...psa, number: "4/102" }, "Charizard 4/102 PSA 8.5").criteria.number, "4/102");
 });
+
+test("a set's own words aren't taken for part of the card's name", () => {
+    const read = (text: string, name: string, set: string | null) => validateInterpretation(reading({ name, set, number: "179/132" }), text + " 179/132").criteria;
+    for (const set of ["Mega Evolution", "Shining Fates", "Shining Legends", "Paldean Fates", "Champion's Path", "Champion’s Path", "Dark Explorers", "Forbidden Light", "Legend Maker"])
+        for (const name of ["Lucario", "Mega Lucario ex", "Charizard-EX", "Dark Gengar"]) for (const text of [`${name} ${set}`, `${set} ${name}`])
+            assert.deepEqual([read(text, name, set).name, read(text, name, set).set], [name, set], text);
+    assert.equal(validateInterpretation(reading({ name: "Mega Lucario ex", set: "Mega Evolution", number: "179/132", finish: "holo" }), "Mega Lucario ex 179/132 Mega Evolution, holo").criteria.finish, "holo");
+    assert.equal(read("Mega Charizard X ex Mega Evolution Phantasmal Flames", "Mega Charizard X ex", "Phantasmal Flames").name, "Mega Charizard X ex");
+    // The name still has to be whole, also when the set shares its words.
+    for (const [text, name, set] of [["Mega Lucario ex Mega Evolution", "Lucario ex", "Mega Evolution"], ["Shining Mew Shining Legends", "Mew", "Shining Legends"], ["Deoxys ex", "Deoxys", "Deoxys"], ["Deoxys Deoxys ex", "Deoxys", "Deoxys"], ["Deoxys ex Deoxys", "Deoxys", "Deoxys"],
+        ["Dark Charizard", "Charizard", "Dark"], ["Lucario Mega Evolution", "Lucario", null]] as const)
+        assert.throws(() => read(text, name, set), /omitted part/, text);
+});

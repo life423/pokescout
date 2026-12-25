@@ -241,18 +241,30 @@ function visibleWear(row: Pick<Candidate, "review">, area: string) {
  * more than LEAD_PREMIUM for each step of condition gives way to the best value among the cheaper sound copies, a lightly played or
  * better one where there is one. In 38 logged searches 1.8 changed three leaders, all wrong by eye, and 1.6 also moved right ones. */
 const LEAD_PREMIUM = 1.8;
-function overpricedLeader(leader: Candidate, pool: Candidate[], criteria: Required<CardSearchRequest>): Candidate | undefined {
-    const printing = marketPrinting(criteria, leader.review), level = (row: Candidate) => gradeLevel(gradeOf(row));
+/** Grades 7 to 10 are one step of condition, and settle each other when Find chooses what to grade. Among them a higher grade can
+ * lead for at most this much more per grade. In 48 logged searches the AI mostly paid 5 to 16% a grade, but once 32%. */
+const GRADE_PREMIUM = 1.15;
+function overpricedLeader(first: Candidate, pool: Candidate[], criteria: Required<CardSearchRequest>): Candidate | undefined {
+    const printing = marketPrinting(criteria, first.review), level = (row: Candidate) => gradeLevel(gradeOf(row));
     if (!printing) return;
-    const worth = (row: Candidate) => centsOf(row) / LEAD_PREMIUM ** level(row);
-    const fair = pool.filter(row => {
+    const byPrice = (price: (row: Candidate) => number) => (a: Candidate, b: Candidate) =>
+        price(a) - price(b) || centsOf(a) - centsOf(b) || a.details.id.localeCompare(b.details.id);
+    const sound = pool.filter(row => {
         const other = marketPrinting(criteria, row.review);
-        return row !== leader && level(row) > 0 && level(row) < level(leader) && worth(row) < worth(leader) && !losesBackVisibility(row, leader) &&
+        return row !== first && level(row) > 0 && !losesBackVisibility(row, first) &&
             conditionOrder[row.review.conditionAssessment!.condition!] >= conditionOrder["moderately-played"] && !row.review.conditionAssessment!.findings.some(f => f.severity === "major") && (row.details.seller?.feedbackPercentage ?? 0) >= MIN_SELLER_FEEDBACK &&
             other?.edition === printing.edition && other.finish === printing.finish;
     });
+    // The most a leader may ask over this copy. Only a strong grade earns a premium: first grades of 7 and up often fall on another look.
+    const strong = (row: Candidate) => Boolean(row.review.strongGrade);
+    const allowed = (row: Candidate) => Math.round(centsOf(row) * GRADE_PREMIUM ** (strong(row) && !strong(first) ? 0 : gradeOf(first) - gradeOf(row)));
+    const nearMint = level(first) < 3 ? [] : sound.filter(row => level(row) === 3 && gradeOf(row) < gradeOf(first) &&
+        (strong(row) || !strong(first)) && allowed(row) < centsOf(first)).sort(byPrice(allowed));
+    const leader = nearMint[0] ?? first;
+    const worth = (row: Candidate) => centsOf(row) / LEAD_PREMIUM ** level(row);
+    const fair = sound.filter(row => level(row) < level(leader) && worth(row) < worth(leader));
     const clean = fair.filter(row => level(row) >= 2);
-    return (clean.length ? clean : fair).sort((a, b) => worth(a) - worth(b) || centsOf(a) - centsOf(b) || a.details.id.localeCompare(b.details.id))[0];
+    return (clean.length ? clean : fair).sort(byPrice(worth))[0] ?? nearMint[0];
 }
 
 /** Called only on the same pool that passed the regular eligibility checks. */

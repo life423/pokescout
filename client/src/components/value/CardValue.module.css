@@ -100,7 +100,7 @@
 .srOnly { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
 /* The chart, on its own panel. What outlines its labels and dots is the panel's color. */
-.graph { --chart-ground: var(--surface-panel); margin: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); padding: var(--space-5); border-radius: var(--radius-card); background: var(--chart-ground); }
+.graph { --chart-ground: var(--surface-panel); scroll-margin-top: calc(var(--status-inset, 0px) + var(--space-4)); margin: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); padding: var(--space-5); border-radius: var(--radius-card); background: var(--chart-ground); }
 @container (max-width: 30rem) { .graph { padding: var(--space-4) var(--space-3); } }
 /* The narrowest phones: slimmer sides keep the title on one line, and the sentence always has room for two, so nothing moves between charts. */
 @container (max-width: 21rem) { .graph { padding-inline: var(--space-2); } .graph .sentence { min-height: 3em; } }
@@ -260,3 +260,9 @@
 .typeTag { display: inline-flex; align-items: center; gap: 5px; padding: 1px 8px 1px 6px; border: 1px solid color-mix(in oklab, currentColor 45%, transparent); border-radius: var(--radius-pill); color: var(--foil-gold); font-weight: 650; white-space: nowrap; }
 .typeTag[data-auction] { color: var(--foil-pink); }
 .typeTag svg { width: 13px; height: 13px; flex: none; }
+/* The eBay list: every sale, or one kind alone, and the way to both on the chart. */
+.filterRow { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 var(--space-4); }
+.filterRow .views button { white-space: nowrap; }
+.filterRow .views button:disabled { color: var(--text-muted); background: transparent; cursor: default; }
+.filterCount { margin-left: 2px; font-variant-numeric: tabular-nums; }
+@media (max-width: 30rem) { .filterRow .views { flex: 1 1 100%; } .filterRow .views button { padding: 0 var(--space-2); } }
