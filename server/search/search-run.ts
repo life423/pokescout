@@ -358,8 +358,8 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
             },
         };
         const outcome: WorkflowOutcome = await runDealWorkflow(run.data!, run.criteria!, services(run.searchId, restored), events, signal,
-            { seed: run.reviews, restored, selected, incoming, decideBroadening, workers: deps.workers, reviewTimeMs: deps.reviewTimeMs, audit(slots, skipped, timedOut, limited) {
-                Object.assign(run.metrics, { slots, skipped, timedOut, limited });
+            { seed: run.reviews, restored, selected, incoming, decideBroadening, workers: deps.workers, reviewTimeMs: deps.reviewTimeMs, audit(slots, skipped, timedOut, limited, lookedUp) {
+                Object.assign(run.metrics, { slots, skipped, timedOut, limited, lookedUp });
                 run.benchmark?.record("review-limits", () => ({ slots, skipped, timedOut, limited }));
             } }).finally(() => decideBroadening?.(false));
         await retrieval;

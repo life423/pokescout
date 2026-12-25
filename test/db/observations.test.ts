@@ -55,6 +55,8 @@ test("a missed listing is not grouped with a reviewed alternative", () => {
     assert.equal(decision(undefined, false, "timeout"), "timeout");
     assert.equal(decision({ ...review, verdict: "conflicting-evidence" }, false), "rejected");
     assert.equal(decision({ ...review, refreshedTerms: { total: null } } as ListingReview, false), "no-quote");
+    assert.equal(decision({ ...review, refreshedTerms: { total: null } } as ListingReview, false, undefined, true), "no-quote");
+    assert.equal(decision({ ...review, refreshedTerms: { total: null } } as ListingReview, false, undefined, false), "no-lookup");
     assert.equal(decision(review, true), "finalist-dropped");
     assert.equal(decision({ ...review, eligibleForComparison: true }, false), "not-picked");
 });

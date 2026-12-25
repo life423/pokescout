@@ -69,14 +69,14 @@ export function listingRows(details: ListingDetails, review: ListingReview, phot
     return rows;
 }
 
-export function decision(review: ListingReview | undefined, dropped: boolean, skip?: string) {
+export function decision(review: ListingReview | undefined, dropped: boolean, skip?: string, lookedUp?: boolean) {
     if (dropped) return "finalist-dropped";
     if (skip) return skip;
     if (!review) return "not-started";
     if (review.preflightExcluded) return "preflight";
     if (review.verdict === "conflicting-evidence" || review.identityTriage === "rejected") return "rejected";
     if (review.analysisOutcome === "invalid-response" || review.analysisOutcome === "no-usable-photos") return review.analysisOutcome;
-    if (review.refreshedTerms?.total === null) return "no-quote";
+    if (review.refreshedTerms?.total === null) return lookedUp === false ? "no-lookup" : "no-quote"; // never asked for, or asked for and not given
     return review.eligibleForComparison ? "not-picked" : review.reviewStage === "condition" ? "condition" : "identity";
 }
 

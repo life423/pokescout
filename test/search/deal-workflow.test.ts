@@ -636,10 +636,25 @@ test("a clean copy is graded however many cheap worn ones there are", async () =
     const asked = regraded(f, f.rows.map((_, i) => i >= 50 && i < 54 ? ["near-mint", 8] : ["moderately-played", 4]), criteria);
     const outcome = await runDealWorkflow(f.data, criteria, f.services, f.events, new AbortController().signal, { workers: 1 });
     const clean = f.rows.slice(50, 54).map(row => row.id);
-    assert.deepEqual(clean.filter(id => asked.includes(id)), clean.slice(0, 2), "the two cheapest clean copies settle the dearer ones");
-    assert.ok(clean.slice(0, 2).every(id => outcome.evaluation!.evaluatedListingIds.includes(id)));
+    assert.deepEqual(clean.filter(id => asked.includes(id)), clean.slice(0, 1), "the cheapest clean copy settles the dearer ones");
+    assert.ok(outcome.evaluation!.evaluatedListingIds.includes(clean[0]!));
     assert.ok(asked.includes(f.rows[0]!.id), "the cheapest copy is graded too");
     assert.ok(asked.length < 20, `${asked.length} grades`);
+});
+
+test("a search with its best copy fills up the picks without checking the whole list first", async () => {
+    // Hydreigon 119/191 in saved searches: the cheapest copy was near mint, yet all 262 got a full check before a second pick was graded.
+    const f = harness(Array.from({ length: 200 }, () => card())), criteria = exact(card());
+    f.rows.forEach((row, i) => { row.price = row.total = 10 + i / 10; row.title += " NM"; });
+    const asked = regraded(f, f.rows.map(() => ["near-mint", 8]), criteria), review = f.services.review, grade = f.services.regrade!;
+    f.services.review = async (...args) => { await delay(1); return review(...args); };
+    f.services.regrade = async (...args) => { await delay(3); return grade(...args); };
+    const outcome = await runDealWorkflow(f.data, criteria, f.services, f.events, new AbortController().signal, { workers: 8 });
+    assert.equal(outcome.status, "complete");
+    assert.ok(asked.includes(f.rows[0]!.id));
+    assert.ok(outcome.evaluation!.evaluatedListingIds.length >= 5, "five can still be shown");
+    const deep = f.calls.filter(call => call.stage === "deep").length;
+    assert.ok(deep < 60, `${deep} full checks`);
 });
 
 test("a Near Mint search grades the copies sold as near mint, then stops when the others keep missing", async () => {

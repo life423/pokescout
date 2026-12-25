@@ -138,7 +138,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
     options: { selected?: PrintingGroup; seed?: Record<string, ReviewEntry>; restored?: boolean; incoming?: AsyncIterable<CardSearchResponse>; decideBroadening?: (needed: boolean) => void;
         workers?: number;
         /** Benchmarks only. A search has no time limit: its AI and eBay caps decide how far it goes. */
-        reviewTimeMs?: number; audit?: (slots: Record<string, number>, skipped: string[], timedOut: boolean, limited: boolean) => void } = {}): Promise<WorkflowOutcome> {
+        reviewTimeMs?: number; audit?: (slots: Record<string, number>, skipped: string[], timedOut: boolean, limited: boolean, lookedUp: string[]) => void } = {}): Promise<WorkflowOutcome> {
     // The server run passes SEARCH_REVIEW_WORKERS; a caller that names none gets a small pool.
     const workers = Math.max(1, Math.min(options.workers ?? 4,
         !initialCriteria.grader || initialCriteria.grader === "raw" ? RAW_FIRST_LOOK_WORKERS : SEARCH_REVIEW_WORKERS));
@@ -150,6 +150,8 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
     const failedListings = new Set<string>();
     const metrics = { initial: 0, unpriced: 0, recovered: 0, attempted: 0, missing: 0, changedDestination: 0 };
     const attemptedConditions = new Set<string>();
+    /** Copies whose missing delivery cost was asked for. */
+    const lookedUp = new Set<string>();
     const ceilingSkipped = new Set<string>(), ceilingSkippedFirstLook = new Set<string>();
     let reviewLimited = false, reviewTimedOut = false;
     let wakeForTimeLimit = () => {};
@@ -179,7 +181,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         return report;
     };
     const outcome = (status: WorkflowStatus, note = "", groups: PrintingGroup[] = []): WorkflowOutcome => {
-        options.audit?.(metrics, [...ceilingSkipped, ...ceilingSkippedFirstLook], reviewTimedOut, reviewLimited);
+        options.audit?.(metrics, [...ceilingSkipped, ...ceilingSkippedFirstLook], reviewTimedOut, reviewLimited, [...lookedUp]);
         if (!graded) console.info("raw-review-slots", metrics);
         if ((ceilingSkipped.size || ceilingSkippedFirstLook.size) && status !== "needs-selection")
             console.info(`Price ceiling skipped ${ceilingSkippedFirstLook.size} first looks and ${ceilingSkipped.size} full checks of copies that could no longer change the picks.`);
@@ -289,7 +291,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
      * for work further along, so a held check always has something to wait for. */
     const worthWaiting = (ahead: Iterable<SearchListing> = []) => {
         if (!gradesCopies() || gradesLimited) return () => false;
-        const known = [...rivals.values(), ...inGrading(), ...waitingGrades().filter(row => !settled(outlook(row), rivals.values(), dry, false)).map(row => expected(outlook(row), 0.5)),
+        const known = [...rivals.values(), ...inGrading(), ...waitingGrades().map(row => expected(outlook(row), 0.5)),
             ...[...ahead].map(row => expected(outlook(row), 0.25))];
         return (listing: SearchListing) => !irrelevant(listing) && settled(outlook(listing), known, dry);
     };
@@ -339,7 +341,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
             if (!next.length) return;
             await Promise.all(next.map(async row => {
                 const review = reviews[row.id]!.result!;
-                tried.add(row.id); metrics.attempted++;
+                tried.add(row.id); lookedUp.add(row.id); metrics.attempted++;
                 try {
                     const live = await services.recover!(row.id, review.sourceFingerprint!, signal);
                     signal.throwIfAborted();
@@ -448,16 +450,16 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
             catch (error) { fatal = error; }
             finally { producerDone = true; wake(); }
         })();
+        const runGrade = async (row: SearchListing) => {
+            active++;
+            try { await gradeCopy(row, () => completed); }
+            catch (error) { try { failed(row, error, completed); } catch (error) { fatal = error; } }
+            finally { active--; wake(); }
+        };
         const worker = async () => {
             while (!signal.aborted && !fatal && !reviewLimited && !reviewTimedOut) {
                 const grade = exactCard() && !nothingToStart ? nextGrade(checking) : undefined;
-                if (grade) {
-                    active++;
-                    try { await gradeCopy(grade, () => completed); }
-                    catch (error) { try { failed(grade, error, completed); } catch (error) { fatal = error; } }
-                    finally { active--; wake(); }
-                    continue;
-                }
+                if (grade) { await runGrade(grade); continue; }
                 const take = (queue: SearchListing[], ahead: Iterable<SearchListing>) => {
                     if (!queue.length || nothingToStart) return undefined;
                     const waits = exactCard() ? worthWaiting(ahead) : () => false, index = queue.findIndex(row => !waits(row));
@@ -470,6 +472,9 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
                 if (!listing && unquoted.length && producerDone && (!active || active === grading.size && !identities.length && !conditions.length)) {
                     conditions.push(...unquoted.splice(0)); conditions.sort(byPromise); wake(); continue;
                 }
+                // Every copy left could only fill up the picks. Enough checked ones are waiting, so they are graded before more are checked.
+                const filler = !listing && exactCard() && !checking.size && active === grading.size ? nextGrade() : undefined;
+                if (filler) { await runGrade(filler); continue; }
                 if (!listing) {
                     nothingToStart = true;
                     if (!active) considerBroadPage();
