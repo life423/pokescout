@@ -6,6 +6,9 @@ import { KIND_SALES, salesByType } from "../../../../shared/pokescout-price.ts";
 // The one-line readings on the Value page: what the eBay price rests on, how auctions compare with Buy It Now, and how often the card sells.
 
 export const dollars = (value: number) => value < 10 ? `$${value.toFixed(2)}` : `$${Math.round(value).toLocaleString("en-US")}`;
+/** A price on the chart's scale, short but exact: evenly spaced steps such as $1,750 and $2,250 must read that way. */
+export const axisMoney = (value: number) => value >= 1000 ? `$${(value / 1000).toLocaleString("en-US", { maximumFractionDigits: 2 })}k`
+    : `$${value.toFixed(Number.isInteger(value) ? 0 : 2)}`;
 /** What the auction and Buy It Now lines say, in one sentence. Empty with too few sales of either kind: those are dots, which dotSentence explains. */
 export function typeSentence(counted: CheckedSale[], today: string): string {
     const { auction, fixed } = salesByType(counted);

@@ -25,6 +25,11 @@ test("an earlier day's market price moves the way TCGplayer's did", () => {
     assert.deepEqual(pokescoutLine(lp, [], today, [], days(1, 4)).map(day => day.date), [date(4)]);
 });
 
+test("a price moved to keep the conditions in order moves its earlier days as much, so the line ends without a jump", () => {
+    const today = { ...pokescoutPrice(lp, [], date(3), 100)!, price: 45.5, alone: 91 };
+    assert.deepEqual(pokescoutLine(lp, [], today, [50, 100, 100].map((price, index) => ({ date: date(index + 1), price })), days(1, 3)).map(day => day.price), [22.75, 45.5, 45.5]);
+});
+
 test("a wrong market price that appears or is corrected overnight doesn't bend our line", () => {
     const today = pokescoutPrice(lp, [], date(4), 100)!, line = (prices: number[]) => pokescoutLine(lp, [], today, prices.map((price, index) => ({ date: date(index + 1), price })), days(1, 4)).map(day => day.price);
     assert.deepEqual(line([800, 800, 3700, 3700]), [91, 91, 91, 91]);

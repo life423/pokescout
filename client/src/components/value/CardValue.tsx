@@ -7,7 +7,7 @@ import { CONDITION_CODES, CONDITION_NAMES, type ConditionCode } from "../../../.
 import { ESTIMATED_BELOW, KIND_SALES, salesByType } from "../../../../shared/pokescout-price.ts";
 import { endOn, basisText, pokescoutLine, spreadLabels } from "./pokescout-estimate.ts";
 import { rollingMedian, WINDOW_SALES, type LinePoint } from "./sale-line.ts";
-import { dollars, paceSentence, saleSample, dotSentence, typeSentence } from "./sale-sentences.ts";
+import { axisMoney, dollars, paceSentence, saleSample, dotSentence, typeSentence } from "./sale-sentences.ts";
 import { KIND_NAMES, placeDots, type SaleKind } from "./sale-dots.ts";
 import styles from "./CardValue.module.css";
 import { EmptyPhoto } from "../common/EmptyPhoto.tsx";
@@ -487,7 +487,7 @@ function TrendGraph({ value, settling, view, onView, mix, tcgplayer, firstEditio
     const low = sorted[Math.floor(sorted.length * 0.02)]!, high = sorted[Math.ceil(sorted.length * 0.98) - 1]!;
     // A short history can be less than 2% of the combined series. Always include the estimate, and every dot, in the scale.
     const daily = comparing ? shownDots.map(dot => dot.sale.price) : oursLine.map(point => point.price);
-    const [yMin, yMax, ticks] = niceScale(Math.max(0, Math.min(low, ...daily) * 0.9), Math.max(high, ...daily) * 1.1 || 1);
+    const [yMin, yMax, ticks] = niceScale(Math.max(0, Math.min(low, ...daily) * 0.97), Math.max(high, ...daily) * 1.03 || 1);
     const y = (price: number) => pad.top + plotH - (Math.min(Math.max(price, yMin), yMax) - yMin) / (yMax - yMin) * plotH;
     const path = (piece: DailyPrice[]) => piece.map(point => `${x(point.date)},${y(point.price)}`).join(" ");
     const dates = dateTicks(start, today, plotW);
@@ -640,16 +640,13 @@ export function combineHistories(histories: Partial<Record<ConditionCode, DailyP
 }
 // Round the axis ends to a tidy step, so ticks read $250, $500, $750 rather than $741.50.
 function niceScale(min: number, max: number): [number, number, number[]] {
-    const raw = (max - min) / 3 || 1, power = 10 ** Math.floor(Math.log10(raw));
-    const step = [1, 2, 2.5, 5, 10].map(factor => factor * power).find(candidate => candidate >= raw)!;
+    // Whole cents at least, so no two lines carry the same label on a cheap card.
+    const raw = Math.max((max - min) / 3 || 1, 0.01), power = 10 ** Math.floor(Math.log10(raw));
+    const step = (power < 0.1 ? [1, 2, 5, 10] : [1, 2, 2.5, 5, 10]).map(factor => factor * power).find(candidate => candidate >= raw)!;
     const low = Math.floor(min / step) * step, high = Math.ceil(max / step) * step;
     const ticks: number[] = [];
     for (let tick = low; tick <= high + step / 2; tick += step) ticks.push(Math.round(tick * 100) / 100);
     return [low, high, ticks];
-}
-function axisMoney(value: number) {
-    if (value >= 1000) return `$${(value / 1000).toLocaleString("en-US", { maximumFractionDigits: 1 })}k`;
-    return `$${value.toLocaleString("en-US", { maximumFractionDigits: value < 10 ? 2 : 0 })}`;
 }
 
 const FIRST_SALES = 8;

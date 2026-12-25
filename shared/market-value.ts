@@ -121,6 +121,8 @@ export interface PokescoutPrice {
     auction: { price: number; sales: number } | null;
     /** The day's TCGplayer-side market price that counted as one more sale. */
     market: number | null;
+    /** What it came to by itself, when it broke the order of the conditions and was moved to keep it. */
+    alone?: number;
 }
 
 export interface CardValue {

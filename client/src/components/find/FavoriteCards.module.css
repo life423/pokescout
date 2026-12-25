@@ -58,7 +58,7 @@
 @media (max-width: 46rem) {
     .grid { grid-template-columns: 1fr; gap: var(--space-2); }
 }
-/* Each favorite also opens its value, in gold: the color of money and value. The tag sits in the tile's corner, apart from the search tap. */
+/* Each favorite also opens its value, named in gold: the color of money and value. Its edge stays neutral, so a page of them doesn't outshine the search. The tag sits in the tile's corner, apart from the search tap. */
 .tile { position: relative; min-width: 0; display: grid; }
 .tile > .card { width: 100%; padding-right: 5rem; }
 .value {
@@ -68,12 +68,12 @@
     transform: translateY(-50%);
     min-height: var(--tap);
     padding: 0 var(--space-3);
-    border: 1px solid color-mix(in oklch, var(--section-value) 50%, transparent);
+    border: 1px solid var(--border-control);
     border-radius: var(--radius-pill);
-    background: color-mix(in oklch, var(--section-value) 9%, var(--surface));
+    background: var(--surface);
     color: var(--section-value);
     font-size: var(--text-sm);
     font-weight: 600;
     cursor: pointer;
 }
-.value:hover, .value:focus-visible, .value[aria-expanded="true"] { background: color-mix(in oklch, var(--section-value) 18%, var(--surface)); border-color: var(--section-value); }
+.value:hover, .value:focus-visible, .value[aria-expanded="true"] { background: color-mix(in oklab, var(--section-value) 18%, var(--surface)); border-color: var(--section-value); }

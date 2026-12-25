@@ -73,6 +73,8 @@ test("Any condition and slab selections do not receive a raw condition estimate"
 test("the answer carries our own price for a condition or grade, and none for Any", async () => {
     const own = await lookup([sale(1, 10), sale(2, 14), sale(3, 50, "NM")]);
     assert.deepEqual(own.pokescout, { price: 12, basis: "buy-it-now", salesUsed: 2, lastSale: "2026-12-19", estimated: true, auction: null, market: null });
+    // More sales say a Lightly Played copy goes for 12, so one cheaper Near Mint sale can't price Near Mint under it.
+    assert.deepEqual(await lookup([sale(1, 12), sale(2, 12), sale(3, 5, "NM")], { kind: "raw", condition: "NM" }).then(({ pokescout }) => [pokescout!.price, pokescout!.alone]), [12, 5]);
     const slab = await lookup([sale(2, 90, "PSA 8", { grader: "PSA", grade: "8" })], { kind: "graded", grader: "PSA", grade: "8", qualifier: null });
     assert.equal(slab.pokescout?.price, 90);
     assert.equal((await lookup([sale(1, 10)], { kind: "raw", condition: "any" })).pokescout, undefined);

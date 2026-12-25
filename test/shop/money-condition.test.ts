@@ -2,10 +2,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { assertCents, basisPoints, percent, roundDownClean, scaleDown, sum, usd } from "../../shared/shop/money.ts";
 import { bandLabel, bandName, conditionDoubt, normalizeGrade, orderedRange, sameBand } from "../../shared/shop/condition.ts";
+import { suggestOffer } from "../../shared/shop/offer.ts";
 import { photo, raw, slab } from "./fixtures.ts";
 
-test("offers round down to numbers people say: $1 under $50, $5 under $500, $10 above", () => {
-    const cases: [number, number][] = [[4999, 4900], [5000, 5000], [5499, 5000], [14580, 14500], [49999, 49500], [50000, 50000], [50999, 50000], [123456, 123000]];
+test("offers round down to numbers people say, in steps that grow with the price", () => {
+    const cases: [number, number][] = [[99, 95], [147, 125], [499, 475], [874, 850], [1999, 1950], [2099, 2000], [4999, 4900], [5000, 5000], [5499, 5000], [14580, 14500], [49999, 49500], [50000, 50000], [50999, 50000], [123456, 123000]];
     for (const [input, expected] of cases) assert.equal(roundDownClean(input), expected, `${input}`);
 });
 
@@ -14,6 +15,14 @@ test("an offer under a dollar keeps 5-cent steps instead of rounding to $0", () 
     assert.equal(roundDownClean(68), 65);
     assert.equal(roundDownClean(4), 0);
     assert.equal(roundDownClean(0), 0);
+});
+
+test("on a $10 card, bargaining harder still opens lower", () => {
+    const open = (["quick", "fair", "firm"] as const).map(stance => {
+        const result = suggestOffer({ bandLabel: "NM", doubt: "none", anyCondition: false, reference: { cents: 1016, estimated: true, salesUsed: 4 }, checked: false, buyNow: null, copiesForSale: 0, stance });
+        return result.ok && result.offer.openingCents;
+    });
+    assert.deepEqual(open, [900, 850, 800]);
 });
 
 test("money is formatted the way a shop says it and stays in whole cents", () => {

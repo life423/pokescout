@@ -11,7 +11,7 @@ const FEW = 11;
 
 const FaceDown = () => <CardBack className={`${styles.picture} ${styles.back}`} />;
 /** The card's own picture, or a card face down when there is none. */
-const Picture = ({ card }: { card: CardPrinting }) => card.image || card.missing
+export const Picture = ({ card }: { card: CardPrinting }) => card.image || card.missing
     ? <StockPhoto printing={{ catalogId: card.id, name: card.name, set: card.set, number: card.number || null, edition: null, finish: null }} where="search-choices" sources={[card.image]}
         className={styles.picture} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" fallback={<FaceDown />} />
     : <FaceDown />;
