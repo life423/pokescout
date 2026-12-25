@@ -4,8 +4,5 @@
 .form[data-section="value"] > :first-child { --section: var(--section-value); }
 .form button[type="submit"] { min-height: 54px; border-radius: 15px; }
 @media (max-width: 40rem) {
-    /* The cards sit above the button, in the corner. */
-    .form > [data-covers] { align-items: flex-end; min-height: 118px; }
-    .form > [data-covers] > :nth-child(2) { align-self: flex-start; }
     .form button[type="submit"] { min-width: 86px; min-height: 52px; padding-inline: 18px; }
 }

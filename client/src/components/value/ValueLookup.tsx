@@ -6,6 +6,7 @@ import { closeKeyboard } from "../../keyboard.ts";
 import { usePhone } from "../../phone.ts";
 import { SmartSearch } from "../common/SmartSearch.tsx";
 import { CameraCapture } from "./CameraCapture";
+import { ExpandScan, glide, ScanButton, useScanSize } from "./ScanButton";
 import { CardValueLookup } from "./ScanValue";
 import { NEAR_MINT, type ValueSuggestion } from "./CardValue";
 import type { ListedCard } from "../../../../shared/movers/types.ts";
@@ -31,6 +32,8 @@ export function ValueLookup({ initialQuery, initialCard, initialFound, start }: 
     const [camera, setCamera] = useState(false);
     const [scan, setScan] = useState<Scan | null>(null);
     const [scanner] = useState(canScanCards);
+    const [smallScan, setSmallScan] = useScanSize();
+    const ways = useRef<HTMLDivElement>(null);
     const phone = usePhone();
     const fileInput = useRef<HTMLInputElement>(null), cameraInput = useRef<HTMLInputElement>(null);
     const abort = useRef<AbortController | null>(null);
@@ -45,12 +48,13 @@ export function ValueLookup({ initialQuery, initialCard, initialFound, start }: 
         abort.current = controller;
         return controller;
     }
+    /** The first card on the page folds a big scan button; later ones change nothing about it. */
+    function glideIfOpening(change: () => void) { if (scanner && idle && !smallScan) glide(change); else change(); }
     async function find(input: string, card?: ListedCard) {
         const query = input.trim();
         if (!query) return;
         const controller = restart();
-        setScan(null);
-        setTyped({ phase: "finding", text: query });
+        glideIfOpening(() => { setScan(null); setTyped({ phase: "finding", text: query }); });
         const id = ++searches.current, show = (result: CardFind) => setTyped({ phase: "done", text: query, result, id });
         try { show(await findCardForValue(query, controller.signal, card, show)); }
         catch (reason) { if (!controller.signal.aborted) setTyped({ phase: "failed", text: query, card, error: reason instanceof Error ? reason.message : "That card couldn't be found. Try again." }); }
@@ -61,9 +65,9 @@ export function ValueLookup({ initialQuery, initialCard, initialFound, start }: 
     }
     async function read(photo: CardPhoto) {
         setCamera(false);
+        setText("");
         const controller = restart();
-        setTyped(null);
-        setScan({ phase: "reading", photo });
+        glideIfOpening(() => { setTyped(null); setScan({ phase: "reading", photo }); });
         const show = (result: CardScanResult) => setScan({ phase: "done", photo, result });
         try { show(await scanCardForValue(photo.dataUrl, controller.signal, show)); }
         catch (reason) { if (!controller.signal.aborted) setScan({ phase: "failed", photo, error: reason instanceof Error ? reason.message : "The card couldn't be read. Try again." }); }
@@ -80,6 +84,10 @@ export function ValueLookup({ initialQuery, initialCard, initialFound, start }: 
     const found = typed?.phase === "done" ? typed.result : null;
     const scanSuggestions: ValueSuggestion[] = scanned?.target ? [{ label: `From photo · ${targetLabel(scanned.target)}`, target: scanned.target }] : [];
     const idle = !typed && !scan && !initialQuery;
+    // Once a card is on the page its price leads, so the scan button is small there whatever the person chose for the start.
+    const small = smallScan || !idle;
+    // The field keeps the whole row when the scan button is small, so the two buttons share its right end: Check while there are new words to look up, Scan the rest of the time.
+    const typing = !!text.trim() && text.trim() !== typed?.text;
     return <section className={styles.lookup} aria-labelledby="value-title">
         <input ref={fileInput} type="file" accept="image/*" hidden onChange={event => { void picked(event.target.files); event.target.value = ""; }} />
         <input ref={cameraInput} type="file" accept="image/*" capture="environment" hidden onChange={event => { void picked(event.target.files); event.target.value = ""; }} />
@@ -91,13 +99,10 @@ export function ValueLookup({ initialQuery, initialCard, initialFound, start }: 
             <p className={styles.lede}>{scanner && phone ? "Scan it or type it to see what it's worth." : scanner ? "Scan or type a card to see what it's worth."
                 : "Type a name, set, card number or nickname to see what it's worth."}</p>
         </header>
-        <div className={styles.ways}>
-            {scanner && <button type="button" className={styles.scan} onClick={startScan}>
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2" /><rect x="8.5" y="7" width="7" height="10" rx="1.2" /></svg>
-                <span><strong>{scan ? "Scan another card" : "Scan a card"}</strong><small>Hold it in the frame; the photo takes itself</small></span>
-            </button>}
+        <div ref={ways} className={styles.ways} data-scan={scanner ? small ? "small" : "big" : undefined} data-typing={typing || undefined}>
+            {scanner && <ScanButton small={small} again={!!scan} onScan={startScan} onMinimize={() => setSmallScan(true)} />}
             <SmartSearch text={text} onText={setText} section="value" label="Card" conditions editions onSearch={query => { closeKeyboard(); setText(query); void find(query); }}
-                placeholder={scanner ? "Or type it: moonbreon" : "Try Blastoise Base Set PSA 9"}>
+                placeholder={scanner && small ? "Type a card, or scan it" : scanner ? "Or type it: moonbreon" : "Try Blastoise Base Set PSA 9"}>
                 {() => <button type="submit" className={styles.submit} disabled={typed?.phase === "finding"} aria-busy={typed?.phase === "finding" || undefined}>{typed?.phase === "finding" ? "Finding…" : <>Check<span className={styles.wide}> value</span></>}</button>}
             </SmartSearch>
         </div>
@@ -125,6 +130,7 @@ export function ValueLookup({ initialQuery, initialCard, initialFound, start }: 
         {scanned && (scanned.options.length
             ? <CardValueLookup remember key={scanned.id} scanId={scanned.id} card={reading!} preset={scanned.options} suggestions={scanSuggestions} editionFromPhoto={reading!.firstEdition || reading!.shadowless !== null} />
             : <p className={styles.hint}>That card isn't in the price catalog. Try typing its name and set instead.</p>)}
+        {idle && scanner && smallScan && <ExpandScan onExpand={() => { setSmallScan(false); ways.current?.querySelector("button")?.focus({ preventScroll: true }); }} />}
         {idle && start}
     </section>;
 }

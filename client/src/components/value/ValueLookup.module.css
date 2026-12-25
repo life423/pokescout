@@ -7,12 +7,13 @@
 .lede { color: var(--text-soft); font-size: clamp(var(--text-md), .4vw + .9rem, 1.1875rem); line-height: 1.5; }
 .ways { display: grid; gap: var(--space-3); }
 
+:global(:root[data-glide]) .ways > form { view-transition-name: scan-search; }
 .submit { flex: none; min-height: 60px; padding: 0 var(--space-6); border: 0; border-radius: var(--radius-card);
     background: var(--primary); color: var(--on-primary); font: inherit; font-size: var(--text-md); font-weight: 750; cursor: pointer; }
 .submit:hover:not(:disabled) { background: var(--primary-hover); }
-/* Beside the scan button, which leads on phones, this one steps back to an outline. */
-.scan + form .submit:not([aria-busy="true"]) { background: transparent; color: var(--text); box-shadow: inset 0 0 0 1px var(--border-control); }
-.scan + form .submit:hover:not(:disabled) { background: var(--surface-hover); }
+/* One filled button at a time: under the big scan box this one steps back to an outline. */
+.ways[data-scan="big"] .submit:not([aria-busy="true"]) { background: transparent; color: var(--text); box-shadow: inset 0 0 0 1px var(--border-control); }
+.ways[data-scan="big"] .submit:hover:not(:disabled) { background: var(--surface-hover); }
 .submit:disabled { opacity: .5; cursor: default; }
 /* While a card is being found the button fills with gold instead of greying out. */
 .submit[aria-busy="true"] { position: relative; isolation: isolate; overflow: hidden; opacity: 1; background: color-mix(in oklch, var(--section-value) 22%, var(--surface)); color: var(--section-value); }
@@ -27,15 +28,6 @@
 .hint { color: var(--text-muted); font-size: var(--text-sm); }
 .problem { color: var(--error-text); font-size: var(--text-md); }
 
-/* Phones and tablets only: the scan button leads, big, in thumb reach. It is the page's one filled button. */
-.scan { display: flex; align-items: center; gap: var(--space-4); width: 100%; min-height: 76px; padding: var(--space-3) var(--space-5); border: 0;
-    border-radius: var(--radius-card); background: var(--primary); color: var(--on-primary); font: inherit; text-align: left; cursor: pointer; }
-.scan:hover { background: var(--primary-hover); }
-.scan:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.scan svg { flex: none; width: 34px; height: 34px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-.scan span { display: grid; gap: 2px; }
-.scan strong { font-size: var(--text-lg); font-weight: 750; letter-spacing: -.01em; }
-.scan small { font-size: var(--text-sm); }
 .scanned { display: flex; gap: var(--space-3); align-items: center; padding: var(--space-3); border-radius: var(--radius-control); background: var(--surface-panel); }
 .scanned img { flex: none; width: 56px; aspect-ratio: 63 / 88; object-fit: cover; border-radius: 4px; }
 .reading { font-weight: 700; }
@@ -47,3 +39,11 @@
     .submit { min-height: 52px; padding: 0 var(--space-4); }
 }
 .wide { white-space: pre; } @media (max-width: 40rem) { .wide { display: none; } }
+
+/* With a small scan button the box has the whole row to type in, and one button sits inside its right end. */
+.ways[data-scan="small"] { --inset: 14px; position: relative; }
+.ways[data-scan="small"] > form > :first-child { padding-right: calc(72px + var(--inset)); }
+.ways[data-scan="small"] > :first-child, .ways[data-scan="small"] .submit { position: absolute; z-index: 1; top: var(--inset); right: var(--inset); width: 64px; }
+.ways[data-scan="small"] .submit { min-width: 0; min-height: 48px; padding: 0; border-radius: var(--radius-control); font-size: var(--text-sm); }
+.ways[data-scan="small"] .wide, .ways[data-scan="small"]:not([data-typing]) .submit, .ways[data-scan="small"][data-typing] > :first-child { display: none; }
+@media (max-width: 40rem) { .ways[data-scan="small"] { --inset: 6px; } }
