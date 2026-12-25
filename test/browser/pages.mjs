@@ -80,7 +80,7 @@ test("every page names itself in the browser tab, and a phone's tabs never cover
     await clear("Flip's list", page.locator("button[data-card], [data-card]").last());
     // Flip's lit tab goes back to its start page, and Back returns to the list.
     await tabs.getByRole("button", { name: "Flip" }).tap();
-    await page.getByRole("heading", { level: 3, name: "Or start with a set" }).waitFor();
+    await page.getByRole("heading", { level: 3, name: "Or start here" }).waitFor();
     assert.equal(new URL(page.url()).searchParams.get("q"), null);
     await page.goBack();
     await page.getByRole("heading", { level: 1, name: /flips in/ }).waitFor();
