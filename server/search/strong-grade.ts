@@ -239,6 +239,10 @@ export function createStrongGrader(overrides: Partial<typeof live> = {}, everyPh
             if (wanted && normalizeCardNumber(wanted)?.number != null) {
                 const { agrees, printed, enlarged } = await numberAgrees(saved.review, wanted, numbers, photos, url => charged(searchId, listingId, () => deps.number(url, signal)));
                 if (printed || !numbers.length) console.info("strong-grade-number", { searchId, listingId, wanted, numbers, enlarged, printed, agrees });
+                // The catalog's one finish or set stood in for what the photos or the seller say. That holds only with a number read without the title.
+                const assumed = saved.review.observations.some(item => item.supersededByCatalog) ||
+                    saved.review.resolvedIdentity?.some(item => item.field === "set" && item.source === "catalog" && item.sellerCorrections.length > 0);
+                if (assumed && !numbers.length && !enlarged?.length) return ungraded("number-unread");
                 if (!agrees && printed) return await deps.save(searchId, saved.criteria, anotherNumber(saved.review, printed));
             }
             const review = { ...withStrongGrade(saved.review, saved.criteria, assessment, photos), strongGradePhotos: [...photos] };

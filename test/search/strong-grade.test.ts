@@ -199,14 +199,15 @@ test("a copy that looks near mint from its front and back is graded again from a
 
 test("a copy whose printed number isn't the searched one is another card, whatever the seller and the first check say", async () => {
     // Jolteon 4/64, December 24: an ordinary 20/64 sold as the holo 4/64 became the best deal. The full check had repeated the title's number.
-    const listed = { ...checked(), photos: [...checked().photos, { index: 3, url: "corner.jpg" }], reviewedPhotoCount: 3,
+    const original = { ...checked(), photos: [...checked().photos, { index: 3, url: "corner.jpg" }], reviewedPhotoCount: 3,
         observations: [{ field: "number", value: "58/102", source: "photo", photoIndex: 3, evidence: "58/102", relation: "supports" }] } as ListingReview;
-    const run = async (read: string | null, enlarged: Record<string, string | null> = {}) => {
+    const run = async (read: string | null, enlarged: Record<string, string | null> = {}, listed: ListingReview = original) => {
         const looked: string[] = [];
         const result = await createStrongGrader({ read: async () => ({ criteria: criteria(), review: listed }), save: async (_id, _criteria, value) => value,
             images: (async (urls: string[]) => urls.map(url => ({ url, dataUrl: url }))) as never,
             number: async url => { looked.push(url); return enlarged[url] ?? null; },
             grade: (async () => ({ status: "graded", card: { name: "Pikachu", number: read, set: null }, assessment: reading("lightly-played", 6, "moderate") })) as never })(searchId, listed.listingId, signal);
+        if (!result) return { looked, right: null };
         return { looked, right: confirmedCard(result!, criteria()), graded: result!.strongGrade === true, triage: result!.identityTriage, summary: result!.summary, number: result!.observations[0]!.value };
     };
     for (const read of ["58/102", "058/102", "58"]) {
@@ -226,6 +227,14 @@ test("a copy whose printed number isn't the searched one is another card, whatev
     assert.equal((await run(null, { "corner.jpg": "60/64" })).right, false);
     assert.equal((await run(null)).right, true, "a number too small to read says nothing against the copy");
     assert.equal((await run(null, { "front.jpg": "58/102" })).right, true);
+    // The catalog settled its finish or set by that number, so somebody has to read it without the title.
+    const finish = { ...original, observations: [...original.observations, { field: "finish", value: "non-holo", source: "photo", photoIndex: 1, evidence: "No foil", relation: "inconclusive", supersededByCatalog: true }] } as ListingReview;
+    const set = { ...original, resolvedIdentity: [...(original.resolvedIdentity ?? []).filter(item => item.field !== "set"), { field: "set", value: "Base Set", source: "catalog", photoIndices: [1], evidence: "Catalog", sellerCorrections: ["Set: Jungle"] }] } as ListingReview;
+    for (const assumed of [finish, set]) {
+        assert.equal((await run(null, {}, assumed)).right, null, "no grade while nobody can read the number");
+        assert.equal((await run(null, { "front.jpg": "58/102" }, assumed)).right, true);
+        assert.equal((await run("58/102", {}, assumed)).right, true);
+    }
 });
 
 test("a graded copy is graded again from all its photos when asked, once", async () => {
