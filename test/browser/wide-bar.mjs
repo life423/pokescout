@@ -7,7 +7,6 @@ test("Large screens show every page in the bar with no menu; smaller ones keep t
     const server = await fixtureServer(t);
     const browser = await chromium.launch({ channel: "chrome" });
     t.after(() => browser.close());
-    // The Sniper page sends 127.0.0.1 to localhost, for eBay's sign-in return.
     const origin = server.resolvedUrls.local[0].replace("127.0.0.1", "localhost");
     const page = await browser.newPage({ viewport: { width: 2560, height: 1300 }, reducedMotion: "reduce" });
     page.setDefaultTimeout(5000);
@@ -43,7 +42,7 @@ test("Large screens show every page in the bar with no menu; smaller ones keep t
     const place = () => page.locator("header nav").evaluateAll(navs => navs.map(nav => Math.round(nav.getBoundingClientRect().x)));
     const before = await place();
     assert.equal(await menu.count(), 0);
-    for (const [bar, name] of [[pages, "Check value"], [pages, "Flip a card"], [pages, "Movers"], [pages, "Grade a card"], [pages, "Sniper"], [tools, "Recent cards"], [tools, "Admin"], [pages, "Find a card"]]) {
+    for (const [bar, name] of [[pages, "Check value"], [pages, "Flip a card"], [pages, "Movers"], [pages, "Grade a card"], [tools, "Recent cards"], [tools, "Admin"], [pages, "Find a card"]]) {
         await bar.getByRole("button", { name, exact: true }).click();
         await bar.locator('[aria-current="page"]', { hasText: name }).waitFor();
         assert.equal(await page.locator('header [aria-current="page"]').count(), 1, name);
@@ -53,14 +52,14 @@ test("Large screens show every page in the bar with no menu; smaller ones keep t
     assert.ok(await pages.evaluate(nav => Math.abs(nav.getBoundingClientRect().bottom - parseFloat(getComputedStyle(nav, "::after").bottom) - nav.closest("header").getBoundingClientRect().bottom)) <= 0.5, "the lit line is on the header's edge");
     const iconColor = name => pages.getByRole("button", { name, exact: true }).locator("svg").evaluate(svg => getComputedStyle(svg).color);
     const open = await iconColor("Find a card"), hovered = new Set([open]);
-    for (const name of ["Check value", "Flip a card", "Movers", "Grade a card", "Sniper"]) {
+    for (const name of ["Check value", "Flip a card", "Movers", "Grade a card"]) {
         const quiet = await iconColor(name);
         await pages.getByRole("button", { name, exact: true }).hover();
         const lit = await iconColor(name);
         assert.notEqual(lit, quiet, `${name} lights up`);
         hovered.add(lit);
     }
-    assert.equal(hovered.size, 6, "every page has its own color");
+    assert.equal(hovered.size, 5, "every page has its own color");
     await tools.getByRole("button", { name: "Settings" }).click();
     const drawer = page.getByRole("dialog", { name: "Settings" });
     await drawer.getByText("tester@example.com").waitFor();
@@ -76,7 +75,9 @@ test("Large screens show every page in the bar with no menu; smaller ones keep t
         const wide = width >= 1280;
         await (wide ? tools : menu).waitFor();
         assert.equal(await menu.count(), wide ? 0 : 1, `menu at ${width}`);
-        assert.equal(await pages.getByRole("button", { name: "Sniper" }).count(), wide ? 1 : 0, `Sniper at ${width}`);
+        if (!wide) await menu.click();
+        assert.equal(await page.getByText(/snip/i).count(), 0, `the hidden Sniper shows at ${width}`);
+        if (!wide) await page.keyboard.press("Escape");
         const { overflow, height } = await page.evaluate(() => ({ overflow: document.documentElement.scrollWidth - innerWidth, height: document.querySelector("header").offsetHeight }));
         assert.ok(overflow <= 0, `sideways scroll at ${width}`);
         // The words are in the bar wherever they fit; narrower, the menu has them.

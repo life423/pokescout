@@ -63,11 +63,13 @@ test("every page names itself in the browser tab, and a phone's tabs never cover
     assert.equal(await page.evaluate(() => window.sameLoad), true);
     await page.goBack();
     await titled("Movers");
-    // Sniper opens only on the address eBay returns to, so it isn't opened here.
     await page.getByRole("button", { name: "Menu", exact: true }).tap();
     assert.equal(await page.getByRole("button", { name: /training/i }).count(), 0, "the photo labeling tool is in no menu");
     await page.getByRole("button", { name: "Admin", exact: true }).tap();
     await titled("Admin");
+    // The hidden Sniper's old address opens Find a card.
+    await open("?view=sniper");
+    await titled("Find a card");
     // The labeling tool still opens at its own address.
     await open("?view=training");
     await titled("Training photos");

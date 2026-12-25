@@ -2,6 +2,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { PageBoundary } from "./components/common/PageBoundary";
+import { SNIPER_SHOWN } from "./sniper/shown.ts";
 import "./styles/tokens.css";
 import "./styles/base.css";
 
@@ -11,7 +12,7 @@ const ebayReturnNotice = ebayResult === "declined" ? "You declined the eBay conn
     : ebayResult === "failed" ? "eBay sign-in could not finish. You can start again below." : undefined;
 if (ebayResult !== null) {
     url.searchParams.delete("ebay_connection");
-    url.searchParams.set("view", "sniper");
+    if (SNIPER_SHOWN) url.searchParams.set("view", "sniper");
     history.replaceState(history.state, "", url);
 }
 const signInResult = url.searchParams.get("signin");
