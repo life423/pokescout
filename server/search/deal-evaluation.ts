@@ -17,7 +17,7 @@ import { runDealSelectionStructured, STRONGER_VERIFY } from "../ai/text.ts";
 import { aiSpendingFailure, SearchCostLimitError } from "../ai/spending.ts";
 import { withAiUsageContext } from "../ai/usage-context.ts";
 import { ambiguousGalleryIds, getCurrentOfferDetails, getFinalistDetails, OFFER_QUOTE_MAX_AGE_MS, SUMMARY_MAX_AGE_MS, searchSummaryDetails, type ListingDetails } from "../ebay/listings.ts";
-import { gradeEveryPhoto, sawEveryPhoto, sellerWordsAllow } from "./strong-grade.ts";
+import { damagingWords, gradeEveryPhoto, sawEveryPhoto, sellerWordsAllow } from "./strong-grade.ts";
 import { observedCrease, recommendable } from "./listing-condition.ts";
 import { pickWording } from "./pick-wording.ts";
 import { replayIgnoresCacheAge, replaySavedAiOnly } from "../lib/dev-replay.ts";
@@ -160,7 +160,7 @@ function leftOutReason({ details, review }: Candidate, criteria: Required<CardSe
     if (criteria.grader === "raw") {
         const { confidence, coverage } = review.conditionAssessment ?? {};
         if (!recommendable(review)) return `unsure grade: confidence ${confidence}, front ${coverage?.front}, back ${coverage?.back}`;
-        if (!sellerWordsAllow(details, review)) return "seller's words";
+        if (!sellerWordsAllow(details, review)) return `seller's words: ${damagingWords([details.title, ...details.conditionNotes])}`;
     }
     if (!supportedReview(review, criteria, true)) return "photo check";
     const { excluded, reasons } = inspectDetailsForReview(details, criteria, now, review.resolvedIdentity, photosShowNoStamp(review.printingAssessment, review.photos));
@@ -857,6 +857,10 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                 });
             }
             result.omittedAlternativeCount = selected.omittedAlternatives + redundant.size;
+            // What each compared copy cost and was graded, so a cheaper copy that wasn't picked can be explained later.
+            if (criteria.grader === "raw") console.info("final-comparison", JSON.stringify({ searchId, copies: pool.map(row => ({ id: row.details.id, total: row.review.refreshedTerms!.total,
+                psa: gradeOf(row), cgc: cgcGradeOf(row), ...(row.review.backBorderRisk && { backEdge: "hard to see" }),
+                pick: result.recommendations.findIndex(pick => pick.listingId === row.details.id) + 1 || undefined })) }));
             result.status = result.recommendations.length ? "complete" : "insufficient-evidence";
             result.notice = result.recommendations.length ? "These picks compare the supported condition and current total of the checked offers. This is a relative buying choice within the search sample, not a resale valuation."
                 : "No matching offers passed the final price and availability check.";

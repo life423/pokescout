@@ -38,11 +38,13 @@ export class SearchCostLimitError extends AiSearchAllowanceError {
 
 // Preparation and the resulting listing search share one ledger entry.
 // All ceilings are cumulative, including outstanding reservations.
-export type SearchSpendStage = "prepare" | "review" | "verify" | "compare" | "chat" | "grade" | "value" | "titles";
+export type SearchSpendStage = "prepare" | "review" | "verify" | "best-deal" | "compare" | "chat" | "grade" | "value" | "titles";
 export const STAGE_CEILINGS = {
     prepare: 0.01,
     review: 0.20,
     verify: 0.23,
+    // All the photos of the copy about to be shown as the best deal: up to this, or a Find search's own dollar less the same margin.
+    "best-deal": 0.235,
     compare: 0.25,
     chat: 0.25,
     // One in-person photo grade (its own ledger entry): 2 to 3 cents in practice, but up to about 15 is set aside first.
@@ -75,10 +77,13 @@ export const RAW_REVIEW_CAP_USD = STAGE_CEILINGS.review;
 /** An ungraded Find search may cost up to this while its time limit is off (December 23 decision),
  * so one with hundreds of listings can check them all. The goal is still 25 cents. */
 export const FIND_SEARCH_CAP_USD = 1;
-export const FIND_REVIEW_CAP_USD = FIND_SEARCH_CAP_USD - (RAW_SEARCH_HARD_CAP_USD - RAW_REVIEW_CAP_USD);
-/** The saved scope decides, so later chat and other processes keep the search's own limit. */
-const rawCapFor = (account: Account | undefined, photo = false) => account?.buyNow && account.rawSearch && !account.learning
-    ? photo ? FIND_REVIEW_CAP_USD : FIND_SEARCH_CAP_USD : photo ? RAW_REVIEW_CAP_USD : RAW_SEARCH_HARD_CAP_USD;
+/** The saved scope decides, so later chat and other processes keep the search's own limit. Photo work stops a little
+ * earlier, to leave room for the final comparison. */
+const rawCapFor = (account: Account | undefined, stage?: SearchSpendStage) => {
+    const cap = account?.buyNow && account.rawSearch && !account.learning ? FIND_SEARCH_CAP_USD : RAW_SEARCH_HARD_CAP_USD;
+    return money(stage === "review" || stage === "verify" ? cap - (RAW_SEARCH_HARD_CAP_USD - RAW_REVIEW_CAP_USD)
+        : stage === "best-deal" ? cap - (RAW_SEARCH_HARD_CAP_USD - STAGE_CEILINGS["best-deal"]) : cap);
+};
 // USD per million tokens for the models this app calls.
 const RATES: Record<string, { input: number; cached: number; write: number; output: number }> = {
     "gpt-5.4-mini": { input: 0.75, cached: 0.075, write: 0.75, output: 4.5 },
@@ -121,7 +126,7 @@ export function aiTier(): AiTier {
  * An explicitly configured Flex run keeps its usual fallback behavior. */
 export function requestTier(context: AiUsageContext, stage?: SearchSpendStage): AiTier {
     const tier = aiTier();
-    return tier === "fast" && (stage === "grade" || context.rawSearch && (stage === "review" || stage === "verify" || stage === "compare")) ? "standard" : tier;
+    return tier === "fast" && (stage === "grade" || context.rawSearch && (stage === "review" || stage === "verify" || stage === "best-deal" || stage === "compare")) ? "standard" : tier;
 }
 // "batch" is OpenAI's Batch API (overnight pre-grading): half the standard price.
 const TIER_PRICE: Record<string, number> = { flex: 0.5, batch: 0.5, priority: 2, fast: 2 };
@@ -375,8 +380,7 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now,
             const processing = (body as { service_tier?: string }).service_tier === "default" ? requestTier(context, stage) : aiTier();
             const estimate = raw || stage === "prepare" ? reserveRawRequestUsd(body, countedInputTokens, processing) : baseEstimate;
             const projected = money(current.spentUsd + current.heldUsd + estimate);
-            const photo = stage === "review" || stage === "verify";
-            const rawCap = rawCapFor(current, photo);
+            const rawCap = rawCapFor(current, stage);
             // A graded Find search keeps its 25 cent limit when the stage ceilings below are off.
             if ((raw || stage === "prepare" || current.buyNow) && projected > rawCap) {
                 if (wait && current.heldUsd > 0 && money(current.spentUsd + estimate) <= rawCap) throw new WaitForHolds();

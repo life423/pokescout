@@ -281,7 +281,7 @@ export function userPhotoGradeBody(request: VisualRequest): Record<string, unkno
 }
 export function runUserPhotoGrade(request: VisualRequest, signal?: AbortSignal, onSettled?: (receipt: GradeReceipt) => void,
     /** Whether a saved answer is worth reusing. An unreadable one would otherwise answer every retry of the same photos. */
-    usable?: (output: unknown) => boolean, stage: "grade" | "verify" = "grade"): Promise<unknown> {
+    usable?: (output: unknown) => boolean, stage: "grade" | "verify" | "best-deal" = "grade"): Promise<unknown> {
     return runStructured(userPhotoGradeBody(request), "user-photo-grade:v1", "Grade card photo", "Photo grade", stage, signal, sqlAiDispatch, onSettled, usable);
 }
 
