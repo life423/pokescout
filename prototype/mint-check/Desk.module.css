@@ -77,3 +77,4 @@
     .desk { --under: calc(12rem * var(--k) + var(--gap)); }
     .why ul { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
+@media (min-width: 2200px) and (max-height: 1260px) and (min-aspect-ratio: 1 / 1) { .desk { --k: 1.05; } }
