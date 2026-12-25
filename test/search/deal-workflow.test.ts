@@ -612,7 +612,7 @@ function regraded(f: ReturnType<typeof harness>, grades: (readonly [ConditionAss
     f.services.regrade = async row => {
         asked.push(row.id);
         const answer = grades[f.rows.findIndex(item => item.id === row.id)], review = f.completed[row.id]!.result!;
-        return answer ? withStrongGrade(review, criteria, { ...review.conditionAssessment!, condition: answer[0], grade: answer[1], cgcGrade: answer[1] + 0.5, findings:
+        return answer ? withStrongGrade(review, criteria, { ...review.conditionAssessment!, condition: answer[0], grade: answer[1], cgcGrade: answer[1] + 0.5, coverage: { front: true, back: true, surface: true }, findings:
             (["front", "back", "corners", "edges", "surface"] as const).map(area => ({ area, severity: area === "corners" && answer[1] < 7 ? "moderate" as const : "none-visible" as const, detail: "Seen", photoIndices: [area === "back" ? 2 : 1] })) }, [1, 2]) : null;
     };
     return asked;
@@ -1600,6 +1600,20 @@ test("a copy the grader finds to be another card is no pick and settles nothing"
     assert.equal(asked.filter(id => id === wrong.id).length, 1, "and is graded once");
     assert.ok(!outcome.evaluation!.evaluatedListingIds.includes(wrong.id));
     assert.ok(outcome.evaluation!.evaluatedListingIds.length >= 5);
+});
+
+test("a grade the grader wasn't sure of doesn't spare the dearer copies theirs", async () => {
+    // Such a copy can't be a pick. Counted as a match, it hid the dearer copies that can.
+    const f = harness(Array.from({ length: 20 }, () => card())), criteria = exact(card());
+    f.rows.forEach((row, i) => { row.price = row.total = 60 + i; });
+    const asked = regraded(f, f.rows.map(() => ["near-mint", 8]), criteria), grade = f.services.regrade!, unsure = new Set(f.rows.slice(0, 5).map(row => row.id));
+    f.services.regrade = async (...args) => {
+        const review = await grade(...args);
+        return unsure.has(args[0].id) ? { ...review!, conditionAssessment: { ...review!.conditionAssessment!, confidence: "low" } } : review;
+    };
+    const outcome = await runDealWorkflow(f.data, criteria, f.services, f.events, new AbortController().signal);
+    assert.ok(f.rows.slice(0, 5).every(row => asked.includes(row.id)));
+    assert.ok(outcome.evaluation!.evaluatedListingIds.filter(id => !unsure.has(id)).length >= 5, "five copies that can be picks are graded");
 });
 
 test("only as many copies without a delivery cost are fully checked as the lookups can choose from", async () => {

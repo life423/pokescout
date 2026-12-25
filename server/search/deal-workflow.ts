@@ -11,6 +11,7 @@ import { claimsFirstEdition, foreignLanguageTitle, numberInTitle, titleNumberCon
 import { titleNamesOtherCard } from "./title-screen.ts";
 import { DELIVERY_LOOKUP_CAP } from "../ebay/search-budget.ts";
 import { byProspect, expected, missed, onlyOneCondition, PICKS_WANTED, prospect, rival, settled, type Prospect, type Rival } from "./grade-need.ts";
+import { recommendable } from "./listing-condition.ts";
 import { confirmedCard, sellerNamesDamage, STRONG_GRADE_WORKERS } from "./strong-grade.ts";
 
 /** Title hints affect scheduling only. Copies whose titles name the requested early print go first, at any price in range.
@@ -272,7 +273,8 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         rivals.delete(listing.id); ungraded.delete(listing.id);
         if (graded || !readyToGrade(listing)) return;
         const review = reviews[listing.id]!.result!;
-        if (review.strongGrade) rivals.set(listing.id, rival(review, outlook(listing).cents, criteria));
+        // A grade the grader wasn't sure of never becomes a pick, so it settles nothing for the other copies either.
+        if (review.strongGrade) { if (recommendable(review)) rivals.set(listing.id, rival(review, outlook(listing).cents, criteria)); }
         else if (!gradeTried.has(listing.id)) ungraded.set(listing.id, listing);
     };
     const recordAll = () => all.forEach(record);

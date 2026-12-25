@@ -6,6 +6,7 @@ import type { ListingDetails } from "../ebay/listings.ts";
 import { identifiers } from "../ebay/deletion-notice.ts";
 import type { ConditionAssessment, ListingReview } from "../../shared/listing-review.ts";
 import type { PhotoGradeResult } from "../../shared/photo-grade.ts";
+import { recommendable } from "../search/listing-condition.ts";
 import { dbSettings } from "./config.ts";
 import { purgeHistory } from "./history.ts";
 import { startDatabase } from "./index.ts";
@@ -77,6 +78,8 @@ export function decision(review: ListingReview | undefined, dropped: boolean, sk
     if (review.verdict === "conflicting-evidence" || review.identityTriage === "rejected") return "rejected";
     if (review.analysisOutcome === "invalid-response" || review.analysisOutcome === "no-usable-photos") return review.analysisOutcome;
     if (review.refreshedTerms?.total === null) return lookedUp === false ? "no-lookup" : "no-quote"; // never asked for, or asked for and not given
+    // The strong grader saw too little to be sure, so the copy was left out of the comparison.
+    if (review.eligibleForComparison && review.strongGrade && !recommendable(review)) return "unsure-grade";
     return review.eligibleForComparison ? "not-picked" : review.reviewStage === "condition" ? "condition" : "identity";
 }
 

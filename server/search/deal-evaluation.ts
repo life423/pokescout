@@ -18,7 +18,7 @@ import { aiSpendingFailure, SearchCostLimitError } from "../ai/spending.ts";
 import { withAiUsageContext } from "../ai/usage-context.ts";
 import { ambiguousGalleryIds, getCurrentOfferDetails, getFinalistDetails, OFFER_QUOTE_MAX_AGE_MS, SUMMARY_MAX_AGE_MS, searchSummaryDetails, type ListingDetails } from "../ebay/listings.ts";
 import { sellerWordsAllow } from "./strong-grade.ts";
-import { observedCrease, unresolvedPhotoFold } from "./listing-condition.ts";
+import { observedCrease, recommendable } from "./listing-condition.ts";
 import { pickWording } from "./pick-wording.ts";
 import { replayIgnoresCacheAge, replaySavedAiOnly } from "../lib/dev-replay.ts";
 import { EbayAuthenticationError, ebayRateLimited } from "../ebay/api.ts";
@@ -117,16 +117,6 @@ function input(value: unknown) {
         value.listingIds.some(id => typeof id !== "string" || !/^v1\|\d{9,15}\|0$/.test(id)) || new Set(value.listingIds).size !== value.listingIds.length)
         throw new SearchInputError("Choose reviewed listings from the same current search to compare.");
     return { searchId: value.searchId as string, criteria: parseCardSearch(value.criteria), listingIds: value.listingIds as string[] };
-}
-/** A raw copy is recommended only when Phase 2 could see what it graded. Others stay among the checked copies. */
-export function recommendable(review: ListingReview): boolean {
-    const assessment = review.conditionAssessment;
-    if (!assessment || assessment.confidence === "low" || !assessment.coverage.front || !assessment.coverage.back) return false;
-    // A specifically unresolved fold is a purchase risk even without a
-    // mirrored mark. Generic glare and moving reflections aren't folds.
-    if (unresolvedPhotoFold(assessment)) return false;
-    const seen = (area: string) => assessment.findings.some(finding => finding.area === area && finding.severity !== "unassessable");
-    return seen("corners") || seen("edges");
 }
 /** The photo and seller checks a copy must pass to be shown, apart from its offer and quote.
  * The auctions search (server/auctions) shows an auction only when it passes these too. */

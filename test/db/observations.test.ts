@@ -59,6 +59,10 @@ test("a missed listing is not grouped with a reviewed alternative", () => {
     assert.equal(decision({ ...review, refreshedTerms: { total: null } } as ListingReview, false, undefined, false), "no-lookup");
     assert.equal(decision(review, true), "finalist-dropped");
     assert.equal(decision({ ...review, eligibleForComparison: true }, false), "not-picked");
+    const graded = (confidence: string) => ({ ...review, eligibleForComparison: true, strongGrade: true, conditionAssessment: { condition: "lightly-played", grade: 6, confidence, summary: "Seen",
+        coverage: { front: true, back: true, surface: true }, findings: [{ area: "corners", severity: "minor", detail: "Seen", photoIndices: [1] }] } }) as unknown as ListingReview;
+    assert.equal(decision(graded("medium"), false), "not-picked");
+    assert.equal(decision(graded("low"), false), "unsure-grade");
 });
 test("a SQL failure never reaches callers or strands later batches", async () => {
     const writes: Observation[][] = [];
