@@ -125,8 +125,8 @@ test("Check value shows printing choices first and fills in their pictures witho
         const shot = async name => { if (process.env.POKESCOUT_UI_AUDIT === "1") await page.screenshot({ path: `output/late-photos-${name}-${width}.png` }); };
         const search = async (text, options) => {
             await page.evaluate(() => { window.line = undefined; });
-            await page.getByRole("combobox", { name: "Card" }).fill(text);
-            await page.getByRole("combobox", { name: "Card" }).press("Enter");
+            await page.getByRole("textbox", { name: "Card", exact: true }).fill(text);
+            await page.getByRole("textbox", { name: "Card", exact: true }).press("Enter");
             await page.waitForFunction(() => window.line);
             await page.evaluate(value => window.line(value), { found: { input: text, options, target: null, notes: [], truncated: false } });
         };

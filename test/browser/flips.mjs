@@ -73,7 +73,7 @@ test("Flip a card searches, opens cards, tries prices, keeps goals and fits ever
     const needed = page.getByText("Type a set or a card first.");
     await page.getByRole("button", { name: "Find flips" }).click({ force: true });
     await needed.waitFor();
-    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("name")), "flip-search");
+    assert.equal(await page.evaluate(() => document.activeElement?.closest("form")?.getAttribute("role")), "search");
     await page.getByLabel("Set or card name").fill("Delta Reign");
     assert.equal(await needed.count(), 0);
     await page.getByRole("button", { name: "Find flips" }).click();

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cardLine, displayName, filterGrades, renameTitle, type SavedGrade } from "../../shared/collection/saved-grade.ts";
+import { cardLine, displayName, filterGrades, renameTitle, suggestGrades, type SavedGrade } from "../../shared/collection/saved-grade.ts";
 import { addNoteLine, cleanNoteAnswers, toggleNoteLine } from "../../shared/scanner/grade-notes.ts";
 
 const grade = (id: string, name: string, psa: number | null, gradedAt: string, extra: Partial<SavedGrade> = {}): SavedGrade => ({
@@ -57,4 +57,12 @@ test("grade notes: chips add a line once, and grader answers are cleaned", () =>
     ]);
     assert.deepEqual(answers, [{ kind: "concern", said: "More scratching", answer: "Counted.", changedGrade: true }]);
     assert.deepEqual(cleanNoteAnswers(null), []);
+});
+
+test("suggestions come from the owner's own cards and sets, whole names left out", () => {
+    const grades = [grade("1", "", 8, "2026-12-20T10:00:00Z", { card: { name: "Charizard", number: "4/102", set: "Base Set" } }), grade("2", "", 8, "2026-12-20T10:00:00Z", { title: "My best Charizard", card: { name: "Charizard", number: "4/130", set: "Base Set 2" } }), grade("3", "", 8, "2026-12-20T10:00:00Z", { card: { name: "Flabébé", number: null, set: null } })];
+    assert.deepEqual(suggestGrades(grades, "char").map(({ value, detail }) => [value, detail]), [["Charizard", "2 grades"], ["My best Charizard", "1 grade"]]);
+    assert.deepEqual(suggestGrades(grades, "Base Set").map(({ value, detail }) => [value, detail]), [["Base Set 2", "Set · 1 grade"]]);
+    assert.equal(suggestGrades(grades, "flabe")[0]?.value, "Flabébé");
+    assert.deepEqual(suggestGrades(grades, "  "), []);
 });
