@@ -192,3 +192,51 @@ test("Back closes a listing's details, unless its page is in the background", as
     await expanded(false);
     assert.equal(await back(), false);
 });
+
+test("Back from a saved grade returns to the same place in My grades, and its form fits the largest text", async t => {
+    const server = await fixtureServer(t), browser = await chromium.launch({ channel: "chrome" });
+    t.after(() => browser.close());
+    const origin = server.resolvedUrls.local[0], page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, reducedMotion: "reduce" });
+    page.setDefaultTimeout(5000);
+    const grades = Array.from({ length: 30 }, (_, index) => ({ ...saved, id: `g${index}`, card: { ...saved.card, name: index % 2 ? "Poliwag" : "Growlithe", number: `${index}/102` } }));
+    await page.route("**/*", route => {
+        const url = new URL(route.request().url());
+        if (url.origin !== new URL(origin).origin) return route.abort();
+        if (url.pathname === "/") return route.fulfill({ contentType: "text/html", body: '<meta name="viewport" content="width=device-width,initial-scale=1"><main id="root"></main>' });
+        if (url.pathname === "/api/my-grades") return route.fulfill({ json: grades });
+        if (url.pathname.startsWith("/api/my-grades/")) return route.fulfill({ json: { ...saved, confidence: "medium", areas: [], summary: "Edge wear.", costUsd: null, savedToGrades: true, savedForTraining: true } });
+        if (url.pathname.startsWith("/api/value")) return route.fulfill({ status: 503, json: { error: "Not in this test." } });
+        if (url.pathname.startsWith("/api/")) return route.fulfill({ json: { gradesLeft: 2, unlimited: true } });
+        return route.continue();
+    });
+    await page.goto(origin);
+    await page.evaluate(async () => {
+        const { React, createRoot } = await import("/test/browser/raw-fixture.jsx");
+        const { PhotoGrader } = await import("/client/src/components/grade/PhotoGrader.tsx");
+        await import("/client/src/styles/tokens.css"); await import("/client/src/styles/base.css");
+        createRoot(document.getElementById("root")).render(React.createElement(PhotoGrader, { active: true }));
+    });
+    await page.getByRole("button", { name: "My grades" }).click();
+    const search = page.getByRole("combobox", { name: "Search my grades" }), rows = page.getByRole("button", { name: /^(?!More).*Poliwag/ });
+    await search.fill("poliwag"); await search.press("Enter");
+    await page.getByRole("button", { name: /Growlithe/ }).first().waitFor({ state: "detached" });
+    await rows.last().scrollIntoViewIfNeeded();
+    const before = await page.evaluate(() => scrollY);
+    assert.ok(before > 200, `scrolled to ${before}`);
+    await rows.last().click();
+    await page.getByText("Why this grade", { exact: true }).waitFor();
+    assert.equal(await page.evaluate(() => scrollY), 0, "the grade opens at its top");
+    await page.evaluate(() => { document.documentElement.style.fontSize = "32px"; });
+    await page.setViewportSize({ width: 360, height: 780 });
+    await page.getByText("Know the real grade?").click();
+    await page.getByRole("button", { name: "Save correction" }).waitFor();
+    assert.deepEqual(await page.evaluate(() => [document.documentElement.scrollWidth, [...document.querySelectorAll("details *")].filter(element => element.getBoundingClientRect().right > innerWidth).length]), [360, 0]);
+    if (process.env.SHOT) await page.locator("details").screenshot({ path: process.env.SHOT });
+    await page.evaluate(() => { document.documentElement.style.fontSize = ""; });
+    await page.setViewportSize({ width: 390, height: 844 });
+    if (process.env.SHOT) await page.locator("details").screenshot({ path: process.env.SHOT.replace(".png", "-1.png") });
+    await page.goBack();
+    await rows.last().waitFor();
+    assert.equal(await search.inputValue(), "poliwag");
+    await page.waitForFunction(top => Math.abs(scrollY - top) < 2, before);
+});
