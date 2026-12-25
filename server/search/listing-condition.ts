@@ -200,10 +200,12 @@ function photoStructure(text: string): "confirmed" | "unresolved" | "none" {
 
 /** Use the same uncertainty gate on new assessments and already reviewed finalists. */
 export function unresolvedPhotoFold(assessment: ConditionAssessment): boolean {
-    const cited = assessment.findings.filter(f => f.photoIndices.length);
-    if (cited.some(observedCrease)) return false;
-    return cited.some(f => photoStructure(f.detail) === "unresolved") || photoStructure(assessment.summary) === "unresolved";
+    if (assessment.findings.some(observedCrease)) return false;
+    return possibleFolds(assessment).length > 0 || photoStructure(assessment.summary) === "unresolved";
 }
+/** The findings that name a line or mark that could be a fold. */
+export const possibleFolds = (assessment: ConditionAssessment) =>
+    assessment.findings.filter(f => f.photoIndices.length && photoStructure(f.detail) === "unresolved");
 
 /** A raw copy is recommended only when Phase 2 could see what it graded. Others stay among the checked copies. */
 export function recommendable(review: Pick<ListingReview, "conditionAssessment" | "cautiousGrade">): boolean {
