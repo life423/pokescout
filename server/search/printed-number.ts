@@ -1,9 +1,9 @@
 import sharp from "sharp";
 import { normalizeCardNumber } from "../../shared/card-number.ts";
 import { runVisualStructured } from "../ai/text.ts";
-import { loadListingImages } from "../search/listing-images.ts";
+import { loadListingImages } from "./listing-images.ts";
 
-// A second look at the number printed on a would-be flip. The photo check reads the photos together with the
+// A second look at the number printed on a would-be flip or pick. The photo check reads the photos together with the
 // seller's title, and can take a small number from the title: a non-holo Dark Dragonite 22/82 sold as the holo 5/82
 // was read as 5/82. This look sees only the photo, enlarged, and isn't told which number to expect.
 

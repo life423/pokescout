@@ -8,12 +8,12 @@ import type { ListingReview } from "../../shared/listing-review.ts";
 import { parseCardSearch } from "../search/card-search.ts";
 import { passesPhotoChecks } from "../search/deal-evaluation.ts";
 import { reviewListing } from "../search/listing-review.ts";
+import { printedNumber } from "../search/printed-number.ts";
 import { strongLook, withStrongGrade } from "../search/strong-grade.ts";
 import { normalizeObservedFinish } from "../search/identity-values.ts";
 import { listingSourceFingerprint } from "../search/listing-source.ts";
 import { printedName } from "../identity/catalog-name.ts";
 import type { FlipKind, FoilPrinting } from "./match.ts";
-import { printedNumber } from "./number.ts";
 import { logStage } from "./stages.ts";
 
 // Find's own photo checks on a would-be flip: is it this card, and what condition do the photos

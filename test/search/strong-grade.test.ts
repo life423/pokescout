@@ -22,6 +22,9 @@ const checked = (assessment = reading("near-mint", 7, "minor", 2, 1)): ListingRe
     refreshedTerms: { price: 20, shipping: 0, total: 20, shippingDestination: "60601", checkedAt: "2026-12-23T20:00:00.000Z", availability: "ACTIVE" } });
 const says = (title: string, cardCondition: string | null = null, conditionNotes: string[] = []) => ({ title: "Pikachu 58/102 Base Set " + title, cardCondition, conditionNotes });
 
+/** A strong grader for copies that show the searched number. */
+const gradeWith = (deps: Parameters<typeof createStrongGrader>[0]) => createStrongGrader({ number: async () => "58/102", ...deps });
+
 test("the strong grade replaces the first one, up or down, and settles the searched condition again", () => {
     const outside = normalizeSavedCondition(criteria("near-mint"), checked(reading("lightly-played", 6, "moderate", 2, 1)));
     assert.equal(outside.eligibleForComparison, false);
@@ -43,7 +46,7 @@ test("another open question keeps a copy unconfirmed", () => {
 
 test("the front and back go to the grader in its order, once, and a failure leaves the first grade", async () => {
     const review = checked(), sent: string[][] = [], stored: ListingReview[] = [];
-    const grader = (answer: () => unknown) => createStrongGrader({
+    const grader = (answer: () => unknown) => gradeWith({
         read: async () => ({ criteria: criteria(), review: stored.at(-1) ?? review }), save: async (_id, _criteria, value) => { stored.push(value); return value; },
         images: (async (urls: string[]) => { sent.push(urls); return urls.map(url => ({ url, dataUrl: "data:" + url })); }) as never,
         grade: (async (images: string[]) => { assert.deepEqual(images, ["data:front.jpg", "data:back.jpg"]); return answer(); }) as never });
@@ -113,7 +116,7 @@ test("photos the strong grader can't use are replaced by the listing's others on
     assert.deepEqual(otherPhotos(two, [2, 1], asks("front", "wrong-side")), [1, 2]);
     assert.equal(otherPhotos(two, [2, 1], asks("front", "cropped")), null);
     const sent: string[][] = [];
-    const grader = (review: ListingReview, last: unknown) => createStrongGrader({ read: async () => ({ criteria: criteria(), review }), save: async (_id, _criteria, value) => value,
+    const grader = (review: ListingReview, last: unknown) => gradeWith({ read: async () => ({ criteria: criteria(), review }), save: async (_id, _criteria, value) => value,
         images: (async (urls: string[]) => { sent.push(urls); return urls.map(url => ({ url, dataUrl: url })); }) as never,
         grade: (async () => sent.length % 2 ? { status: "retake", retake: asks("back", "blurry"), assessment: null } : last) as never })(searchId, review.listingId, signal);
     const graded = await grader(more, { status: "graded", assessment: reading("near-mint", 8, "minor") });
@@ -143,7 +146,7 @@ test("a front and back cut inside the card's border can't earn near mint, unless
     const pixels: Record<string, string> = { "front.jpg": await photo("#f2cf3a"), "back.jpg": await photo("#2b3a86"), "whole.jpg": await photo("#5b4632", 2) };
     const grade = async (review: ListingReview) => {
         const sent: number[] = [];
-        const result = await createStrongGrader({ read: async () => ({ criteria: criteria(), review }), save: async (_id, _criteria, value) => value,
+        const result = await gradeWith({ read: async () => ({ criteria: criteria(), review }), save: async (_id, _criteria, value) => value,
             images: (async (urls: string[]) => urls.map(url => ({ url, dataUrl: pixels[url]! }))) as never,
             grade: (async (images: string[]) => { sent.push(images.length); return { status: "graded", assessment: reading("mint", 9) }; }) as never })(searchId, review.listingId, signal);
         return [sent, result!.conditionAssessment!.condition, result!.conditionAssessment!.grade, result!.eligibleForComparison];
@@ -161,7 +164,7 @@ test("a copy that looks near mint from its front and back is graded again from a
     creased.findings[1] = { area: "back", detail: "A crease crosses the bottom border in both views.", severity: "major", photoIndices: [2, 4] };
     const run = async (review: ListingReview, first: unknown, second: () => unknown = assert.fail) => {
         const sent: string[][] = [];
-        const result = await createStrongGrader({ read: async () => ({ criteria: criteria(), review }), save: async (_id, _criteria, value) => value,
+        const result = await gradeWith({ read: async () => ({ criteria: criteria(), review }), save: async (_id, _criteria, value) => value,
             images: (async (urls: string[]) => urls.map(url => ({ url, dataUrl: url }))) as never,
             grade: (async (images: string[]) => { sent.push(images); return sent.length === 1 ? first : second(); }) as never })(searchId, review.listingId, signal);
         return { sent, result };
@@ -191,4 +194,32 @@ test("a copy that looks near mint from its front and back is graded again from a
     // A second look that fails or gives no grade leaves the first one, when it had seen the wear.
     for (const second of [() => ({ status: "retake", retake: null, assessment: null }), () => { throw new Error("offline"); }])
         assert.equal((await run(many, clean, second)).result!.conditionAssessment!.grade, 8);
+});
+
+test("a copy whose printed number isn't the searched one is another card, whatever the seller and the first check say", async () => {
+    // Jolteon 4/64, December 24: an ordinary 20/64 sold as the holo 4/64 became the best deal. The full check had repeated the title's number.
+    const listed = { ...checked(), photos: [...checked().photos, { index: 3, url: "corner.jpg" }], reviewedPhotoCount: 3,
+        observations: [{ field: "number", value: "58/102", source: "photo", photoIndex: 3, evidence: "58/102", relation: "supports" }] } as ListingReview;
+    const run = async (read: string | null, enlarged: Record<string, string | null> = {}) => {
+        const looked: string[] = [];
+        const result = await createStrongGrader({ read: async () => ({ criteria: criteria(), review: listed }), save: async (_id, _criteria, value) => value,
+            images: (async (urls: string[]) => urls.map(url => ({ url, dataUrl: url }))) as never,
+            number: async url => { looked.push(url); return enlarged[url] ?? null; },
+            grade: (async () => ({ status: "graded", card: { name: "Pikachu", number: read, set: null }, assessment: reading("lightly-played", 6, "moderate") })) as never })(searchId, listed.listingId, signal);
+        return { looked, right: confirmedCard(result!, criteria()), graded: result!.strongGrade === true, triage: result!.identityTriage, summary: result!.summary, number: result!.observations[0]!.value };
+    };
+    for (const read of ["58/102", "058/102", "58"]) {
+        const { looked, right, graded } = await run(read);
+        assert.deepEqual([looked, right, graded], [[], true, true], `${read} agrees, so nothing more is paid for`);
+    }
+    // One reading isn't enough to rule a copy out: the enlarged photo decides.
+    const kept = await run("53/102", { "front.jpg": "58/102" });
+    assert.deepEqual([kept.looked, kept.right, kept.graded], [["front.jpg"], true, true]);
+    const other = await run("60/64", { "corner.jpg": "60/64" });
+    assert.deepEqual([other.looked, other.right, other.graded, other.triage, other.number], [["front.jpg", "corner.jpg"], false, false, "rejected", "60/64"], "the next photo of the front is tried");
+    assert.match(other.summary, /60\/64/);
+    // Another number that no enlarged photo takes back can't be a pick, nor can a number nobody could read.
+    assert.equal((await run("60/64")).right, false);
+    assert.equal((await run(null)).right, false);
+    assert.equal((await run(null, { "front.jpg": "58/102" })).right, true);
 });
