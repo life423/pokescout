@@ -51,23 +51,17 @@ export function pastSearches(directory = DIRECTORY, settings = dbSettings(), con
     const update = (name: string, change: (rows: SavedSearch[]) => SavedSearch[]) => withFileLease(name,
         async () => writeJsonAtomic(name, change(await local(name))), { timeoutError: () => new Error("Search history is busy") });
 
-    /** Files only. Returns how many went. */
-    async function dropCopies(gone: (copy: SavedCopy) => boolean): Promise<number> {
+    /** Files only. */
+    async function dropCopies(gone: (copy: SavedCopy) => boolean): Promise<void> {
         const names = await fs.readdir(directory).catch(error => { if ((error as NodeJS.ErrnoException).code === "ENOENT") return [] as string[]; throw error; });
-        let count = 0;
         for (const name of names.filter(name => /^[0-9a-f]{64}\.json$/.test(name))) {
             const file = path.join(directory, name);
             if (!(await local(file)).some(row => row.copies.some(gone))) continue;
-            await update(file, rows => rows.map(row => {
-                const copies = row.copies.filter(copy => !gone(copy));
-                count += row.copies.length - copies.length;
-                return { ...row, copies };
-            }));
+            await update(file, rows => rows.map(row => ({ ...row, copies: row.copies.filter(copy => !gone(copy)) })));
         }
-        return count;
     }
 
-    /** The result with only the copies that may still be shown. */
+    /** The result with only the copies that may still be shown. Older ones stay saved: nothing here is deleted for its age. */
     const opened = (entry: HistoryEntry, search: PastSearch, copies: readonly { readAt: string; copy: SavedCopy["copy"] }[]): PastSearchDetails => {
         const current = (at: string) => now() - Date.parse(at) < LISTINGS_SHOWN_MS, shown = copies.filter(({ readAt }) => current(readAt));
         return { entry, search: restore(search, shown.map(({ copy }) => copy)),
@@ -127,23 +121,9 @@ export function pastSearches(directory = DIRECTORY, settings = dbSettings(), con
             const gone = new Set(keys);
             await dropCopies(({ seller }) => gone.has(seller));
         },
-        /** Deletes this history's own eBay copies once they're too old to show. The searches stay, as do all other saved listings. */
-        async dropOldCopies(): Promise<number> {
-            const until = new Date(now() - LISTINGS_SHOWN_MS);
-            if (!settings) return dropCopies(({ readAt }) => Date.parse(readAt) <= until.getTime());
-            const answer = await (await connect(settings)).request().input("until", sql.DateTime2(3), until).query("DELETE FROM dbo.saved_search_copies WHERE read_at <= @until");
-            return answer.rowsAffected[0] ?? 0;
-        },
     };
 }
 export type PastSearches = ReturnType<typeof pastSearches>;
-
-/** Clears old eBay copies every 15 minutes. One that fails is tried again next time. */
-export function startCopyCleanup(store: Pick<PastSearches, "dropOldCopies">, signal: AbortSignal, everyMs = 15 * 60_000): void {
-    const timer = setInterval(() => void trackSharedWork(store.dropOldCopies())
-        .catch(error => console.error("Old eBay copies are still in history:", error instanceof Error ? error.message : error)), everyMs).unref();
-    signal.addEventListener("abort", () => clearInterval(timer), { once: true });
-}
 
 /** Saves in the background: a history that can't be written never costs anyone their result. */
 export function remember(store: Pick<PastSearches, "save">, owner: string | null | undefined, record: () => SavedSearch | null): Promise<void> {

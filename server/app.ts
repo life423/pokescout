@@ -40,7 +40,7 @@ import { replayMode, replayStatus, withReplayProviders } from "./lib/dev-replay.
 import { findRecord } from "./history/record.ts";
 import { searchPicture } from "./search/catalog/past-picture.ts";
 import { historyRoutes } from "./history/routes.ts";
-import { pastSearches, remember, startCopyCleanup } from "./history/store.ts";
+import { pastSearches, remember } from "./history/store.ts";
 import { replayPlanner, searchRecordings } from "./search/search-recordings.ts";
 import { prepareCardSearch } from "./search/plan.ts";
 import { gradeHistoryRoutes } from "./grading/saved-grades.ts";
@@ -322,5 +322,4 @@ server.listen(PORT, LISTEN_HOST, () => {
     // A no-op unless MOVERS_ENABLED=true, and never in tests or replay.
     if (!process.env.NODE_TEST_CONTEXT && !replaying) moversSchedule = startMoversSchedule();
     if (!process.env.NODE_TEST_CONTEXT && !replaying) startFlipWatch(shutdown.signal);
-    if (!process.env.NODE_TEST_CONTEXT && !replaying) startCopyCleanup(history, shutdown.signal);
 });

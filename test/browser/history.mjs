@@ -114,7 +114,7 @@ test("On a phone, every old search and grade opens as it was saved, and none of 
     await shot("list");
 
     for (const [name, says] of [["Charizard", "The 3 best copies then"], ["Gengar", "Each condition that day"], ["151", "The flip that meets your goals"], ["Umbreon VMAX", "Why this grade"],
-        ["Charizard ex", "eBay listings are only kept for 6 hours, so this is the summary."], ["Haunter", "Bids change by the minute, so the auctions aren't kept."], ["McDonald's Collection 2026", "What these cards resold for then"]]) {
+        ["Charizard ex", "eBay listings are only shown for 6 hours, so this is the summary."], ["Haunter", "Bids change by the minute, so the auctions aren't kept."], ["McDonald's Collection 2026", "What these cards resold for then"]]) {
         await row(name).click();
         await heading(name).waitFor();
         await page.getByText(says, { exact: true }).waitFor();
