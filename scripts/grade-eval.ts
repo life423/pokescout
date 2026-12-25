@@ -21,9 +21,9 @@ const flag = (name: string) => { const at = process.argv.indexOf(name); return a
 const file = process.argv[2];
 if (!file || file.startsWith("--") || !flag("--out") && !flag("--rescore")) { console.error("Usage: grade-eval.ts CASES.json --out RUN.json | --rescore RUN.json"); process.exit(2); }
 // The app never sets aside more than this for one grade. Stronger models need more room for their worst case,
-// so a test run may ask for up to 20 cents. It only changes this program, and the daily limit still applies.
+// so a test run may ask for up to $1. It only changes this program, and the daily limit still applies.
 const cardLimit = Number(flag("--card-limit-usd") ?? STAGE_CEILINGS.grade);
-if (!(cardLimit > 0 && cardLimit <= 0.2)) { console.error("--card-limit-usd must be above 0 and at most 0.20."); process.exit(2); }
+if (!(cardLimit > 0 && cardLimit <= 1)) { console.error("--card-limit-usd must be above 0 and at most 1."); process.exit(2); }
 STAGE_CEILINGS.grade = cardLimit;
 const root = path.dirname(path.resolve(file));
 const cases = (JSON.parse(await fs.readFile(file, "utf8")) as Case[])
