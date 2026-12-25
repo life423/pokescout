@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { addLookPhoto, answerLook, ANYTHING_ELSE, closeOpenQuestion, hasNewPhotos, mintSteps, needsPhoto, nextSkipped, noteRead, skipLook, writeNote, type LookAnswer, type MintLook, type MintProgress } from "../../../../../shared/mint-check.ts";
+import { addLookPhoto, answerLook, ANYTHING_ELSE, backCorners, closeOpenQuestion, hasNewPhotos, mintSteps, needsPhoto, nextSkipped, noteRead, skipLook, writeNote, type LookAnswer, type MintLook, type MintProgress } from "../../../../../shared/mint-check.ts";
 import { MAX_NOTES_LENGTH } from "../../../../../shared/scanner/capture-bundle.ts";
 import { BackIcon } from "../../scanner/icons.tsx";
 import { CardFace, type CardMark, type CardSide } from "./CardFace.tsx";
@@ -17,11 +17,11 @@ const samePlace = (a: MintLook, b: MintLook) => a.side === b.side && a.at.x === 
 const ANSWERS: [LookAnswer, string][] = [["yes", "Yes"], ["no", "No"], ["not-sure", "Not sure"]];
 
 /**
- * One thing at a time, full screen: a question about one spot on this card, a close-up only where the answer
+ * One thing at a time, full screen: the four back corners, then a question about one spot on this card, a close-up only where the answer
  * calls for one, room to say anything else in their own words, then a final look at everything. Stopping is always one tap and always keeps the grade.
  */
 export function MintCheck({ looks, failed, onRetry, photos, cards, grade, progress, onProgress, camera, choose, check, readNote, finish, onStop, onDone }: {
-    /** What the AI wants to know about this card, in order. Null while it is still being written. */
+    /** What the AI wants to know about this card after the back corners, in order. Null while it is still being written: the corners never wait for it. */
     looks: readonly MintLook[] | null;
     failed?: boolean; onRetry: () => void;
     photos: Record<"front" | "back", string>;
@@ -42,8 +42,8 @@ export function MintCheck({ looks, failed, onRetry, photos, cards, grade, progre
     /** Everything was answered and no new photo was added, so there is nothing more to look at. */
     onDone: () => void;
 }) {
-    const plan = looks && mintSteps(looks, progress), look = plan?.steps[progress.at];
-    const open = !!plan && !look && !progress.closed;
+    const all = [...backCorners(cards.back.box), ...looks ?? []], plan = mintSteps(all, progress), look: MintLook | undefined = plan.steps[progress.at];
+    const open = !!looks && !look && !progress.closed;
     const [shooting, setShooting] = useState(false);
     const [poor, setPoor] = useState<{ photo: string; title: string; fix: string } | null>(null);
     const [reading, setReading] = useState(false), [ending, setEnding] = useState<"working" | "failed" | null>(null);
@@ -74,15 +74,15 @@ export function MintCheck({ looks, failed, onRetry, photos, cards, grade, progre
         try { await finish(next); } catch { if (alive.current) setEnding("failed"); }
     }
     function move(to: MintProgress) {
-        const next = looks && to.seen !== undefined ? nextSkipped(looks, to) : to;
+        const next = to.seen !== undefined ? nextSkipped(all, to) : to;
         setPoor(null); setPicked(null); setTyping(false);
-        const following = looks ? mintSteps(looks, next).steps[next.at] : undefined;
+        const following = mintSteps(all, next).steps[next.at];
         setShooting(!!following && !following.question);
         onProgress(next);
         if (looks && !following && next.closed) void end(next);
     }
     // Opened again after the final look didn't finish: everything is answered, so it takes that look now.
-    useEffect(() => { if (plan && !look && progress.closed && !ending) void end(progress); }, [!!looks]);
+    useEffect(() => { if (looks && !look && progress.closed && !ending) void end(progress); }, [!!looks]);
     const about = look ?? null, noteKey = look?.id ?? ANYTHING_ELSE, written = progress.notes[noteKey] ?? "";
     async function send() {
         if (!written.trim()) return;
@@ -120,7 +120,7 @@ export function MintCheck({ looks, failed, onRetry, photos, cards, grade, progre
         if (typing) { setTyping(false); return; }
         if (shooting && look?.question) { setShooting(false); return; }
         // Back over the open question, which sits between the last look and its own follow-ups.
-        if (look && plan && progress.closed && progress.at === plan.openAt) { setShooting(false); onProgress({ ...progress, closed: false, followUps: { ...progress.followUps, [ANYTHING_ELSE]: [] } }); return; }
+        if (look && progress.closed && progress.at === plan.openAt) { setShooting(false); onProgress({ ...progress, closed: false, followUps: { ...progress.followUps, [ANYTHING_ELSE]: [] } }); return; }
         if ((look || open) && progress.at > 0) { setShooting(false); onProgress({ ...progress, at: progress.at - 1 }); return; }
         onStop();
     }
@@ -140,21 +140,21 @@ export function MintCheck({ looks, failed, onRetry, photos, cards, grade, progre
     const skip = () => look && move(skipLook(progress, look));
     if (look && camera && shooting && !poor && !reading) return <>{camera({ look, onPhoto: photo => void added(photo), onSkip: skip, onBack: back })}</>;
     // The rail counts the open question as a step of its own.
-    const total = plan ? plan.steps.length + 1 : 0, now = !plan ? 0 : open ? plan.openAt : progress.at + (progress.at >= plan.openAt && progress.closed ? 1 : 0);
+    const total = plan.steps.length + 1, now = open ? plan.openAt : progress.at + (progress.at >= plan.openAt && progress.closed ? 1 : 0);
     const box = (label: string, placeholder: string) => <textarea ref={field} className={styles.note} aria-label={label} placeholder={placeholder} rows={3} maxLength={MAX_NOTES_LENGTH} value={written}
         onChange={event => onProgress(writeNote(progress, noteKey, event.target.value))}
         onKeyDown={event => { if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); void send(); } }} />;
     const faces = (marked: boolean) => (["front", "back"] as const).map(side => <CardFace key={side} side={cards[side]} name={side === "front" ? "Front of your card" : "Back of your card"} quiet={marked && !!look && look.side !== side}
-        marks={plan?.steps.flatMap((item, index): CardMark[] => item.side !== side || item.frame === "card" || item.id !== look?.id && (look && samePlace(item, look) || plan.steps.findIndex(other => samePlace(other, item)) !== index) ? []
+        marks={plan.steps.flatMap((item, index): CardMark[] => item.side !== side || item.frame === "card" || item.id !== look?.id && (look && samePlace(item, look) || plan.steps.findIndex(other => samePlace(other, item)) !== index) ? []
             : [{ id: item.id, at: item.at, state: item.id === look?.id ? "now" : index < progress.at || open ? "done" : "next" }])} />);
-    const gathered = plan?.steps.filter(item => progress.photos[item.id]) ?? [];
+    const gathered = plan.steps.filter(item => progress.photos[item.id]);
     const gatheredRow = wide && gathered.length > 0 && <div className={styles.gathered}><h3>Added so far</h3><ul>{gathered.map(item => <li key={item.id}><img src={progress.photos[item.id]} alt={item.ask ?? item.place} /></li>)}</ul></div>;
     const stop = <button type="button" className={styles.stop} onClick={onStop}>Stop, keep {grade}</button>;
     return <div className={styles.overlay} role="dialog" aria-modal="true" aria-label="Check if it's mint" ref={dialog}>
         <header className={styles.top}>
             {(look || open) && note !== "reading" ? <button type="button" className={styles.back} onClick={back} aria-label="Back"><BackIcon /></button> : <span className={styles.back} />}
-            {total > 0 && <div className={styles.rail} role="img" aria-label={look || open ? `${now + 1} of ${total}` : "All answered"}>
-                {Array.from({ length: total }, (_, index) => <i key={index} data-state={index < now ? "done" : index === now ? "now" : undefined} />)}</div>}
+            <div className={styles.rail} role="img" aria-label={look || open ? `${now + 1} of ${total}` : looks ? "All answered" : "Back corners done"}>
+                {Array.from({ length: total }, (_, index) => <i key={index} data-state={index < now ? "done" : index === now ? "now" : undefined} />)}</div>
             {ending === "working" ? null : stop}
         </header>
         {note ? <div className={styles.wait} key={step}>
@@ -212,8 +212,8 @@ export function MintCheck({ looks, failed, onRetry, photos, cards, grade, progre
         </div> : <div className={styles.wait} key={step}>
             {ending !== "failed" && !failed && <div className={styles.scan}><img src={photos.front} alt="" /><span aria-hidden="true" /></div>}
             <h2 tabIndex={-1} ref={heading}>{ending === "failed" ? "The final look didn't finish" : failed ? "The questions didn't load" : ending ? "Taking the final look…" : "Looking over your card…"}</h2>
-            <p>{ending === "failed" ? `Your photos and answers are saved. ${grade} stays until it works.` : failed ? `Check your connection. ${grade} stays either way.` :
-                ending ? "Your new photos and answers, together with the first ones." : "Picking the spots worth a closer look."}</p>
+            <p>{ending === "failed" ? `Your photos and answers are saved. ${grade} stays until it works.` : failed ? `Your photos are saved. Check your connection.` :
+                ending ? "Your new photos and answers, together with the first ones." : "Choosing what else to ask about this one."}</p>
             {(ending === "failed" || failed) && <div className={styles.actions}><button type="button" className={styles.primary} onClick={() => ending ? void end(progress) : onRetry()}>Try again</button></div>}
         </div>}
     </div>;

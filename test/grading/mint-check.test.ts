@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { capGrade, FIRST_LOOK_TOP, mintTop, addLookPhoto, answerLook, ANYTHING_ELSE, closeOpenQuestion, couldBeMint, hasNewPhotos, mintSteps, needsPhoto, nextSkipped, noteRead, reopen, skipLook, writeNote, startMintCheck, type MintLook } from "../../shared/mint-check.ts";
+import { capGrade, FIRST_LOOK_TOP, mintTop, addLookPhoto, answerLook, ANYTHING_ELSE, backCorners, closeOpenQuestion, couldBeMint, hasNewPhotos, mintSteps, needsPhoto, nextSkipped, noteRead, reopen, skipLook, writeNote, startMintCheck, type MintLook } from "../../shared/mint-check.ts";
 
 const look: MintLook = { id: "corner", side: "back", at: { x: .9, y: .9 }, zoom: 3, place: "Back corner", question: "Do you see white here?", how: "", take: "", frame: "corner" };
 
@@ -81,4 +81,13 @@ test("mint check: opened again, it asks only for what was skipped and looks agai
     const added = addLookPhoto(again, left, "data:l");
     assert.deepEqual([nextSkipped(looks, added).at, hasNewPhotos(added)], [3, true]);
     assert.equal(hasNewPhotos(reopen(looks, added)), true, "a photo added before stopping still counts");
+});
+
+test("mint check: always starts with the four back corners, and a 9 needs all of them", () => {
+    const corners = backCorners({ x: .1, y: .2, width: .5, height: .6 });
+    assert.deepEqual(corners.map(item => item.corner), ["top-left", "top-right", "bottom-right", "bottom-left"]);
+    assert.ok(corners.every(item => item.side === "back" && !item.question && needsPhoto(item, undefined) && item.at.x > .1 && item.at.x < .6 && item.at.y > .2 && item.at.y < .8));
+    const all = corners.reduce((progress, item) => addLookPhoto(progress, item, "data:x"), startMintCheck());
+    assert.equal(mintTop(corners, closeOpenQuestion(all)), 9);
+    assert.equal(mintTop(corners, closeOpenQuestion(skipLook({ ...all, at: 3 }, corners[3]!))), 8);
 });

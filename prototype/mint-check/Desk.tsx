@@ -20,7 +20,7 @@ export function Desk({ name, cards, grade, art, mint, findings, title, summary, 
     const worst = lowest < 4 ? grade.areas.find(area => level(area)[1] === lowest) : undefined;
     // One amber place at most: the wear that matters most comes first.
     const main = findings.find(item => item.wear), stays = findings.length === 0;
-    const marks = (side: "front" | "back"): CardMark[] => findings.flatMap((item, index) => item.side === side && item.at ? [{ id: item.place + index, at: item.at, state: item === main ? "wear" as const : item.wear ? "also" as const : "done" as const, label: item.wear ? "!" : undefined }] : []);
+    const marks = (side: "front" | "back"): CardMark[] => findings.flatMap((item, index) => item.side === side ? [...item.at ? [item.at] : [], ...item.more ?? []].map((at, spot) => ({ id: `${item.place}${index}-${spot}`, at, state: item === main ? "wear" as const : item.wear ? "also" as const : "done" as const, label: item.wear ? "!" : undefined })) : []);
     const [under, setUnder] = useState(() => matchMedia(UNDER).matches);
     useEffect(() => { const query = matchMedia(UNDER), change = () => setUnder(query.matches); query.addEventListener("change", change); return () => query.removeEventListener("change", change); }, []);
     const why = <section className={css.why}><h3>Why this grade</h3><ul>{grade.areas.map(area => <li key={area.area} data-worst={area === worst || undefined}>

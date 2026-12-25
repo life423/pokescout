@@ -3,7 +3,7 @@ import styles from "./MintCheck.module.css";
 /** What the offer is for: a first check, one stopped partway, or what was skipped once it ended. */
 export type OfferFor = "start" | "resume" | "skipped" | "lamp";
 const WORDS: Record<OfferFor, [title: string, text: string, button: string]> = {
-    start: ["This card could be mint", "Earn a 9 or 10 with a few questions and close-ups. Your grade stays if you stop.", "Check if it's mint"],
+    start: ["This card could be mint", "Earn a 9 or 10, starting with four photos of the back corners. Your grade stays if you stop.", "Check if it's mint"],
     resume: ["This card could be mint", "Pick up where you left off.", "Keep checking"],
     skipped: ["This card could be mint", "Add what you skipped to go for a 9 or 10.", "Keep checking"],
     lamp: ["This card could be a 10", "Two photos under a lamp are the last step.", "Add the lamp photos"],

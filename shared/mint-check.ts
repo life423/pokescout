@@ -41,6 +41,17 @@ export interface MintLook {
     corner?: "top-left" | "top-right" | "bottom-left" | "bottom-right";
 }
 
+/**
+ * Every check starts with the four back corners, where white shows first. Letting the AI choose let a worn corner through
+ * to a 9 in the December 25 test; asking for all four caught it. In order around the card. Box: where the card sits in the back photo, from 0 to 1.
+ */
+export function backCorners(box: { x: number; y: number; width: number; height: number }): MintLook[] {
+    const at = (right: boolean, low: boolean) => ({ x: box.x + box.width * (right ? .98 : .02), y: box.y + box.height * (low ? .98 : .02) });
+    return ([["top-left", false, false], ["top-right", true, false], ["bottom-right", true, true], ["bottom-left", false, true]] as const).map(([corner, right, low], index) => ({
+        id: `back-${corner}`, side: "back", at: at(right, low), zoom: 2.35 / box.width, place: `Back, ${corner.replace("-", " ")} corner`, frame: "corner", corner,
+        how: "White shows first on the back corners.", take: index ? "Same distance, with this corner in the frame." : "Turn the card over and get close, until this corner fills the frame." }));
+}
+
 /** Where a note belongs when it isn't about one look: the open question after the last one. */
 export const ANYTHING_ELSE = "anything-else";
 
