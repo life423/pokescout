@@ -1876,3 +1876,29 @@ test("a very clean copy can't lead at a price its condition doesn't justify", as
     f.reviews.get(id(2))!.conditionAssessment!.condition = "heavily-played";
     assert.equal((await f.evaluate(request())).recommendations[0]!.listingId, id(1));
 });
+
+test("among near mint copies a higher grade leads for at most 15% more per grade", async () => {
+    const lead = async (prices: number[], grades: number[], strong: number[] = []) => {
+        const rows = prices.map((price, i) => listing(i + 1, price)), f = fixture(rows, grades, { select: async () => ({ picks: rows.map(row => pick(row.id)) }) });
+        for (const n of strong) f.reviews.get(id(n))!.strongGrade = true;
+        const { recommendations } = await f.evaluate(request(rows.map(row => row.id)));
+        assert.equal(recommendations.length, Math.min(5, rows.length), "the dearer copy stays a pick");
+        return recommendations[0]!.listingId;
+    };
+    // The AI led with the first copy each time. Mew VMAX, Umbreon and Kabutops were fair, Rayquaza ex paid 32% for one grade.
+    assert.equal(await lead([16.14, 13.98], [10, 9]), id(2));
+    assert.equal(await lead([16, 13.98], [10, 9]), id(1));
+    assert.equal(await lead([32.98, 29.99], [10, 9]), id(1));
+    assert.equal(await lead([4.48, 4.01], [9, 8]), id(1));
+    assert.equal(await lead([2524.99, 1906.05], [9, 8]), id(2));
+    // Exactly the limit is still fair, and three grades may cost 52% more.
+    assert.equal(await lead([115, 100], [9, 8]), id(1));
+    assert.equal(await lead([115.01, 100], [9, 8]), id(2));
+    assert.equal(await lead([152, 100], [10, 7]), id(1));
+    assert.equal(await lead([153, 100], [10, 7]), id(2));
+    assert.equal(await lead([200, 160, 120], [10, 9, 8]), id(3), "the best value of several");
+    // A grade from the first look earns no premium, and can't take the lead from a strong one.
+    assert.equal(await lead([110, 100], [9, 8], [2]), id(2));
+    assert.equal(await lead([200, 100], [9, 8], [1]), id(1));
+    assert.equal(await lead([200, 100], [9, 8], [1, 2]), id(2));
+});
