@@ -87,7 +87,7 @@ test("a starting ZIP never blocks a search, and one tap swaps in the buyer's own
         await page.reload(); await load(); await line.waitFor();
         if (width >= 1280) await page.getByRole("navigation", { name: "Tools and account" }).getByRole("button", { name: "Settings" }).click();
         else {
-            await page.getByRole("button", { name: "Menu", exact: true }).click();
+            await page.getByRole("button", { name: /^(open |close )?menu$/i }).click();
             await page.getByRole("button", { name: "Settings" }).or(page.getByRole("menuitem", { name: "Settings" })).first().click();
         }
         const drawer = page.getByRole("dialog", { name: "Settings" });
@@ -96,7 +96,7 @@ test("a starting ZIP never blocks a search, and one tap swaps in the buyer's own
         await drawer.evaluate(panel => Promise.all(panel.getAnimations().map(animation => animation.finished)));
         await shot("settings");
         if (width < 1280) {
-            const menu = page.getByRole("button", { name: "Menu", exact: true });
+            const menu = page.getByRole("button", { name: /^(open |close )?menu$/i });
             await page.keyboard.press("Escape");
             await drawer.waitFor({ state: "hidden" });
             assert.ok(await focused(menu), "closing Settings returns to the menu that opened it");

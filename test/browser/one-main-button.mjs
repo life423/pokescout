@@ -109,7 +109,7 @@ test("Save ZIP sits inside the open Settings drawer at every width", async t => 
         await page.setViewportSize({ width, height });
         if (width >= 1280) await page.getByRole("navigation", { name: "Tools and account" }).getByRole("button", { name: "Settings" }).click();
         else {
-            await page.getByRole("button", { name: "Menu", exact: true }).click();
+            await page.getByRole("button", { name: /^(open |close )?menu$/i }).click();
             await page.getByRole("button", { name: "Settings" }).or(page.getByRole("menuitem", { name: "Settings" })).first().click();
         }
         const drawer = page.getByRole("dialog", { name: "Settings" }), save = drawer.getByRole("button", { name: "Save ZIP" });

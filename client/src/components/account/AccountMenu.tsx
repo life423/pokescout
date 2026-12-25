@@ -4,8 +4,8 @@ import type { AccountState } from "../../api";
 import styles from "./AccountMenu.module.css";
 
 export interface MenuItem { label: string; onSelect: () => void; current?: boolean }
-// The three-line menu, top right, where the bar has no room for every page (App.tsx shows HeaderLinks instead on
-// wide screens): email, today's searches, the less-used pages (Admin, Settings) and Sign out.
+// The three-line menu on tablets, top right, where the bar has no room for every page (App.tsx shows HeaderLinks on
+// wide screens and PhoneDock on phones): email, today's searches, the less-used pages (Admin, Settings) and Sign out.
 export function AccountMenu({ account, balanceLine, items = [], onSignOut }: { account: NonNullable<AccountState["account"]>; balanceLine: string | null; items?: MenuItem[]; onSignOut: () => void }) {
     const [open, setOpen] = useState(false);
     const root = useRef<HTMLDivElement>(null), button = useRef<HTMLButtonElement>(null);

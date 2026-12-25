@@ -80,7 +80,7 @@ test("on a phone, Movers opens from Check value's start screen and leaves once a
     await rows.first().waitFor();
     assert.equal(await box.inputValue(), "");
     // The menu has Movers too.
-    await page.getByRole("button", { name: "Menu", exact: true }).click();
+    await page.getByRole("button", { name: /^(open |close )?menu$/i }).click();
     await page.getByRole("button", { name: "Movers", exact: true }).click();
     await page.getByRole("heading", { level: 1, name: /^Biggest losers/ }).waitFor();
     assert.deepEqual(state.errors, []);
