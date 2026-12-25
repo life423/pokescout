@@ -12,7 +12,11 @@ export const couldBeMint = (result: Pick<PhotoGradeResult, "status" | "psa">) =>
 /** What a first look can show at most. A 9 or a 10 is only ever earned by finishing the closer look. */
 export const FIRST_LOOK_TOP = 8;
 const CGC_AT: Record<number, number> = { 8: 8.5, 9: 9.5 };
-export const capGrade = <T extends { psa: number; cgc: number }>(grade: T, top: number): T => grade.psa > top ? { ...grade, psa: top, cgc: Math.min(grade.cgc, CGC_AT[top] ?? top) } : grade;
+/** Both grades held to `top`; the CGC one may sit half a step higher. */
+export const capGrade = <T extends { psa: number | null; cgc: number | null }>(grade: T, top: number): T => ({ ...grade,
+    psa: grade.psa === null ? null : Math.min(grade.psa, top), cgc: grade.cgc === null ? null : Math.min(grade.cgc, CGC_AT[top] ?? top) });
+/** Offered on a loose card only. A case hides the corners a 9 depends on, and nobody should open one for this. */
+export const offersMintCheck = (result: Pick<PhotoGradeResult, "status" | "psa" | "holder">) => couldBeMint(result) && result.holder !== "hard" && result.holder !== "slab";
 
 export const LOOK_ANSWERS = ["yes", "no", "not-sure"] as const;
 export type LookAnswer = typeof LOOK_ANSWERS[number];
@@ -51,6 +55,25 @@ export function backCorners(box: { x: number; y: number; width: number; height: 
         id: `back-${corner}`, side: "back", at: at(right, low), zoom: 2.35 / box.width, place: `Back, ${corner.replace("-", " ")} corner`, frame: "corner", corner,
         how: "White shows first on the back corners.", take: index ? "Same distance, with this corner in the frame." : "Turn the card over and get close, until this corner fills the frame." }));
 }
+
+/** The two photos that can earn a 10, asked for last and only when nothing else stood in the way of one. */
+export const LAMP_LOOKS: readonly MintLook[] = (["left", "right"] as const).map((side, index) => ({
+    id: `lamp-${side}`, side: "front", at: { x: .5, y: .5 }, zoom: 1, place: `Lamp on the ${side}`, frame: "card", lamp: true,
+    how: index ? "The same photo with the light from the other side." : "Low light shows hairlines that flat light hides. Only a 10 needs it.",
+    take: index ? "Leave the card where it is and move the lamp to the right." : "Put one lamp low on the left and turn off the others." }));
+
+/** The most an AI may add for one card, and for one note. The first is room for an unusual card, not a target. */
+export const MAX_EXTRA_LOOKS = 8, MAX_NOTE_LOOKS = 3;
+
+/** What one new photo showed. The page has the photo itself, under its look. */
+export interface MintSeen { look: string; side: "front" | "back"; place: string; found: string; wear: boolean;
+    /** Where the flaw is in that photo, so a crop keeps it in view, and where the spot is on the card. */
+    focus?: string; at?: { x: number; y: number };
+    /** Other spots that look the same. */
+    more?: { x: number; y: number }[] }
+export interface MintOutcome { title: string; summary: string; findings: MintSeen[];
+    /** Photos that didn't show their spot well enough: they are asked for again and count neither way. */
+    unclear: string[] }
 
 /** Where a note belongs when it isn't about one look: the open question after the last one. */
 export const ANYTHING_ELSE = "anything-else";
@@ -109,6 +132,9 @@ export function skipLook(progress: MintProgress, look: MintLook): MintProgress {
     delete photos[look.id];
     return { ...progress, photos, skipped: [...new Set([...progress.skipped, look.id])], at: progress.at + 1 };
 }
+/** These photos didn't show their spot, so they are out, and can be taken again. */
+export const dropPhotos = (progress: MintProgress, ids: readonly string[]): MintProgress => ({ ...progress,
+    photos: Object.fromEntries(Object.entries(progress.photos).filter(([id]) => !ids.includes(id))), skipped: [...new Set([...progress.skipped, ...ids])] });
 /** The final look costs money, so it only runs when there is a new photo to look at. */
 export const hasNewPhotos = (progress: MintProgress) => Object.keys(progress.photos).length > (progress.seen ?? 0);
 

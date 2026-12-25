@@ -1,5 +1,7 @@
 /* Color: lavender is Grade's own and carries the grade; amber only marks the one worst place; green is what was checked;
    cyan is the one button. Foil appears once, around a card that turned out mint. */
+.page { display: grid; gap: var(--space-6); }
+.more { display: grid; gap: var(--space-5); width: 100%; max-width: 40rem; margin-inline: auto; }
 .desk { --k: 1; --gap: var(--space-4); position: relative; isolation: isolate; display: grid; gap: var(--space-5); max-width: 40rem; margin-inline: auto; }
 .glow { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
 .glow img { width: 100%; height: 100%; object-fit: cover; filter: blur(90px) saturate(1.3) brightness(.6); opacity: .3; mask-image: linear-gradient(180deg, var(--bg), transparent 85%); }

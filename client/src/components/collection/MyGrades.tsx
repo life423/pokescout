@@ -111,7 +111,7 @@ function Row({ grade, selecting, checked, menuOpen, renaming, busy, onToggle, on
     onRename: (title: string | null) => void; onGradeAgain: () => void; onDelete: () => void;
 }) {
     const name = displayName(grade), line = cardLine(grade);
-    const condition = grade.condition ? CONDITION_NAMES[grade.condition] : "–";
+    const condition = grade.conditionName ?? (grade.condition ? CONDITION_NAMES[grade.condition] : "–");
     return <li className={styles.row} data-checked={checked || undefined}>
         {selecting ? <label className={styles.check}><input type="checkbox" checked={checked} onChange={onToggle} /><span className={styles.visuallyHidden}>Select {name}</span></label>
             : <GradePhoto className={styles.thumb} src={grade.thumbnailUrl} alt="" />}

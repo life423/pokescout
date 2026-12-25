@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { addLookPhoto, answerLook, ANYTHING_ELSE, backCorners, closeOpenQuestion, hasNewPhotos, mintSteps, needsPhoto, nextSkipped, noteRead, skipLook, writeNote, type LookAnswer, type MintLook, type MintProgress } from "../../../../../shared/mint-check.ts";
 import { MAX_NOTES_LENGTH } from "../../../../../shared/scanner/capture-bundle.ts";
+import { useBack } from "../../../back.ts";
 import { BackIcon } from "../../scanner/icons.tsx";
 import { CardFace, type CardMark, type CardSide } from "./CardFace.tsx";
 import { SpotPhoto } from "./SpotPhoto.tsx";
@@ -14,6 +15,7 @@ function useWide() {
     return wide;
 }
 const samePlace = (a: MintLook, b: MintLook) => a.side === b.side && a.at.x === b.at.x && a.at.y === b.at.y;
+const reason = (error: unknown) => error instanceof Error ? error.message : "Check your connection.";
 const ANSWERS: [LookAnswer, string][] = [["yes", "Yes"], ["no", "No"], ["not-sure", "Not sure"]];
 
 /**
@@ -23,7 +25,7 @@ const ANSWERS: [LookAnswer, string][] = [["yes", "Yes"], ["no", "No"], ["not-sur
 export function MintCheck({ looks, failed, onRetry, photos, cards, grade, progress, onProgress, camera, choose, check, readNote, finish, onStop, onDone }: {
     /** What the AI wants to know about this card after the back corners, in order. Null while it is still being written: the corners never wait for it. */
     looks: readonly MintLook[] | null;
-    failed?: boolean; onRetry: () => void;
+    failed?: string | null; onRetry: () => void;
     photos: Record<"front" | "back", string>;
     /** Both sides cut out, for a large screen's view of the whole card. */
     cards: Record<"front" | "back", CardSide>;
@@ -46,7 +48,7 @@ export function MintCheck({ looks, failed, onRetry, photos, cards, grade, progre
     const open = !!looks && !look && !progress.closed;
     const [shooting, setShooting] = useState(false);
     const [poor, setPoor] = useState<{ photo: string; title: string; fix: string } | null>(null);
-    const [reading, setReading] = useState(false), [ending, setEnding] = useState<"working" | "failed" | null>(null);
+    const [reading, setReading] = useState(false), [ending, setEnding] = useState<"working" | "failed" | null>(null), [why, setWhy] = useState("");
     const [picked, setPicked] = useState<LookAnswer | null>(null), [over, setOver] = useState(false);
     const [typing, setTyping] = useState(false), [note, setNote] = useState<"reading" | "failed" | null>(null);
     const wide = useWide(), field = useRef<HTMLTextAreaElement>(null);
@@ -71,7 +73,7 @@ export function MintCheck({ looks, failed, onRetry, photos, cards, grade, progre
     async function end(next: MintProgress) {
         if (!hasNewPhotos(next)) { onDone(); return; }
         setEnding("working");
-        try { await finish(next); } catch { if (alive.current) setEnding("failed"); }
+        try { await finish(next); } catch (error) { if (alive.current) { setWhy(reason(error)); setEnding("failed"); } }
     }
     function move(to: MintProgress) {
         const next = to.seen !== undefined ? nextSkipped(all, to) : to;
@@ -91,7 +93,7 @@ export function MintCheck({ looks, failed, onRetry, photos, cards, grade, progre
             const followUps = await readNote(written.trim(), about);
             if (!alive.current) return;
             setNote(null); move(noteRead(progress, about, followUps));
-        } catch { if (alive.current) setNote("failed"); }
+        } catch (error) { if (alive.current) { setWhy(reason(error)); setNote("failed"); } }
     }
     // A look without a question goes straight to its photo, also when the check is opened again at one.
     useEffect(() => { if (look && !look.question) setShooting(true); }, [look?.id]);
@@ -125,6 +127,7 @@ export function MintCheck({ looks, failed, onRetry, photos, cards, grade, progre
         onStop();
     }
     const goBack = useRef(back); goBack.current = back;
+    useBack(true, back);
     useEffect(() => {
         const key = (event: KeyboardEvent) => {
             if (event.key === "Escape") { event.preventDefault(); goBack.current(); }
@@ -160,7 +163,7 @@ export function MintCheck({ looks, failed, onRetry, photos, cards, grade, progre
         {note ? <div className={styles.wait} key={step}>
             {note === "reading" && <div className={styles.scan}><img src={photos[look?.side ?? "front"]} alt="" /><span aria-hidden="true" /></div>}
             <h2 tabIndex={-1} ref={heading}>{note === "reading" ? "Reading your note…" : "Your note didn't send"}</h2>
-            <p>{note === "reading" ? "Working out which photo would show it." : "It's saved here. Check your connection."}</p>
+            <p>{note === "reading" ? "Working out which photo would show it." : `It's saved here. ${why}`}</p>
             {note === "failed" && <div className={styles.actions}><button type="button" className={styles.primary} onClick={() => void send()}>Try again</button></div>}
         </div> : open ? <div className={styles.stage} data-typing>
             {wide ? <div className={styles.pair}>{faces(true)}</div> : <div className={styles.photo} data-still><img className={styles.still} src={photos.front} alt="Your card" /></div>}
@@ -212,7 +215,7 @@ export function MintCheck({ looks, failed, onRetry, photos, cards, grade, progre
         </div> : <div className={styles.wait} key={step}>
             {ending !== "failed" && !failed && <div className={styles.scan}><img src={photos.front} alt="" /><span aria-hidden="true" /></div>}
             <h2 tabIndex={-1} ref={heading}>{ending === "failed" ? "The final look didn't finish" : failed ? "The questions didn't load" : ending ? "Taking the final look…" : "Looking over your card…"}</h2>
-            <p>{ending === "failed" ? `Your photos and answers are saved. ${grade} stays until it works.` : failed ? `Your photos are saved. Check your connection.` :
+            <p>{ending === "failed" ? `Your photos and answers are saved. ${why}` : failed ? `Your photos are saved. ${failed}` :
                 ending ? "Your new photos and answers, together with the first ones." : "Choosing what else to ask about this one."}</p>
             {(ending === "failed" || failed) && <div className={styles.actions}><button type="button" className={styles.primary} onClick={() => ending ? void end(progress) : onRetry()}>Try again</button></div>}
         </div>}

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { bestCards, cardFlips } from "../../../../shared/calculators/market.ts";
 import type { HistoryEntry, PastCopy, PastSearch } from "../../../../shared/history.ts";
-import { CONDITION_NAMES } from "../../../../shared/photo-grade.ts";
+import { CONDITION_NAMES, conditionName } from "../../../../shared/photo-grade.ts";
 import type { EntryState } from "../../back.ts";
 import { conditionNames } from "../find/search-fields.ts";
 import type { SearchStart } from "../find/CardSearch.tsx";
@@ -132,7 +132,7 @@ function Grade({ entry, result, actions }: { entry: HistoryEntry; result: Extrac
     const card = result.card?.name ? [result.card.name, result.card.set, result.card.number].filter(Boolean).join(" ") : null;
     return <>
         <Checked at={entry.at} verb="Graded" action={card ? "Check its value" : "Grade a card"} onAction={() => card ? actions.value({ value: card }) : actions.grade()}>Not an official PSA or CGC grade.</Checked>
-        <Facts items={[["PSA", result.psa !== null && String(result.psa)], ["CGC", result.cgc !== null && String(result.cgc)], ["Condition", result.condition && CONDITION_NAMES[result.condition]]]} />
+        <Facts items={[["PSA", result.psa !== null && String(result.psa)], ["CGC", result.cgc !== null && String(result.cgc)], ["Condition", conditionName(result)]]} />
         <GradeReasons result={result} />
     </>;
 }

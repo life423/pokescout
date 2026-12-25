@@ -48,6 +48,10 @@ export const GRADE_RUBRICS: Record<string, Record<string, string[]>> = {
         // Marks are traced across photos first; reflections and marks on plastic are not wear.
         2: ["0b690f22fd75baf5925f199f4677819567f51bce72c993609746e5d6b6389f2a"],
     },
+    // The Grade page's own copy of the grader above, which also says what the card is in and where it sits in the photos.
+    user_photo_grade_page_v1: {
+        1: ["d3c7b93d37c5341160f0975536ec7623cc0d2b2aaa9f40cb06cfafbb6e42625c"],
+    },
     // Front, back and up to ten close-ups, with a numbered photo to retake.
     user_photo_grade_v2: {
         1: ["dc581168532d5e38d4366026172af2a3dd1385ba85cfa8a2119d830856035374"],
