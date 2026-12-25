@@ -165,9 +165,9 @@ test("the band's letters are holes: the menu shows through them, exactly where t
     }, png.toString("base64")));
     const near = (a, b) => a.every((value, i) => Math.abs(value - b[i]) <= 12);
     await button.tap(); await panel.waitFor(); await settled();
-    // The upright of the D in "Admin", and the same height just outside the word.
+    // The upright of the i in "Admin", and the same height just outside the word.
     const row = panel.getByRole("button", { name: "Admin", exact: true });
-    const stem = await row.locator("svg").first().locator("text").evaluate(text => { const at = text.getStartPositionOfChar(1), box = text.getBoundingClientRect(), origin = text.ownerSVGElement.getBoundingClientRect(); return { x: Math.round(origin.x + at.x + 5), y: Math.round(box.y + box.height / 2), outside: Math.round(box.x - 14) }; });
+    const stem = await row.locator("svg").first().locator("text").evaluate(text => { const at = text.getExtentOfChar(3), box = text.getBoundingClientRect(), origin = text.ownerSVGElement.getBoundingClientRect(); return { x: Math.floor(origin.x + at.x + at.width / 2), y: Math.round(box.y + box.height / 2), outside: Math.round(box.x - 14) }; });
     const [letter, behind] = [await color(stem.x, stem.y), await color(stem.outside, stem.y)];
     assert.ok(letter[0] > 200 && behind[0] < 70, `light letters on the dark menu (${letter} on ${behind})`);
     await row.evaluate(link => link.setAttribute("data-lit", "true"));

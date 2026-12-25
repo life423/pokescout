@@ -28,8 +28,8 @@
     background: radial-gradient(closest-side, color-mix(in oklch, var(--foil-lavender) 15%, var(--deep)), var(--deep) 46%, var(--deep) 97.5%, color-mix(in oklch, var(--foil-lavender) 70%, var(--deep)) 99.4%);
     transition: transform .52s cubic-bezier(.65, 0, .45, 1), visibility 0s .52s; }
 .screen[data-open] .circle { transform: scale(var(--reach)); visibility: visible; transition-delay: 0s; }
-/* The links sit above the middle, nearer the thumb that opened them. */
-.panel { position: absolute; inset: 0; display: grid; grid-template-rows: minmax(var(--clear, 60px), 1fr) auto minmax(min-content, 2fr); padding-block: env(safe-area-inset-top) calc(84px + env(safe-area-inset-bottom)); overflow: hidden auto; overscroll-behavior: contain; touch-action: none;
+/* The links sit in the middle, between the button and the tabs. */
+.panel { position: absolute; inset: 0; display: grid; grid-template-rows: minmax(var(--clear, 60px), 1fr) auto minmax(min-content, 1fr); padding-block: env(safe-area-inset-top) calc(84px + env(safe-area-inset-bottom)); overflow: hidden auto; overscroll-behavior: contain; touch-action: none;
     visibility: hidden; opacity: 0; transform: translateX(-50%); transition: transform .52s cubic-bezier(.68, -.55, .265, 1.55), opacity .18s, visibility 0s .52s; }
 /* The words wait until the circle is behind them, so they never show over the page, and can be touched once they have nearly landed. */
 .screen[data-open] .panel { visibility: visible; opacity: 1; transform: none; transition-delay: 0s, .28s, 0s; pointer-events: auto; animation: untouchable .35s; }
@@ -38,13 +38,13 @@
 /* Each link is drawn twice in the same place: light letters, and a band across the screen with the letters cut out of it, so the menu shows through
    them. One slanted edge travels from right to left. The band is kept behind it and the light letters ahead of it, so a letter it is
    crossing is half light and half cut out. */
-.link { --row: clamp(36px, (100dvh - 280px) / var(--links), 64px); --slant: calc(var(--row) * .577); --travel: .45s cubic-bezier(.3, .1, .2, 1);
+.link { --row: clamp(36px, (100dvh - 280px) / var(--links), 60px); --slant: calc(var(--row) * .577); --travel: .45s cubic-bezier(.3, .1, .2, 1);
     position: relative; display: block; width: 100%; height: var(--row); padding: 0; border: 0; background: none; color: var(--text); cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
 .link[aria-current] { color: var(--foil-lavender); }
 .link:focus-visible { outline: 3px solid var(--focus); outline-offset: -3px; }
 .name { position: absolute; inset: 0; display: grid; place-content: center; font-size: var(--text-xl); clip-path: inset(50%); }
 .link svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; transition: clip-path var(--travel); }
-.link text { font-size: min(2.125rem, 8.4vw, 9dvh, 48px); font-weight: 650; letter-spacing: .01em; text-anchor: middle; text-transform: uppercase; transition: transform .4s; }
+.link text { font-size: min(var(--text-xl), 10vw, 9dvh); font-weight: 500; text-anchor: middle; transition: transform .4s; }
 .plain { fill: currentColor; clip-path: polygon(0 0, calc(100% + var(--slant)) 0, 100% 100%, 0 100%); }
 .band { clip-path: polygon(calc(100% + var(--slant)) 0, calc(100% + var(--slant)) 0, 100% 100%, 100% 100%); }
 .link:is([data-lit], :focus-visible) .plain { clip-path: polygon(0 0, 0 0, calc(0px - var(--slant)) 100%, calc(0px - var(--slant)) 100%); }
@@ -61,7 +61,7 @@
 /* Signing out sits apart and quieter, so nobody hits it on the way to another page. */
 .links li:last-child { margin-top: min(20px, 2dvh); }
 .links li:last-child .link:not([data-lit], :focus-visible) { color: var(--text-muted); }
-.links li:last-child text { font-size: min(1.5rem, 6vw, 7dvh, 36px); }
+.links li:last-child text { font-size: min(var(--text-lg), 7vw, 7dvh); }
 /* Farther down, so the circle gets to it later. */
 .screen[data-open] .account { opacity: 1; transition-delay: .36s; }
 .account { opacity: 0; transition: opacity .16s; grid-row: 3; align-self: end; padding: var(--space-4) var(--space-4) 0; color: var(--text-soft); font-size: min(var(--text-sm), 4.5vw); text-align: center; overflow-wrap: anywhere; }
