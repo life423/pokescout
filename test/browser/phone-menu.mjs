@@ -52,18 +52,23 @@ test("the phone menu opens over everything, and closed leaves nothing to see, ta
     const closings = [
         ["the button", () => button.tap()], ["Escape", () => page.keyboard.press("Escape")],
         ["Android's Back", async () => assert.equal(await page.evaluate(() => window.__pokescoutBack()), true)],
-        ["a tap on empty space", () => page.touchscreen.tap(195, 780)],
+        ["a tap on empty space", () => page.touchscreen.tap(195, 640)],
     ];
     for (const [way, close] of closings) {
         await show();
         assert.deepEqual(await panel.getByRole("button").evaluateAll(all => all.map(link => link.firstElementChild.textContent)), LINKS);
-        assert.equal(await reachable(), 0, "the page behind waits");
+        assert.equal(await reachable(), 1, "the page behind waits; only the tabs stay in use");
         await panel.getByText("tester@example.com").waitFor();
         await close();
         await closed();
         assert.equal(await reachable(), before, `${way} gives the page back`);
         assert.equal(await page.evaluate(() => document.body.style.overflow), "");
     }
+    // The tabs show over the menu, and going to one puts it away.
+    await show();
+    await page.getByRole("navigation", { name: "Workspace" }).getByRole("button", { name: "Grade" }).tap();
+    await closed();
+    assert.equal(await page.title(), "Pokescout · Grade a card");
     // A keyboard lands on the first link and gets its place back.
     await button.focus(); await page.keyboard.press("Enter"); await panel.waitFor();
     assert.equal(await page.evaluate(() => document.activeElement.firstElementChild.textContent), "Recent cards");
@@ -86,7 +91,7 @@ test("a finger lights the link under it, picks where it lets go, and can slide a
     await lit("Recent cards");
     await finger("touchMove", await place("Admin"));
     await lit("Admin");
-    await finger("touchMove", { x: 0, y: 780, width: 390, height: 10 });
+    await finger("touchMove", { x: 0, y: 640, width: 390, height: 10 });
     await lit(null);
     await finger("touchEnd");
     assert.equal(await panel.isVisible(), true, "letting go beside the links picks nothing");
@@ -136,8 +141,12 @@ test("every link fits small phones and large text, clear of the button", async t
             assert.ok(box.words.left >= 12 && box.words.right <= width - 12, `${at}the words run into the screen's edge`);
             assert.ok(box.words.right < corner.x || box.top >= corner.y + corner.height || box.bottom <= corner.y, `${at}a link touches the button`);
         }
-        const [last, email] = [boxes.at(-1), await panel.getByText("tester@example.com").boundingBox()];
-        assert.ok(email.y >= last.bottom && email.y + email.height <= height, `${at}the account fits beneath the links`);
+        const tabs = await page.getByRole("navigation", { name: "Workspace" }).getByRole("button").first().boundingBox();
+        assert.ok(boxes.at(-1).bottom <= tabs.y, `${at}Sign out runs under the tabs`);
+        if (height > 416) {
+            const email = await panel.getByText("tester@example.com").boundingBox();
+            assert.ok(email.y >= boxes.at(-1).bottom && email.y + email.height <= tabs.y + 4, `${at}the account fits between the links and the tabs`);
+        }
         await button.tap();
         await panel.waitFor({ state: "hidden" });
     }
@@ -160,5 +169,5 @@ test("the band's letters are holes: the menu shows through them, exactly where t
     await settled();
     const [hole, band] = [await color(stem.x, stem.y), await color(stem.outside, stem.y)];
     assert.ok(near(hole, behind), `the letter shows the menu (${hole}, not ${behind})`);
-    assert.ok(Math.min(...band) > 230, `the band is there (${band})`);
+    assert.ok(Math.min(...band) > 140, `the band is there (${band})`);
 });

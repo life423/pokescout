@@ -6,18 +6,18 @@ import type { MenuItem } from "./AccountMenu";
 import styles from "./PhoneMenu.module.css";
 
 /** Long enough to see the highlight reach the link that was picked. */
-const PICK_MS = 260;
+const PICK_MS = 220;
 const linkAt = (event: PointerEvent) => {
     const link = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>("[data-link]");
     return link ? Number(link.dataset.link) : null;
 };
 
-/** Makes everything on the page except `keep` unreachable, and returns the undo. */
-function setAside(keep: HTMLElement, alsoKeep: HTMLElement) {
+/** Makes the page unreachable, except the menu, its button and the tabs (`data-over-menu`), and returns the undo. */
+function setAside(button: HTMLElement, screen: HTMLElement) {
     const aside: HTMLElement[] = [];
-    for (let node = keep; node !== document.body && node.parentElement; node = node.parentElement)
+    for (let node = button; node !== document.body && node.parentElement; node = node.parentElement)
         for (const other of node.parentElement.children)
-            if (other instanceof HTMLElement && other !== node && other !== alsoKeep && !other.inert) { other.inert = true; aside.push(other); }
+            if (other instanceof HTMLElement && other !== node && other !== screen && !other.inert && other.dataset.overMenu === undefined) { other.inert = true; aside.push(other); }
     return () => { for (const element of aside) element.inert = false; };
 }
 
@@ -60,8 +60,10 @@ export function PhoneMenu({ account, balanceLine, items, onSignOut }: { account:
         document.body.style.overflow = "hidden";
         if (byKeyboard.current) screen.current!.querySelector("button")?.focus({ preventScroll: true });
         const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") { close(); button.current?.focus(); } };
-        document.addEventListener("keydown", onKey);
-        return () => { document.removeEventListener("keydown", onKey); document.body.style.overflow = overflow; restore(); };
+        // The tabs stay in use over the menu; going to one puts it away.
+        const onTab = (event: MouseEvent) => { if ((event.target as Element).closest("[data-over-menu] button")) close(); };
+        document.addEventListener("keydown", onKey); document.addEventListener("click", onTab);
+        return () => { document.removeEventListener("keydown", onKey); document.removeEventListener("click", onTab); document.body.style.overflow = overflow; restore(); };
     }, [open]);
 
     return <>
@@ -88,13 +90,14 @@ export function PhoneMenu({ account, balanceLine, items, onSignOut }: { account:
                 // A finger is handled above, so the browser mustn't add a click of its own.
                 onTouchEnd={event => { if (event.cancelable) event.preventDefault(); }}
                 onClick={event => { if (!(event.target as Element).closest("[data-link]")) close(); }}>
+                <svg width="0" height="0" aria-hidden="true" style={{ position: "absolute" }}><linearGradient id={`${id}band`} className={styles.foil}><stop /><stop offset=".5" /><stop offset="1" /></linearGradient></svg>
                 <ul className={styles.links}>{links.map((item, index) => <li key={item.label}>
                     <button type="button" className={styles.link} data-link={index} data-lit={lit === index || undefined} aria-current={item.current ? "page" : undefined} onClick={() => pick(index)}>
                         <span className={styles.name}>{item.label}</span>
                         <svg className={styles.plain} aria-hidden="true"><text x="50%" y="50%" dy=".35em">{item.label}</text></svg>
                         <svg className={styles.band} aria-hidden="true">
                             <mask id={`${id}cut${index}`} maskUnits="userSpaceOnUse" x="0" y="0" width="100%" height="100%"><rect width="100%" height="100%" fill="white" /><text x="50%" y="50%" dy=".35em" fill="black">{item.label}</text></mask>
-                            <rect width="100%" height="100%" mask={`url(#${id}cut${index})`} />
+                            <rect width="100%" height="100%" fill={`url(#${id}band)`} mask={`url(#${id}cut${index})`} />
                         </svg></button></li>)}</ul>
                 <div className={styles.account}><p>{account.email}</p>{balanceLine && <p>{balanceLine}</p>}</div>
             </nav>

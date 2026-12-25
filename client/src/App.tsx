@@ -188,7 +188,7 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
         </a>
         {account && !signedOut && <>
             {/* The everyday pages: a top nav on wide screens, a bottom tab bar on phones. */}
-            <nav ref={navRef} className={styles.nav} aria-label="Workspace" data-section={tabs.some(item => item.view === tab) ? tab : undefined}>
+            <nav ref={navRef} className={styles.nav} aria-label="Workspace" data-over-menu="" data-section={tabs.some(item => item.view === tab) ? tab : undefined}>
                 <span className={styles.navIndicator} aria-hidden="true" />
                 {tabs.map(item => <button key={item.view} type="button" className={styles.navButton} data-section={item.view} aria-current={tab === item.view ? "page" : undefined}
                     onClick={() => openPage(item.view)}>

@@ -79,7 +79,7 @@
     /* Phones: neither bar has a box. The tabs sit straight on the page, in thumb reach, while it blurs and fades into the dark beneath
        them, and the header's menu is a see-through circle. The fade alone keeps the names readable where blur isn't supported. */
     .header { border-bottom-color: transparent; }
-    .corner { position: relative; z-index: 20; transition: z-index 0s .8s; }
+    .corner { position: relative; z-index: 20; transition: z-index 0s .4s; }
     /* The button stays on top of its open menu (PhoneMenu.module.css) until that has folded away; closed, it's under drawers and prompts. */
     .corner:has([aria-expanded="true"]) { z-index: 35; transition-delay: 0s; }
     .nav { position: fixed; inset: auto 0 0; z-index: 30; margin: 0; gap: 0; padding: 36px var(--space-2) calc(4px + env(safe-area-inset-bottom)); border-radius: 0; pointer-events: none;
