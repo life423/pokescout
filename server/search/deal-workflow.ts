@@ -330,7 +330,9 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
     });
     const lookUpDelivery = async () => {
         const tried = new Set<string>();
-        while (metrics.attempted < DELIVERY_LOOKUP_CAP && !reviewTimedOut) {
+        // Once the money for grades is spent, only graded copies are compared, so another delivered price changes nothing.
+        // With no grade at all the first ones stand in, and those still need delivered prices.
+        while (metrics.attempted < DELIVERY_LOOKUP_CAP && !reviewTimedOut && !(gradesLimited && rivals.size)) {
             signal.throwIfAborted();
             // The first grade can't say which copies are clean, so any copy that could be one of the graded ones is looked up.
             const next = awaitingDelivery(all).filter(row => {
@@ -549,7 +551,9 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         signal.throwIfAborted();
         if (failure) throw failure;
     };
-    /** Grade every copy that could still change the picks, and return the graded ones. Only those are compared. */
+    /** Grade every copy that could still change the picks, and return the graded ones. Only those are compared.
+     * A photo check refused for money doesn't end the grading: it was refused at its highest possible cost, and a grade may still fit.
+     * The spending record refuses what doesn't, and the first refused grade is the last. */
     const finishGrades = async (): Promise<SearchListing[]> => {
         if (gradesCopies() && !reviewTimedOut) {
             recordAll();
