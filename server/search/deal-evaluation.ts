@@ -17,7 +17,7 @@ import { runDealSelectionStructured, STRONGER_VERIFY } from "../ai/text.ts";
 import { aiSpendingFailure, SearchCostLimitError } from "../ai/spending.ts";
 import { withAiUsageContext } from "../ai/usage-context.ts";
 import { ambiguousGalleryIds, getCurrentOfferDetails, getFinalistDetails, OFFER_QUOTE_MAX_AGE_MS, SUMMARY_MAX_AGE_MS, searchSummaryDetails, type ListingDetails } from "../ebay/listings.ts";
-import { sellerWordsAllow } from "./strong-grade.ts";
+import { gradeEveryPhoto, sawEveryPhoto, sellerWordsAllow } from "./strong-grade.ts";
 import { observedCrease, recommendable } from "./listing-condition.ts";
 import { pickWording } from "./pick-wording.ts";
 import { replayIgnoresCacheAge, replaySavedAiOnly } from "../lib/dev-replay.ts";
@@ -70,7 +70,11 @@ interface Dependencies {
     destination(): string | null;
     now(): Date;
     verify(input: { searchId: string; listingId: string; criteria: Required<CardSearchRequest>; mode: "verify" }, signal?: AbortSignal): Promise<ListingReview>;
+    /** The strong grade of the best deal from all its photos. Null when there is no new one. */
+    everyPhoto(searchId: string, listingId: string, signal: AbortSignal): Promise<ListingReview | null>;
 }
+/** How many copies in one search get that look. Each costs about five cents, and a new one is needed only when the last fell behind. */
+const BEST_DEAL_LOOKS = 3;
 const REASONS = ["quality-for-price", "cleaner-copy", "lower-total", "only-reviewed-match"] as const;
 export const DEAL_SELECTION_SCHEMA = { type: "object", additionalProperties: false, required: ["picks"], properties: {
     picks: { type: "array", minItems: 1, maxItems: 5, items: { type: "object", additionalProperties: false,
@@ -445,7 +449,7 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
     const deps: Dependencies = { ready: assertSqlStorageReady, context: readReviewContext,
         details: getCurrentOfferDetails, finalist: overrides.details ?? getFinalistDetails, verifyEnabled: STRONGER_VERIFY, summary: searchSummaryDetails, select: replaySelect,
         market: loadDealMarketComparisons, marketDeadline: AbortSignal.timeout, destination: configuredShippingZip, now: () => new Date(),
-        verify: (input, signal) => (gradeVerifier ??= createListingReviewer())(input, signal), ...overrides };
+        verify: (input, signal) => (gradeVerifier ??= createListingReviewer())(input, signal), everyPhoto: gradeEveryPhoto, ...overrides };
     return async (value: unknown, signal?: AbortSignal): Promise<DealEvaluation> => {
         const { searchId, criteria, listingIds } = input(value);
         signal?.throwIfAborted();
@@ -644,6 +648,24 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                 if (selected && corrected.length) selected = pool.length ? await choose(pool) : { picks: [], omittedAlternatives: 0, comparisons: {} };
             }
             selected ??= pool.length ? await choose(pool) : { picks: [], omittedAlternatives: 0, comparisons: {} };
+            // Most copies are graded from their front and back, and a crease often shows only in another photo. So the best deal is
+            // graded from all of them before it is shown. When that costs it the lead, the next one gets the same look.
+            for (const looked = new Set<string>(); looked.size < BEST_DEAL_LOOKS && !replaySavedAiOnly();) {
+                const best = pool.find(row => row.details.id === selected!.picks[0]?.listingId);
+                if (!best?.review.strongGrade || sawEveryPhoto(best.review) || looked.has(best.details.id)) break;
+                looked.add(best.details.id);
+                const seen = await deps.everyPhoto(searchId, best.details.id, signal ?? new AbortController().signal).catch(error => {
+                    signal?.throwIfAborted();
+                    if (!(aiSpendingFailure(error) instanceof SearchCostLimitError)) throw error;
+                    return null;
+                });
+                signal?.throwIfAborted();
+                console.info("best-deal-photos", { searchId, listingId: best.details.id, before: gradeOf(best), after: seen?.conditionAssessment?.grade ?? null, photos: seen?.strongGradePhotos?.length });
+                if (!seen || dealEvidenceKey(seen) === dealEvidenceKey(best.review)) break;
+                verifiedReviews.push(seen);
+                pool = pool.map(row => row === best ? { ...row, review: seen } : row).filter(row => current(row, criteria, destination, now.getTime(), true));
+                selected = pool.length ? await choose(pool) : { picks: [], omittedAlternatives: 0, comparisons: {} };
+            }
             if (verifiedReviews.length) {
                 result.verifiedReviews = verifiedReviews;
                 result.evaluatedListingIds = pool.map(row => row.details.id);
