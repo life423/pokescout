@@ -1,6 +1,6 @@
 import type { CheckedSale, PokescoutPrice, ValueTarget } from "./market-value.ts";
 import { daysBetween, priceOn } from "./sale-price.ts";
-import type { ConditionCode } from "./photo-grade.ts";
+import { CONDITION_CODES, type ConditionCode } from "./photo-grade.ts";
 
 // Pokescout's own price for one condition or grade: what a copy sells for with Buy It Now. The server uses it for the
 // price, and the page for the chart's violet line, so the line always ends on the price shown above it.
@@ -41,4 +41,23 @@ export function pokescoutPrice(target: ValueTarget, counted: readonly CheckedSal
     return { price: cents(price), basis, salesUsed: count, lastSale,
         estimated: basis !== "buy-it-now" || count < ESTIMATED_BELOW[target.kind] || daysBetween(lastSale!, day) > STALE_DAYS,
         auction: atAuction && { price: atAuction.price, sales: atAuction.count }, market: target.kind === "raw" ? market : null };
+}
+
+/** One condition's price, kept in order with the rest: a worn copy never costs more than a better one. Where two are out
+ * of order, the one with more sales stands and the other moves to it; with as many, the better condition's stands. On past
+ * sales this brought the prices it moved closer to what copies sold for. */
+export function pokescoutPriceInOrder(condition: ConditionCode, salesOf: (condition: ConditionCode) => readonly CheckedSale[], day: string, marketOf: (condition: ConditionCode) => number | null): PokescoutPrice | null {
+    const all = CONDITION_CODES.flatMap((code, place) => {
+        const sales = salesOf(code), price = pokescoutPrice({ kind: "raw", condition: code }, sales, day, marketOf(code));
+        return price ? [{ code, place, price, sales: sales.length }] : [];
+    });
+    const settled: { place: number; price: number }[] = [];
+    for (const { code, place, price } of all.sort((a, b) => b.sales - a.sales || a.place - b.place)) {
+        const most = Math.min(...settled.filter(other => other.place < place).map(other => other.price));
+        const least = Math.max(...settled.filter(other => other.place > place).map(other => other.price));
+        const kept = Math.max(Math.min(price.price, most), least);
+        if (code === condition) return kept === price.price ? price : { ...price, price: kept, alone: price.price };
+        settled.push({ place, price: kept });
+    }
+    return null;
 }
