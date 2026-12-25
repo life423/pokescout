@@ -217,12 +217,35 @@ test("guided capture: desktop and a refused camera fall back to picking a photo,
 
     // A phone that refused the camera gets the camera-app fallback.
     const phone = await (await browser.newContext({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 780 }, reducedMotion: "reduce" })).newPage();
-    await phone.addInitScript(() => { navigator.mediaDevices.getUserMedia = () => Promise.reject(Object.assign(new Error("denied"), { name: "NotAllowedError" })); });
+    await phone.addInitScript(() => {
+        const real = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+        window.asked = 0;
+        navigator.mediaDevices.getUserMedia = wanted => { window.asked++; return window.allowed ? real(wanted) : Promise.reject(Object.assign(new Error("denied"), { name: "NotAllowedError" })); };
+    });
     await mount(phone, origin, { holder: "none" });
     await phone.getByRole("button", { name: "Start" }).click();
     await phone.getByText("Camera access is off").waitFor();
-    assert.equal(await phone.locator("input[type=file]").getAttribute("capture"), "environment");
     await audit(phone, "9-camera-refused");
+    // Upload opens the photo library; only the camera app button asks for a new photo.
+    const picker = async name => {
+        const [chooser] = await Promise.all([phone.waitForEvent("filechooser"), phone.getByRole("button", { name }).click()]);
+        return chooser.element().getAttribute("capture");
+    };
+    assert.equal(await picker("Use my camera app"), "environment");
+    assert.equal(await picker("Upload"), null);
+    // Asking again without having allowed it says so, and once it's allowed the camera opens with the shutter ready.
+    const again = phone.getByRole("button", { name: "Try the camera again" });
+    await again.click();
+    await phone.getByText("Camera access is still off").waitFor();
+    assert.equal(await again.evaluate(button => button === document.activeElement), true, "the button keeps its place");
+    await phone.evaluate(() => { window.allowed = true; });
+    await again.click();
+    await phone.locator("video[data-playing]").waitFor();
+    assert.equal(await again.count(), 0);
+    assert.equal(await phone.evaluate(() => window.asked), 3);
+    await assertEnabled(phone.getByRole("button", { name: /Take the front photo/ }));
+    // Upload with the camera live is the library too.
+    assert.equal(await picker("Upload"), null);
 });
 
 async function assertEnabled(locator) {

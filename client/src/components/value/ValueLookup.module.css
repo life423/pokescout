@@ -51,6 +51,8 @@
 .srOnly { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
 .scanned { display: flex; gap: var(--space-3); align-items: center; padding: var(--space-3); border-radius: var(--radius-control); background: var(--surface-panel); }
+.scanned:focus { outline: none; }
+.agains { display: flex; flex-wrap: wrap; column-gap: var(--space-2); }
 .scanned img { flex: none; width: 56px; aspect-ratio: 63 / 88; object-fit: cover; border-radius: 4px; }
 .reading { font-weight: 700; }
 .small { color: var(--text-muted); font-size: var(--text-sm); }

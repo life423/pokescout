@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
-import { findCardForValue, scanCardForValue, type CardFind, type CardScanResult, type PrintingOption } from "../../api";
+import { ApiRequestError, findCardForValue, scanCardForValue, type CardFind, type CardScanResult, type PrintingOption } from "../../api";
 import { canScanCards, liveCameraAvailable, photoFromFile, type CardPhoto } from "../../photo-capture.ts";
 import { targetLabel, type ValueTarget } from "../../../../shared/market-value.ts";
 import { suggestCards, type CardSuggestion } from "../../../../shared/card-text.ts";
@@ -20,7 +20,7 @@ import { ValueLoading } from "./ValueLoading";
 
 export { canScanCards };
 
-type Scan = { phase: "reading"; photo: CardPhoto } | { phase: "done"; photo: CardPhoto; result: CardScanResult } | { phase: "failed"; photo: CardPhoto | null; error: string };
+type Scan = { phase: "reading"; photo: CardPhoto } | { phase: "done"; photo: CardPhoto; result: CardScanResult } | { phase: "failed"; photo: CardPhoto | null; error: string; /** The photo itself is no good, so sending it again won't help. */ unreadable?: boolean };
 type Typed = { phase: "finding"; text: string } | { phase: "done"; text: string; result: CardFind; id: number } | { phase: "failed"; text: string; error: string; card?: ListedCard };
 
 /** initialQuery opens straight to that search, as when Movers opens a card; initialCard names the exact printing it means,
@@ -35,6 +35,7 @@ export function ValueLookup({ initialQuery, initialCard, initialFound, start }: 
     const [scanner] = useState(canScanCards);
     const [smallScan, setSmallScan] = useScanSize();
     const ways = useRef<HTMLDivElement>(null);
+    const scanRow = useRef<HTMLDivElement>(null);
     const phone = usePhone();
     const fileInput = useRef<HTMLInputElement>(null), cameraInput = useRef<HTMLInputElement>(null);
     const abort = useRef<AbortController | null>(null);
@@ -71,8 +72,11 @@ export function ValueLookup({ initialQuery, initialCard, initialFound, start }: 
         glideIfOpening(() => { setTyped(null); setScan({ phase: "reading", photo }); });
         const show = (result: CardScanResult) => setScan({ phase: "done", photo, result });
         try { show(await scanCardForValue(photo.dataUrl, controller.signal, show)); }
-        catch (reason) { if (!controller.signal.aborted) setScan({ phase: "failed", photo, error: reason instanceof Error ? reason.message : "The card couldn't be read. Try again." }); }
+        catch (reason) { if (!controller.signal.aborted) setScan({ phase: "failed", photo, error: reason instanceof Error ? reason.message : "The card couldn't be read. Try again.",
+            unreadable: reason instanceof ApiRequestError && reason.code === "PHOTO_UNREADABLE" }); }
     }
+    /** Sends the same photo again. Its button goes away, so the focus moves to the photo's row. */
+    function reread(photo: CardPhoto) { scanRow.current?.focus({ preventScroll: true }); void read(photo); }
     async function picked(files: FileList | null) {
         const file = files?.[0];
         if (!file) return;
@@ -116,12 +120,15 @@ export function ValueLookup({ initialQuery, initialCard, initialFound, start }: 
                 : <p className={styles.hint}>No card in the price catalog matches “{typed!.text}”. Try the name with its set, like “Lugia Neo Genesis”, or the number from the bottom corner, like 4/102.</p>}
         </>}
 
-        {scan && <div className={styles.scanned} aria-live="polite">
+        {scan && <div ref={scanRow} className={styles.scanned} aria-live="polite" tabIndex={-1}>
             {scan.photo && <img src={scan.photo.dataUrl} alt="Your photo of the card" />}
             <div>
                 {scan.phase === "reading" ? <><p className={styles.reading}>Reading the card…</p><p className={styles.small}>Name, number and printing from your photo</p></>
                     : scan.phase === "failed" ? <><p className={styles.problem} role="alert">{scan.error}</p>
-                        <button type="button" className={styles.again} onClick={startScan}>Scan again</button></>
+                        <div className={styles.agains}>
+                            {scan.photo && !scan.unreadable && <button type="button" className={styles.again} onClick={() => reread(scan.photo!)}>Try again</button>}
+                            <button type="button" className={styles.again} onClick={startScan}>{scan.photo ? "Take a new photo" : "Scan again"}</button>
+                        </div></>
                     : <><p className={styles.reading}>{reading!.name}{reading!.number ? ` · ${reading!.number}` : ""}</p>
                         <p className={styles.small}>{[reading!.set, reading!.slab && `${reading!.slab.grader} ${reading!.slab.grade ?? ""} slab`].filter(Boolean).join(" · ")}</p></>}
             </div>

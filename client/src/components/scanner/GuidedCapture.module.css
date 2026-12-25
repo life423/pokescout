@@ -62,6 +62,7 @@
 .fallback p { margin: 0; max-width: 34ch; }
 .fallbackTitle { font-size: var(--text-lg); font-weight: 700; }
 .fallback .primary { width: auto; min-width: 200px; }
+.secondary.cameraApp { width: auto; min-width: 200px; }
 
 .tip { margin: 0; padding: var(--space-3) var(--space-5) 0; text-align: center; font-size: var(--text-sm); color: var(--text-soft); min-height: 2.6em; }
 .certRow { display: flex; flex-direction: column; gap: 6px; width: min(100% - 2 * var(--space-5), 480px); margin: var(--space-3) auto 0; }
