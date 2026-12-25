@@ -82,6 +82,24 @@ test("Mint has a row of its own, and the last price check decides for the finali
     assert.deepEqual(brief(await saved(rows, reviews, { evaluation })), [["NM", 110, 120, 3], ["Mint", 130, 130, 1]]);
 });
 
+test("copies whose seller states another condition get a row of their own under our grade", async () => {
+    const said = (index: number, price: number, cardCondition: string | null) => ({ ...listing(index, price), cardCondition });
+    const rows = [said(1, 100, "Near mint or better"), said(2, 110, null), said(3, 60, "Lightly played (Excellent)"), said(4, 80, "Moderately played (Very good)"), said(5, 40, "Near mint or better")];
+    const captured = await saved(rows, rows.map((row, i) => review(row, i === 4 ? "lightly-played" : "near-mint")));
+    assert.deepEqual(captured.map(row => [row.kind, row.condition, row.lowest, row.sellers]),
+        [["ask-day", "NM", 100, 2], ["differing-ask-day", "NM", 60, 2], ["differing-ask-day", "LP", 40, 1]]);
+    assert.equal(new Set(captured.map(row => askDayObservation(row).key)).size, 3, "neither replaces the other");
+});
+
+test("a stand-in condition for photos that couldn't be graded is in neither row", async () => {
+    const rows = [100, 60].map((price, i) => ({ ...listing(i + 1, price), cardCondition: "Near mint or better" }));
+    const standIn = { ...review(rows[1]!, "moderately-played"), cautiousGrade: true } as ListingReview;
+    const captured = await saved(rows, [review(rows[0]!), standIn]);
+    assert.deepEqual(captured.map(row => [row.kind, row.condition, row.lowest, row.sellers]), [["ask-day", "NM", 100, 1]]);
+    // Without the mark, the same copy would count.
+    assert.equal((await saved(rows, [review(rows[0]!), { ...standIn, cautiousGrade: undefined }])).length, 2);
+});
+
 test("a changed or failed offer, a reused gallery, a slab search and an unsettled printing save nothing", async t => {
     const rows = [listing(1, 100)], reviews = [review(rows[0]!)];
     const none = async (options: Parameters<typeof saved>[2], from = rows) => assert.deepEqual(await saved(from, reviews, options), []);

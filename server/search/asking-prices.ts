@@ -58,8 +58,12 @@ export function createAskSaver(overrides: Partial<typeof defaults> = {}) {
                 for (const band of new Set(asks.map(ask => ask.band)))
                     // Near Mint includes the Mint copies, as sales do. Mint also gets a row of its own.
                     for (const condition of band === "NM" ? ["NM", "Mint"] as const : [band]) {
-                        const row = summarizeAsks({ mode: "market", printing, condition, destination, asOf, asks });
-                        if (row) deps.save({ ...row, supply, ...(limits && { limits }) });
+                        // Copies whose seller states another condition stay out of the day's row. They get their own, under our grade.
+                        const differing = asks.map(ask => ({ ...ask, photoVerified: !ask.photoVerified }));
+                        for (const [kind, copies] of [["ask-day", asks], ["differing-ask-day", differing]] as const) {
+                            const row = summarizeAsks({ mode: "market", printing, condition, destination, asOf, asks: copies });
+                            if (row) deps.save({ ...row, kind, supply, ...(limits && { limits }) });
+                        }
                     }
             }
         }));
@@ -68,6 +72,8 @@ export function createAskSaver(overrides: Partial<typeof defaults> = {}) {
         const printings = new Map<string, CardPrinting | null>(), groups = new Map<CardPrinting, ObservedAsk[]>();
         const signal = AbortSignal.timeout(CATALOG_BUDGET_MS);
         for (const { details, review } of rows) {
+            // Photos that couldn't be graded get a stand-in condition. It is safe to show, but it isn't what the copy is.
+            if (review.cautiousGrade) continue;
             const exact = marketPrinting(criteria, review);
             const terms = review.refreshedTerms, band = conditionCode(review.conditionAssessment?.condition ?? null);
             if (!exact || !terms || !band || details.buyingOption !== "FIXED_PRICE" || !details.seller?.username ||
