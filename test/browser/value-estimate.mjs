@@ -9,7 +9,7 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
     const browser = await chromium.launch({ channel: "chrome" });
     t.after(() => browser.close());
     const origin = server.resolvedUrls.local[0], errors = [], calls = [];
-    const open = async (kind, options, role = "slider") => {
+    const open = async (kind, options, role = "slider", name = /Lightly Played prices/) => {
         const page = await browser.newPage({ reducedMotion: "reduce", ...options });
         page.setDefaultTimeout(7000);
         page.on("pageerror", error => errors.push(error.message));
@@ -20,7 +20,7 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
             return route.abort();
         });
         await page.goto(new URL("/test/browser/value-estimate.html?case=" + kind, origin).href);
-        const chart = page.getByRole(role, { name: /Lightly Played prices/ });
+        const chart = page.getByRole(role, { name });
         await chart.waitFor();
         return { page, chart, reading: () => chart.getAttribute("aria-valuetext"), tip: page.locator("figure [data-side]") };
     };
@@ -100,6 +100,46 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
         assert.ok(await page.getByRole("button", { name: "Auction 0", exact: true }).isDisabled());
         assert.equal(await page.getByRole("button", { name: "Compare on the chart" }).count(), 0);
         await page.close();
+    });
+
+    await t.test("Back after comparing on the chart returns to the sales, then leaves the page alone", async () => {
+        const { page } = await open("types", { viewport: { width: 390, height: 560 } });
+        // What MainActivity.java asks on the phone's Back button.
+        const back = () => page.evaluate(() => window.__pokescoutBack());
+        const compare = page.getByRole("button", { name: "Compare on the chart" }), view = name => page.getByRole("button", { name, exact: true });
+        const inView = locator => locator.evaluate(element => { const box = element.getBoundingClientRect(); return box.top >= 0 && box.bottom <= innerHeight; });
+        assert.equal(await back(), false);
+        await compare.click();
+        assert.equal(await inView(compare), false);
+        assert.equal(await back(), true);
+        await page.waitForFunction(() => document.activeElement?.hasAttribute("data-compare"));
+        assert.ok(await inView(compare), "the sales are in view again");
+        assert.equal(await view("Market price").getAttribute("aria-pressed"), "true", "the chart is as it was");
+        assert.equal(await back(), false, "one Back is enough");
+        // Choosing a view or a condition, or scrolling back by hand, moves on from the comparison.
+        await compare.click(); await view("Market price").click();
+        assert.equal(await back(), false);
+        await compare.click(); await page.getByRole("button", { name: "NM", exact: true }).or(page.getByRole("button", { name: "Near Mint", exact: true })).first().click();
+        assert.equal(await back(), false);
+        await compare.click(); await page.waitForTimeout(100);
+        await compare.scrollIntoViewIfNeeded(); await page.waitForTimeout(100);
+        assert.equal(await back(), false);
+        assert.equal(await view("Auction vs Buy It Now").getAttribute("aria-pressed"), "true");
+        await page.close();
+    });
+
+    await t.test("history keeps the condition looked up, not the ones looked at afterwards", async () => {
+        const choose = async (page, name) => { await page.getByRole("button", { name, exact: true }).first().click(); await page.waitForTimeout(150); };
+        const saved = page => page.evaluate(() => window.saved);
+        const { page } = await open("full");
+        for (const name of ["Heavily Played", "Any condition", "Mint", "Lightly Played"]) await choose(page, name);
+        assert.deepEqual(await saved(page), ["LP"]);
+        await page.close();
+        // A scan names no condition, so the first one chosen is the one kept.
+        const { page: scan } = await open("scan", {}, "img", /prices/);
+        for (const name of ["Moderately Played", "Damaged"]) await choose(scan, name);
+        assert.deepEqual(await saved(scan), ["any", "MP"]);
+        await scan.close();
     });
 
     await t.test("too few auctions for a line are labeled dots, and mixed conditions ask for one", async () => {
