@@ -6,6 +6,7 @@ import { runTextStructured } from "../ai/text.ts";
 import { getAiUsageContext, withAiUsageContext } from "../ai/usage-context.ts";
 import { aiSpendingFailure } from "../ai/spending.ts";
 import { DASHED_CARD_FORM, POKEMON_NAMES, tidyCardText } from "../../shared/card-text.ts";
+import { isSetName } from "../../shared/sets.ts";
 import { COLLECTOR, damageWish, takeSearchWords } from "../../shared/search-words.ts";
 import { SearchInputError } from "./card-search.ts";
 import { normalizeObservedFinish, REQUEST_FINISH } from "./identity-values.ts";
@@ -39,6 +40,16 @@ function partners(input: string): string[] {
         const names = text.split("&").map(name => norm(name.replace(DASHED_CARD_FORM, "").replace(/^\s*(?:alolan|galarian|mega|m)\s+/i, ""))).filter(name => SPECIES.has(name));
         return names.length > 1 ? names : [];
     });
+}
+/** The request without its set, so "Mega Evolution", "Shining Fates" and "Champion's Path" aren't taken for part of the card's name.
+ * There is one text for each place the set could stand, and only those that still hold the card's name: in "Deoxys ex" the word is the card. */
+function withoutSet(input: string, set: string | null, name: string): string[] {
+    if (!set || !isSetName(set)) return [input];
+    const phrase = (words: string) => new RegExp(String.raw`(?<![\p{L}\p{N}])` + norm(words).split(" ").map(word => [...word].join("['’]?")).join("[^\\p{L}\\p{N}]+") + String.raw`(?![\p{L}\p{N}])`, "giu");
+    const texts = [...input.matchAll(phrase(set))].map(({ 0: found, index }) => input.slice(0, index) + " , " + input.slice(index + found.length))
+        // The era can stand beside its set: "Mega Evolution Phantasmal Flames".
+        .map(text => text.replace(phrase("Mega Evolution"), " , ")).filter(text => contains(joined(text), joined(name)));
+    return texts.length ? texts : [input];
 }
 export const mentionsFullArt = (text: string) => contains(text, "full art");
 const optionalString = (value: unknown): value is string | null => value === null || typeof value === "string" && value.trim().length > 0 && value.length <= 100;
@@ -217,8 +228,8 @@ export function validateInterpretation(value: unknown, input: string): SearchInt
     const negated = /\b(?:not|no|non(?![-\s]?(?:holo|foil))|without|exclud\w*|except|rather than|instead of)\b/i.test(input);
     if (differs.some(field => negated || field !== "grader" && field !== "grade" && read[field] === null))
         return fail("The interpretation changed a requested finish, edition, condition or grade.");
-    const form = input.match(/\b(?:dark|light|radiant|shining|alolan|galarian|hisuian|paldean|mega)\s+[a-z][a-z'-]*|\b[a-z][a-z'-]*['’]s\s+[a-z][a-z'-]*|\b[a-z][a-z'-]*\s+(?:ex|gx|v|vmax|vstar|break|legend|lv\.?\s*x)\b/gi) ?? [];
-    const dashedForms = input.match(new RegExp(String.raw`(?:[\p{L}\p{N}'’-]+\s*&\s*)*[\p{L}\p{N}'’-]+` + DASHED_CARD_FORM.source, "giu")) ?? [];
+    const forms = (text: string) => [...text.match(/\b(?:dark|light|radiant|shining|alolan|galarian|hisuian|paldean|mega)\s+[a-z][a-z'-]*|\b[a-z][a-z'-]*['’]s\s+[a-z][a-z'-]*|\b[a-z][a-z'-]*\s+(?:ex|gx|v|vmax|vstar|break|legend|lv\.?\s*x)\b/gi) ?? [],
+        ...text.match(new RegExp(String.raw`(?:[\p{L}\p{N}'’-]+\s*&\s*)*[\p{L}\p{N}'’-]+` + DASHED_CARD_FORM.source, "giu")) ?? []];
     const collection = /^mcdonalds collection(?: \d{4})?$/.test(norm(r.set ?? ""));
     const trainer = input.match(/\bno\.\s*\d+\s+trainer\b/i);
     if (trainer && !contains(r.name, trainer[0])) return fail("The interpretation omitted part of the card's printed name.");
@@ -226,7 +237,7 @@ export function validateInterpretation(value: unknown, input: string): SearchInt
         return fail("Enter the card's printed name separately from its set.");
     const written = partners(input);
     if (written.length > 1 && written.some(name => !contains(r.name, name))) return fail("The interpretation omitted part of the card's printed name.");
-    if ([...form, ...dashedForms].some(span => !(collection && norm(span) === "mcdonalds collection") && !contains(joined(r.name), joined(span))))
+    if (withoutSet(input, r.set, r.name).flatMap(forms).some(span => !(collection && norm(span) === "mcdonalds collection") && !contains(joined(r.name), joined(span))))
         return fail("The interpretation omitted part of the card's printed name.");
     const criteria: CardSearchRequest = { name: r.name.trim(), ...(r.set && { set: r.set.trim() }), ...(r.number && { number: r.number.trim().replace(/^#/, "") }),
         ...(finish && { finish }), ...(edition ? { edition } : contains(input, "any edition") && { edition: "any" as const }), ...(grader && { grader }),
