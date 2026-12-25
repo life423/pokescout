@@ -79,7 +79,7 @@
     /* Phones: neither bar has a box. The tabs sit straight on the page, in thumb reach, while it blurs and fades into the dark beneath
        them, and the header's menu is a see-through circle. The fade alone keeps the names readable where blur isn't supported. */
     .header { border-bottom-color: transparent; }
-    .corner { position: relative; z-index: 20; transition: z-index 0s .4s; }
+    .corner { position: relative; z-index: 20; transition: z-index 0s .52s; }
     /* The button stays on top of its open menu (PhoneMenu.module.css) until that has folded away; closed, it's under drawers and prompts. */
     .corner:has([aria-expanded="true"]) { z-index: 35; transition-delay: 0s; }
     .nav { position: fixed; inset: auto 0 0; z-index: 30; margin: 0; gap: 0; padding: 36px var(--space-2) calc(4px + env(safe-area-inset-bottom)); border-radius: 0; pointer-events: none;
@@ -91,7 +91,15 @@
     .navButton { flex: 1; min-width: 0; flex-direction: column; justify-content: center; gap: 4px; min-height: 56px; padding: 4px; border-radius: 16px; color: var(--text-soft); font-size: var(--text-xs); pointer-events: auto; }
     .navButton[aria-current] { color: var(--text); }
     .navIcon { width: 24px; height: 24px; }
+    .navIcon { transition: color var(--dur-base) var(--ease-out); }
     .navButton[aria-current] .navIcon { color: var(--primary); }
+    /* Over the open menu the tabs take the colors its band has at their place, as the spreading circle passes behind them. */
+    .header:has(.corner [aria-expanded="true"]) .navButton { color: var(--over-menu); transition: color .1s var(--passes); }
+    .header:has(.corner [aria-expanded="true"]) .navIcon { color: var(--over-menu); transition: color .1s var(--passes); }
+    .navButton:nth-of-type(1) { --passes: .35s; --over-menu: var(--foil-soft-blue); }
+    .navButton:nth-of-type(2) { --passes: .335s; --over-menu: color-mix(in oklch, var(--foil-soft-blue) 35%, var(--foil-soft-lavender)); }
+    .navButton:nth-of-type(3) { --passes: .325s; --over-menu: color-mix(in oklch, var(--foil-soft-pink) 35%, var(--foil-soft-lavender)); }
+    .navButton:nth-of-type(n + 4) { --passes: .32s; --over-menu: var(--foil-soft-pink); }
     .navLong { display: none; }
     .navShort { display: inline; }
 }

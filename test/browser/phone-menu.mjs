@@ -65,8 +65,13 @@ test("the phone menu opens over everything, and closed leaves nothing to see, ta
         assert.equal(await page.evaluate(() => document.body.style.overflow), "");
     }
     // The tabs show over the menu, and going to one puts it away.
+    const tabs = page.getByRole("navigation", { name: "Workspace" }), colors = () => tabs.locator("svg").evaluateAll(icons => icons.map(icon => getComputedStyle(icon).color));
+    const usual = await colors();
     await show();
-    await page.getByRole("navigation", { name: "Workspace" }).getByRole("button", { name: "Grade" }).tap();
+    const over = await colors();
+    assert.equal(new Set(over).size, 4, "each tab takes the band's color at its place");
+    assert.ok(over.every((color, i) => color !== usual[i]));
+    await tabs.getByRole("button", { name: "Grade" }).tap();
     await closed();
     assert.equal(await page.title(), "Pokescout · Grade a card");
     // A keyboard lands on the first link and gets its place back.

@@ -73,6 +73,10 @@
     --foil-gold: oklch(92.4% 0.115 96);
     --foil-mint: oklch(87% 0.13 155);
     --foil: linear-gradient(100deg, var(--foil-cyan), var(--foil-mint) 22%, var(--foil-gold) 42%, var(--foil-pink) 62%, var(--foil-lavender) 80%, var(--foil-cyan));
+    /* The foil turned down, for the phone menu's band and the tabs under it. */
+    --foil-soft-blue: color-mix(in oklch, var(--foil-cyan) 55%, var(--text-soft));
+    --foil-soft-lavender: color-mix(in oklch, var(--foil-lavender) 75%, var(--text-soft));
+    --foil-soft-pink: color-mix(in oklch, var(--foil-pink) 65%, var(--text-soft));
     /* The edge between stacked card backs, and the light that sweeps across a winning card. */
     --card-back-ink: oklch(25% 0.08 275);
     --glint: oklch(100% 0 0 / 0.65);

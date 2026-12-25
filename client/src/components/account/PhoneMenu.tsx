@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type PointerEvent } from "react";
+import { useEffect, useId, useRef, useState, type CSSProperties, type PointerEvent } from "react";
 import { createPortal } from "react-dom";
 import { useBack } from "../../back.ts";
 import type { AccountState } from "../../api";
@@ -28,7 +28,7 @@ const FOIL = [["cyan", 0], ["mint", .22], ["gold", .42], ["pink", .62], ["lavend
  * closing plays both backwards. A finger does what a mouse's hover does: the band follows it, and letting go on a link picks it. */
 export function PhoneMenu({ account, balanceLine, items, onSignOut }: { account: NonNullable<AccountState["account"]>; balanceLine: string | null; items: MenuItem[]; onSignOut: () => void }) {
     const [open, setOpen] = useState(false), [picked, setPicked] = useState(false), [lit, setLit] = useState<number | null>(null);
-    const [spot, setSpot] = useState({ left: 0, top: 0 });
+    const [spot, setSpot] = useState({ left: 0, top: 0, reach: 1 });
     const button = useRef<HTMLButtonElement>(null), screen = useRef<HTMLDivElement>(null);
     const finger = useRef<{ id: number; onLink: boolean } | null>(null), picking = useRef(0), byKeyboard = useRef(false);
     const id = useId();
@@ -38,7 +38,10 @@ export function PhoneMenu({ account, balanceLine, items, onSignOut }: { account:
     const toggle = (keyboard: boolean) => {
         if (open) return close();
         const box = button.current!.getBoundingClientRect();
-        setSpot({ left: box.left + box.width / 2, top: box.top + box.height / 2 });
+        const left = box.left + box.width / 2, top = box.top + box.height / 2;
+        // Just past the farthest corner, so its whole journey is on screen. The circle itself is 38px across.
+        const reach = 1.04 * Math.hypot(Math.max(left, innerWidth - left), Math.max(top, innerHeight - top)) / 19;
+        setSpot({ left, top, reach });
         byKeyboard.current = keyboard;
         setPicked(false); setLit(null); setOpen(true);
     };
@@ -75,8 +78,8 @@ export function PhoneMenu({ account, balanceLine, items, onSignOut }: { account:
                 <g mask={`url(#${id}lines)`}><rect x="-24" y="-2" width="60" height="28" fill={`url(#${id}title)`} /></g>
             </svg></button>
         {createPortal(<div ref={screen} className={styles.screen} data-open={open || undefined}>
-            <div className={styles.circle} style={spot} />
-            <nav className={styles.panel} aria-label="Menu" style={{ "--links": links.length } as React.CSSProperties}
+            <div className={styles.circle} style={{ left: spot.left, top: spot.top, "--reach": spot.reach } as CSSProperties} />
+            <nav className={styles.panel} aria-label="Menu" style={{ "--links": links.length } as CSSProperties}
                 onPointerDown={event => { if (event.pointerType === "mouse") return; const at = linkAt(event); finger.current = { id: event.pointerId, onLink: at !== null }; setLit(at); }}
                 onPointerMove={event => { if (event.pointerId === finger.current?.id) setLit(linkAt(event)); }}
                 onPointerUp={event => {

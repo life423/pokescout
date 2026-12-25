@@ -3,7 +3,7 @@
 .button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .button[aria-expanded="true"] { touch-action: none; }
 /* While the menu folds away after a pick, what opened beneath it gets the taps. */
-.button[data-picked] { animation: untouchable .4s; }
+.button[data-picked] { animation: untouchable .52s; }
 /* The title's foil lies across the whole icon and the lines are a window onto it. Turning into the X, the colors run along once. */
 .icon { position: absolute; inset: 10px; width: 24px; height: 24px; }
 .icon path { fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; transform-origin: 12px 12px; transition: transform .25s, opacity .15s; }
@@ -26,13 +26,13 @@
     /* Nearly the page's own black, with a faint glow by the button and a thin edge of light that shows while it spreads. */
     --deep: color-mix(in oklch, var(--card-back-ink) 30%, var(--bg));
     background: radial-gradient(closest-side, color-mix(in oklch, var(--foil-lavender) 15%, var(--deep)), var(--deep) 46%, var(--deep) 97.5%, color-mix(in oklch, var(--foil-lavender) 70%, var(--deep)) 99.4%);
-    transition: transform .4s cubic-bezier(.86, 0, .07, 1), visibility 0s .4s; }
-.screen[data-open] .circle { transform: scale(80); visibility: visible; transition-delay: 0s; }
+    transition: transform .52s cubic-bezier(.65, 0, .45, 1), visibility 0s .52s; }
+.screen[data-open] .circle { transform: scale(var(--reach)); visibility: visible; transition-delay: 0s; }
 /* The links sit above the middle, nearer the thumb that opened them. */
 .panel { position: absolute; inset: 0; display: grid; grid-template-rows: minmax(var(--clear, 60px), 1fr) auto minmax(min-content, 2fr); padding-block: env(safe-area-inset-top) calc(84px + env(safe-area-inset-bottom)); overflow: hidden auto; overscroll-behavior: contain; touch-action: none;
-    visibility: hidden; opacity: 0; transform: translateX(-50%); transition: transform .4s cubic-bezier(.68, -.55, .265, 1.55), opacity .15s, visibility 0s .4s; }
+    visibility: hidden; opacity: 0; transform: translateX(-50%); transition: transform .52s cubic-bezier(.68, -.55, .265, 1.55), opacity .18s, visibility 0s .52s; }
 /* The words wait until the circle is behind them, so they never show over the page, and can be touched once they have nearly landed. */
-.screen[data-open] .panel { visibility: visible; opacity: 1; transform: none; transition-delay: 0s, .18s, 0s; pointer-events: auto; animation: untouchable .25s; }
+.screen[data-open] .panel { visibility: visible; opacity: 1; transform: none; transition-delay: 0s, .28s, 0s; pointer-events: auto; animation: untouchable .35s; }
 @keyframes untouchable { from, to { pointer-events: none; } }
 .links { grid-row: 2; display: grid; gap: min(8px, 1dvh); margin: 0; padding: 0; list-style: none; }
 /* Each link is drawn twice in the same place: light letters, and a band across the screen with the letters cut out of it, so the menu shows through
@@ -55,15 +55,16 @@
     .link:hover .band { clip-path: polygon(0 0, calc(100% + var(--slant)) 0, 100% 100%, calc(0px - var(--slant)) 100%); }
     .link:hover text { transform: translateX(6px); }
 }
-/* The foil's colors, softened. */
-.foil stop:nth-child(1) { stop-color: color-mix(in oklch, var(--foil-cyan) 55%, var(--text-soft)); }
-.foil stop:nth-child(2) { stop-color: color-mix(in oklch, var(--foil-lavender) 75%, var(--text-soft)); }
-.foil stop:nth-child(3) { stop-color: color-mix(in oklch, var(--foil-pink) 65%, var(--text-soft)); }
+.foil stop:nth-child(1) { stop-color: var(--foil-soft-blue); }
+.foil stop:nth-child(2) { stop-color: var(--foil-soft-lavender); }
+.foil stop:nth-child(3) { stop-color: var(--foil-soft-pink); }
 /* Signing out sits apart and quieter, so nobody hits it on the way to another page. */
 .links li:last-child { margin-top: min(20px, 2dvh); }
 .links li:last-child .link:not([data-lit], :focus-visible) { color: var(--text-muted); }
 .links li:last-child text { font-size: min(1.5rem, 6vw, 7dvh, 36px); }
-.account { grid-row: 3; align-self: end; padding: var(--space-4) var(--space-4) 0; color: var(--text-soft); font-size: min(var(--text-sm), 4.5vw); text-align: center; overflow-wrap: anywhere; }
+/* Farther down, so the circle gets to it later. */
+.screen[data-open] .account { opacity: 1; transition-delay: .36s; }
+.account { opacity: 0; transition: opacity .16s; grid-row: 3; align-self: end; padding: var(--space-4) var(--space-4) 0; color: var(--text-soft); font-size: min(var(--text-sm), 4.5vw); text-align: center; overflow-wrap: anywhere; }
 /* Too short for everything: the links come first. */
 @media (max-height: 26rem) { .account { display: none; } .panel { --clear: 9dvh; } }
 @media (prefers-reduced-motion: reduce) {
