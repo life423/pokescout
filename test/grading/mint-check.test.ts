@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { addLookPhoto, answerLook, ANYTHING_ELSE, closeOpenQuestion, couldBeMint, hasNewPhotos, mintSteps, needsPhoto, noteRead, skipLook, writeNote, startMintCheck, type MintLook } from "../../shared/mint-check.ts";
+import { capGrade, FIRST_LOOK_TOP, mintTop, addLookPhoto, answerLook, ANYTHING_ELSE, closeOpenQuestion, couldBeMint, hasNewPhotos, mintSteps, needsPhoto, nextSkipped, noteRead, reopen, skipLook, writeNote, startMintCheck, type MintLook } from "../../shared/mint-check.ts";
 
 const look: MintLook = { id: "corner", side: "back", at: { x: .9, y: .9 }, zoom: 3, place: "Back corner", question: "Do you see white here?", how: "", take: "", frame: "corner" };
 
@@ -45,4 +45,40 @@ test("mint check: replacing a note drops the photos it had asked for", () => {
     const added = addLookPhoto(noteRead(startMintCheck(), look, [sun]), sun, "data:x");
     const changed = answerLook({ ...added, at: 0 }, look, "no");
     assert.deepEqual([ids(changed), changed.photos, changed.notes[look.id]], [["corner", "holo"], {}, ""]);
+});
+
+test("mint check: a first look shows 8 at most", () => {
+    assert.deepEqual(capGrade({ psa: 10, cgc: 10 }, FIRST_LOOK_TOP), { psa: 8, cgc: 8.5 });
+    assert.deepEqual(capGrade({ psa: 9, cgc: 9.5 }, FIRST_LOOK_TOP), { psa: 8, cgc: 8.5 });
+    assert.deepEqual(capGrade({ psa: 10, cgc: 10 }, 9), { psa: 9, cgc: 9.5 });
+    assert.deepEqual(capGrade({ psa: 6, cgc: 6.5 }, FIRST_LOOK_TOP), { psa: 6, cgc: 6.5 });
+});
+
+test("mint check: a 9 takes the whole check, a 10 both lamp photos too", () => {
+    const proof: MintLook = { ...look, id: "proof", question: undefined }, left: MintLook = { ...proof, id: "left", lamp: true }, right: MintLook = { ...left, id: "right" };
+    const looks = [proof, look, left, right], start = startMintCheck();
+    const spots = answerLook(addLookPhoto(start, proof, "data:x"), look, "no"), end = closeOpenQuestion;
+    const lamps = (progress: typeof start) => addLookPhoto(addLookPhoto(progress, left, "data:l"), right, "data:r");
+    assert.equal(mintTop(looks, start), 8);
+    assert.equal(mintTop(looks, lamps(spots)), 8, "stopped before the end");
+    assert.equal(mintTop(looks, end(lamps(spots))), 10);
+    assert.equal(mintTop(looks, end(skipLook(addLookPhoto(spots, left, "data:l"), right))), 9, "one lamp photo");
+    assert.equal(mintTop(looks, end(skipLook(skipLook(spots, left), right))), 9);
+    assert.equal(mintTop(looks, end(lamps(answerLook(skipLook(start, proof), look, "no")))), 8, "a spot was skipped");
+    assert.equal(mintTop(looks, end(lamps(skipLook(answerLook(addLookPhoto(start, proof, "data:x"), look, "yes"), look)))), 8, "a flaw was named and its photo skipped");
+    assert.equal(mintTop([look], end(answerLook(start, look, "no"))), 8, "nothing new to look at");
+    const noted = noteRead(addLookPhoto(start, proof, "data:x"), look, [sun]);
+    assert.equal(mintTop(looks, end(noted)), 8, "the photo a note asked for is missing");
+    assert.equal(mintTop(looks, end(addLookPhoto(noted, sun, "data:s"))), 9);
+});
+
+test("mint check: opened again, it asks only for what was skipped and looks again only at something new", () => {
+    const left: MintLook = { ...look, id: "left", question: undefined, lamp: true }, looks = [look, other, left];
+    const ended = closeOpenQuestion(skipLook(answerLook(addLookPhoto(startMintCheck(), look, "data:x"), other, "no"), left));
+    const again = reopen(looks, ended);
+    assert.deepEqual([again.at, again.closed, hasNewPhotos(again)], [2, true, false]);
+    assert.equal(hasNewPhotos(nextSkipped(looks, skipLook(again, left))), false);
+    const added = addLookPhoto(again, left, "data:l");
+    assert.deepEqual([nextSkipped(looks, added).at, hasNewPhotos(added)], [3, true]);
+    assert.equal(hasNewPhotos(reopen(looks, added)), true, "a photo added before stopping still counts");
 });

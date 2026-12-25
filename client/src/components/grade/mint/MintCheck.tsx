@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { addLookPhoto, answerLook, ANYTHING_ELSE, closeOpenQuestion, hasNewPhotos, mintSteps, needsPhoto, noteRead, skipLook, writeNote, type LookAnswer, type MintLook, type MintProgress } from "../../../../../shared/mint-check.ts";
+import { addLookPhoto, answerLook, ANYTHING_ELSE, closeOpenQuestion, hasNewPhotos, mintSteps, needsPhoto, nextSkipped, noteRead, skipLook, writeNote, type LookAnswer, type MintLook, type MintProgress } from "../../../../../shared/mint-check.ts";
 import { MAX_NOTES_LENGTH } from "../../../../../shared/scanner/capture-bundle.ts";
 import { BackIcon } from "../../scanner/icons.tsx";
 import { CardFace, type CardMark, type CardSide } from "./CardFace.tsx";
@@ -73,7 +73,8 @@ export function MintCheck({ looks, failed, onRetry, photos, cards, grade, progre
         setEnding("working");
         try { await finish(next); } catch { if (alive.current) setEnding("failed"); }
     }
-    function move(next: MintProgress) {
+    function move(to: MintProgress) {
+        const next = looks && to.seen !== undefined ? nextSkipped(looks, to) : to;
         setPoor(null); setPicked(null); setTyping(false);
         const following = looks ? mintSteps(looks, next).steps[next.at] : undefined;
         setShooting(!!following && !following.question);

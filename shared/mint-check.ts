@@ -9,6 +9,11 @@ import type { PhotoGradeResult } from "./photo-grade.ts";
 export const COULD_BE_MINT_FROM = 8;
 export const couldBeMint = (result: Pick<PhotoGradeResult, "status" | "psa">) => result.status === "graded" && (result.psa ?? 0) >= COULD_BE_MINT_FROM;
 
+/** What a first look can show at most. A 9 or a 10 is only ever earned by finishing the closer look. */
+export const FIRST_LOOK_TOP = 8;
+const CGC_AT: Record<number, number> = { 8: 8.5, 9: 9.5 };
+export const capGrade = <T extends { psa: number; cgc: number }>(grade: T, top: number): T => grade.psa > top ? { ...grade, psa: top, cgc: Math.min(grade.cgc, CGC_AT[top] ?? top) } : grade;
+
 export const LOOK_ANSWERS = ["yes", "no", "not-sure"] as const;
 export type LookAnswer = typeof LOOK_ANSWERS[number];
 
@@ -29,6 +34,8 @@ export interface MintLook {
     ask?: string;
     /** What someone might type about this spot, shown faintly in the empty box. */
     example?: string;
+    /** One of the two lamp photos. Only a 10 needs them. */
+    lamp?: boolean;
     /** What the camera outlines. */
     frame: "corner" | "spot" | "card";
     corner?: "top-left" | "top-right" | "bottom-left" | "bottom-right";
@@ -45,6 +52,8 @@ export interface MintProgress {
     followUps: Record<string, MintLook[]>;
     /** The open question at the end was answered or passed. */
     closed: boolean;
+    /** Opened again for what was skipped: how many photos the last final look had already seen. */
+    seen?: number;
 }
 export const startMintCheck = (): MintProgress => ({ at: 0, answers: {}, notes: {}, photos: {}, skipped: [], followUps: {}, closed: false });
 
@@ -90,4 +99,21 @@ export function skipLook(progress: MintProgress, look: MintLook): MintProgress {
     return { ...progress, photos, skipped: [...new Set([...progress.skipped, look.id])], at: progress.at + 1 };
 }
 /** The final look costs money, so it only runs when there is a new photo to look at. */
-export const hasNewPhotos = (progress: MintProgress) => Object.keys(progress.photos).length > 0;
+export const hasNewPhotos = (progress: MintProgress) => Object.keys(progress.photos).length > (progress.seen ?? 0);
+
+/** Opened again after it ended: only what was skipped is asked for, one after the other. */
+export const nextSkipped = (looks: readonly MintLook[], progress: MintProgress): MintProgress => {
+    const { steps } = mintSteps(looks, progress), next = steps.findIndex((look, index) => index >= progress.at && progress.skipped.includes(look.id));
+    return { ...progress, at: next < 0 ? steps.length : next };
+};
+export const reopen = (looks: readonly MintLook[], progress: MintProgress) => nextSkipped(looks, { ...progress, at: 0, seen: progress.seen ?? Object.keys(progress.photos).length });
+
+/**
+ * The highest grade the final look may give. A 9 takes the whole check: every question answered, every photo it asked
+ * for added, at least one of them new. A 10 also takes both lamp photos. Anything less keeps the first look's 8.
+ */
+export function mintTop(looks: readonly MintLook[], progress: MintProgress) {
+    const { steps } = mintSteps(looks, progress), given = (look: MintLook) => !!progress.photos[look.id] || progress.answers[look.id] === "no" || progress.followUps[look.id] !== undefined;
+    if (!progress.closed || !Object.keys(progress.photos).length || !steps.filter(look => !look.lamp).every(given)) return FIRST_LOOK_TOP;
+    return steps.filter(look => look.lamp && progress.photos[look.id]).length >= 2 ? 10 : 9;
+}
