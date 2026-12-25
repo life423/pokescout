@@ -173,9 +173,12 @@ const describesWear = (evidence: string) => /\b(?:creas\w*|fold\w*|crumpl\w*|ben
 /** A seller's price sticker, tag, handwriting or condition note, such as a turquoise "MP-" sticker on the holder. A note that also names an event keeps its stamp. */
 const describesSellerMark = (evidence: string) => (/\b(?:stickers?|price tags?|post-?its?|handwrit\w*|marker|(?:on|over) the (?:holder|sleeve|case|top ?loader))\b/i.test(evidence) || /(?:^|[^A-Za-z])(?:NM|LP|MP|HP|DMG)(?![A-Za-z])/.test(evidence)) &&
     !/\b(?:logo|emblem|staff|winner|pre-?release|league|promo\w*|championships?|anniversary|celebrations?|edition|gold|foil)\b/i.test(evidence);
-/** A stamp added to the card, not wear, a seller's sticker or the set code every copy has beside its number. */
+/** The energy symbol every copy has beside its weakness, resistance or retreat cost. A quoted word or a named event is still a stamp. */
+const describesEnergySymbol = (evidence: string) => /\b(?:weakness|resistance|retreat)\b/i.test(evidence) && /\b(?:circ\w*|round|symbol|mark\w*|icon|dot)\b/i.test(evidence) &&
+    !/["\u201c\u201d]|\b(?:stamp\w*|logo|emblem|staff|winner|pre-?release|league|promo\w*|championships?|anniversary|celebrations?|edition|gold|foil)\b/i.test(evidence);
+/** A stamp added to the card, not wear, a seller's sticker, an energy symbol or the set code every copy has beside its number. */
 export const isAddedStamp = ({ feature, value, evidence }: PrintingAssessment["observations"][number]) =>
-    feature === "variant-stamp" && value === "present" && !describesSetCode(evidence) && !describesWear(evidence) && !describesSellerMark(evidence);
+    feature === "variant-stamp" && value === "present" && !describesSetCode(evidence) && !describesWear(evidence) && !describesSellerMark(evidence) && !describesEnergySymbol(evidence);
 /** One legible close-up can clear glare in another view. A positive stamp
  * always wins, including on a resumed or previously ranked review. */
 export function variantStampState(assessment: PrintingAssessment | undefined, photos: ListingReview["photos"]) {

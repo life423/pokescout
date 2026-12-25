@@ -1,6 +1,7 @@
 import { type CardSearchRequest, type SearchListing, matchesRawCondition } from "../../shared/card-search.ts";
 import { sellerCeiling } from "../../shared/condition-wording.ts";
 import type { ListingReview } from "../../shared/listing-review.ts";
+import { blamesReaderLogo } from "./listing-printing.ts";
 import { sellerSaysOutside, sellerSaysWithin } from "./strong-grade.ts";
 
 // Which copies need the stronger AI's grade. There is no fixed number: a copy is graded while its grade could still change
@@ -48,7 +49,7 @@ export const onlyOneCondition = (criteria: Pick<CardSearchRequest, "condition">)
     !["any", "exclude-damaged", "lightly-played-or-better", "moderately-played-or-better"].includes(criteria.condition ?? "any");
 
 /** What a copy could turn out to be, from its title and, once there is one, its full check. */
-export function prospect(listing: Pick<SearchListing, "title" | "condition">, cents: number, criteria: Pick<CardSearchRequest, "condition">, review?: ListingReview): Prospect {
+export function prospect(listing: Pick<SearchListing, "title" | "condition">, cents: number, criteria: Pick<CardSearchRequest, "condition" | "set">, review?: ListingReview): Prospect {
     const { title, condition } = listing, lastResort = sellerSaysOutside(title, condition, criteria);
     if (onlyOneCondition(criteria)) {
         // Every copy that fits a search for one condition is as good as the next. The others may still fit, whatever their titles say.
@@ -58,7 +59,9 @@ export function prospect(listing: Pick<SearchListing, "title" | "condition">, ce
     const ceiling = sellerCeiling(title, condition);
     if (ceiling) return { cents, best: ceiling === "damaged" ? 0 : 1, claimed: false, lastResort: lastResort || ceiling === "damaged", longShot: false, rivals: 1 };
     const claimed = sellerSaysWithin(title, condition, { condition: "near-mint" });
-    const first = review?.conditionAssessment?.grade;
+    // A first grade that counted the printed e-Reader logo as damage says nothing, so the copy waits for the stronger one like any other.
+    const assessment = review?.conditionAssessment;
+    const first = assessment && criteria.set && blamesReaderLogo(assessment, criteria.set) ? undefined : assessment?.grade;
     if (!claimed && first && first <= PLAYED_GRADE) {
         const worn = first <= WORN_GRADE;
         return { cents, best: worn ? 0 : 1, claimed, lastResort: lastResort || worn, longShot: false, rivals: 1 };

@@ -401,7 +401,10 @@ export function validateConditionReading(value: unknown, photos: number): { asse
     const faces = (area: "front" | "back") => findings.filter(f => f.area === area && f.severity !== "unassessable").flatMap(f => f.photoIndices);
     const separateViews = coverage.front && coverage.back && faces("front").some(front => faces("back").some(back => back !== front));
     // One borrowed picture among the seller's own photos. The rest show the front and the back, and no finding rests on that picture alone.
-    const spareStockPhoto = ({ kind, photoIndices, evidence }: typeof supplied[number]) => {
+    const spareStockPhoto = ({ kind, photoIndices: cited, evidence }: typeof supplied[number]) => {
+        // "Photo 10 shows a cleaner copy than the card in photos 1 and 5" cites all three, but only photo 10 is the borrowed one.
+        const cleaner = /^photo (\d+) (?:shows|is|appears|looks|depicts)\b.*\b(?:cleaner|sharper|nicer|better|different)\b.*\bthan\b.*\b(?:worn|played|damaged)\b.*\bphotos? \d/i.exec(evidence);
+        const photoIndices = cleaner && cited.includes(Number(cleaner[1])) ? [Number(cleaner[1])] : cited;
         const own = (indices: number[]) => indices.filter(index => !photoIndices.includes(index)), front = own(faces("front")), back = own(faces("back"));
         return kind === "stock-photo" && coverage.front && coverage.back && front.some(one => back.some(other => other !== one)) && findings.every(f => own(f.photoIndices).length > 0) &&
             !/\b(?:not included|for (?:illustration|reference)|actual card|replica|proxy|render|all (?:photos|images)|every photo|both (?:photos|images))\b/i.test(evidence);
@@ -729,7 +732,9 @@ export function reconcileListingReading(reading: Extraction, details: ListingDet
     const photographedSet = finishCard && symbols.every(namesSet) && (front("set", finishCard.set) ||
         catalogBaseFront && marks?.release === "original-base-set" || symbols.some(item => item.photoIndices.some(index => holoViews.includes(index))));
     if (finishCard && catalogFinish && marks && marks.confidence !== "low" && anniversaryMarkState(marks) === "absent" &&
-        same("set", criteria.set, finishCard.set) && stated.some(item => item.field === "set" && same("set", item.value, finishCard.set)) &&
+        same("set", criteria.set, finishCard.set) &&
+        // The catalog found the card by its photographed name and full number alone, so a seller who names no set leaves nothing open for a holo.
+        (stated.some(item => item.field === "set" && same("set", item.value, finishCard.set)) || catalogFinish === "holo" && !stated.some(item => item.field === "set")) &&
         !stated.some(item => item.field === "set" && conflicts("set", item.value, finishCard.set)) &&
         !otherSet && !printing?.conflict && stamp === "absent" && reading.issues.every(issue => issue === "special-printing") &&
         !stated.some(item => item.field === "finish" && item.source !== "photo" && conflicts("finish", item.value, catalogFinish)) &&

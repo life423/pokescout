@@ -2,7 +2,7 @@ import { plainText } from "../../shared/text.ts";
 import { setKey } from "../../shared/sets.ts";
 import { normalizeCardNumber } from "../../shared/card-number.ts";
 import type { CardSearchRequest } from "../../shared/card-search.ts";
-import type { ListingReview, PrintingAssessment } from "../../shared/listing-review.ts";
+import type { ConditionAssessment, ListingReview, PrintingAssessment } from "../../shared/listing-review.ts";
 
 const RELEASES = ["original-base-set", "celebrations", "base-set-2", "evolutions", "other", "unknown"] as const;
 const FEATURES = ["anniversary-mark", "expansion-symbol", "copyright-line", "edition-stamp", "artwork-shadow", "front-layout"] as const;
@@ -255,6 +255,12 @@ export function withoutReaderLogo(value: PrintingAssessment, set: string): Print
     const observations = value.observations.map(item => logo(item) ? { ...item, value: item.feature === "variant-stamp" || original ? "absent" as const : "unreadable" as const, evidence: `Likely the e-Reader logo printed on every copy: ${item.evidence}`.slice(0, 220) } : item);
     return { ...value, observations, ...(value.release === "celebrations" && !observations.some(item => item.feature === "anniversary-mark" && item.value === "present") && { release: "other" as const }) };
 }
+
+const LOGO_SHAPE = /\b(?:oval|loop\w*|swirl\w*|emblem|logo|symbol|circular|curl\w*|oblong|curved)\b/i;
+/** A photo check that lists the e-Reader logo as a flaw, such as "prominent dark oval/loop marking at lower-left border", graded the card too low. */
+export const blamesReaderLogo = ({ findings }: Pick<ConditionAssessment, "findings">, set: string) => READER_SETS.has(setKey(set)) &&
+    findings.some(({ severity, detail }) => (severity === "moderate" || severity === "major") &&
+        detail.split(/[.;]|\band\b/i).some(part => /\b(?:lower|bottom)[- ]left\b/i.test(part) && LOGO_SHAPE.test(part)));
 
 /** Arcanine H2/H32 and Houndoom H11/H32 are in both Aquapolis and Skyridge, with other artwork. Only the small print tells the
  * two sets apart: its last year is 2002 on Aquapolis cards and 2003 on Skyridge ones. The seller's word for the set proves nothing. */

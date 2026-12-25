@@ -276,6 +276,8 @@ export function sellerDescriptionNotes(item: EbayItem): string[] {
                 !/\b(?:this|actual|specific|listed) (?:card|copy)\b/i.test(note)) continue;
             // Nor is a list of what a grade allows, such as "major edge chipping, tears, or paper loss".
             if (/,.*\bor\b/i.test(note) && !/\b(?:cards?|copy|this|it|has|have|with|shows?|there|front|back|corners?|see|note)\b/i.test(note)) continue;
+            // "Creases or bends" on a line of its own is the rest of "no ..." or a list. A flaw this card has is never one or the other.
+            if (/^(?:(?:any|major|visible|noticeable|heavy)\s+)*(?:creas(?:es|ing)|bends|dents|tears|scratches|stains|folds|scuffs|whitening)(?:\s*,?\s*or\s+(?:(?:any|major|visible|noticeable|heavy)\s+)*(?:creas(?:es|ing)|bends|dents|tears|scratches|stains|folds|scuffs|whitening))+$/i.test(note)) continue;
             // Extract direct disclosures before dropping routine return or shipping
             // text. Keep the note limit but reserve space for buyer protections.
             if (note && note.length <= 600 && !includesGuide) {

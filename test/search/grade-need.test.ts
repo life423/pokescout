@@ -98,3 +98,14 @@ test("copies are graded by what they probably are for the money", () => {
     assert.deepEqual(order(any), [110, 50, 40, 200]);
     assert.deepEqual(order(nearMint), [110, 200, 50, 40]);
 });
+
+test("a first grade that counted the printed e-Reader logo as damage doesn't write the copy off", () => {
+    // Mewtwo 20/165, December 25: lightly to moderately played by eye, first grade 3, never graded again.
+    const seen = (set: string, detail: string, severity = "major") => prospect({ title: "Mewtwo 20/165", condition: "" }, 43_880, { condition: "any", set },
+        { conditionAssessment: { grade: 3, findings: [{ area: "front", detail, photoIndices: [1], severity }] } } as Parameters<typeof prospect>[3]).lastResort;
+    const logo = "Front is visible; prominent dark oval/loop marking at lower-left border and extensive holo scratching.";
+    assert.equal(seen("Expedition Base Set", logo), false);
+    assert.equal(seen("Neo Destiny", logo), true, "a set without the logo");
+    assert.equal(seen("Expedition Base Set", "Heavy whitening at the lower-left corner; curved crease at the top"), true);
+    assert.equal(seen("Expedition Base Set", logo, "minor"), true, "the logo didn't lower this grade");
+});

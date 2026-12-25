@@ -121,3 +121,8 @@ test("a seller's explanation of each condition says nothing about the copy for s
     }
     assert.equal(damaged("<p>LP</p><p>DMG = Damaged: major creases, tears</p>"), true, "one or two conditions make no list");
 });
+
+test("flaws joined by or on a line of their own are the rest of a list, not a flaw of this card", () => {
+    for (const text of ["<p>No major</p><p>creases or bends</p>", "Creases or bends.", "Scratches, or major dents"]) assert.deepEqual(sellerDescriptionNotes({ description: text }), [], text);
+    for (const text of ["Creases and bends", "Crease on the back", "Card has creases or bends on the corner"]) assert.equal(sellerDescriptionNotes({ description: text }).length, 1, text);
+});

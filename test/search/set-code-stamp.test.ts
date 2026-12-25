@@ -73,3 +73,13 @@ test("one borrowed picture among the seller's own front and back photos is not a
     assert.equal(left([3], { surface: [3] }), 1, "a finding that rests on it alone");
     assert.equal(left([3], {}, "Photo 3 says the card is not included."), 1);
 });
+
+test("one cleaner borrowed photo among the seller's own doesn't rule the copy out", () => {
+    const read = (evidence: string, cited: number[]) => validateConditionReading({ conditionAssessment: { condition: "lightly-played", grade: 6, cgcGrade: 6.5, summary: "Light wear on the edges.", confidence: "medium",
+        coverage: { front: true, back: true, surface: true }, findings: ["front", "back", "corners", "edges", "surface", "centering"].map(area => ({ area, detail: `Light wear on the ${area}.`, photoIndices: area === "back" ? [2] : [1, 3], severity: "minor" })) },
+        identityConcerns: [{ kind: "stock-photo", photoIndices: cited, evidence }] }, 4);
+    const kept = read("Photo 4 shows a substantially cleaner-looking copy than the visibly worn card in photos 1 and 3.", [1, 3, 4]);
+    assert.deepEqual([kept.concerns, kept.assessment.grade === null], [[], false]);
+    for (const evidence of ["Photos 1 and 3 look like stock pictures.", "Photo 2 shows a substantially cleaner-looking copy than the visibly worn card in photos 1 and 3."])
+        assert.equal(read(evidence, [1, 2, 3]).concerns.length, 1, evidence);
+});

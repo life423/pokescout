@@ -4,15 +4,15 @@ import { parseCardSearch } from "../../server/search/card-search.ts";
 import { reconcileListingReading } from "../../server/search/listing-review.ts";
 
 const at = "2026-12-25T14:23:00.000Z";
-interface Shown { name?: string; number?: string; set?: string; copyright?: string; finish?: string; numberPhoto?: number; symbolPhoto?: number; symbol?: string; card?: object; stamp?: string; anniversary?: string }
-function review({ name = "Houndoom", number = "H11/H32", set = "Aquapolis", copyright, finish = "holo", numberPhoto = 1, symbolPhoto = 1, symbol = "Small expansion mark visible beside the collector number", card, stamp, anniversary }: Shown) {
-    const details: any = { id: "v1|120000000070|0", title: `${name} ${number} ${set} Holo`, url: "https://www.ebay.com/itm/120000000070", images: [1, 2].map(n => `https://i.ebayimg.com/images/g/twin${n}/s-l1600.jpg`),
+interface Shown { name?: string; number?: string; set?: string; copyright?: string; finish?: string; numberPhoto?: number; symbolPhoto?: number; symbol?: string; card?: object; stamp?: string; anniversary?: string; noSet?: boolean }
+function review({ name = "Houndoom", number = "H11/H32", set = "Aquapolis", copyright, finish = "holo", numberPhoto = 1, symbolPhoto = 1, symbol = "Small expansion mark visible beside the collector number", card, stamp, anniversary, noSet }: Shown) {
+    const details: any = { id: "v1|120000000070|0", title: noSet ? `${name} ${number}` : `${name} ${number} ${set} Holo`, url: "https://www.ebay.com/itm/120000000070", images: [1, 2].map(n => `https://i.ebayimg.com/images/g/twin${n}/s-l1600.jpg`),
         price: 300, shipping: 0, shippingDestination: null, buyingOption: "FIXED_PRICE", bids: 0, endTime: null, seller: { username: "fixture", feedbackPercentage: 100, feedbackScore: 1000 },
         condition: "Ungraded", cardCondition: null, conditionNotes: [], availability: "ACTIVE", aspects: {}, retrievedAt: at };
     const photo = (field: string, value: string, photoIndex = 1) => ({ field, value, source: "photo", photoIndex, evidence: value });
     const mark = (feature: string, value: string, evidence: string, index = 1) => ({ feature, value, photoIndices: [index], evidence });
     return reconcileListingReading({ observations: [photo("name", name), photo("number", number, numberPhoto), photo("language", "English"), photo("finish", finish),
-        { field: "set", value: set, source: "title", photoIndex: null, evidence: set }], issues: stamp || anniversary ? ["special-printing"] : [], unreadableFields: ["year", "grader", "grade"],
+        ...(noSet ? [] : [{ field: "set", value: set, source: "title", photoIndex: null, evidence: set }])], issues: stamp || anniversary ? ["special-printing"] : [], unreadableFields: ["year", "grader", "grade"],
     printingAssessment: { release: "other", edition: null, confidence: "medium", observations: [anniversary ? mark("anniversary-mark", "present", anniversary) : mark("anniversary-mark", "absent", "No Pikachu logo"), mark("expansion-symbol", "present", symbol, symbolPhoto),
         copyright ? mark("copyright-line", "present", copyright) : mark("copyright-line", "unreadable", "Small print is blurred"), mark("edition-stamp", "absent", "No edition stamp"),
         mark("front-layout", "present", "Complete card front"), stamp ? mark("variant-stamp", "present", stamp) : mark("variant-stamp", "absent", "No added stamp")] } } as any, details,
@@ -46,4 +46,17 @@ test("the e-Reader logo in the lower-left corner is no stamp and no anniversary 
     assert.equal(seen({ anniversary: "Pikachu-head anniversary logo lower left", copyright: "©2026 Pokémon" }).verdict, "conflicting-evidence", "a later reprint");
     assert.notEqual(seen({ anniversary: "Pikachu-head anniversary logo lower left", copyright: undefined }).verdict, "conflicting-evidence", "no year read: open, not ruled out");
     assert.equal(seen({ set: "Neo Destiny", number: "6/105", name: "Dark Gengar", stamp: "Emblem at the lower left" }).verdict, "conflicting-evidence", "a set without the logo");
+});
+test("the energy symbol beside the resistance is no stamp", () => {
+    const gengar = { name: "Dark Gengar", number: "6/105", set: "Neo Destiny" };
+    assert.equal(review({ ...gengar, stamp: "An orange circular mark appears over the resistance area, unlike the printed symbols." }).verdict, "likely-match");
+    for (const stamp of ["Gold STAFF stamp over the resistance area", "Round \u201cWINNER\u201d mark beside the retreat cost", "An orange circular mark over the artwork"])
+        assert.equal(review({ ...gengar, stamp }).verdict, "conflicting-evidence", stamp);
+});
+test("a holo-only card stays a holo when the seller names no set", () => {
+    const card = { catalogId: "neo4-6", name: "Dark Gengar", number: "6/105", set: "Neo Destiny", year: 2002, finishes: ["holo"], exclusiveFinish: "holo", sourceUrl: "https://api.tcgdex.net/v2/en/cards/neo4-6" };
+    const flat = { name: "Dark Gengar", number: "6/105", set: "Neo Destiny", finish: "non-holo", copyright: "\u00a91995-2000 Nintendo, Creatures, GAMEFREAK", card, noSet: true };
+    assert.notEqual(review(flat).verdict, "conflicting-evidence");
+    assert.equal(review({ ...flat, symbol: "Team Rocket symbol" }).verdict, "conflicting-evidence", "another set's symbol");
+    assert.equal(review({ ...flat, card: { ...card, exclusiveFinish: undefined, finishes: ["holo", "non-holo"] } }).verdict, "conflicting-evidence", "sold in both");
 });
