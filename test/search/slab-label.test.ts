@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { parseLabelViews } from "../../server/search/graded/certificate.ts";
-import { gradeWordDisagrees } from "../../server/search/graded/label-read.ts";
+import { gradeWordDisagrees, mentionsQualifier } from "../../server/search/graded/label-read.ts";
 import { judgePhotoCheck, type PhotoCheckReading } from "../../server/search/graded/photo-check.ts";
 import { prepareSlabReading, tidySlabAnswer } from "../../server/search/graded/slab-evidence.ts";
 import { parseCardSearch } from "../../server/search/card-search.ts";
@@ -36,6 +36,19 @@ test("a plainly read slab survives doubts about side details, but not about its 
     assert.deepEqual(tidy.printingAssessment.observations.map((item: { feature: string }) => item.feature), ["front-layout"]);
     const words = prepareSlabReading({ observations: [reading("grade", "6"), reading("grade", "EX-MT")], issues: [] } as any, []);
     assert.deepEqual(words.observations.map(item => item.value), ["6"]);
+});
+
+test("a misread digit neither proves the requested slab nor rules it out", () => {
+    const view = { photoIndex: 1, certificate: null, text: "PSA 1999 POKEMON GAME #4 CHARIZARD EX 6" };
+    const grades = (text: string) => prepareSlabReading({ observations: [reading("grader", "PSA"), reading("grade", "6", "Label grade 6")], issues: [] } as any, [{ ...view, text }])
+        .observations.filter(item => item.field === "grade").map(item => item.value);
+    assert.deepEqual(grades(view.text), []);
+    assert.deepEqual([...new Set(grades(view.text.replace("EX", "EX-MT")))], ["6"]);
+});
+
+test("a label called qualified is only turned down when a qualifier was read off it", () => {
+    assert.equal(mentionsQualifier(["PSA 1999 POKEMON GAME #4 CHARIZARD PR 1 1ST EDITION"]), false);
+    for (const text of ["PSA MINT 9 (OC)", "PSA MINT 9 OC", "PSA NM 7 (ST)", "PSA AUTHENTIC ALTERED", "PSA/DNA AUTO 10"]) assert.equal(mentionsQualifier([text]), true, text);
 });
 
 test("a lead photo that seems to show another grade asks for a second look only when it was plainly read", () => {

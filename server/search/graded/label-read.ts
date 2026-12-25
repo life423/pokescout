@@ -53,6 +53,10 @@ export function gradeWordDisagrees(texts: string[], grade: string): boolean {
     return printed.length > 0 && !printed.includes(Number(grade));
 }
 
+/** Whether anything read off a slab names a qualifier, an alteration or a signature, spelled any way. */
+export const mentionsQualifier = (texts: string[]) => texts.some(text =>
+    /\b(?:OC|MC|MK|ST|PD)\b|\(\s*OF\s*\)|\b(?:qualifie[rd]|authentic|altered|trimmed|recolou?red|restored|auto(?:graph(?:ed)?)?|signed|signature)\b/i.test(text));
+
 /** A quoted main grade can corroborate a missing observation. Leave standalone
  * numbers, subgrades, autograph scores and ambiguous transcripts to the reader. */
 export function readLabelText(text: string) {

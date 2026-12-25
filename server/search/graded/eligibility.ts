@@ -3,7 +3,7 @@ import type { IdentityField, ListingReview } from "../../../shared/listing-revie
 import { compareCardNumbers } from "../../../shared/card-number.ts";
 import { photographedEdition } from "../listing-printing.ts";
 import type { LabelView } from "./certificate.ts";
-import { gradeWordDisagrees, labelEdition, readLabelText, type SlabStatus } from "./label-read.ts";
+import { labelEdition, mentionsQualifier, readLabelText, type SlabStatus } from "./label-read.ts";
 
 function labelConflict(label: NonNullable<ListingReview["slabLabel"]>, views: LabelView[]) {
     for (const view of views) {
@@ -36,7 +36,10 @@ export function checkSlab(review: ListingReview, status: SlabStatus, criteria: R
         review.summary = message;
     };
     review.limitations = "A photographed label cannot establish authenticity or verify the certificate with the grader.";
-    if (status !== "standard") return problem(concerns[status], status === "unreadable" ? "label" : undefined);
+    // Low grades are often called qualified ("PR 1") with no qualifier on the label. Without one in the transcript that is a doubt, not proof.
+    const unquoted = status === "qualified" && views.some(view => view.text) &&
+        !mentionsQualifier([...views.map(view => view.text), ...review.observations.flatMap(item => item.source === "photo" && item.field === "grade" ? [item.value, item.evidence] : [])]);
+    if (status !== "standard") return problem(concerns[status], status === "unreadable" || unquoted ? "label" : undefined);
     const field = (key: IdentityField) => review.resolvedIdentity?.find(item => item.field === key);
     const company = field("grader"), score = field("grade"), grader = criteria.grader;
     const samePhoto = (index: number) => company?.photoIndices.includes(index) && score?.photoIndices.includes(index) &&
@@ -44,9 +47,6 @@ export function checkSlab(review: ListingReview, status: SlabStatus, criteria: R
     const view = views.filter(view => samePhoto(view.photoIndex) && view.text)
         .sort((a, b) => Number(Boolean(labelEdition(b.text))) - Number(Boolean(labelEdition(a.text))) || b.text.length - a.text.length)[0];
     const photoIndex = view?.photoIndex ?? (!views.length ? company?.photoIndices.find(samePhoto) : undefined);
-    // The reader's own transcript contradicts its number, so neither a match nor a mismatch is proven.
-    if (company?.value === "PSA" && score?.source === "photo" && gradeWordDisagrees([...views.map(item => item.text), score.evidence], score.value))
-        return problem("The grade word and number read from this label do not belong together.", "label");
     if (!photoIndex || company?.source !== "photo" || score?.source !== "photo" || grader === "raw" ||
         company.value !== grader || score.value !== criteria.grade)
         return problem(company && score && photoIndex ? `The label shows ${company.value} ${score.value}. You requested ${grader} ${criteria.grade}.`

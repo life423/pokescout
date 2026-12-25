@@ -9,7 +9,7 @@ import { copyrightPrint } from "../listing-printing.ts";
 import { normalizeObservedEdition } from "../catalog/observed-catalog.ts";
 import { normalizedValue, normalizeObservedFinish, same } from "../identity-values.ts";
 import type { LabelView } from "./certificate.ts";
-import { GRADE_WORDS, labelEdition, labelGradeNumber, labelRelease, psaBaseSetLabel, readLabelText } from "./label-read.ts";
+import { GRADE_WORDS, gradeWordDisagrees, labelEdition, labelGradeNumber, labelRelease, psaBaseSetLabel, readLabelText } from "./label-read.ts";
 
 // What a slab label reading adds to the photo evidence: normalized label
 // spellings, the transcript's own readings, and whether one holder shows the
@@ -88,7 +88,16 @@ export function prepareSlabReading(reading: Extraction, views: LabelView[]): Ext
         if (item.field === "grade") item.value = labelGradeNumber(item.value) ?? item.value;
         if (item.field === "finish") item.value = normalizeObservedFinish(item.value) ?? item.value;
     }
-    return withSlabTranscript(reading, views);
+    return withoutDoubtfulGrade(withSlabTranscript(reading, views), views);
+}
+
+/** A PSA number that contradicts its own printed word is no reading of the grade: it proves neither the requested slab nor
+ * another one. Without it the label is unsure, and a copy the buyer wants isn't turned down for a misread digit. */
+function withoutDoubtfulGrade(reading: Extraction, views: LabelView[]): Extraction {
+    const photo = (field: IdentityField) => reading.observations.filter(item => item.field === field && item.source === "photo");
+    if (!photo("grader").some(item => item.value === "PSA")) return reading;
+    const texts = [...views.map(view => view.text), ...photo("grade").map(item => item.evidence)];
+    return { ...reading, observations: reading.observations.filter(item => item.field !== "grade" || item.source !== "photo" || !gradeWordDisagrees(texts, item.value)) };
 }
 
 function withSlabTranscript(reading: Extraction, views: LabelView[]): Extraction {
