@@ -16,6 +16,8 @@ export interface SavedGrade {
     psa: number | null;
     cgc: number | null;
     condition: ConditionCode | null;
+    /** As shown, e.g. "Near Mint", or "Mint" once a closer look earned it. */
+    conditionName?: string | null;
     /** A small front photo, served by the app (never a data URL in the list). */
     thumbnailUrl: string | null;
     notes: string | null;
