@@ -75,16 +75,14 @@ test("Back closes what's open, then goes back a page, and photos taken for a gra
     await page.getByRole("button", { name: "Add a detail" }).waitFor();
     assert.equal(await back(), true); await on("Value");
 
-    // A drawer closes first and the page behind it stays.
+    // The menu closes first and the page behind it stays; Account is a page of its own, one step back from there.
     await page.getByRole("button", { name: /^(open |close )?menu$/i }).click();
     assert.equal(await back(), true);
     assert.equal(await page.getByRole("button", { name: /^(open |close )?menu$/i }).getAttribute("aria-expanded"), "false");
     await page.getByRole("button", { name: /^(open |close )?menu$/i }).click();
-    await page.getByText("Settings", { exact: true }).first().click();
-    const drawer = page.getByRole("dialog", { name: "Settings" });
-    await drawer.waitFor();
-    assert.equal(await back(), true);
-    await drawer.waitFor({ state: "hidden" }); await on("Value");
+    await page.getByText("Account", { exact: true }).first().click();
+    await page.getByRole("heading", { name: "Account" }).waitFor();
+    assert.equal(await back(), true); await on("Value");
 
     // Photos taken for a grade survive another page and My grades.
     await tab("Grade").click(); await on("Grade");
