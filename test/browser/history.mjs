@@ -37,6 +37,9 @@ const grade = { id: uuid(9), status: "graded", retake: null, card: { name: "Umbr
     areas: [{ area: "corners", severity: "none-visible", notes: ["All four corners are sharp."] }, { area: "edges", severity: "trace", notes: ["One white dot on the back's lower edge."] }, { area: "surface", severity: "none-visible", notes: [] }, { area: "centering", severity: "none-visible", notes: [] }],
     reused: false, savedForTraining: false, costUsd: null, allowance: null };
 
+// Like the server: the list gives a Find search an address that answers where its picture is.
+const served = item => item.kind === "find" ? { ...item, imageUrl: `/api/history/${item.id}/picture` } : item;
+
 async function open(t, { width, height = width < 700 ? 844 : 1300, query = "?view=history", scale = 1 }) {
     const server = await fixtureServer(t);
     const browser = await chromium.launch({ channel: "chrome" });
@@ -55,6 +58,8 @@ async function open(t, { width, height = width < 700 ? 844 : 1300, query = "?vie
         if (url.pathname === "/font.woff2") return font ? route.fulfill({ body: font }) : route.abort();
         if (url.pathname === "/") return route.fulfill({ contentType: "text/html", body: `<meta name="viewport" content="width=device-width,initial-scale=1"><style>@font-face{font-family:Archivo;src:url(/font.woff2);font-weight:100 900}</style><main id="root"></main>` });
         if (!url.pathname.startsWith("/api/")) return route.continue();
+        // As on the server. An image tag can't send the app's marker.
+        if (!request.headers()["x-pokemon-flipper"]) return route.fulfill({ status: 403 });
         state.calls.push(`${request.method()} ${url.pathname}`);
         if (request.postData()) state.bodies[url.pathname] = request.postDataJSON();
         if (url.pathname === "/api/account") return route.fulfill({ json: { signInRequired: true, isAdmin: true, flips: state.flips, available: true, searches: { unlimited: true, freeToday: false, paid: 0, nextFreeAt: "" }, account: { email: "tester@example.com", name: "Tester", picture: null } } });
@@ -63,13 +68,15 @@ async function open(t, { width, height = width < 700 ? 844 : 1300, query = "?vie
         if (url.pathname === "/api/history") {
             if (state.fail) return route.fulfill({ status: 503, json: { error: "Down." } });
             if (request.method() === "DELETE") { state.entries = state.entries.filter(({ id }) => !request.postDataJSON().ids.includes(id)); return route.fulfill({ json: { ok: true } }); }
-            if (url.searchParams.has("before")) return route.fulfill({ json: { entries: [older], next: null } });
+            if (url.searchParams.has("before")) return route.fulfill({ json: { entries: [served(older)], next: null } });
             const kind = url.searchParams.get("kind"), q = url.searchParams.get("q")?.toLowerCase();
             const found = state.entries.filter(item => (!kind || item.kind === kind) && (!q || `${item.name} ${item.detail}`.toLowerCase().includes(q)));
-            return route.fulfill({ json: { entries: found, next: kind || q || !found.length ? null : found.at(-1).at } });
+            return route.fulfill({ json: { entries: found.map(served), next: kind || q || !found.length ? null : found.at(-1).at } });
         }
+        const pictured = [...entries, older].find(({ id }) => url.pathname === `/api/history/${id}/picture`);
+        if (pictured) return route.fulfill({ json: { url: pictured.imageUrl } });
         const n = Number(/^\/api\/history\/0+-0000-4000-8000-0*(\d+)$/.exec(url.pathname)?.[1]);
-        if (searches[n]) return route.fulfill({ json: { entry: entries.find(({ id }) => id === uuid(n)), search: searches[n], listingsExpired: n === 4 || n === 6 } });
+        if (searches[n]) return route.fulfill({ json: { entry: served(entries.find(({ id }) => id === uuid(n))), search: searches[n], listingsExpired: n === 4 || n === 6 } });
         return route.fulfill({ status: 503, json: { error: "Not in this test." } });
     });
     const load = async (to = query) => {
@@ -95,6 +102,23 @@ async function open(t, { width, height = width < 700 ? 844 : 1300, query = "?vie
 // The bare minimum an open page asks for. Anything else would be a search, a price lookup or a photo check.
 const READS = /^GET \/api\/(account|shipping-destination|history|my-grades|ebay|replay|card-search\/[a-z-]*(status|config))/;
 const lookups = state => state.calls.filter(call => /POST \/api\/(card-search|value|flips|auctions|photo-grade)|run|continue/.test(call));
+
+test("A past Find search shows its card's picture in the list and when opened", async t => {
+    const { page, errors, row, mount } = await open(t, { width: 390 });
+    const image = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+    await page.route("https://art.example/**", route => route.fulfill({ contentType: "image/png", body: image }));
+    await page.goto(page.url());
+    await mount();
+    const shows = place => page.waitForFunction(({ src, place }) => [...document.querySelectorAll(`${place} img`)].some(img => img.src === src && img.naturalWidth > 0), { src: picture("base-base1-4"), place });
+    await row("Charizard").waitFor();
+    await shows("[data-entry]");
+    await row("Charizard").click();
+    await page.getByRole("heading", { level: 3, name: "Charizard", exact: true }).waitFor();
+    await shows("main");
+    // A search that knows no picture keeps an empty frame, and never a broken one.
+    assert.equal(await page.locator('img[src^="/api/"]').count(), 0);
+    assert.deepEqual(errors, []);
+});
 
 test("On a phone, every old search and grade opens as it was saved, and none of them starts anything", async t => {
     const { page, state, errors, shot, overflow, row } = await open(t, { width: 390, scale: shots ? 2 : 1 });

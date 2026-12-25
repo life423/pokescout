@@ -1,13 +1,13 @@
 import { Router, type NextFunction, type Request, type Response } from "express";
 import type { CardSearchRequest } from "../../shared/card-search.ts";
 import { cardLine, displayName, type SavedGrade } from "../../shared/collection/saved-grade.ts";
-import { HISTORY_KINDS, type HistoryEntry, type HistoryKind, type HistoryPage } from "../../shared/history.ts";
+import { HISTORY_KINDS, type HistoryEntry, type HistoryKind, type HistoryPage, type HistoryPicture } from "../../shared/history.ts";
 import { savedGrades } from "../grading/saved-grades.ts";
 import { matches, PAGE, pastSearches, type PastSearches } from "./store.ts";
 
 // GET    /api/history?kind&q&before   the signed-in person's past searches and grades, newest first
 // GET    /api/history/:id             one Find, Check value or Flip result as it was (grades open from /api/my-grades)
-// GET    /api/history/:id/picture     the catalog picture of the card a Find search was for
+// GET    /api/history/:id/picture     where to find the catalog picture of the card a Find search was for
 // DELETE /api/history { ids }         removes searches from the list (grades are deleted in /api/my-grades)
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -45,9 +45,10 @@ export function historyRoutes({ searches = pastSearches(), grades = savedGrades(
         const found = uuid.test(req.params.id) ? await searches.get(res.locals.account.id, req.params.id.toLowerCase()) : null;
         if (!found || !("criteria" in found.search)) { res.sendStatus(404); return; }
         const url = await picture(found.search.criteria, AbortSignal.timeout(6_000)).catch(() => undefined);
+        // The address, not a redirect: the page asks with the app's marker header, and a request carrying it can't follow to another site.
         const shown = url === undefined ? found.entry.imageUrl : url;
-        if (!shown) { res.sendStatus(404); return; }
-        res.set("Cache-Control", "private, max-age=86400").redirect(shown);
+        if (shown) res.set("Cache-Control", "private, max-age=86400");
+        res.json({ url: shown ?? null } satisfies HistoryPicture);
     });
     router.delete("/", async (req, res) => {
         const ids: unknown = req.body?.ids;
