@@ -71,7 +71,6 @@ app.use(securityHeaders({ contentPolicy: isProduction }));
 app.use("/api", localApi);
 // A backstop behind sign-in and the daily spend caps.
 app.use("/api", rateLimit({ windowMs: 60_000, max: 600 }));
-app.use("/api/account/google/start", rateLimit({ windowMs: 60_000, max: 10 }));
 app.use("/account/google", rateLimit({ windowMs: 60_000, max: 20 }));
 app.use("/api/photo-grade", rateLimit({ windowMs: 60_000, max: 20 }));
 app.use("/api/value/scan", rateLimit({ windowMs: 60_000, max: 30 }));

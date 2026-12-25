@@ -93,7 +93,9 @@ test("[critical:auth] signed out, every API route answers 401 and only sign-in e
     const status = await fetch(base + "/api/account", { headers });
     assert.equal(status.status, 200);
     assert.equal((await status.json()).signInRequired, true);
-    assert.equal((await fetch(base + "/api/account/google/start", { method: "POST", headers })).status, 409, "Google isn't configured in tests");
+    const start = await fetch(base + "/account/google/start", { redirect: "manual" });
+    assert.equal(start.status, 303);
+    assert.equal(start.headers.get("location"), "/?signin=failed", "Google isn't configured in tests");
     assert.equal((await fetch(base + "/api/card-search", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).status, 403, "the local-app marker is still required");
 
     const page = await fetch(base + "/");
