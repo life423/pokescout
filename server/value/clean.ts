@@ -17,17 +17,23 @@ import { decidePrintings } from "./printing.ts";
 export const US_SALES_ENOUGH = 20;
 
 // A grader's name with a grade, words between allowed ("PSA EX 5", "BGS Gem Mint 9.5"): "ACE SPEC" and "TAG TEAM" cards are not slabs.
-const GRADERS = /\b(?:psa|spa|cgc|bgs|beckett|sgc|ace|tag|ags|gma|mnt|hga|pca|dcm)\s*(?:(?:gem\s*(?:mint|mt)|blue|mint|nm[\s-]?mt|ex[\s-]?mt|vg[\s-]?ex|ex|vg|good|fair|poor|authentic|grade[d]?)\s*)?\d{1,2}(?:\.5)?\b/i;
+const GRADERS = /\b(?:psa|spa|cgc|bgs|beckett|sgc|ace|tag|ags|gma|mnt|hga|pca|dcm)\s*(?:(?:gem\s*(?:mint|mt)|blue|mint|nm(?:[\s/-]*(?:mt|mint))?\+?|ex[\s-]?mt|vg[\s-]?ex|ex|vg|good|fair|poor|authentic|grade[d]?)\s*)?\d{1,2}(?:\.5)?\b/i;
 // PSA's own label wording with the grader left out ("BLASTOISE-HOLO #2 NM 7") or one we don't know ("GEM MINT MEW 10"): each grade word goes with one number. Not a fraction or a count.
 const PSA_LABEL = /\b(?:gem\s*(?:mt|mint)(?:\s+[a-z]+){0,2}\s*(?:9(?:\.5)?|10)|mint\s*9|(?:nm|near[\s-]?mint)\s*7|vg\s*3)\b(?!\.\d|\s*(?:[/%-]|of\b|x\b))/i;
-const LOT = /\b(?:lot|bundle|playset|binder|set of|\d+\s?x|x\s?\d+|\d+\s?cards)\b/i;
+// One copy ("1x", "x1") is no lot, and the X of "LV.X 145/147" or "Mega Charizard X 13/94" belongs to the card's name.
+const LOT = /\b(?:lot|bundle|playset|binder|set of|(?!0*1\s?x)\d+\s?x|(?<!\blv[.\s-]*)x\s?(?!0*1\b)\d+(?!\s*\/)|\d+\s?cards)\b/i;
 const ALTERED = /\b(?:proxy|replica|custom|fan[\s-]?art|orica|fake|altered|trimmed|signed|auto(?:graph(?:ed)?)?|sketch|remarque|reprint|metal|gold[\s-]?(?:plated|foil card)|jumbo|oversized?)\b/i;
 // PSA's flaw letters after a grade ("8(OC)", "PSA 8 MK"): such a slab sells well under the plain grade. "ST" and "OF" need their brackets, being words too.
 const QUALIFIER = /\b(?:10|[1-9])\s*(?:\(\s*(?:OC|MC|MK|PD|ST|OF)\s*\)|(?:OC|MC|MK|PD)\b)/i;
 // A graded or sealed pack, box or wrapper that names the card on its art, not the card itself.
 const SEALED = /\b(?:booster|blister|long|foil|sealed|art)\s+pack\b|\bpack\s+(?:art|sealed)\b|\b(?:booster|display)\s+box\b|\bwrappers?\b|\bpsa\s+pack\b/i;
+// Words that would read as an alteration, a slab or a special printing but say nothing of the kind: the Metal type, a raw
+// copy its seller thinks would grade well ("PSA 10 contender"), and the ordinary 1st Edition stamp.
+const HARMLESS = /\bnon[\s-]?metal\b|\bmetal[\s-]+(?:type|energy)\b|\b(?:psa|cgc|bgs)\s*(?:gem\s*(?:mint|mt)\s*)?(?:9(?:\.5)?|10)\s*(?:contender|candidate|potential|ready|worthy|hopeful)\b|\b(?:1st|first)\s+ed(?:ition|\.)?\s+stamp(?:ed)?\b/gi;
 const SPECIAL = /\b(?:error|misprint|miscut|mis[\s-]?cut|black dot|4th print|fourth print|1999[\s-]2000|uk print|stamped|stamp|prerelease|pre[\s-]release|staff|test print|no symbol|crystal)\b/i;
-const LANGUAGE = /\b(?:japanese|japan|jpn|jp|korean|kor|chinese|german|deutsch|french|fran[cç]ais|italian|italiano|spanish|espa[nñ]ol|portuguese|thai|indonesian)\b/i;
+const LANGUAGE = /\b(?:japanese|japan|jpn|jp|korean|kor|chinese|german|deutsch|french|fran[cç]ais|italian|italiano|spanish|espa[nñ]ol|portuguese|thai|indonesian|dutch|ita)\b/i;
+// A title in Japanese, Chinese or Korean script, or with the "DE" German sellers put after the set.
+const FOREIGN_SCRIPT = /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]|\bDE\b(?=.*[a-z]|(?<=[a-z].*))/;
 
 /** "Base Set 2", "Base 2" and "BASE II" name the 2000 reprint of the first set, whose cards share names and sometimes numbers with it.
  * "Base 2/102" is a card number. */
@@ -42,22 +48,33 @@ function isCrystalCard({ number }: CardPrinting): boolean {
     return own !== null && own.numberPrefix === "" && (own.total === 147 || own.total === 144) && (own.number ?? 0) > own.total;
 }
 
+/** The title without the words that only look like a problem: the harmless ones, the card's own ("Metal Energy", "Charizard X"),
+ * and "1999-2000", which marks a late printing of the first set alone. */
+function ownWords(title: string, { name, set }: CardPrinting): string {
+    let rest = title.replace(HARMLESS, " ");
+    if (/\bmetal\b/i.test(name)) rest = rest.replace(/\bmetal\b/gi, " ");
+    if (/\bx\b/i.test(name)) rest = rest.replace(/\bx\b/gi, " ");
+    return /^base set(?! ?2)\b/.test(setKey(set)) ? rest : rest.replace(/\b1999[\s-]2000\b/g, " ");
+}
+
 function nameWords(printing: CardPrinting) { return `${printing.name} ${printing.set}`.toLowerCase(); }
 
 /** Filter 1, the card itself (its printing aside, which printing.ts decides): null when the sale is this card at this grade. */
 export function identityProblem(sale: SoldSale, printing: CardPrinting, target: ValueTarget, read?: TitleRead): DropReason | null {
     if (sale.currency !== "USD") return "not-usd";
-    const title = sale.title, own = nameWords(printing);
+    const own = nameWords(printing), title = ownWords(sale.title, printing);
     const numbers = title.match(/\b[a-z]*\d+[a-z]*\s*\/\s*[a-z]*\d+[a-z]*\b/ig) ?? [];
     if (numbers.some(number => compareCardNumbers(number, printing.number) === false)) return "wrong-card";
     if (printing.finish !== "reverse-holo" && /\breverse\b/i.test(title)) return "wrong-card";
     if (namesReprint(title, printing.set)) return "wrong-card";
     // The reprint and the original share a name and number, and the original is worth far more.
     if (isCrystalCard(printing) && (/\b30th\b/i.test(printing.set) ? /\b(?:aquapolis|skyridge|2003)\b/i : /\b(?:30th|2026)\b/i).test(title)) return "wrong-card";
-    if (LANGUAGE.test(title)) return "other-language";
+    if (LANGUAGE.test(title) || FOREIGN_SCRIPT.test(title)) return "other-language";
     if (LOT.test(title) || read?.lot) return "lot";
     if (ALTERED.test(title) || read?.altered) return "altered";
     if (SEALED.test(title)) return "lot";
+    // "Cosmos" is the ordinary foil of older holos, but on a plain or reverse holo card it is another printing.
+    if (printing.finish !== "holo" && /\bcosmos\b/i.test(title) && !own.includes("cosmos")) return "special-printing";
     const special = title.match(SPECIAL)?.[0];
     if (special && !own.includes(special.toLowerCase()) && !(/^crystal$/i.test(special) && isCrystalCard(printing))) return "special-printing";
     if (target.kind === "raw") {
