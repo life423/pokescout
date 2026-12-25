@@ -66,6 +66,42 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
         }
     });
 
+    await t.test("the eBay list shows every sale, or Buy It Now or auctions alone, and leads to the chart that compares them", async () => {
+        for (const width of [320, 360, 390, 820, 1440, 2560]) {
+            const { page } = await open("types", { viewport: { width, height: 900 } });
+            const list = page.getByRole("tabpanel", { name: "eBay sales" }), filter = list.getByRole("group", { name: "Sales to show" });
+            const button = name => filter.getByRole("button", { name });
+            const rows = list.locator("li");
+            assert.deepEqual(await filter.getByRole("button").allInnerTexts(), ["All 45", "Buy It Now 27", "Auction 9"]);
+            const tops = await filter.getByRole("button").evaluateAll(buttons => buttons.map(item => item.getBoundingClientRect()).map(box => [box.top, box.height]));
+            assert.ok(tops.every(([top, height]) => top === tops[0][0] && height >= 44), "one row of full-size buttons at " + width);
+            await button(/^Auction/).click();
+            await list.getByText("Lightly Played · 9 auction sales", { exact: true }).waitFor();
+            await list.getByRole("button", { name: "Show all 9", exact: true }).click();
+            assert.equal(await rows.count(), 9);
+            assert.equal(await list.getByText("Auction", { exact: true }).count(), 9);
+            await button(/^Buy It Now/).click();
+            await list.getByText("Lightly Played · 27 Buy It Now sales", { exact: true }).waitFor();
+            assert.equal(await list.getByText("Buy It Now", { exact: true }).count(), await rows.count());
+            // The choice stays through a change of condition.
+            await page.getByRole("button", { name: "NM", exact: true }).or(page.getByRole("button", { name: "Near Mint", exact: true })).first().click();
+            await list.getByText("Near Mint · 27 Buy It Now sales", { exact: true }).waitFor();
+            await button(/^All/).click();
+            await list.getByText("Near Mint · 45 sales used", { exact: true }).waitFor();
+            await list.getByRole("button", { name: "Compare on the chart" }).click();
+            const view = page.getByRole("button", { name: "Auction vs Buy It Now" });
+            assert.equal(await view.getAttribute("aria-pressed"), "true");
+            assert.ok(await view.evaluate(element => { const box = element.getBoundingClientRect(); return element === document.activeElement && box.top >= 0 && box.bottom <= innerHeight; }), "the chart is in view at " + width);
+            assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "width " + width);
+            await page.close();
+        }
+        // A kind with no sales can't be chosen, and there is nothing to compare.
+        const { page } = await open("full");
+        assert.ok(await page.getByRole("button", { name: "Auction 0", exact: true }).isDisabled());
+        assert.equal(await page.getByRole("button", { name: "Compare on the chart" }).count(), 0);
+        await page.close();
+    });
+
     await t.test("too few auctions for a line are labeled dots, and mixed conditions ask for one", async () => {
         const { page } = await open("few-auctions");
         await page.getByRole("button", { name: "Auction vs Buy It Now" }).click();
