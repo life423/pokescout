@@ -20,8 +20,8 @@ import styles from "./SmartSearch.module.css";
 
 /** Find's living words for any other box that takes a card. The text is the whole request: every choice is written into it.
  * `sets` lets a set be searched on its own; `conditions` offers wear as well as grades; `editions` offers the edition. */
-export function SmartSearch({ text, onText, onSearch, section, placeholder, label, sets = false, conditions = false, editions = false, describedBy, onEmpty, children }: {
-    text: string; onText: (text: string) => void; onSearch: (text: string) => void; section: "flip" | "value"; placeholder: string; label: string; sets?: boolean; conditions?: boolean; editions?: boolean; /** The id of a note about what was typed. */ describedBy?: string; /** Searched with nothing typed. The box is in use by then. */ onEmpty?: () => void; /** The button. */ children: (ready: boolean) => ReactNode;
+export function SmartSearch({ text, onText, onSearch, section, placeholder, label, sets = false, conditions = false, editions = false, answered = false, describedBy, onEmpty, children }: {
+    text: string; onText: (text: string) => void; onSearch: (text: string) => void; section: "flip" | "value"; placeholder: string; label: string; sets?: boolean; conditions?: boolean; editions?: boolean; /** This text was looked up, and the page below has the choices it left open. */ answered?: boolean; /** The id of a note about what was typed. */ describedBy?: string; /** Searched with nothing typed. The box is in use by then. */ onEmpty?: () => void; /** The button. */ children: (ready: boolean) => ReactNode;
 }) {
     const id = useId(), phone = usePhone(), finish = useSuggesting(), field = useRef<HTMLTextAreaElement>(null), form = useRef<HTMLFormElement>(null), panel = useRef<HTMLDivElement>(null);
     const [open, setOpen] = useState<ChoiceKind | null>(null);
@@ -77,7 +77,7 @@ export function SmartSearch({ text, onText, onSearch, section, placeholder, labe
         else if (event.key === "Escape" && open && !event.nativeEvent.isComposing) { event.preventDefault(); close(); }
     }
     return <form ref={form} className={styles.form} data-section={section} role="search" noValidate onSubmit={submit} onKeyDown={keys} data-keyboard-top>
-        <SearchBox boxRef={null} fieldRef={field} id={`${id}-text`} label={label} placeholder={placeholder} text={text} words={words} prompts={suggesting ? [] : prompts} covers={suggesting ? [] : covers} ready={ready && !suggesting} open={open} list={suggesting ? finish.list : undefined} describedBy={describedBy}
+        <SearchBox boxRef={null} fieldRef={field} id={`${id}-text`} label={label} placeholder={placeholder} text={text} words={words} prompts={suggesting ? [] : answered ? prompts.filter(prompt => prompt.value) : prompts} covers={suggesting ? [] : covers} ready={ready && !suggesting} open={open} list={suggesting ? finish.list : undefined} describedBy={describedBy}
             onEngage={() => {}} onOpen={kind => { finish.stop(); setOpen(open === kind ? null : kind); }} onText={next => { onText(next); finish.start(); setOpen(null); }}>{children(ready)}</SearchBox>
         {suggesting && <SuggestionPanel id={finish.id} items={suggestions} typed={text.trim()} active={finish.active} onPick={suggest} />}
         {open === "printing" && setOnly ? <div ref={panel} id="search-option-panel" role="group" aria-label={`${setOnly} cards`} className={choiceStyles.panel}>

@@ -166,6 +166,15 @@ test("printing layer: a clean Unlimited copy isn't taken for a worn 1st Edition"
     assert.deepEqual([reason(6), reason(7)], [null, "unclear-printing"]);
 });
 
+test("printing layer: a dear Damaged Unlimited copy isn't taken for a 1st Edition", () => {
+    // Dark Charizard 21/82: a $39.99 Damaged copy, beside 1st Editions that sell for several times that.
+    const sales = [dark(77, "Unlimited NM"), dark(52, "Unlimited LP"), dark(40, "Unlimited MP"), dark(200, "1st Edition NM"), dark(140, "1st Edition LP"), dark(110, "1st Edition MP"),
+        dark(39.99, "Holo Damaged"), dark(90, "Holo Damaged")];
+    const counted = checkSales(sales, darkCharizard, raw("DMG"));
+    const reason = (index: number) => counted.find(row => row.id === sales[index]!.id)!.reason;
+    assert.deepEqual([reason(6), reason(7)], [null, "unclear-printing"]);
+});
+
 test("printing layer: Shadowless takes an unlabeled sale only when its title says Shadowless", () => {
     const shadowless: CardPrinting = { ...printing, catalogId: "pkmnprices-19079", cardId: 19079, name: "Blastoise", number: "2/102", set: "Base Set (Shadowless)", edition: "shadowless", variant: "Unlimited Holofoil" };
     const unlabeled = (title: string) => sale(500, "2026-12-10", { title, variant: null, attribution: "unknown" });

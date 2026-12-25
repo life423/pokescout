@@ -7,7 +7,7 @@ import { likelySamePrint } from "../../../../shared/scanner/face-match.ts";
 import { assessShot, faceChange, frameChange, issueText, type LumaFrame, type QualityReport } from "../../../../shared/scanner/quality.ts";
 import { CameraOff } from "./CameraOff.tsx";
 import type { CameraState } from "./use-camera.ts";
-import { CORNER_TRANSFORM, guideRect, INSET, lumaOf, stillFromFile, stillFromVideo, videoCropFor, type Still } from "./frames.ts";
+import { capturePlatform, CORNER_TRANSFORM, guideRect, INSET, lumaOf, stillFromFile, stillFromVideo, videoCropFor, type Still } from "./frames.ts";
 import { BackIcon, CheckIcon, TipIcon } from "./icons.tsx";
 import { BLANK_POSTER } from "./video-poster.ts";
 import styles from "./GuidedCapture.module.css";
@@ -152,6 +152,8 @@ export function Viewfinder({ state, dispatch, camera, onRetryCamera, reference, 
     const locked = auto && sameFace === false && live?.verdict === "good";
     const unavailable = camera.status === "unavailable";
     const fileOnly = unavailable && camera.reason === "file";
+    // Android won't open the camera app either while Pokescout's camera access is refused, so there it's only offered for other failures.
+    const cameraApp = capturePlatform() !== "android-app" || unavailable && camera.reason === "failed";
     const cameraOff = unavailable && !fileOnly || camera.status === "starting" && camera.again ? camera : null;
 
     return <div className={styles.screen}>
@@ -185,8 +187,8 @@ export function Viewfinder({ state, dispatch, camera, onRetryCamera, reference, 
                 <p className={styles.muted}>Choose one from this device, or drop it here.</p>
                 <button type="button" className={styles.primary} onClick={() => chooseFile("library")}>Choose a photo</button>
             </div>}
-            {cameraOff && <CameraOff camera={cameraOff} onRetry={onRetryCamera} instead="Or take the photo with your camera app.">
-                <button type="button" className={`${styles.secondary} ${styles.cameraApp}`} onClick={() => chooseFile("camera-app")}>Use my camera app</button>
+            {cameraOff && <CameraOff camera={cameraOff} onRetry={onRetryCamera} instead={cameraApp ? "Or take the photo with your camera app." : "Or upload a photo."}>
+                {cameraApp && <button type="button" className={`${styles.secondary} ${styles.cameraApp}`} onClick={() => chooseFile("camera-app")}>Use my camera app</button>}
             </CameraOff>}
             {chips.length > 0 && <ul className={styles.chips} aria-hidden="true">
                 {chips.map(chip => <li key={chip.text} data-ok={chip.ok || undefined}>{chip.ok ? <CheckIcon /> : <TipIcon />}{chip.text}</li>)}

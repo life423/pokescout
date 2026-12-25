@@ -31,6 +31,11 @@ const PROBLEM_TEXT: Record<PhotoProblem, string> = {
     "not-a-card": "No card found", "multiple-cards": "More than one card", "in-thick-holder": "Thick holder hides edges", "wrong-side": "Front and back swapped",
 };
 
+const HOLDER_ADVICE = "If a grading company sealed this card, leave it in its case and take the photo straight on, without glare. A card in a loose holder can come out for the photo.";
+/** What to do about a photo. The AI writes it, but it can't be trusted to spare a graded card's case, so anything about a holder gets fixed words. */
+const adviceFor = ({ advice, problems }: NonNullable<PhotoGradeResult["retake"]>) =>
+    problems.includes("in-thick-holder") || /\b(?:holder|slab|encapsulat\w*)\b/i.test(advice) ? HOLDER_ADVICE : advice;
+
 const formatCgc = (value: number) => Number.isInteger(value) ? String(value) : value.toFixed(1);
 function allowanceText(allowance: PhotoGradeAllowance | null): string | null {
     if (!allowance) return "If you're out of photo grades, grading may use 1 search.";
@@ -307,8 +312,8 @@ function Result({ result, front, retakeName, onRetake, onAgain, onMyGrades }: {
     if (result.status !== "graded") return <div className={styles.retakeView}>
         <span className={styles.retakeMark} aria-hidden="true">▲</span>
         <h2 className={styles.title} tabIndex={-1} ref={heading}>{result.status === "retake" && retakeLabel ? `Let's retake the ${retakeLabel}` : "We couldn't grade this one"}</h2>
-        <p className={styles.lede}>{result.status === "retake" ? result.retake?.advice ?? result.summary : result.summary}</p>
-        {result.status === "ungradable" && result.retake && <p className={styles.issue}><span className={styles.issueMark} aria-hidden="true">▲</span><span>{result.retake.advice}</span></p>}
+        <p className={styles.lede}>{result.status === "retake" ? result.retake ? adviceFor(result.retake) : result.summary : result.summary}</p>
+        {result.status === "ungradable" && result.retake && <p className={styles.issue}><span className={styles.issueMark} aria-hidden="true">▲</span><span>{adviceFor(result.retake)}</span></p>}
         {result.retake && result.retake.problems.length > 0 && <ul className={styles.chips}>{result.retake.problems.map(problem => <li key={problem}>{PROBLEM_TEXT[problem]}</li>)}</ul>}
         <p className={styles.fine}>You weren't charged for this.</p>
         <div className={styles.actions}>

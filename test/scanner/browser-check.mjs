@@ -246,6 +246,23 @@ test("guided capture: desktop and a refused camera fall back to picking a photo,
     await assertEnabled(phone.getByRole("button", { name: /Take the front photo/ }));
     // Upload with the camera live is the library too.
     assert.equal(await picker("Upload"), null);
+
+    // In the Android app a refused camera also stops the camera app from opening, so that button only shows for other failures.
+    for (const [reason, title, shown] of [["NotAllowedError", "Camera access is off", 0], ["NotReadableError", "The camera couldn't start", 1]]) {
+        const app = await (await browser.newContext({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 780 }, reducedMotion: "reduce" })).newPage();
+        await app.addInitScript(name => {
+            window.Capacitor = { isNativePlatform: () => true };
+            navigator.mediaDevices.getUserMedia = () => Promise.reject(Object.assign(new Error("refused"), { name }));
+        }, reason);
+        await mount(app, origin, { holder: "none" });
+        await app.getByRole("button", { name: "Start" }).click();
+        await app.getByText(title, { exact: true }).waitFor();
+        assert.equal(await app.getByRole("button", { name: "Use my camera app" }).count(), shown);
+        assert.equal(await app.getByText(/take the photo with your camera app/).count(), shown);
+        assert.equal(await app.getByText(/Or upload a photo\./).count(), 1 - shown);
+        await audit(app, shown ? "9b-app-camera-failed" : "9a-app-camera-refused");
+        await app.close();
+    }
 });
 
 async function assertEnabled(locator) {

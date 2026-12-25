@@ -785,7 +785,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start }: { st
     const showingStoppedSpots = !busy && freshResults && !displayedCompletion && (canReattach || searchStopped) && checkedPhotos.length > 0 && pricedListings.length > 1;
     const keptBeforeStop = showingStoppedSpots && keptCopies(checkedPhotos, pricedListings, spots).length > 0;
     const comparedForDisplay = ranked?.compared ?? [];
-    const explanations = !pickProvisional && recommendations.length ? explainPicks(recommendations, comparedForDisplay, reviewStates, dealEvaluation?.evaluatedListingIds.length ?? matchedCount) : new Map<string, PickExplanation>();
+    const explanations = !pickProvisional && recommendations.length ? explainPicks(recommendations, comparedForDisplay, reviewStates, assessedCount) : new Map<string, PickExplanation>();
     // Keep graded alternatives in delivered-price order after label and quote checks.
     const checkedCopy = (id: string) => { const review = reviewStates[id]?.result;
         return Boolean(review && !excludedReview(review) && review.reviewStage === "condition" && review.analysisOutcome === "assessed"); };

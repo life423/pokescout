@@ -73,7 +73,7 @@ function Find({ entry, search: { criteria, searched, copies }, expired, actions 
     return <>
         <Checked at={entry.at} action="Search again" onAction={() => actions.find({ criteria })}>
             {!result?.copies ? "No copy matched what you asked for." : expired ? EXPIRED : "These copies may have sold or changed price since."}</Checked>
-        <Facts items={[["Best price, with shipping", result?.bestCents != null && price(result.bestCents)], ["Best copies shown", result?.copies ? String(result.copies) : null],
+        <Facts items={[["Top pick, with shipping", result?.bestCents != null && price(result.bestCents)], ["Best copies shown", result?.copies ? String(result.copies) : null],
             ["Listings found", searched.toLocaleString("en-US")], ["Your price range", range]]} />
         {copies.length > 0 && <section className={styles.part}><h4>{copies.length === 1 ? "The best copy then" : `The ${copies.length} best copies then`}</h4>
             <ol className={styles.copies}>{copies.map((copy, index) => <Copy key={copy.itemId} rank={index + 1} copy={copy} />)}</ol></section>}
