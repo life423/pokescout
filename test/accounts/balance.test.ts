@@ -68,7 +68,7 @@ async function serve(t: test.TestContext, search: (body: any, signal?: AbortSign
         headers: { "Content-Type": "application/json", "x-account": account, cookie: `ps_device=${device}` }, body: JSON.stringify(body) });
     return { post, seen, balance, planned, clock };
 }
-const card = (name: string) => ({ name, number: "2/102", set: "Base Set", grader: "raw" });
+const card = (name: string) => ({ name, number: "2/102", set: "Base Set", finish: "holo", grader: "raw" });
 const found = { candidates: [{ id: "v1|123456789|0" }] };
 
 test("the search route charges once, refuses the second free search, and checks ownership of follow-up work", async t => {
