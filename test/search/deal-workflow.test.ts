@@ -1560,6 +1560,32 @@ test("delivery lookups stop once the copies already looked up settle the rest", 
     assert.equal(outcome.evaluation!.recommendations.length > 0, true);
 });
 
+test("a copy dropped at the final check no longer settles the dearer ones left alone because of it", async () => {
+    // Dark Dragonite 5/82, December 24: a non-holo 22/82 read as the holo got a 7 at $84.13, so the $105 copies were never looked up. Then it was dropped.
+    for (const fails of [false, true]) {
+        const f = harness(Array.from({ length: 12 }, () => card())), criteria = exact(card());
+        f.rows.forEach((row, i) => { row.price = row.total = i < 8 ? 60 + i : 100 + i; });
+        const wrong = f.rows[0]!, lookups = undelivered(f), refresh = f.services.refresh;
+        const asked = regraded(f, f.rows.map((_, i) => i === 0 ? ["near-mint", 7] : i < 8 ? ["moderately-played", 4] : ["lightly-played", 6]), criteria);
+        const checked: string[] = [];
+        f.services.refresh = async (...args) => {
+            checked.push(args[0].id);
+            if (args[0].id !== wrong.id) return refresh(...args);
+            if (fails) throw new Error("This offer could not be read.");
+            return { ...await refresh(...args), offerAvailable: false, reasons: ["The card number conflicts with this search."] };
+        };
+        const outcome = await runDealWorkflow(f.data, criteria, f.services, f.events, new AbortController().signal);
+        const compared = outcome.evaluation!.evaluatedListingIds;
+        assert.ok(asked.includes(wrong.id));
+        assert.ok(!compared.includes(wrong.id));
+        assert.ok(f.rows.slice(8).some(row => compared.includes(row.id)), "a lightly played copy is looked up, graded and compared after all");
+        assert.equal(new Set(lookups).size, lookups.length, "no copy is looked up twice");
+        assert.ok(lookups.length <= DELIVERY_LOOKUP_CAP);
+        assert.equal(new Set(asked).size, asked.length, "or graded twice");
+        assert.equal(new Set(checked).size, checked.length, "or checked twice");
+    }
+});
+
 test("no delivery is looked up once the money for grades is spent, unless no copy got one", async () => {
     for (const paid of [3, 0]) {
         const f = harness(Array.from({ length: 20 }, () => card())), criteria = exact(card());

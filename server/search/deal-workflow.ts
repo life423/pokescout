@@ -261,7 +261,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
     /** The full check confirmed this copy, at a price the search allows. The first grade can't say whether it fits the searched condition. */
     const readyToGrade = (listing: SearchListing) => {
         const entry = reviews[listing.id], review = entry?.result;
-        return Boolean(review && confirmedCard(review, criteria) && !sellerNamesDamage([listing.title]) && (!selectedCandidates || selectedCandidates.has(listing.id)) &&
+        return Boolean(review && !failedListings.has(listing.id) && confirmedCard(review, criteria) && !sellerNamesDamage([listing.title]) && (!selectedCandidates || selectedCandidates.has(listing.id)) &&
             rankOffers({ ...data, verified: [], candidates: [listing] }, { [listing.id]: { ...entry, result: anyCondition(review) } }, { ...criteria, condition: "any" }, false).provisional.length);
     };
     const record = (listing: SearchListing) => {
@@ -329,7 +329,6 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
             (review.availablePhotoCount ?? 0) >= 2 && (review.awaitingDelivery || plausibleIdentity(review)));
     });
     const lookUpDelivery = async () => {
-        const tried = new Set<string>();
         // Once the money for grades is spent, only graded copies are compared, so another delivered price changes nothing.
         // With no grade at all the first ones stand in, and those still need delivered prices.
         while (metrics.attempted < DELIVERY_LOOKUP_CAP && !reviewTimedOut && !(gradesLimited && rivals.size)) {
@@ -337,13 +336,13 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
             // The first grade can't say which copies are clean, so any copy that could be one of the graded ones is looked up.
             const next = awaitingDelivery(all).filter(row => {
                 const review = reviews[row.id]!.result!, terms = review.refreshedTerms!;
-                return review.awaitingDelivery && !tried.has(row.id) && (!selectedCandidates || selectedCandidates.has(row.id)) && !sellerNamesDamage([row.title]) &&
+                return review.awaitingDelivery && !lookedUp.has(row.id) && (!selectedCandidates || selectedCandidates.has(row.id)) && !sellerNamesDamage([row.title]) &&
                     !irrelevant(row) && confirmedCard(withDelivery(review, { ...terms, shipping: 0, total: terms.price }), criteria);
             }).sort(byPromise).slice(0, Math.min(4, DELIVERY_LOOKUP_CAP - metrics.attempted));
             if (!next.length) return;
             await Promise.all(next.map(async row => {
                 const review = reviews[row.id]!.result!;
-                tried.add(row.id); lookedUp.add(row.id); metrics.attempted++;
+                lookedUp.add(row.id); metrics.attempted++;
                 try {
                     const live = await services.recover!(row.id, review.sourceFingerprint!, signal);
                     signal.throwIfAborted();
@@ -376,6 +375,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         await autoReviewListings(pending, async listing => {
             const before = reviews[listing.id]?.result;
             if (before && irrelevant(listing)) { ceilingSkipped.add(listing.id); return before; }
+            ceilingSkipped.delete(listing.id);
             attemptedConditions.add(JSON.stringify([listing.id, criteria]));
             // Phase 2 is one full-gallery assessment.
             return trackAssessmentOutcome(await reviewPhoto(listing, "deep"));
@@ -704,30 +704,41 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
                 reviews[listing.id]?.result?.identityAnalysis === "full-photo-assessment"), true);
             await assessAndGrade(pending);
         }
-        await lookUpDelivery();
-        signal.throwIfAborted();
-        const finalists = rankOffers(data, reviews, criteria, false).provisional.filter(listing => !selectedCandidates || selectedCandidates.has(listing.id));
         const noConditionMatch = "The reviewed listings did not meet your condition and photo-evidence requirements.";
-        await assessAndGrade(finalists);
-        const regraded = await finishGrades();
-        if (gradesCopies()) console.info("strong-grades", { graded: rivals.size, noGrade: gradeTried.size - [...gradeTried].filter(id => rivals.has(id)).length, notNeeded: ungraded.size, dry, limited: gradesLimited });
-        if (!finalists.length && !regraded.length) {
-            const checkedCondition = Object.values(reviews).some(entry => entry.result?.reviewStage === "condition");
-            return outcome("no-eligible", checkedCondition ? noConditionMatch : "No matching listing could advance to condition assessment.");
+        const refreshed = new Set<string>();
+        let comparable: SearchListing[] = [], dropped = 0;
+        for (;;) {
+            await lookUpDelivery();
+            signal.throwIfAborted();
+            const finalists = rankOffers(data, reviews, criteria, false).provisional.filter(listing => !selectedCandidates || selectedCandidates.has(listing.id));
+            await assessAndGrade(finalists);
+            const regraded = await finishGrades();
+            if (gradesCopies()) console.info("strong-grades", { graded: rivals.size, noGrade: gradeTried.size - [...gradeTried].filter(id => rivals.has(id)).length, notNeeded: ungraded.size, dry, limited: gradesLimited, dropped });
+            if (!dropped && !finalists.length && !regraded.length) {
+                const checkedCondition = Object.values(reviews).some(entry => entry.result?.reviewStage === "condition");
+                return outcome("no-eligible", checkedCondition ? noConditionMatch : "No matching listing could advance to condition assessment.");
+            }
+            // A benchmark's deadline bounds admission only. Slow offer checks and ranking must
+            // not report lost photo coverage once all reviews have finished.
+            if (timer) clearTimeout(timer);
+            signal.throwIfAborted();
+            // The first grades only stand in when no strong grade came back.
+            const assessed = (regraded.length ? regraded : finalists).filter(listing => {
+                const review = reviews[listing.id]?.result;
+                return review && supportedReview(review, criteria, true);
+            });
+            if (!dropped && !assessed.length) return outcome("no-eligible", noConditionMatch);
+            const unchecked = assessed.filter(listing => !refreshed.has(listing.id));
+            events.phase("refreshing", unchecked.length);
+            await refresh(unchecked);
+            unchecked.forEach(listing => refreshed.add(listing.id));
+            comparable = currentOffers(assessed);
+            // A graded copy that turns out to be another card, or is gone, no longer settles the dearer ones left alone because of it.
+            const lost = unchecked.filter(listing => rivals.has(listing.id) && !comparable.includes(listing));
+            if (!lost.length || reviewTimedOut) break;
+            dropped += lost.length;
+            recordAll();
         }
-        // A benchmark's deadline bounds admission only. Slow offer checks and ranking must
-        // not report lost photo coverage once all reviews have finished.
-        if (timer) clearTimeout(timer);
-        signal.throwIfAborted();
-        // The first grades only stand in when no strong grade came back.
-        const assessed = (regraded.length ? regraded : finalists).filter(listing => {
-            const review = reviews[listing.id]?.result;
-            return review && supportedReview(review, criteria, true);
-        });
-        if (!assessed.length) return outcome("no-eligible", noConditionMatch);
-        events.phase("refreshing", assessed.length);
-        await refresh(assessed);
-        const comparable = currentOffers(assessed);
         if (!comparable.length) return outcome("no-eligible", "No reviewed listing still meets your price, delivery and photo-evidence requirements. Reviewed listings remain available below.");
         events.phase("comparing", comparable.length);
         evaluation = await services.compare(criteria, comparable.map(listing => listing.id), signal);
