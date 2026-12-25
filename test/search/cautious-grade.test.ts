@@ -65,6 +65,19 @@ test("a copy the stronger AI refuses counts as the best condition its photos pro
     assert.equal(cautiousAssessment({ ...seen(6), coverage: { front: true, back: false, surface: true }, findings: seen(6).findings.filter(item => item.area !== "back") }).grade, 3, "a side nobody saw");
 });
 
+test("a copy with one photo counts as heavily played at best, and costs no strong grade", async () => {
+    const front = (assessment: ConditionAssessment): ConditionAssessment => ({ ...assessment, coverage: { front: true, back: false, surface: true },
+        findings: assessment.findings.filter(item => item.area !== "back") });
+    const one = (assessment: ConditionAssessment) => review(assessment, { photos: [{ index: 1, url: "photo1.jpg" }], reviewedPhotoCount: 1 });
+    for (const first of [front(seen(null)), front(seen(7)), { ...front(seen(null)), findings: [] }])
+        assert.deepEqual(outcome(await createStrongGrader({ read: async () => ({ criteria, review: one(first) }), save: async (_id, _criteria, value) => value,
+            number: async () => "58/102", grade: assert.fail })(searchId, one(first).listingId, signal)), [3, "heavily-played", true, true]);
+    const creased = front(seen(null, { front: ["major", "A crease crosses the front."] }));
+    assert.equal((await ask(one(creased), refused()))!.conditionAssessment!.condition, "damaged");
+    assert.equal(await createStrongGrader({ read: async () => ({ criteria, review: review(seen(7)) }), images: async () => [], save: assert.fail, number: assert.fail, grade: assert.fail })(searchId, "x", signal), null,
+        "two photos that didn't load say nothing yet");
+});
+
 test("the cautious condition survives being saved, and the seller's words can still lower it", async () => {
     const result = (await ask(review(holder), refused("in-thick-holder")))!;
     assert.equal(normalizeSavedCondition(criteria, result).conditionAssessment!.grade, 4);

@@ -15,9 +15,10 @@ export const showsNoSingleCard = (problems: readonly string[] = []) => problems.
 export function cautiousAssessment(first: ConditionAssessment, strong?: ConditionAssessment | null): ConditionAssessment {
     const seen = strong ? [first, strong] : [first];
     const visible = first.grade !== null ? first.grade - 1 : first.findings.some(item => item.severity === "major") ? PROVABLE - 1 : PROVABLE;
-    // A check that saw the wear and still gave no grade was held up by a line that may be a crease.
-    const creased = seen.some(item => item.findings.some(observedCrease) || unresolvedPhotoFold(item)) || !strong && first.grade === null && !wearHidden(first);
     const bothSides = (["front", "back"] as const).every(side => seen.some(item => item.coverage[side]) || first.findings.some(item => item.area === side && item.photoIndices.length > 0));
+    // A check that saw both sides and their wear, and still gave no grade, was held up by a line that may be a crease.
+    const creased = seen.some(item => item.findings.some(observedCrease) || unresolvedPhotoFold(item)) ||
+        !strong && first.grade === null && bothSides && first.findings.length > 0 && !wearHidden(first);
     const grade = Math.max(1, Math.min(PROVABLE, visible, strong?.grade ?? PROVABLE, bothSides ? PROVABLE : ONE_SIDE, creased ? CREASED : PROVABLE));
     const condition: typeof CONDITION_LABELS[number] = grade >= 4 ? "moderately-played" : grade === 3 ? "heavily-played" : "damaged";
     return { ...first, condition, grade, cgcGrade: grade, confidence: "medium", coverage: { ...first.coverage, front: true, back: true },

@@ -251,7 +251,8 @@ export function createStrongGrader(overrides: Partial<typeof live> = {}, everyPh
         };
         try {
             const { assessment, photos, status, problems, numbers = [] } = await strongLook(saved.review, searchId, signal, deps, everyPhoto);
-            if (!assessment && (before || status === "no-photo" || showsNoSingleCard(problems))) return ungraded(status, problems);
+            // A listing with one photo has no second side to send, which settles its condition. Other photos that didn't load may load next time.
+            if (!assessment && (before || status === "no-photo" && saved.review.photos.length > 1 || showsNoSingleCard(problems))) return ungraded(status, problems);
             // An extra photo that only made the grader less sure takes nothing away from the grade it gave before.
             if (before && assessment && assessment.confidence === "low" && (assessment.grade ?? 0) >= (before.grade ?? 0)) return null;
             const wanted = saved.criteria.number ?? saved.review.resolvedCriteria?.number;

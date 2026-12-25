@@ -1290,8 +1290,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 const unsettled = !graded && resultMode === "deep" && reviewStage === "condition" && !complete && identityTriage !== "rejected"
                     ? { question: analysisOutcome !== "assessed" ? "answer" as const : !identityConfirmed ? "printing" as const : "wear" as const, ...tried } : undefined;
                 if (unsettled) console.info("copy-left-open", { searchId, listingId, ...unsettled });
-                const gradeOpen = unsettled?.question === "wear" && (result.eligibleForComparison || result.awaitingDelivery) && !result.conditionConcerns?.length && !remainingQuestions.some(question => STOCK_PHOTO.test(question)) &&
-                    reviewedPhotoCount > 1 && assessment.findings.length > 0 || undefined;
+                const gradeOpen = unsettled?.question === "wear" && (result.eligibleForComparison || result.awaitingDelivery) && !result.conditionConcerns?.length && !remainingQuestions.some(question => STOCK_PHOTO.test(question)) || undefined;
                 const checked: ListingReview = { ...result, unsettled, ...(gradeOpen && { gradeOpen }), listingSnapshot, refreshedTerms: freshTerms, mode: resultMode, sourceFingerprint, availablePhotoCount, reviewedPhotoCount,
                     photoCoverage, duplicatePhotos, remainingQuestions, warnings: remainingQuestions,
                     reviewStage, identityAnalysis, identityStatus: identityConfirmed || identifiedCopy ? "confirmed" : result.verdict === "conflicting-evidence" ? "conflicting" : "unresolved",
