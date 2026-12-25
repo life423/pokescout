@@ -58,8 +58,12 @@ export function createAskSaver(overrides: Partial<typeof defaults> = {}) {
                 for (const band of new Set(asks.map(ask => ask.band)))
                     // Near Mint includes the Mint copies, as sales do. Mint also gets a row of its own.
                     for (const condition of band === "NM" ? ["NM", "Mint"] as const : [band]) {
-                        const row = summarizeAsks({ mode: "market", printing, condition, destination, asOf, asks });
-                        if (row) deps.save({ ...row, supply, ...(limits && { limits }) });
+                        // Copies whose seller states another condition stay out of the day's row. They get their own, under our grade.
+                        const differing = asks.map(ask => ({ ...ask, photoVerified: !ask.photoVerified }));
+                        for (const [kind, copies] of [["ask-day", asks], ["differing-ask-day", differing]] as const) {
+                            const row = summarizeAsks({ mode: "market", printing, condition, destination, asOf, asks: copies });
+                            if (row) deps.save({ ...row, kind, supply, ...(limits && { limits }) });
+                        }
                     }
             }
         }));
