@@ -48,6 +48,12 @@ test("Find keeps a collector's condition and lands only newly kept photos on the
         await page.getByRole("button", { name: "Add a detail" }).click();
         await condition.click();
         const group = page.locator('[data-option="condition"]');
+        // The choices slide open, and a phone scrolls to them. A tap aimed while they move can land beside the button.
+        await group.evaluate(panel => new Promise(resolve => {
+            let top = NaN, still = 0;
+            const look = () => { const now = panel.getBoundingClientRect().top; still = now === top ? still + 1 : 0; top = now; if (still < 12) requestAnimationFrame(look); else resolve(); };
+            look();
+        }));
         for (const label of ["Near mint", "Lightly played", "Moderately played", "Heavily played", "Damaged", "Any but damaged", "Mint"]) {
             const pick = group.getByRole("button", { name: label, exact: true });
             if (width < 1000) await pick.tap();
