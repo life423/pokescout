@@ -455,8 +455,7 @@ test("Find checks an apparent foil against the photographed plain printing befor
 
 test("a holo read as a reverse holo gets a separate look at its foil before it is ruled out", async () => {
     // Charizard 6/165, December 25: a real holo was read as the reverse holo and removed.
-    const name = "Charizard", number = "6/165", set = "Expedition Base Set";
-    const run = async (seen: "holo" | "reverse-holo" | null, { title = "Charizard 6/165 Holo Expedition eSeries Pokemon", finishes = ["holo", "reverse-holo"], read = "reverse-holo", finish = "holo" as "holo" | "reverse-holo", printed = number } = {}) => {
+    const run = async (seen: "holo" | "reverse-holo" | null, { title = "Charizard 6/165 Holo Expedition eSeries Pokemon", finishes = ["holo", "reverse-holo"], read = "reverse-holo", finish = "holo" as "holo" | "reverse-holo", name = "Charizard", number = "6/165", set = "Expedition Base Set", printed = number } = {}) => {
         const looked: string[] = [], offer = { ...details, title, aspects: { Set: set } };
         const photo = { ...identity(), unreadableFields: ["year", "grade", "edition"], printingAssessment: { ...originalPrinting(), release: "other", observations: [
             { feature: "anniversary-mark", value: "absent", photoIndices: [1], evidence: "No anniversary logo." }] },
@@ -474,6 +473,10 @@ test("a holo read as a reverse holo gets a separate look at its foil before it i
     assert.deepEqual(await run(null), { looked: true, kept: false }, "an unclear photo leaves the first reading");
     assert.deepEqual(await run("holo", { title: "Charizard 6/165 Reverse Holo Expedition" }), { looked: false, kept: false }, "the seller and the photo agree");
     assert.deepEqual(await run("holo", { finishes: ["holo"] }), { looked: false, kept: false });
+    // Rayquaza ex 97/97, December 25: foil in the artwork and the border of every copy, read as a reverse holo.
+    const ex = { name: "Rayquaza ex", number: "97/97", set: "Dragon", title: "Rayquaza ex 97/97 EX Dragon", finishes: ["holo", "non-holo"] };
+    assert.deepEqual(await run(null, ex), { looked: false, kept: true });
+    assert.deepEqual(await run(null, { ...ex, finishes: ["holo", "reverse-holo"] }), { looked: true, kept: false });
     assert.deepEqual(await run("holo", { printed: "39/165" }), { looked: false, kept: false }, "another card needs no look");
     assert.deepEqual(await run("reverse-holo", { read: "holo", finish: "reverse-holo", title: "Charizard 6/165 Expedition" }), { looked: true, kept: true });
 });

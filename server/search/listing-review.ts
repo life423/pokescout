@@ -41,7 +41,7 @@ import { resolveObservedIdentity, normalizeObservedEdition } from "./catalog/obs
 import { labelEdition, psaBaseSetLabel, SLAB_LABEL_INSTRUCTIONS, SLAB_STATUSES, type SlabStatus } from "./graded/label-read.ts";
 import { plainText as norm } from "../../shared/text.ts";
 import { namesAnotherExpansion } from "../../shared/sets.ts";
-import { claimsFirstEdition } from "./listing-title.ts";
+import { claimsFirstEdition, numberInTitle } from "./listing-title.ts";
 import { conflicts, disagree, explicitBaseSetEdition, normalizedValue, normalizeObservedFinish, same, TITLE_FINISH } from "./identity-values.ts";
 import { baseSlabEvidence, prepareSlabReading, twoPrintings } from "./graded/slab-evidence.ts";
 import { checkSlab } from "./graded/eligibility.ts";
@@ -547,6 +547,8 @@ function printingIssues({ issues, printingAssessment }: Extraction): Extraction[
     const explained = inspected && ordinary && !stamps.some(isAddedStamp) && anniversaryMarkState(printingAssessment!) === "absent";
     return explained ? issues.filter(issue => issue !== "special-printing") : issues;
 }
+/** Forms printed with foil across the whole card and never as a reverse holo: ex, EX, GX, V, LV.X, gold stars, and the H cards of Aquapolis and Skyridge. */
+const ONE_FOIL = /\s(?:ex|gx|v|vmax|vstar|lv\.?\s?x|legend)\s|[\u2605\u2606]|\sH\d+\/H\d+$/i;
 /** A seller who names a stamp agrees with the photo reading that saw one. */
 const STAMP_WORDS = /\b(?:stamp\w*|staff|winner|pre-?release|league|promo\w*|championships?|error|misprint)\b/i;
 /** The reading without the e-Reader logo as a stamp, and without the special-printing flag when that logo was its only reason. */
@@ -1100,16 +1102,21 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 if (graded || receiptOnly || replaySavedAiOnly() || !isFoilFinish(wanted) || !isFoilFinish(read) || read === wanted || !criteria.number || !number || !same("number", number, criteria.number) ||
                     [...reading.observations, ...titleReadings(details.title)].some(item => item.field === "finish" && item.source !== "photo" && same("finish", item.value, read))) return reading;
                 const url = photos.find(photo => reading.observations.some(item => item.field === "finish" && item.source === "photo" && item.photoIndex === photo.index))?.url;
+                let cataloged = false;
                 try {
-                    if (!url || !soldInBothFoils(await completePrinting(criteria.name, criteria.number)) || await dependencies.foil(url, signal) !== wanted) return reading;
+                    const card = await completePrinting(criteria.name, criteria.number);
+                    // Rayquaza ex 97/97 has foil in its artwork and its border, and no reverse holo was printed. No look is needed then. Only
+                    // these forms count, because the catalog lacks the reverse holos of some ordinary cards, such as those of Holon Phantoms.
+                    cataloged = Boolean(card && same("set", criteria.set, card.set) && ONE_FOIL.test(`${card.name} ${card.number}`) && card.finishes.includes(wanted) && !card.finishes.includes(read));
+                    if (!cataloged && (!url || !soldInBothFoils(card) || await dependencies.foil(url, signal) !== wanted)) return reading;
                 } catch (error) {
                     signal?.throwIfAborted();
                     const spending = aiSpendingFailure(error);
                     if (spending && !(spending instanceof SearchCostLimitError) || error instanceof StorageUnavailableError || error instanceof SpendingLeaseError) throw error;
                     return reading;
                 }
-                console.info("foil-area-corrected", { searchId, listingId, read, wanted });
-                const evidence = wanted === "holo" ? "Holo: the foil is in the artwork, not around it" : "Reverse holo: the foil is around the artwork, not in it";
+                console.info("foil-area-corrected", { searchId, listingId, read, wanted, ...(cataloged && { cataloged }) });
+                const evidence = cataloged ? `The catalog lists this card as ${wanted} and not as ${read}` : wanted === "holo" ? "Holo: the foil is in the artwork, not around it" : "Reverse holo: the foil is around the artwork, not in it";
                 return { ...reading, observations: reading.observations.map(item => item.field === "finish" && item.source === "photo" ? { ...item, value: wanted, evidence } : item) };
             };
             /** The listing as read. A closer look adds the item specifics from the seller's full page. */
@@ -1797,6 +1804,10 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
             const identity = await reconcile(firstLook, identityPhotos);
             const rejected = photographicConflict(identity, firstLook);
             identityTriage = rejected ? "rejected" : valid ? "plausible" : undefined;
+            // The seller names this card and number, yet the first photo ruled it out: say what did it, so the rule can be checked against real copies.
+            if (rejected && !graded && criteria.number && numberInTitle(details.title).some(number => sameCardNumber(number, criteria.number)) && norm(details.title).includes(norm(criteria.name)))
+                console.info("first-look-ruled-out", JSON.stringify({ searchId, listingId, printing: identity.printingStatus, issues: firstLook.issues,
+                    against: identity.observations.filter(item => item.relation === "conflicts").map(item => `${item.source} ${item.field} ${item.value}: ${item.evidence}`.slice(0, 120)) }));
             if (valid && !rejected && identity.verdict === "conflicting-evidence") {
                 // Seller text can disagree with the requested printing without
                 // the lightweight photo establishing that the actual card is

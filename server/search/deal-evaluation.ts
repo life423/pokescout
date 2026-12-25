@@ -19,6 +19,7 @@ import { withAiUsageContext } from "../ai/usage-context.ts";
 import { ambiguousGalleryIds, getCurrentOfferDetails, getFinalistDetails, OFFER_QUOTE_MAX_AGE_MS, SUMMARY_MAX_AGE_MS, searchSummaryDetails, type ListingDetails } from "../ebay/listings.ts";
 import { damagingWords, gradeEveryPhoto, sawEveryPhoto, sellerWordsAllow } from "./strong-grade.ts";
 import { observedCrease, recommendable } from "./listing-condition.ts";
+import { gradeLevel } from "./grade-need.ts";
 import { pickWording } from "./pick-wording.ts";
 import { replayIgnoresCacheAge, replaySavedAiOnly } from "../lib/dev-replay.ts";
 import { EbayAuthenticationError, ebayRateLimited } from "../ebay/api.ts";
@@ -236,6 +237,24 @@ function visibleWear(row: Pick<Candidate, "review">, area: string) {
     return cited.length ? Math.max(...cited.map(f => wear[f.severity])) : Infinity;
 }
 
+/** The comparing AI has no price limit, and led with a $2,525 Rayquaza ex over a lightly played one at $766. A leader that asks
+ * more than LEAD_PREMIUM for each step of condition gives way to the best value among the cheaper sound copies, a lightly played or
+ * better one where there is one. In 38 logged searches 1.8 changed three leaders, all wrong by eye, and 1.6 also moved right ones. */
+const LEAD_PREMIUM = 1.8;
+function overpricedLeader(leader: Candidate, pool: Candidate[], criteria: Required<CardSearchRequest>): Candidate | undefined {
+    const printing = marketPrinting(criteria, leader.review), level = (row: Candidate) => gradeLevel(gradeOf(row));
+    if (!printing) return;
+    const worth = (row: Candidate) => centsOf(row) / LEAD_PREMIUM ** level(row);
+    const fair = pool.filter(row => {
+        const other = marketPrinting(criteria, row.review);
+        return row !== leader && level(row) > 0 && level(row) < level(leader) && worth(row) < worth(leader) && !losesBackVisibility(row, leader) &&
+            conditionOrder[row.review.conditionAssessment!.condition!] >= conditionOrder["moderately-played"] && !row.review.conditionAssessment!.findings.some(f => f.severity === "major") && (row.details.seller?.feedbackPercentage ?? 0) >= MIN_SELLER_FEEDBACK &&
+            other?.edition === printing.edition && other.finish === printing.finish;
+    });
+    const clean = fair.filter(row => level(row) >= 2);
+    return (clean.length ? clean : fair).sort((a, b) => worth(a) - worth(b) || centsOf(a) - centsOf(b) || a.details.id.localeCompare(b.details.id))[0];
+}
+
 /** Called only on the same pool that passed the regular eligibility checks. */
 export function rawOffer(review: ListingReview, seller = review.refreshedTerms?.seller?.username): RawOffer | null {
     const a = review.conditionAssessment, t = review.refreshedTerms;
@@ -397,7 +416,7 @@ function recommendations(value: unknown, candidates: Candidate[], criteria: Requ
         // the actual front once, before any remaining slots are filled.
         if (!checkedLeader) {
             checkedLeader = true;
-            const challenger = valueChallenger(candidate, candidates, criteria);
+            const challenger = overpricedLeader(candidate, candidates, criteria) ?? valueChallenger(candidate, candidates, criteria);
             if (challenger) place(challenger);
         }
         if (ordered.length >= count || placed.has(candidate.details.id)) return;
@@ -892,7 +911,7 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                 if (verified.length && verified[0]!.listingId !== selected.picks[0]?.listingId) {
                     const survivors = pool.filter(row => confirmedIds.has(row.details.id));
                     const leader = survivors.find(row => row.details.id === verified[0]!.listingId)!;
-                    const challenger = valueChallenger(leader, survivors, criteria);
+                    const challenger = overpricedLeader(leader, survivors, criteria) ?? valueChallenger(leader, survivors, criteria);
                     if (challenger) {
                         const index = verified.findIndex(pick => pick.listingId === challenger.details.id);
                         verified.unshift(...verified.splice(index, 1));

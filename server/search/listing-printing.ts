@@ -248,7 +248,7 @@ const EVENT_WORDS = /\b(?:staff|winner|pre-?release|league|promo\w*|championship
 export function withoutReaderLogo(value: PrintingAssessment, set: string): PrintingAssessment {
     if (!READER_SETS.has(setKey(set)) || value.observations.some(item => item.feature === "copyright-line" && item.value === "present" && /\b20(?:0[5-9]|[1-9]\d)\b/.test(item.evidence))) return value;
     const logo = ({ feature, value: state, evidence }: PrintingAssessment["observations"][number]) => state === "present" && !EVENT_WORDS.test(evidence) &&
-        (feature === "variant-stamp" && (/\be-?reader\b/i.test(evidence) || /\b(?:lower|bottom)[- ]left\b/i.test(evidence) && /\b(?:emblem|logo|swirl\w*|symbol|mark|stamp|icon|seal)\b/i.test(evidence)) ||
+        (feature === "variant-stamp" && (/\be-?reader\b/i.test(evidence) || /\b(?:(?:lower|bottom)[- ]left|blue[- ](?:and[- ])?gold)\b/i.test(evidence) && /\b(?:emblem|logo|swirl\w*|symbol|mark|stamp|icon|seal)\b/i.test(evidence)) ||
             feature === "anniversary-mark" && /\b(?:lower|bottom)[- ]left\b/i.test(evidence) && !/\b(?:25|30)(?:th)?\b/.test(evidence));
     if (!value.observations.some(logo)) return value;
     const original = value.observations.some(item => item.feature === "copyright-line" && item.value === "present" && /\b200[2-4]\b/.test(item.evidence));

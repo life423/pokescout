@@ -38,7 +38,7 @@ test("a holo-only card stays a holo when its number or symbol was read from a cl
 test("the e-Reader logo in the lower-left corner is no stamp and no anniversary logo", () => {
     const latias = { name: "Latias ex", number: "93/97", set: "Dragon", copyright: "©2003 Pokémon/Nintendo" };
     const seen = (change: Shown) => review({ ...latias, ...change });
-    for (const stamp of ["Distinctive blue-and-gold emblem printed at the lower-left of the card.", "Dark swirl logo at bottom left", "e-Reader logo"]) assert.equal(seen({ stamp }).verdict, "likely-match", stamp);
+    for (const stamp of ["Distinctive blue-and-gold emblem printed at the lower-left of the card.", "Dark swirl logo at bottom left", "e-Reader logo", "Decorative glitter border and blue-gold emblem extend beyond the standard card face."]) assert.equal(seen({ stamp }).verdict, "likely-match", stamp);
     assert.equal(seen({ anniversary: "Pikachu-head anniversary logo lower left" }).verdict, "likely-match");
     assert.equal(review({ name: "Mewtwo", number: "20/165", set: "Expedition Base Set", stamp: "Black emblem at the lower left corner" }).verdict, "likely-match");
     for (const stamp of ["World Championships 2004 logo at the lower left", "STAFF stamp at the lower left", "Gold emblem over the artwork"]) assert.equal(seen({ stamp }).verdict, "conflicting-evidence", stamp);

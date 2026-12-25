@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { parseCardSearch } from "../../server/search/card-search.ts";
 import { titleNamesOtherCard } from "../../server/search/title-screen.ts";
+import { numberInTitle } from "../../server/search/listing-title.ts";
 import type { CardSearchRequest, SearchListing } from "../../shared/card-search.ts";
 
 const row = (title: string) => ({ title }) as SearchListing;
@@ -40,4 +41,12 @@ test("a title that is unclear, mistyped or only mentions another card still gets
     stay(want("Dark Raichu", "83/82", "Team Rocket", { edition: "any" }), "Dark Raichu 1st Edition 83/82");
     stay(want("Mew", "8", "Wizards Black Star Promos", { edition: "any" }), "Mew 151/165 promo");
     stay(want("Charizard", "4/102", "Base Set", { grader: "PSA", grade: "9" }), "Charizard Japanese PSA 9 1st Edition");
+});
+
+test("words joined to the number by hyphens don't make it another card's number", () => {
+    // Espeon H9/H32, December 25: this copy never got a photo check.
+    const title = (text: string) => titleNamesOtherCard({ title: text } as Parameters<typeof titleNamesOtherCard>[0], { name: "Espeon", number: "H9/H32", set: "Aquapolis", finish: "holo" } as Parameters<typeof titleNamesOtherCard>[1]);
+    assert.equal(title("Pokemon Card-Speon-Aquapolis-Holo-H9/H32-ENG-Played"), null);
+    assert.notEqual(title("Pokemon Card-Umbreon-Skyridge-Holo-H30/H32-ENG"), null);
+    assert.deepEqual(["Holo-4/102", "TG-05/TG-30 Pikachu", "SV49/SV94", "H09/H32"].map(text => numberInTitle(text)[0]), ["4/102", "TG-05/TG-30", "SV49/SV94", "H09/H32"]);
 });

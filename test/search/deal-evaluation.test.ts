@@ -1860,3 +1860,19 @@ test("the best deal is graded from all its photos before it is shown, and the ne
     assert.deepEqual([lost.result.evaluatedListingIds.includes(id(1)), lost.result.excludedListingIds], [false, [id(1)]]);
     assert.equal(new Set(lost.live).size, lost.live.length, "no copy is read twice");
 });
+
+test("a very clean copy can't lead at a price its condition doesn't justify", async () => {
+    // Rayquaza ex, Houndoom and Suicune, December 24 and 25: the AI led with the first one each time.
+    for (const [prices, grades, leader] of [
+        [[2524.99, 1906.05, 766.04, 605.49, 419.97], [9, 8, 6, 4, 4], 3], [[4007.63, 1002.05, 724.99], [9, 4, 3], 2], [[276.99, 137.34, 119], [9, 6, 4], 2],
+        [[377.05, 350, 149.58], [8, 4, 2], 1], [[1191.22, 457.04], [8, 4], 1], [[486.98, 305.86], [6, 4], 1], [[300, 100], [8, 3], 1], [[300, 100], [4, 4], 2]] as const) {
+        const rows = prices.map((price, i) => listing(i + 1, price)), f = fixture(rows, [...grades], { select: async () => ({ picks: rows.map(row => pick(row.id)) }) });
+        const result = await f.evaluate(request(rows.map(row => row.id)));
+        assert.equal(result.recommendations[0]!.listingId, id(leader), prices.join(" "));
+        assert.equal(result.recommendations.length, Math.min(5, rows.length));
+    }
+    // Lugia 9/111, December 24: the lightly played $487 copy was the right first pick over a heavily played one at $232.
+    const rows = [listing(1, 486.98), listing(2, 232.05)], f = fixture(rows, [6, 4], { select: async () => ({ picks: rows.map(row => pick(row.id)) }) });
+    f.reviews.get(id(2))!.conditionAssessment!.condition = "heavily-played";
+    assert.equal((await f.evaluate(request())).recommendations[0]!.listingId, id(1));
+});
