@@ -91,6 +91,15 @@ test("copies whose seller states another condition get a row of their own under 
     assert.equal(new Set(captured.map(row => askDayObservation(row).key)).size, 3, "neither replaces the other");
 });
 
+test("a stand-in condition for photos that couldn't be graded is in neither row", async () => {
+    const rows = [100, 60].map((price, i) => ({ ...listing(i + 1, price), cardCondition: "Near mint or better" }));
+    const standIn = { ...review(rows[1]!, "moderately-played"), cautiousGrade: true } as ListingReview;
+    const captured = await saved(rows, [review(rows[0]!), standIn]);
+    assert.deepEqual(captured.map(row => [row.kind, row.condition, row.lowest, row.sellers]), [["ask-day", "NM", 100, 1]]);
+    // Without the mark, the same copy would count.
+    assert.equal((await saved(rows, [review(rows[0]!), { ...standIn, cautiousGrade: undefined }])).length, 2);
+});
+
 test("a changed or failed offer, a reused gallery, a slab search and an unsettled printing save nothing", async t => {
     const rows = [listing(1, 100)], reviews = [review(rows[0]!)];
     const none = async (options: Parameters<typeof saved>[2], from = rows) => assert.deepEqual(await saved(from, reviews, options), []);

@@ -72,6 +72,8 @@ export function createAskSaver(overrides: Partial<typeof defaults> = {}) {
         const printings = new Map<string, CardPrinting | null>(), groups = new Map<CardPrinting, ObservedAsk[]>();
         const signal = AbortSignal.timeout(CATALOG_BUDGET_MS);
         for (const { details, review } of rows) {
+            // Photos that couldn't be graded get a stand-in condition. It is safe to show, but it isn't what the copy is.
+            if (review.cautiousGrade) continue;
             const exact = marketPrinting(criteria, review);
             const terms = review.refreshedTerms, band = conditionCode(review.conditionAssessment?.condition ?? null);
             if (!exact || !terms || !band || details.buyingOption !== "FIXED_PRICE" || !details.seller?.username ||
