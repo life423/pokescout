@@ -1,6 +1,7 @@
 import { type CardSearchRequest, type SearchListing, matchesRawCondition } from "../../shared/card-search.ts";
 import { sellerCeiling } from "../../shared/condition-wording.ts";
 import type { ListingReview } from "../../shared/listing-review.ts";
+import { hiddenInHolder } from "./cautious-grade.ts";
 import { blamesReaderLogo } from "./listing-printing.ts";
 import { sellerSaysOutside, sellerSaysWithin } from "./strong-grade.ts";
 
@@ -61,7 +62,9 @@ export function prospect(listing: Pick<SearchListing, "title" | "condition">, ce
     const claimed = sellerSaysWithin(title, condition, { condition: "near-mint" });
     // A first grade that counted the printed e-Reader logo as damage says nothing, so the copy waits for the stronger one like any other.
     const assessment = review?.conditionAssessment;
-    const first = assessment && criteria.set && blamesReaderLogo(assessment, criteria.set) ? undefined : assessment?.grade;
+    const first = assessment && criteria.set && blamesReaderLogo(assessment, criteria.set) ? undefined
+        // A copy whose holder hides its wear, or with major wear and no grade, counts as played at best, like a low grade.
+        : assessment?.grade ?? (review && (hiddenInHolder(review) || review.gradeOpen && assessment?.findings.some(item => item.severity === "major")) ? PLAYED_GRADE : undefined);
     if (!claimed && first && first <= PLAYED_GRADE) {
         const worn = first <= WORN_GRADE;
         return { cents, best: worn ? 0 : 1, claimed, lastResort: lastResort || worn, longShot: false, rivals: 1 };

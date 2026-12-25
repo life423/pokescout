@@ -112,7 +112,7 @@ export function supportedQuality(review: ListingReview, criteria: CardSearchRequ
     const c = review.conditionAssessment;
     if (!matchesRawCondition(criteria?.condition, c)) return null;
     if (!c?.condition || !Object.hasOwn(conditionOrder, c.condition) || c.grade === null || !Number.isInteger(c.grade) || c.grade < 1 || c.grade > 10 ||
-        review.identityAnalysis === "full-photo-assessment" && !c.findings.some(finding => finding.severity !== "unassessable" && finding.photoIndices.length > 0)) return null;
+        review.identityAnalysis === "full-photo-assessment" && !review.cautiousGrade && !c.findings.some(finding => finding.severity !== "unassessable" && finding.photoIndices.length > 0)) return null;
     if (review.identityAnalysis === "full-photo-assessment" && (typeof c.cgcGrade !== "number" || c.cgcGrade < 1 || c.cgcGrade > 10 || !Number.isInteger(c.cgcGrade * 2))) return null;
     return conditionOrder[c.condition] * 11 + c.grade;
 }
@@ -149,7 +149,7 @@ export function withDelivery(review: ListingReview, terms: NonNullable<ListingRe
         ...(review.remainingQuestions && { remainingQuestions: open(review.remainingQuestions) }) };
 }
 
-const STOCK_PHOTO = /^A photo may be a stock image|^Some photos are too unclear/;
+export const STOCK_PHOTO = /^A photo may be a stock image|^Some photos are too unclear/;
 /** The same finished check with the searched condition left out, for a copy whose grade isn't settled yet. */
 export function anyCondition(review: ListingReview): ListingReview {
     if (review.eligibleForComparison || !review.warnings.includes(CONDITION_OUTSIDE_SEARCH)) return review;

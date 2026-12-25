@@ -1,6 +1,6 @@
 import type { CardSearchRequest, CardSearchResponse, SearchListing } from "../../shared/card-search.ts";
 import type { ListingReview, ListingReviewMode, ListingOfferRefresh } from "../../shared/listing-review.ts";
-import { anyCondition, supportedReview, withDelivery, type DealEvaluation } from "../../shared/deals.ts";
+import { supportedReview, withDelivery, type DealEvaluation } from "../../shared/deals.ts";
 import { SearchRequestFailure, UnresolvedPhotoCheck } from "../../shared/search-failure.ts";
 import { applyListingSnapshot, applyOfferRefresh, autoReviewListings, groupIdentifiedPrintings, plausibleIdentity, rankOffers, reviewCandidates,
     type PrintingGroup, type ReviewEntry, type WorkflowOutcome, type WorkflowPhase, type WorkflowStatus } from "../../shared/search-pipeline.ts";
@@ -12,7 +12,7 @@ import { titleNamesOtherCard } from "./title-screen.ts";
 import { DELIVERY_LOOKUP_CAP } from "../ebay/search-budget.ts";
 import { byProspect, expected, missed, onlyOneCondition, PICKS_WANTED, prospect, rival, settled, type Prospect, type Rival } from "./grade-need.ts";
 import { recommendable } from "./listing-condition.ts";
-import { confirmedCard, sellerNamesDamage, STRONG_GRADE_WORKERS } from "./strong-grade.ts";
+import { beforeGrade, confirmedCard, sellerNamesDamage, STRONG_GRADE_WORKERS } from "./strong-grade.ts";
 
 /** Title hints affect scheduling only. Copies whose titles name the requested early print go first, at any price in range.
  * Among the rest, one in four opportunities goes to mislabeled copies. */
@@ -269,7 +269,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
     const readyToGrade = (listing: SearchListing) => {
         const entry = reviews[listing.id], review = entry?.result;
         return Boolean(review && !failedListings.has(listing.id) && confirmedCard(review, criteria) && !sellerNamesDamage([listing.title]) && (!selectedCandidates || selectedCandidates.has(listing.id)) &&
-            rankOffers({ ...data, verified: [], candidates: [listing] }, { [listing.id]: { ...entry, result: anyCondition(review) } }, { ...criteria, condition: "any" }, false).provisional.length);
+            rankOffers({ ...data, verified: [], candidates: [listing] }, { [listing.id]: { ...entry, result: beforeGrade(review) } }, { ...criteria, condition: "any" }, false).provisional.length);
     };
     const record = (listing: SearchListing) => {
         rivals.delete(listing.id); ungraded.delete(listing.id);
@@ -315,7 +315,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
             record(row);
             // The grader read another number on it, so it says nothing about the copies of this card.
             if (review.identityTriage === "rejected") return;
-            const result = rivals.get(row.id), miss = missed(copy, result ?? rival(review, copy.cents, criteria));
+            const result = rivals.get(row.id), miss = review.cautiousGrade ? null : missed(copy, result ?? rival(review, copy.cents, criteria));
             if (miss !== null) dry = miss ? dry + 1 : 0;
         } catch (error) {
             signal.throwIfAborted();

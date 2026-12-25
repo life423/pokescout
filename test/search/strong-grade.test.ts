@@ -52,13 +52,12 @@ test("the front and back go to the grader in its order, once, and a failure leav
         images: (async (urls: string[]) => { sent.push(urls); return urls.map(url => ({ url, dataUrl: "data:" + url })); }) as never,
         grade: (async (images: string[]) => { assert.deepEqual(images, ["data:front.jpg", "data:back.jpg"]); return answer(); }) as never });
     const ask = (answer: () => unknown) => grader(answer)(searchId, review.listingId, signal);
-    assert.equal(await ask(() => ({ status: "retake", assessment: null })), null);
     assert.equal(await ask(() => { throw new Error("offline"); }), null);
     assert.equal(stored.length, 0);
     const graded = await ask(() => ({ status: "graded", assessment: reading("near-mint", 8, "minor") }));
     assert.equal(graded!.conditionAssessment!.grade, 8);
     assert.equal(await ask(assert.fail), graded, "a graded copy is not paid for again");
-    assert.deepEqual(sent, [["front.jpg", "back.jpg"], ["front.jpg", "back.jpg"], ["front.jpg", "back.jpg"]]);
+    assert.deepEqual(sent, [["front.jpg", "back.jpg"], ["front.jpg", "back.jpg"]]);
 });
 
 test("a strong grade outweighs the seller's condition words, but not named damage it didn't find", () => {
@@ -123,7 +122,7 @@ test("photos the strong grader can't use are replaced by the listing's others on
     const graded = await grader(more, { status: "graded", assessment: reading("near-mint", 8, "minor") });
     assert.equal(graded!.conditionAssessment!.grade, 8);
     assert.deepEqual(graded!.conditionAssessment!.findings.find(item => item.area === "back")!.photoIndices, [3], "findings cite the photo that was used");
-    assert.equal(await grader(more, { status: "retake", retake: asks("back", "blurry"), assessment: null }), null);
+    assert.equal((await grader(more, { status: "retake", retake: asks("back", "blurry"), assessment: null }))!.cautiousGrade, true);
     assert.deepEqual(sent, [["front.jpg", "back.jpg"], ["front.jpg", "back-2.jpg"], ["front.jpg", "back-2.jpg", "back.jpg", "corner.jpg"], ["front.jpg", "back.jpg"], ["front.jpg", "back-2.jpg"]],
         "only a near mint grade gets a third look");
 });
@@ -152,7 +151,7 @@ test("a front and back cut inside the card's border can't earn near mint, unless
             grade: (async (images: string[]) => { sent.push(images.length); return { status: "graded", assessment: reading("mint", 9) }; }) as never })(searchId, review.listingId, signal);
         return [sent, result!.conditionAssessment!.condition, result!.conditionAssessment!.grade, result!.eligibleForComparison];
     };
-    assert.deepEqual(await grade(checked()), [[2], "lightly-played", 6, true], "the copy stays, with a lower grade");
+    assert.deepEqual(await grade(checked()), [[2], "moderately-played", 4, true], "the copy stays, as the best its photos prove");
     const more = { ...checked(), photos: [...checked().photos, { index: 3, url: "whole.jpg" }], reviewedPhotoCount: 3 };
     assert.deepEqual(await grade(more), [[3], "mint", 9, true], "one paid grade, with the photo that shows the corners");
 });
@@ -190,7 +189,8 @@ test("a copy that looks near mint from its front and back is graded again from a
     const raised = await run(worn, six, () => six);
     assert.deepEqual(raised.sent[1], ["front.jpg", "back.jpg", "close-5.jpg", "close-3.jpg", "close-4.jpg"]);
     assert.equal(raised.result!.conditionAssessment!.grade, 6);
-    assert.equal((await run(worn, six, () => ({ status: "retake", retake: null, assessment: null }))).result, null);
+    const unproven = (await run(worn, six, () => ({ status: "retake", retake: null, assessment: null }))).result!;
+    assert.deepEqual([unproven.cautiousGrade, unproven.conditionAssessment!.grade], [true, 3], "it counts for less than the first check gave it");
     assert.equal((await run(worn, { status: "graded", assessment: reading("heavily-played", 3, "moderate") })).sent.length, 1, "a lower grade needs no second look");
     // A second look that fails or gives no grade leaves the first one, when it had seen the wear.
     for (const second of [() => ({ status: "retake", retake: null, assessment: null }), () => { throw new Error("offline"); }])
