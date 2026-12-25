@@ -678,7 +678,8 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                     // A price change needs a new comparison, not an old reason
                     // attached to new terms. Changed photos also need review.
                     const moved = { ...prior, held: undefined, details, review: { ...prior.review, refreshedTerms: terms } };
-                    if ((terms.total ?? Infinity) < (prior.review.refreshedTerms?.total ?? 0) && current(moved, criteria, destination, receivedAt.getTime())) {
+                    const fell = (terms.total ?? Infinity) < (prior.review.refreshedTerms?.total ?? 0);
+                    if (fell && current(moved, criteria, destination, receivedAt.getTime())) {
                         // A backup carries no comparison yet, so it takes the place at its new price.
                         if (backup) {
                             console.info("copy-cheaper", { searchId, listingId: details.id, total: terms.total, backup });
@@ -693,7 +694,8 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                         return null;
                     }
                     if (terms.price !== prior.review.refreshedTerms?.price || terms.shipping !== prior.review.refreshedTerms?.shipping) {
-                        leftOut(pick.listingId, leftOutReason({ details, review: prior.review }, criteria, receivedAt.getTime()));
+                        // A lower price alone never leaves a copy out, so name what did.
+                        leftOut(pick.listingId, fell ? `price fell, but ${leftOutReason(moved, criteria, receivedAt.getTime())}` : leftOutReason({ details, review: prior.review }, criteria, receivedAt.getTime()));
                         return null;
                     }
                     const candidate = { details, review: { ...prior.review, refreshedTerms: terms } };

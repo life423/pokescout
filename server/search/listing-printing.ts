@@ -1,4 +1,5 @@
 import { plainText } from "../../shared/text.ts";
+import { setKey } from "../../shared/sets.ts";
 import { normalizeCardNumber } from "../../shared/card-number.ts";
 import type { CardSearchRequest } from "../../shared/card-search.ts";
 import type { ListingReview, PrintingAssessment } from "../../shared/listing-review.ts";
@@ -237,6 +238,22 @@ export function printingGateForSet(reading: PrintingAssessment | undefined, requ
     if (!expected) return null;
     return observed === expected ? { supported: true, conflict: false, reasons: [] }
         : { supported: false, conflict: false, reasons: ["The photos do not yet establish the selected reprint release."] };
+}
+
+/** English sets whose every card has the e-Reader logo, a dark swirling "e" in its lower-left corner. */
+const READER_SETS = new Set(["Expedition", "Expedition Base Set", "Aquapolis", "Skyridge", "Ruby & Sapphire", "Sandstorm", "Dragon", "Team Magma vs Team Aqua"].map(setKey));
+const EVENT_WORDS = /\b(?:staff|winner|pre-?release|league|promo\w*|championships?|worlds?|finalist|signature|pok[eé]mon day|top \d+|20\d\d|edition)\b/i;
+/** The e-Reader logo gets read as an added stamp or even as the Pikachu anniversary logo. In its own corner of a card from one of these
+ * sets, a mark that names no event or anniversary is that logo. An anniversary reprint shows a later copyright year, so without a year from the original card an anniversary logo stays unsettled. */
+export function withoutReaderLogo(value: PrintingAssessment, set: string): PrintingAssessment {
+    if (!READER_SETS.has(setKey(set)) || value.observations.some(item => item.feature === "copyright-line" && item.value === "present" && /\b20(?:0[5-9]|[1-9]\d)\b/.test(item.evidence))) return value;
+    const logo = ({ feature, value: state, evidence }: PrintingAssessment["observations"][number]) => state === "present" && !EVENT_WORDS.test(evidence) &&
+        (feature === "variant-stamp" && (/\be-?reader\b/i.test(evidence) || /\b(?:lower|bottom)[- ]left\b/i.test(evidence) && /\b(?:emblem|logo|swirl\w*|symbol|mark|stamp|icon|seal)\b/i.test(evidence)) ||
+            feature === "anniversary-mark" && /\b(?:lower|bottom)[- ]left\b/i.test(evidence) && !/\b(?:25|30)(?:th)?\b/.test(evidence));
+    if (!value.observations.some(logo)) return value;
+    const original = value.observations.some(item => item.feature === "copyright-line" && item.value === "present" && /\b200[2-4]\b/.test(item.evidence));
+    const observations = value.observations.map(item => logo(item) ? { ...item, value: item.feature === "variant-stamp" || original ? "absent" as const : "unreadable" as const, evidence: `Likely the e-Reader logo printed on every copy: ${item.evidence}`.slice(0, 220) } : item);
+    return { ...value, observations, ...(value.release === "celebrations" && !observations.some(item => item.feature === "anniversary-mark" && item.value === "present") && { release: "other" as const }) };
 }
 
 /** Arcanine H2/H32 and Houndoom H11/H32 are in both Aquapolis and Skyridge, with other artwork. Only the small print tells the
