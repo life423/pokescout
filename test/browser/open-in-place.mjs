@@ -40,7 +40,7 @@ test("the price lookup opens in the page, and fills the screen on a phone", asyn
     const server = await fixtureServer(t), root = server.resolvedUrls.local[0], origin = new URL(root).origin;
     const browser = await chromium.launch({ channel: "chrome" });
     t.after(() => browser.close());
-    const start = async (width, search = true) => {
+    const start = async (width, search = true, lateFrames = false) => {
         const phone = width <= 640, page = await browser.newPage({ viewport: { width, height: phone ? 844 : 1300 }, hasTouch: phone, reducedMotion: "reduce", deviceScaleFactor: process.env.POKESCOUT_SHOTS && phone ? 2 : 1 });
         page.setDefaultTimeout(8000);
         page.errors = []; page.on("pageerror", error => page.errors.push(error.message));
@@ -57,6 +57,8 @@ test("the price lookup opens in the page, and fills the screen on a phone", asyn
             if (url.pathname.startsWith("/api/")) return route.fulfill({ json: { zip, costUsd: 0, options: [printing] } });
             return route.continue();
         });
+        // A busy computer can run a requested frame only after a quick search has already finished.
+        if (lateFrames) await page.addInitScript(() => { const frame = window.requestAnimationFrame; window.requestAnimationFrame = work => setTimeout(() => frame(work), 700); });
         await page.goto(root);
         await page.evaluate(async () => {
             const { React, createRoot, CardSearch } = await import("/test/browser/raw-fixture.jsx");
@@ -106,6 +108,13 @@ test("the price lookup opens in the page, and fills the screen on a phone", asyn
         assert.ok(y >= 0 && y < 1300, "and the link is in view");
         await page.close();
     })));
+
+    await t.test("a search that finishes before its first frame leaves the page where it was", async () => {
+        const page = await start(820, true, true);
+        await page.waitForTimeout(1200);
+        assert.equal(await page.evaluate(() => scrollY), 0);
+        await page.close();
+    });
 
     await t.test("Escape closes one thing at a time, and never the lookup from the search box", async () => {
         const page = await start(1440);
