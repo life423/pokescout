@@ -52,7 +52,7 @@ function Facts({ items }: { items: [label: string, value: string | null | undefi
     const known = items.filter((item): item is [string, string] => Boolean(item[1]));
     return known.length ? <dl className={styles.facts}>{known.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl> : null;
 }
-const EXPIRED = "eBay listings are only kept for 6 hours, so this is the summary.";
+const EXPIRED = "eBay listings are only shown for 6 hours, so this is the summary.";
 
 function Search({ entry, search, expired, actions }: { entry: HistoryEntry; search: PastSearch; expired: boolean; actions: HistoryActions }) {
     switch (search.kind) {
