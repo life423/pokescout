@@ -18,6 +18,8 @@ export interface ArchiveDay { version: 1; day: string; columns: typeof ARCHIVE_C
 export interface MarketArchive { save(day: string, cards: JustTcgCard[]): Promise<{ rows: number; bytes: number }>; load(day: string): Promise<ArchiveDay | null> }
 
 const pack = promisify(gzip), unpack = promisify(gunzip);
+export const packDay = (day: ArchiveDay): Promise<Buffer> => pack(JSON.stringify(day));
+export const unpackDay = async (packed: Buffer) => JSON.parse((await unpack(packed)).toString("utf8")) as ArchiveDay;
 const num = (value: unknown) => typeof value === "number" && Number.isFinite(value) ? value : null;
 
 export function archiveRows(cards: JustTcgCard[]): ArchiveRow[] {
@@ -44,12 +46,12 @@ export function createMarketArchive(directory = path.join(DATA_DIR, "movers", "d
     return {
         async save(day, cards) {
             const body: ArchiveDay = { version: 1, day, columns: ARCHIVE_COLUMNS, rows: archiveRows(cards) };
-            const packed = await pack(JSON.stringify(body));
+            const packed = await packDay(body);
             await writeFileAtomic(fileOf(day), packed);
             return { rows: body.rows.length, bytes: packed.length };
         },
         async load(day) {
-            try { return JSON.parse((await unpack(await readDataFile(fileOf(day)))).toString("utf8")) as ArchiveDay; }
+            try { return await unpackDay(await readDataFile(fileOf(day))); }
             catch (error) {
                 if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
                 throw error;
