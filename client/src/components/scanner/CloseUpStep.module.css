@@ -1,0 +1,31 @@
+/* Four close-ups of the back, laid out as the card's own corners. One column on a phone; words left and
+   the four large pictures right on a computer. */
+.closeUps { container: closeups / inline-size; }
+.layout { display: grid; gap: var(--space-4); }
+.head h1 { margin: 0; font-size: var(--text-xl); line-height: 1.1; font-weight: 800; letter-spacing: -.01em; outline: none; }
+.head h1 span { white-space: nowrap; color: var(--section-grade); }
+.head p { margin: var(--space-3) 0 0; max-width: 52ch; color: var(--text-soft); font-size: var(--text-md); line-height: 1.5; }
+.steps { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3); margin: 0; padding: 0; list-style: none; }
+.step { overflow: hidden; border: 1px solid var(--border-soft); border-radius: var(--radius-card); background: var(--surface); }
+.step[data-done] { border-color: var(--chosen); }
+.picture { position: relative; aspect-ratio: 8 / 5; background: var(--surface-panel); }
+.picture > svg, .picture img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.text { display: flex; align-items: center; justify-content: space-between; min-height: 44px; padding: 0 0 0 var(--space-3); }
+.text strong { font-size: var(--text-sm); white-space: nowrap; }
+.check { position: absolute; top: var(--space-2); right: var(--space-2); display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--surface); }
+.check svg { fill: none; stroke: var(--chosen); stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
+.text button { padding-inline: var(--space-2); font-size: var(--text-sm); }
+.go { display: grid; gap: var(--space-2); }
+.go p { margin: var(--space-1) 0 0; text-align: center; color: var(--text-muted); font-size: var(--text-sm); }
+.closeUps button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+@container closeups (min-width: 960px) {
+    .layout { grid-template-columns: minmax(0, 4fr) minmax(0, 9fr); column-gap: var(--space-7); align-items: center; }
+    .head { align-self: end; }
+    .head h1 { font-size: var(--text-hero); }
+    .steps { grid-column: 2; grid-row: 1 / 3; gap: var(--space-5); }
+    .text { min-height: 56px; padding: 0 var(--space-3) 0 var(--space-5); }
+    .text strong { font-size: var(--text-lg); }
+    .text button { font-size: var(--text-md); }
+    .go { align-self: start; width: 100%; max-width: 420px; }
+}
+@media (min-width: 118.75rem) { .closeUps { margin: var(--space-5) calc((100% - 109.5rem) / 2) 0; } }
