@@ -226,17 +226,17 @@ test("Back from a saved grade returns to the same place in My grades, and its fo
     await rows.last().click();
     await page.getByText("Why this grade", { exact: true }).waitFor();
     assert.equal(await page.evaluate(() => scrollY), 0, "the grade opens at its top");
+    await page.goBack();
+    await rows.last().waitFor();
+    assert.equal(await search.inputValue(), "poliwag");
+    await page.waitForFunction(top => Math.abs(scrollY - top) < 2, before);
+    await page.waitForTimeout(300);
+    assert.ok(Math.abs(await page.evaluate(() => scrollY) - before) < 2, "it stays there");
+
+    await rows.first().click();
     await page.evaluate(() => { document.documentElement.style.fontSize = "32px"; });
     await page.setViewportSize({ width: 360, height: 780 });
     await page.getByText("Know the real grade?").click();
     await page.getByRole("button", { name: "Save correction" }).waitFor();
     assert.deepEqual(await page.evaluate(() => [document.documentElement.scrollWidth, [...document.querySelectorAll("details *")].filter(element => element.getBoundingClientRect().right > innerWidth).length]), [360, 0]);
-    if (process.env.SHOT) await page.locator("details").screenshot({ path: process.env.SHOT });
-    await page.evaluate(() => { document.documentElement.style.fontSize = ""; });
-    await page.setViewportSize({ width: 390, height: 844 });
-    if (process.env.SHOT) await page.locator("details").screenshot({ path: process.env.SHOT.replace(".png", "-1.png") });
-    await page.goBack();
-    await rows.last().waitFor();
-    assert.equal(await search.inputValue(), "poliwag");
-    await page.waitForFunction(top => Math.abs(scrollY - top) < 2, before);
 });
