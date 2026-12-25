@@ -9,6 +9,9 @@ import type { FlipMarket } from "./calculators/market.ts";
 export const HISTORY_KINDS = ["find", "value", "flip", "grade"] as const;
 export type HistoryKind = typeof HISTORY_KINDS[number];
 
+/** Where the picture of a past Find search's card is, or null when the catalog has none. */
+export interface HistoryPicture { url: string | null }
+
 /** One line of the list. Prices are cents. */
 export interface HistoryEntry {
     id: string;
