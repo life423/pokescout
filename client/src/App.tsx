@@ -8,6 +8,7 @@ import { CardSearch, type SearchGate, type SearchStart } from "./components/find
 import { SignIn } from "./components/account/SignIn";
 import { AccountMenu, type MenuItem } from "./components/account/AccountMenu";
 import { HistoryPage } from "./components/history/HistoryPage.tsx";
+import { RecentPreview } from "./components/history/RecentPreview.tsx";
 import { HISTORY_NAME } from "./components/history/words.ts";
 import { OPEN_ICONS, PAGE_ICONS } from "./page-icons.tsx";
 import { HeaderLinks } from "./components/common/HeaderLinks";
@@ -20,6 +21,7 @@ import { MoversPreview } from "./components/movers/MoversPreview.tsx";
 import { FlipPage } from "./components/flips/FlipPage.tsx";
 import { PageBoundary } from "./components/common/PageBoundary";
 import { valueQuery } from "./components/movers/format.ts";
+import type { HistoryEntry } from "../../shared/history.ts";
 import type { MoverRow } from "../../shared/movers/types.ts";
 import { TrainingReview } from "./components/grade/TrainingReview";
 import { entryState, pushEntry, type EntryState } from "./back.ts";
@@ -84,6 +86,12 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
         if (next === "value" && next === view && !value) setValueStart(count => count + 1);
         if (leavesFlip) setFlipStart(count => count + 1);
         setValueSearch({ value, card, printing, target }); setView(next);
+        window.scrollTo({ top: 0 });
+    }
+    /** Opens one past search or grade from Find's start screen, one step from it, so Back returns there. */
+    function openRecent(entry: HistoryEntry) {
+        pushEntry(window.location.pathname, { view: "history", past: { open: entry, stepped: true, from: "find" }, value: undefined, card: undefined, printing: undefined, target: undefined, movers: undefined, gradeView: undefined });
+        setView("history");
         window.scrollTo({ top: 0 });
     }
     useEffect(() => {
@@ -196,7 +204,8 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
             </section>}
             {account && !signedOut && <>
                 {/* Signing in remounts the search so it loads the account's settings. */}
-                <div hidden={page !== "search"}><PageBoundary><CardSearch key={(signedOut ? "signed-out" : "signed-in") + (findSearch ? `-find-${findSearch.at}` : "")} onShippingSettings={() => setSettingsOpen(true)} gate={gate} startQuery={findSearch?.query} start={findSearch?.again} /></PageBoundary></div>
+                <div hidden={page !== "search"}><PageBoundary><CardSearch key={(signedOut ? "signed-out" : "signed-in") + (findSearch ? `-find-${findSearch.at}` : "")} onShippingSettings={() => setSettingsOpen(true)} gate={gate} startQuery={findSearch?.query} start={findSearch?.again}
+                    recent={phone ? favorites => <RecentPreview active={page === "search"} onOpen={openRecent} onSeeAll={() => openPage("history")}>{favorites}</RecentPreview> : undefined} /></PageBoundary></div>
                 {(page === "grade" || graderOpened) && <div hidden={page !== "grade"}><PageBoundary><PhotoGrader active={page === "grade"} /></PageBoundary></div>}
                 {/* Keyed by page, so leaving a broken page and coming back tries it again. */}
                 <PageBoundary key={page}>

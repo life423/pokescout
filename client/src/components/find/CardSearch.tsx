@@ -2,7 +2,7 @@ import { valueConditionForFilter } from "../../../../shared/photo-grade.ts";
 import type { RawConditionFilter } from "../../../../shared/card-search.ts";
 import { catalogPhotosForEdition, isLibraryImage, isOneEditionSet, isVerifiedCatalogPhoto, referenceEdition } from "../../../../shared/catalog-photo.ts";
 import { StockPhoto, useStockPhoto } from "../common/StockPhoto.tsx";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
 import { fetchSearchCost, fetchShippingDestination } from "../../api";
 import { SHIPPING_DESTINATION_REVISION, SHIPPING_DESTINATION_SAVED } from "../account/ShippingDestination";
 import { ZipPrompt } from "./ZipPrompt";
@@ -125,7 +125,7 @@ export interface SearchGate {
 /** A past search to run again: every detail as it was asked, and the auction window when it was for auctions. */
 export interface SearchStart { criteria: CardSearchRequest; auctionHours?: number }
 
-export function CardSearch({ onShippingSettings, gate, startQuery, start }: { start?: SearchStart; onShippingSettings: () => void; gate?: SearchGate; /** A search another page asked for (Movers' "Find a copy to buy"): filled in and run once. */ startQuery?: string }) {
+export function CardSearch({ onShippingSettings, gate, startQuery, start, recent = favorites => favorites }: { start?: SearchStart; /** What the start screen shows in place of the favorites, given them to fall back on. */ recent?: (favorites: ReactNode) => ReactNode; onShippingSettings: () => void; gate?: SearchGate; /** A search another page asked for (Movers' "Find a copy to buy"): filled in and run once. */ startQuery?: string }) {
     const [form, setForm] = useState(initial);
     const [openOption, setOpenOption] = useState<ChoiceKind | null>(null);
     const lastOption = useRef<ChoiceKind>("condition");
@@ -1044,10 +1044,10 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start }: { st
         {showSummary && statusBlock}
         </div>}
         {!result && !busy && !plan && <>
-            <FavoriteCards onChoose={chooseFavorite} valued={favoriteValue?.id} onValue={gate?.signedOut ? undefined : (card, opener) => {
+            {recent(<FavoriteCards onChoose={chooseFavorite} valued={favoriteValue?.id} onValue={gate?.signedOut ? undefined : (card, opener) => {
                 favoriteLink.current = opener;
                 setFavoriteValue(open => open?.id === card.id ? null : card);
-            }} />
+            }} />)}
             <OpenInPlace open={favoriteValue !== null} onClose={() => setFavoriteValue(null)} title={favoriteValue ? `${favoriteValue.name} · ${favoriteValue.set} ${favoriteValue.number}` : ""}
                 label="What it's worth" closeLabel="Close price lookup" className={styles.lookupRoom} returnFocus={favoriteLink}>
                 {favoriteValue && <CardValueLookup card={favoriteValue} finish={favoriteValue.finish as "holo"} foldSales={!phone} />}
