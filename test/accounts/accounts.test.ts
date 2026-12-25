@@ -2,6 +2,7 @@ import { isolatedDataDir } from "../fixtures/isolated-data.ts";
 import assert from "node:assert/strict";
 import { generateKeyPairSync, sign } from "node:crypto";
 import { once } from "node:events";
+import fs from "node:fs/promises";
 import path from "node:path";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
@@ -95,7 +96,7 @@ async function serve(t: test.TestContext, overrides: Partial<AccountDependencies
 
 test("sign-in round trip: only the starting browser finishes, the session gates the API, and sign-out ends it", async t => {
     let nonce = "";
-    const { call, start } = await serve(t, { exchange: async (_s, code, verifier) => {
+    const { call, start, base } = await serve(t, { exchange: async (_s, code, verifier) => {
         assert.equal(code, "auth-code"); assert.ok(verifier.length >= 43);
         return idToken(good(nonce));
     } });
@@ -130,6 +131,19 @@ test("sign-in round trip: only the starting browser finishes, the session gates 
 
     await call("/api/account/sign-out", { method: "POST", cookie: session });
     assert.equal((await call("/api/ping", { cookie: session })).status, 401, "a signed-out session no longer works");
+
+    // Top-level GET /account/google/start redirects straight to Google, refuses cross-site requests, and completes the same round trip.
+    const crossSite = await fetch(base + "/account/google/start", { redirect: "manual", headers: { "Sec-Fetch-Site": "cross-site" } });
+    assert.equal(crossSite.status, 403);
+    const navStart = await fetch(base + "/account/google/start", { redirect: "manual", headers: { "Sec-Fetch-Site": "same-origin" } });
+    assert.equal(navStart.status, 303);
+    const navUrl = new URL(navStart.headers.get("location")!);
+    assert.equal(navUrl.origin + navUrl.pathname, "https://accounts.google.com/o/oauth2/v2/auth");
+    const navCookie = navStart.headers.get("set-cookie")!.split(";")[0];
+    nonce = navUrl.searchParams.get("nonce")!;
+    const navDone = await call(`/account/google/callback?state=${navUrl.searchParams.get("state")}&code=auth-code`, { cookie: navCookie });
+    assert.equal(navDone.status, 303);
+    assert.equal(navDone.headers.get("location"), "/?signin=ok");
 });
 
 test("declining at Google and an unconfirmed token both return without a session", async t => {
@@ -144,9 +158,21 @@ test("declining at Google and an unconfirmed token both return without a session
 });
 
 test("sign-in reports unavailable instead of starting when Google is not configured", async t => {
-    const { call } = await serve(t, { settings: () => null });
+    const { call, base } = await serve(t, { settings: () => null });
     assert.equal((await call("/api/account/google/start", { method: "POST" })).status, 409);
     assert.equal((await (await call("/api/account")).json()).available, false);
+    const navUnavailable = await fetch(base + "/account/google/start", { redirect: "manual", headers: { "Sec-Fetch-Site": "same-origin" } });
+    assert.equal(navUnavailable.status, 303);
+    assert.equal(navUnavailable.headers.get("location"), "/?signin=failed");
+});
+
+test("SignIn starts Google via top-level link and recovers if navigation does not unload the page", async () => {
+    const source = await fs.readFile(path.join(import.meta.dirname, "../../client/src/components/account/SignIn.tsx"), "utf8");
+    assert.match(source, /<a\s+href="\/account\/google\/start"/, "uses a top-level anchor navigation instead of async fetch + location.assign");
+    assert.doesNotMatch(source, /location\.assign\(/, "avoids async location.assign that can stall in embedded browsers");
+    assert.match(source, /pageshow/, "clears busy state on bfcache restore");
+    assert.match(source, /visibilitychange/, "clears busy state when returning to the tab");
+    assert.match(source, /setTimeout\(/, "recovers with an error message if the tab does not navigate away");
 });
 
 test("the Android app signs in with a Google-signed ID token from the phone's sign-in sheet, once per token", async t => {

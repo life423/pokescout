@@ -122,6 +122,16 @@ export function accountRoutes(deps: AccountDependencies = defaultAccountDependen
         res.json({ signInRequired: true, available: deps.settings() !== null, account: null, searches: null });
     });
 
+    // Top-level navigation start: a direct link click avoids losing the user gesture across an async fetch
+    // and matches hosted 302/303 sign-in redirects inside embedded browsers.
+    callback.get("/account/google/start", (req, res) => {
+        privateResponse(res);
+        if (req.get("sec-fetch-site") === "cross-site") { res.status(403).type("text").send("Start sign-in from Pokescout."); return; }
+        const settings = deps.settings();
+        if (!settings) { res.redirect(303, "/?signin=failed"); return; }
+        res.redirect(303, beginAttempt(req, res, settings));
+    });
+
     // Google returns by top-level navigation, so this sits outside /api.
     callback.get(callbackPath, async (req, res) => {
         privateResponse(res);
