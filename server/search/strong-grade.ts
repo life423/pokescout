@@ -185,19 +185,26 @@ const live = { ...look, number: printedNumber, read: readReviewContext, save: sa
 const NUMBER_PHOTOS = 3;
 /** Whether the number printed on a copy is the searched card's. The full check reads the photos together with the seller's title
  * and can repeat a wrong number from it: an ordinary Jolteon 20/64 sold as the holo 4/64 became the best deal. The strong grader
- * never sees the title. When it read another number, or none, the enlarged front decides. A number nobody could read says nothing
- * against the copy. `printed` is the last number read. */
+ * never sees the title. When it read none, the enlarged front decides. When it read another number, the searched one needs more
+ * readings than the others: one enlarged reading put 29/132 back as 14/132. A number nobody could read says nothing against the
+ * copy. `enlarged` are the numbers read from the enlarged fronts, `printed` the number that decided. */
 async function numberAgrees(review: ListingReview, wanted: string, numbers: readonly string[], photos: readonly number[], read: (url: string) => Promise<string | null>) {
     const agrees = (printed: string) => compareCardNumbers(printed, wanted) === true;
     if (numbers.length && numbers.every(agrees)) return { agrees: true };
+    const other = numbers.findLast(number => !agrees(number)), enlarged: string[] = [];
+    let lead = numbers.reduce((sum, number) => sum + (agrees(number) ? 1 : -1), 0);
     const cited = review.observations.filter(item => item.source === "photo" && item.field === "number").map(item => item.photoIndex);
     const fronts = review.conditionAssessment?.findings.filter(item => item.area === "front").flatMap(item => item.photoIndices) ?? [];
     for (const index of [...new Set([photos[0], ...cited, ...fronts])].slice(0, NUMBER_PHOTOS)) {
         const url = review.photos.find(photo => photo.index === index)?.url, printed = url && await read(url);
-        if (printed) return { agrees: agrees(printed), printed };
+        if (!printed) continue;
+        enlarged.push(printed);
+        // A promo 22 read as a bare 2 is no proof of 2/62.
+        if (agrees(printed) && normalizeCardNumber(wanted)?.total != null && normalizeCardNumber(printed)?.total == null) continue;
+        lead += agrees(printed) ? 1 : -1;
+        if (lead) return { agrees: lead > 0, printed: lead > 0 || !agrees(printed) ? printed : other, enlarged };
     }
-    const other = numbers.find(number => !agrees(number));
-    return { agrees: !other, printed: other };
+    return { agrees: !other, printed: other, enlarged };
 }
 /** The same check of a copy that turned out to be another card. */
 function anotherNumber(review: ListingReview, printed: string): ListingReview {
@@ -230,8 +237,8 @@ export function createStrongGrader(overrides: Partial<typeof live> = {}, everyPh
             if (before && assessment.confidence === "low" && (assessment.grade ?? 0) >= (before.grade ?? 0)) return null;
             const wanted = saved.criteria.number ?? saved.review.resolvedCriteria?.number;
             if (wanted && normalizeCardNumber(wanted)?.number != null) {
-                const { agrees, printed } = await numberAgrees(saved.review, wanted, numbers, photos, url => charged(searchId, listingId, () => deps.number(url, signal)));
-                if (printed || !numbers.length) console.info("strong-grade-number", { searchId, listingId, wanted, numbers, printed, agrees });
+                const { agrees, printed, enlarged } = await numberAgrees(saved.review, wanted, numbers, photos, url => charged(searchId, listingId, () => deps.number(url, signal)));
+                if (printed || !numbers.length) console.info("strong-grade-number", { searchId, listingId, wanted, numbers, enlarged, printed, agrees });
                 if (!agrees && printed) return await deps.save(searchId, saved.criteria, anotherNumber(saved.review, printed));
             }
             const review = { ...withStrongGrade(saved.review, saved.criteria, assessment, photos), strongGradePhotos: [...photos] };
