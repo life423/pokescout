@@ -3,7 +3,7 @@ import test from "node:test";
 import { chromium } from "playwright-core";
 import { fixtureServer } from "./fixture-server.mjs";
 
-const ROWS = ["Recent cards", "Movers", "Settings", "Admin", "Sign out"];
+const ROWS = ["Recent cards", "Movers", "Account", "Settings", "Admin", "Sign out"];
 
 async function openApp(t, { reducedMotion = "reduce", admin = true, ...viewport } = {}) {
     const server = await fixtureServer(t);
@@ -58,7 +58,6 @@ test("the dock grows into the menu over a waiting page, and every way of closing
     for (const [way, close] of closings) {
         await show();
         assert.deepEqual(await menu.getByRole("button").allInnerTexts(), ROWS);
-        await menu.getByText("tester@example.com").waitFor();
         assert.deepEqual(await spot(), before, "the tabs and the button never move");
         assert.equal(await page.locator("main").evaluate(main => main.inert), true, "the page behind waits");
         await close();
@@ -83,7 +82,14 @@ test("the dock grows into the menu over a waiting page, and every way of closing
     await drawer.waitFor();
     await page.keyboard.press("Escape");
     await drawer.waitFor({ state: "hidden" });
-    assert.ok(await toggle.evaluate(element => element === document.activeElement), "closing Settings returns to the menu's button");
+    await show();
+    await menu.getByRole("button", { name: "Account" }).tap();
+    const account = page.getByRole("dialog", { name: "Account" });
+    await account.getByText("tester@example.com").waitFor();
+    await account.getByText("Unlimited searches").waitFor();
+    assert.equal(await page.evaluate(() => window.__pokescoutBack()), true);
+    await account.waitFor({ state: "hidden" });
+    assert.ok(await toggle.evaluate(element => element === document.activeElement), "closing a drawer returns to the menu's button");
     assert.deepEqual(errors, []);
 });
 
@@ -137,7 +143,7 @@ test("only the owner sees Admin, and the dock is just as tall as its rows", asyn
     const { menu, dock, show } = await openApp(t, { admin: false });
     await show();
     assert.deepEqual(await menu.getByRole("button").allInnerTexts(), ROWS.filter(name => name !== "Admin"));
-    const [card, first] = [await dock.boundingBox(), await menu.getByText("tester@example.com").boundingBox()];
+    const [card, first] = [await dock.boundingBox(), await menu.getByRole("button").first().boundingBox()];
     assert.ok(first.y - card.y < 32);
 });
 

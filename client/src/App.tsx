@@ -61,7 +61,7 @@ function balanceText(searches: AccountState["searches"]): string | null {
 }
 
 export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: string; signInNotice?: string }) {
-    const [settingsOpen, setSettingsOpen] = useState(false);
+    const [settingsOpen, setSettingsOpen] = useState(false), [accountOpen, setAccountOpen] = useState(false);
     // Until the account is known, render only the header so nothing flashes.
     const [account, setAccount] = useState<AccountState | null>(null);
     const [resumeQuery, setResumeQuery] = useState<string | null>(null);
@@ -181,6 +181,8 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
         ...account?.isAdmin ? [{ label: "Admin", current: page === "admin", onSelect: () => openPage("admin") }] : [],
         { label: "Settings", onSelect: () => setSettingsOpen(true) }];
 
+    const signedInAs = account?.account && <section className={styles.drawerSection}><h3>Signed in</h3><p className={styles.signedIn}>{account.account.email}{balance && <span>{balance}</span>}</p></section>;
+
     return <div className={styles.shell} data-page={page}>
         {account && !signedOut && <ReplayBanner />}
         <header className={styles.header}><a className={styles.brand} href="/" aria-label="Pokescout home" onClick={event => { if (event.metaKey || event.ctrlKey || event.shiftKey) return; event.preventDefault(); openPage("search"); }}>
@@ -188,8 +190,8 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
         </a>
         {account && !signedOut && <>
             {/* The everyday pages: a top nav, or on phones a dock at the bottom that holds the menu too. */}
-            {phone ? <PhoneDock tabs={tabs} tab={tab} onTab={openPage} account={account.account?.email ?? null} balanceLine={balance} onSignOut={leave}
-                items={[history, { label: "Movers", current: page === "movers", onSelect: () => openPage("movers") }, ...sniper, ...[...tools].reverse()]} />
+            {phone ? <PhoneDock tabs={tabs} tab={tab} onTab={openPage} onSignOut={account.account ? leave : null}
+                items={[history, { label: "Movers", current: page === "movers", onSelect: () => openPage("movers") }, ...sniper, { label: "Account", onSelect: () => setAccountOpen(true) }, ...[...tools].reverse()]} />
             : <nav ref={navRef} className={styles.nav} aria-label="Workspace" data-section={tabs.some(item => item.view === tab) ? tab : undefined}>
                 <span className={styles.navIndicator} aria-hidden="true" />
                 {tabs.map(item => <button key={item.view} type="button" className={styles.navButton} data-section={item.view} aria-current={tab === item.view ? "page" : undefined}
@@ -241,8 +243,9 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
         </main>
         {account && !signedOut && <Drawer open={settingsOpen} onClose={() => setSettingsOpen(false)} title="Settings">
             <section className={styles.drawerSection}><h3>Delivery destination</h3><ShippingDestination busy={false} onSaved={() => {}} /></section>
-            {/* The menu says this elsewhere; the wide bar has no menu. */}
-            {wide && account.account && <section className={styles.drawerSection}><h3>Signed in</h3><p className={styles.signedIn}>{account.account.email}{balance && <span>{balance}</span>}</p></section>}
+            {/* A phone has Account for this, and the menu in between says it; the wide bar has neither. */}
+            {wide && signedInAs}
         </Drawer>}
+        {phone && signedInAs && <Drawer open={accountOpen} onClose={() => setAccountOpen(false)} title="Account">{signedInAs}</Drawer>}
     </div>;
 }
