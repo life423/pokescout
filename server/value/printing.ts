@@ -50,6 +50,9 @@ const logMedian = (prices: number[]) => {
 
 /** What a copy of unknown condition counts as: about Lightly to Moderately Played, as most are. */
 const UNKNOWN_STEP = 0.6;
+/** Heavily Played and Damaged copies count as Moderately Played here. Their prices vary too much to scale up further: a dear
+ * Damaged Unlimited copy would look like a 1st Edition. */
+const LEAST_STEP = CONDITION_STEP.MP;
 
 /** Each sale's printing call. `edition` gives a title read's edition, for wording the rules miss; `condition` a raw sale's condition. */
 export function decidePrintings(sales: readonly SoldSale[], printing: CardPrinting, edition: (sale: SoldSale) => Edition | null = () => null,
@@ -79,7 +82,7 @@ export function decidePrintings(sales: readonly SoldSale[], printing: CardPrinti
     }
     // The price check on that default: the premium printing's sales and this printing's confirmed ones, three of each at least.
     if (premium(printing)) {
-        const clean = (sale: SoldSale) => { const code = condition(sale); return code === null ? sale.price : sale.price / (code === "unknown" ? UNKNOWN_STEP : CONDITION_STEP[code]); };
+        const clean = (sale: SoldSale) => { const code = condition(sale); return code === null ? sale.price : sale.price / (code === "unknown" ? UNKNOWN_STEP : Math.max(CONDITION_STEP[code], LEAST_STEP)); };
         const confirmed = sales.filter(sale => { const call = calls.get(sale.id); return call?.ok && call.from !== "default"; }).map(clean);
         const other = sales.filter(sale => { const said = named(sale) ?? (sale.variant ? labelEdition(sale.variant, printing) : null); return said === "first-edition" || said === "shadowless"; }).map(clean);
         if (confirmed.length >= 3 && other.length >= 3) {
