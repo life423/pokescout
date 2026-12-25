@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { eventTiming, recordSpend, recordStep, startSearchTiming, timeStep } from "../../server/lib/search-timing.ts";
+import { costsBooked, eventTiming, recordSpend, recordStep, settleBeside, startSearchTiming, timeStep } from "../../server/lib/search-timing.ts";
 import type { SearchRunEvent } from "../../shared/search-pipeline.ts";
 
 const events = [
@@ -33,6 +33,21 @@ test("steps are kept per search and stop counting when it ends", async () => {
     assert.deepEqual(first.timing.steps, { provider: { count: 3, p50: 20, p95: 30, total: 60 } });
     assert.deepEqual(Object.keys(two([], []).timing.steps), ["reserve", "photos"]);
     assert.ok(first.timing.totalMs >= 0 && first.timing.cpuMs >= 0);
+});
+
+test("a search goes on while a cost is booked, and counts it before it reports", async () => {
+    const finish = startSearchTiming("booking"), saved = Promise.withResolvers<void>();
+    const booking = (searchId: string) => saved.promise.then(() => recordSpend(searchId, "Grade card photo", "a", 0.016));
+    await settleBeside("booking", booking("booking"));
+    let elsewhere = false, booked = false;
+    const other = settleBeside("not timed", booking("not timed")).then(() => { elsewhere = true; });
+    const all = costsBooked("booking").then(() => { booked = true; });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual([elsewhere, booked], [false, false], "a call outside a timed search waits for its own booking");
+    saved.resolve();
+    await Promise.all([other, all]);
+    assert.equal(finish([], []).spend?.byCall["Grade card photo"]?.usd, 0.016);
+    await costsBooked("booking");
 });
 
 test("restarting a search under the same ID keeps the new run's steps", () => {

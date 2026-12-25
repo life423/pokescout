@@ -13,7 +13,7 @@ import { createAiCreditGate } from "./errors.ts";
 import { appendEvidence } from "./durable.ts";
 import { gradeStore, gradeRequestFor, type GradeReceipt, type GradeRequest } from "./grade-store.ts";
 import { countInputTokens } from "./token-count.ts";
-import { recordSpend, recordStep } from "../lib/search-timing.ts";
+import { recordSpend, recordStep, settleBeside } from "../lib/search-timing.ts";
 
 export const PREVIOUS_MODEL = "gpt-5.4-mini";
 export const TEXT_MODEL = process.env.OPENAI_TEXT_MODEL ?? process.env.OPENAI_MODEL ?? "gpt-6-luna";
@@ -431,22 +431,25 @@ async function runStructured(body: Record<string, unknown>, prefix: string, step
             return send(payload, 70_000);
         }, active, async (reply, result) => {
             const received = performance.now();
-            const paid = await withAcceptedAiResponse(() => aiSpending.settle(reservation, result))
-                .catch(() => { console.error("AI spending reconciliation retained its reservation."); return null; });
-            // Response body has been read. Keep the original end-to-end clock for historical comparisons.
-            const settled = performance.now();
             const processing = reply.headers.get("openai-processing-ms");
             const { searchId, listingId } = getBudgetContext();
-            recordSpend(searchId, step, listingId, paid);
-            recordStep(searchId, "slot", slotMs); recordStep(searchId, "reserve", reserveMs);
-            if (countElapsedMs !== undefined) recordStep(searchId, "count", countElapsedMs);
-            recordStep(searchId, "provider", received - sentAt); recordStep(searchId, "settle", settled - received);
-            logUsage({ step, model: String(body.model), images, inputHash: hash, elapsedMs: Math.round(settled - sentAt), flexElapsedMs, flexFallback,
-                slotMs, reserveMs, responseMs: Math.round(received - sentAt), settlementMs: Math.round(settled - received),
-                ...(processing && /^\d{1,9}$/.test(processing) && { providerMs: Number(processing) }),
-                ...(countElapsedMs !== undefined && { inputTokensPreflight: countedTokens, countElapsedMs }),
-                status: reply.status, tier: result?.service_tier ?? null, usage: result?.usage ?? null });
-            onSettled?.({ tier: typeof result?.service_tier === "string" ? result.service_tier : null, usage: result?.usage ?? null, elapsedMs: Math.round(performance.now() - sentAt) });
+            onSettled?.({ tier: typeof result?.service_tier === "string" ? result.service_tier : null, usage: result?.usage ?? null, elapsedMs: Math.round(received - sentAt) });
+            // The answer is paid for and its whole hold still counts, so a search uses it while the exact cost is booked.
+            // The search waits for these bookings before it reports what it spent. Other callers wait for each one.
+            await settleBeside(searchId, withAcceptedAiResponse(() => aiSpending.settle(reservation, result))
+                .catch(() => { console.error("AI spending reconciliation retained its reservation."); return null; }).then(paid => {
+                // Response body has been read. Keep the original end-to-end clock for historical comparisons.
+                const settled = performance.now();
+                recordSpend(searchId, step, listingId, paid);
+                recordStep(searchId, "slot", slotMs); recordStep(searchId, "reserve", reserveMs);
+                if (countElapsedMs !== undefined) recordStep(searchId, "count", countElapsedMs);
+                recordStep(searchId, "provider", received - sentAt); recordStep(searchId, "settle", settled - received);
+                logUsage({ step, model: String(body.model), images, inputHash: hash, elapsedMs: Math.round(settled - sentAt), flexElapsedMs, flexFallback,
+                    slotMs, reserveMs, responseMs: Math.round(received - sentAt), settlementMs: Math.round(settled - received),
+                    ...(processing && /^\d{1,9}$/.test(processing) && { providerMs: Number(processing) }),
+                    ...(countElapsedMs !== undefined && { inputTokensPreflight: countedTokens, countElapsedMs }),
+                    status: reply.status, tier: result?.service_tier ?? null, usage: result?.usage ?? null });
+            }));
         })), active);
         const result: any = await response.json();
         creditGate.reject(result);

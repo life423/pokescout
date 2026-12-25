@@ -1,5 +1,6 @@
 import { monitorEventLoopDelay, performance } from "node:perf_hooks";
 import type { SearchRunEvent } from "../../shared/search-pipeline.ts";
+import { trackSharedWork } from "./shared-work.ts";
 
 // Where a search's time goes. Steps overlap (many copies are checked at once),
 // so their totals exceed the clock; the milestones and phases are clock time.
@@ -21,7 +22,7 @@ export interface SearchTiming {
 
 /** What a search paid OpenAI, by the kind of call and by the copy each call looked at. */
 export interface SearchSpend { byCall: Record<string, { calls: number; usd: number }>; byListing: Map<string, number> }
-interface Clock { steps: Map<TimedStep, number[]>; spend: SearchSpend }
+interface Clock { steps: Map<TimedStep, number[]>; spend: SearchSpend; bookings: Set<Promise<void>> }
 
 const running = new Map<string, Clock>();
 
@@ -39,6 +40,18 @@ export function recordSpend(searchId: string | undefined, call: string, listingI
     const entry = spend.byCall[call] ??= { calls: 0, usd: 0 };
     entry.calls++; entry.usd = roundUsd(entry.usd + usd);
     if (listingId) spend.byListing.set(listingId, roundUsd((spend.byListing.get(listingId) ?? 0) + usd));
+}
+/** Books a finished call's cost. A timed search goes on meanwhile and waits for all of them once, in `costsBooked`; anyone else waits here. */
+export async function settleBeside(searchId: string | undefined, booking: Promise<void>): Promise<void> {
+    const bookings = searchId ? running.get(searchId)?.bookings : undefined;
+    if (!bookings) return booking;
+    const tracked = trackSharedWork(booking).finally(() => { bookings.delete(tracked); });
+    bookings.add(tracked);
+}
+/** Resolves when every cost of a timed search is on the books. */
+export async function costsBooked(searchId: string): Promise<void> {
+    const bookings = running.get(searchId)?.bookings;
+    while (bookings?.size) await Promise.allSettled([...bookings]);
 }
 export const roundUsd = (usd: number) => Math.round(usd * 1e9) / 1e9;
 export async function timeStep<T>(searchId: string | undefined, step: TimedStep, work: () => Promise<T>): Promise<T> {
@@ -77,7 +90,7 @@ export function eventTiming(events: readonly SearchRunEvent[], times: readonly n
 /** Time one run. Call the returned function once, when the run ends. */
 export function startSearchTiming(searchId: string): (events: readonly SearchRunEvent[], times: readonly number[]) => { timing: SearchTiming; spend: SearchSpend } {
     const steps = new Map<TimedStep, number[]>(), spend: SearchSpend = { byCall: {}, byListing: new Map() };
-    const clock = { steps, spend };
+    const clock: Clock = { steps, spend, bookings: new Set() };
     running.set(searchId, clock);
     const started = performance.now(), cpu = process.cpuUsage();
     const lag = monitorEventLoopDelay({ resolution: 20 });

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createSearchWorkPlans } from "../../server/search/search-work-plan.ts";
+import { createSearchWorkPlans, planAtHand } from "../../server/search/search-work-plan.ts";
 import { parseCardSearch } from "../../server/search/card-search.ts";
 import { StorageUnavailableError } from "../../server/storage/config.ts";
 import { identityCandidateIds, SEARCH_POOL_SIZE } from "../../shared/search-candidates.ts";
@@ -20,6 +20,28 @@ function fixture() {
         resolvedIdentity: [], identifiedCard: { name: "Shining Magikarp", number: "66/64", set: "Neo Revelation", finishes: ["holo"] } } });
     return { plans, result, cache, reviews, identity, writes: () => writes };
 }
+
+test("a plan is read from file storage once, and only what was saved counts", async () => {
+    let stored: any = { searchId, identityAdmittedIds: [] }, reads = 0, failing = false, shared = false, at = 0;
+    const plan = planAtHand(async () => { reads++; return structuredClone(stored); },
+        async (_key, value) => { if (failing) throw new Error("disk full"); stored = structuredClone(value); }, () => shared, () => at);
+    const first = (await plan.read("a"))!;
+    first.identityAdmittedIds.push(id(9));
+    assert.deepEqual((await plan.read("a"))!.identityAdmittedIds, [], "a caller's own change is not a saved one");
+    await plan.write("a", { ...first, identityAdmittedIds: [id(1)] });
+    assert.deepEqual((await plan.read("a"))!.identityAdmittedIds, [id(1)]);
+    assert.equal(reads, 1);
+    failing = true;
+    await assert.rejects(plan.write("a", { ...first, identityAdmittedIds: [id(1), id(2)] }), /disk full/);
+    assert.deepEqual((await plan.read("a"))!.identityAdmittedIds, [id(1)], "a failed save is never treated as saved");
+    assert.equal(reads, 2);
+    at = 3_600_000;
+    await plan.read("a");
+    assert.equal(reads, 3);
+    shared = true;
+    await plan.read("a"); await plan.read("a");
+    assert.equal(reads, 5, "a database can have other writers");
+});
 
 test("discovery plan preserves relevance and admits missing summary photos or quotes for fresh preflight", () => {
     const rows: any[] = [card(0), card(1, 94.9), { ...card(2), seller: null }, { ...card(3), detailStatus: "summary" },
