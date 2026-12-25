@@ -3,6 +3,7 @@ import type { CardPrinting } from "../../shared/market-value.ts";
 import type { DealEvaluation } from "../../shared/deals.ts";
 import type { ConditionCode } from "../../shared/photo-grade.ts";
 import { compareMarket, substitutes, type MarketAsk, type SaleHistory } from "./market-models.ts";
+import { median } from "../../shared/median.ts";
 
 // Only the private, post-run audit requests projections. No quotes on the public
 // evaluation object, extra provider calls, or waits for another database write.
@@ -40,11 +41,6 @@ export type Printing = Omit<CardPrinting, "image" | "cardId"> & {edition: NonNul
 const key = (p: Printing, condition: ConditionCode) =>
     JSON.stringify([p.catalogId, p.set, normalizeCardNumber(p.number), p.name, p.finish, p.edition, p.variant, condition]);
 const dayMs = 86400000;
-function median(values: number[]) {
-    const a = [...values].sort((x,y) => x-y);
-    return (a[Math.floor(a.length/2)] + a[Math.floor((a.length-1)/2)]) / 2;
-}
-
 // Persist our own forecasts and coarse five-log-point bins. No row, exact
 // replacement price, seller, listing ID, title, image or destination leaves here.
 export function freezeForecast(p: Printing, h: SaleHistory, asks: readonly MarketAsk[],

@@ -299,7 +299,7 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
         if (width === 390 || width === 1440) {
             await page.evaluate(async () => {
                 const { React, createRoot } = await import("/test/browser/raw-fixture.jsx");
-                const { SearchProgress } = await import("/client/src/components/SearchProgress.tsx");
+                const { SearchProgress } = await import("/client/src/components/find/SearchProgress.tsx");
                 const photos = ["busy", "busy", "pass", "unchecked", "fail"].map((verdict, i) => ({
                     id: String(i), image: "/client/public/favorites/base1-4.png", verdict, look: i ? "condition" : "identity",
                 }));
@@ -514,7 +514,10 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
         if (small) await details.getByRole("article", { name: /Raichu 14\/102/ }).waitFor({ timeout: 3000 });
         else assert.equal(await page.getByRole("dialog").count(), 0, "nothing covers the page");
         await details.getByRole("heading", { name: "Seller photos" }).waitFor({ timeout: 3000 });
-        assert.deepEqual(await details.evaluate(el => [el.scrollWidth <= el.clientWidth, el.getBoundingClientRect().width <= innerWidth, document.documentElement.scrollWidth <= innerWidth]), [true, true, true], width + ": the listing fits");
+        // Opening rearranges the card, so give a slow machine time to finish before measuring.
+        const fits = () => details.evaluate(el => [el.scrollWidth <= el.clientWidth, el.getBoundingClientRect().width <= innerWidth, document.documentElement.scrollWidth <= innerWidth]);
+        for (let tries = 0; tries < 30 && (await fits()).includes(false); tries++) await page.waitForTimeout(100);
+        assert.deepEqual(await fits(), [true, true, true], width + ": the listing fits");
         if (small) assert.equal(await details.locator("article").getAttribute("id"), null, "the listing in the results is the only one with its id");
         else {
             await page.waitForFunction(() => { const top = document.querySelector('main article[data-expanded="true"]').getBoundingClientRect().top; return top >= 0 && top < innerHeight / 2; }, null, { timeout: 3000 });
@@ -645,7 +648,7 @@ test("Find only warns about a different seller set, retaining other corrections"
                 field: "set", value, source: i ? "item-specifics" : "title", photoIndex: null,
                 evidence: i ? "Set: " + value : listing.title, supersededByPhoto: value !== "Base Set 2",
                 relation: value === "Base Set 2" ? "supports" : "inconclusive",
-            }]);
+            }]).concat(["1/130", "001/130"].map(value => ({ field: "number", value, source: value === "1/130" ? "title" : "item-specifics", photoIndex: null, evidence: value, relation: "supports" })));
             const fact = (field, value, sellerCorrections = []) => ({ field, value, sellerCorrections,
                 source: "photo", photoIndices: [1], evidence: "Synthetic front" });
             const result = { listingId: listing.id, sourceFingerprint: "fixture", identityStatus: "confirmed", verdict: "likely-match",
@@ -674,5 +677,6 @@ test("Find only warns about a different seller set, retaining other corrections"
         await row.locator("h3 button").click({ timeout: 3000 });
         await row.getByText("Card details and sources").click({ timeout: 3000 });
         assert.equal(await row.getByText("Seller detail corrected by photo evidence").count(), index === 3 ? 1 : 0);
+        assert.equal(await row.locator("li").filter({ has: page.getByText("Card number", { exact: true }) }).count(), 1, "1/130 and 001/130 are one number");
     }
 });

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { agreeingNotes, sellerCeiling, sellerConditionClass, withinSellerCeiling, withoutConditionSpecifics, withoutConditionWording } from "../shared/condition-wording.ts";
+import { agreeingNotes, agreesWithSeller, sellerCeiling, sellerConditionClass, withinSellerCeiling, withoutConditionSpecifics, withoutConditionWording } from "../shared/condition-wording.ts";
 
 test("condition words leave the title, card identity stays", () => {
     assert.equal(withoutConditionWording("Charizard ex 199/165 151 NM/M Pack Fresh"), "Charizard ex 199/165 151");
@@ -16,10 +16,17 @@ test("condition item specifics are dropped, others stay", () => {
 
 test("seller labels map to display classes only", () => {
     assert.equal(sellerConditionClass("Near mint or better"), "near-mint");
+    for (const label of ["Near-Mint", "near - mint", "NearMint", "NM"]) assert.equal(sellerConditionClass(label), "near-mint", label);
     assert.equal(sellerConditionClass("Mint"), "mint");
     assert.equal(sellerConditionClass("Lightly played (Excellent)"), "lightly-played");
     assert.equal(sellerConditionClass("Heavily played (Poor)"), "heavily-played");
     assert.equal(sellerConditionClass(null), null);
+});
+
+test("Near mint or better leaves room for photos that show Mint", () => {
+    for (const [label, condition, agrees] of [["Near mint or better", "mint", true], ["Near-Mint or Better", "mint", true], ["Near mint or better", "near-mint", true],
+        ["Near mint or better", "lightly-played", false], ["Near mint", "mint", false], ["Lightly played (Excellent)", "mint", false], ["Ungraded", "mint", true], [null, "damaged", true]] as const)
+        assert.equal(agreesWithSeller(label, condition), agrees, `${label} | ${condition}`);
 });
 
 test("only a plain Heavily played or Damaged sets a ceiling", () => {

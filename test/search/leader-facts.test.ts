@@ -1,8 +1,8 @@
 import "../fixtures/isolated-data.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { againstUsual, arrivalText, copyTerms, pinnedCopies, salesScale } from "../../client/src/leader-facts.ts";
-import type { Copy } from "../../client/src/cards-to-beat.ts";
+import { againstUsual, arrivalText, copyTerms, pinnedCopies, salesScale } from "../../client/src/components/find/leader-facts.ts";
+import type { Copy } from "../../client/src/components/find/cards-to-beat.ts";
 import { recentSales } from "../../server/search/recent-sales.ts";
 import { deliveryTerms } from "../../server/ebay/listings.ts";
 import type { ListingReview } from "../../shared/listing-review.ts";

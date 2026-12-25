@@ -25,7 +25,7 @@ export function moversKey(env: NodeJS.ProcessEnv = process.env): string | undefi
 
 export interface RunResult { saved: boolean; stop: ScanStop; requestsUsed: number; cards: number; images?: ImageRunCounts }
 export interface ImageOptions { cache?: ImageCache; lookup?: ImageLookup; label?: PhotoLabel; backup?: BackupLookup | null }
-import type { PhotoLabel } from "../search/catalog-photo-edition.ts";
+import type { PhotoLabel } from "../search/catalog/catalog-photo-edition.ts";
 import type { BackupLookup } from "./tcgdex-images.ts";
 
 /** Adds card pictures; a failure keeps the snapshot as it is. */

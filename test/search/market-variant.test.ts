@@ -1,7 +1,7 @@
 import test from "node:test";
 import { priceVariants, variantFor } from "../../server/pricing/printing-variants.ts";
 import assert from "node:assert/strict";
-import { resolvePkmnPricesCatalog } from "../../server/search/pkmnprices-catalog.ts";
+import { resolvePkmnPricesCatalog } from "../../server/search/catalog/pkmnprices-catalog.ts";
 import { loadDealMarketComparisons } from "../../server/search/deal-evaluation.ts";
 import { parseCardSearch } from "../../server/search/card-search.ts";
 import { scoreForecasts } from "../../server/value/market-calibration.ts";

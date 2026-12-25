@@ -39,9 +39,6 @@ function noteRate(headers: Headers | undefined) {
     if (at > rateResetAt + 1500) { rateResetAt = at; rateRemaining = remaining; }
     else rateRemaining = Math.min(rateRemaining, remaining);
 }
-export function pricingCooldown(): PricingIssue | null {
-    return Date.now() < coolingUntil ? { kind: coolingKind, retryAt: new Date(coolingUntil).toISOString() } : null;
-}
 
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
     signal?.throwIfAborted();

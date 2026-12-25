@@ -1,4 +1,4 @@
-import { streamSearchRun } from "../../client/src/search-run.ts";
+import { streamSearchRun } from "../../client/src/components/find/search-run.ts";
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";

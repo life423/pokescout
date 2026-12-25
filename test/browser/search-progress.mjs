@@ -27,8 +27,8 @@ test("Find keeps a collector's condition and lands only newly kept photos on the
         await page.evaluate(async () => {
             const { React, createRoot } = await import("/test/browser/raw-fixture.jsx");
             const { App } = await import("/client/src/App.tsx");
-            const { SearchProgress } = await import("/client/src/components/SearchProgress.tsx");
-            const { searchSpots } = await import("/client/src/cards-to-beat.ts");
+            const { SearchProgress } = await import("/client/src/components/find/SearchProgress.tsx");
+            const { searchSpots } = await import("/client/src/components/find/cards-to-beat.ts");
             const spots = searchSpots("any"), conditions = ["near-mint", "near-mint", "near-mint", "near-mint", "heavily-played", "near-mint", "near-mint"];
             const root = createRoot(document.getElementById("root"));
             root.render(React.createElement(App));
@@ -52,7 +52,7 @@ test("Find keeps a collector's condition and lands only newly kept photos on the
             const pick = group.getByRole("button", { name: label, exact: true });
             if (width < 1000) await pick.tap();
             else await pick.press("Enter");
-            assert.equal(await pick.getAttribute("aria-pressed"), "true");
+            await group.getByRole("button", { name: label, exact: true, pressed: true }).waitFor();
             assert.ok((await pick.boundingBox()).height >= 44);
         }
         const capture = async name => {

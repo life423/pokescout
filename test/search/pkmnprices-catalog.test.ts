@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { pkmnCatalogImage, resolvePkmnPricesCatalog } from "../../server/search/pkmnprices-catalog.ts";
+import { pkmnCatalogImage, resolvePkmnPricesCatalog } from "../../server/search/catalog/pkmnprices-catalog.ts";
 import { askDayObservation, summarizeAsks, type AskSummary } from "../../server/value/ask-day.ts";
-import { pricedPrinting } from "../../server/search/priced-printing.ts";
+import { pricedPrinting } from "../../server/search/catalog/priced-printing.ts";
 import { parseCardSearch } from "../../server/search/card-search.ts";
 import { getProviderContext, withProviderContext } from "../../server/lib/provider-context.ts";
 import { getPriceResearchSignal } from "../../server/pricing/research-budget.ts";

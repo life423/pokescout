@@ -27,7 +27,8 @@ export interface PhotoGradeResult {
     noteAnswers?: import("./scanner/grade-notes.ts").NoteAnswer[];
     savedToGrades?: boolean;
     id: string;
-    status: "graded" | "retake" | "ungradable";
+    /** "lamp": the card could be a 10, and the two lamp photos decide it. No grade is given yet and nothing is charged. */
+    status: "graded" | "retake" | "ungradable" | "lamp";
     /** Present when the photos cannot be graded: what was wrong, and which photo (numbered from 1 in the order sent) to retake. */
     retake: { problems: PhotoProblem[]; advice: string; photo: number; role: PhotoRole } | null;
     card: { name: string | null; number: string | null; set: string | null } | null;
@@ -45,6 +46,10 @@ export interface PhotoGradeResult {
     costUsd: number | null;
     allowance: PhotoGradeAllowance | null;
 }
+
+/** What to do when the photos earn a 10 without the lamp photos: ask for them, or grade without them (9 at most). */
+export const LAMP_CHOICES = ["ask", "skip"] as const;
+export type LampChoice = typeof LAMP_CHOICES[number];
 
 export interface PhotoGradeCorrection { psa: number | null; cgc: number | null; condition: ConditionCode | null; note: string }
 

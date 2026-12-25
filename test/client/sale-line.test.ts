@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { rollingMedian } from "../../client/src/components/sale-line.ts";
+import { rollingMedian } from "../../client/src/components/value/sale-line.ts";
 
 const TODAY = "2026-12-23";
 const at = (date: string, line: ReturnType<typeof rollingMedian>["line"]) => line.find(point => point.date === date);

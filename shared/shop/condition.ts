@@ -50,11 +50,6 @@ export function orderedRange(range: [ConditionCode, ConditionCode]): [ConditionC
     return rank(range[0]) <= rank(range[1]) ? [range[0], range[1]] : [range[1], range[0]];
 }
 
-/** The band to start on after a scan: the worse end of the range, so doubt never raises the price. */
-export function defaultBand(range: [ConditionCode, ConditionCode]): ValueBand {
-    return { kind: "raw", condition: orderedRange(range)[1] };
-}
-
 /** How sure the shop card's condition is, and the plain note that explains it. */
 export function conditionDoubt(card: ShopCardCondition): { doubt: ConditionDoubt; note: string | null } {
     assertBand(card.band);
@@ -75,15 +70,4 @@ export function conditionDoubt(card: ShopCardCondition): { doubt: ConditionDoubt
         }
     }
     return { doubt: "one-photo", note: "Check the back corners in person before you pay: one photo hides small wear." };
-}
-
-/** One line saying where the condition came from, for under the card name. */
-export function conditionSourceLine(card: ShopCardCondition): string {
-    if (card.band.kind === "graded") return `${bandLabel(card.band)}, read from the slab label`;
-    if (card.source === "user") return `${bandName(card.band)}, chosen by you`;
-    if (card.range) {
-        const [best, worst] = orderedRange(card.range);
-        if (best !== worst) return `${CONDITION_NAMES[best]} or ${CONDITION_NAMES[worst]}, read from your photo`;
-    }
-    return `${bandName(card.band)}, read from your photo`;
 }

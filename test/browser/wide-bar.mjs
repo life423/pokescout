@@ -172,4 +172,12 @@ test("On a phone both bars are see-through, taps between the tabs reach the page
     // The header's menu opens over the page, not under it.
     await page.getByRole("button", { name: "Menu", exact: true }).click();
     assert.ok(await page.getByRole("button", { name: "Settings", exact: true }).evaluate(item => { const box = item.getBoundingClientRect(); return item.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)); }), "the menu is on top");
+    // On a short screen the open menu covers the tabs, and once closed the corner drops back under drawers and prompts.
+    const above = over => page.waitForFunction(over => {
+        const layer = at => +getComputedStyle(at).zIndex, corner = document.querySelector("header [aria-label=History]").parentElement;
+        return layer(corner) > layer(document.querySelector("nav[aria-label=Workspace]")) === over;
+    }, over, { timeout: 5_000 });
+    await above(true);
+    await page.keyboard.press("Escape");
+    await above(false);
 });

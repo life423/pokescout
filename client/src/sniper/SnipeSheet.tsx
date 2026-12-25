@@ -6,7 +6,7 @@ import { activeAuction, type SniperJob, type SniperMode, type SniperQuote } from
 import { DEFAULT_SNIPE_MARGIN, deliveredVsValue, SNIPE_MARGINS, suggestMaxBid } from "../../../shared/snipes/suggest.ts";
 import type { SnipeGroupView } from "../../../shared/snipes/view.ts";
 import { ApiRequestError, armSnipe, cancelSnipe, previewSnipe } from "../api";
-import { StatusIcon } from "../components/StatusIcon";
+import { StatusIcon } from "../components/common/StatusIcon";
 import { useNow } from "../useNow";
 import { addToGroup } from "./api";
 import styles from "./Snipes.module.css";

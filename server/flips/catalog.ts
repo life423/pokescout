@@ -9,7 +9,7 @@ import { PricingProviderError } from "../pricing/errors.ts";
 import { pkmnPricesGet } from "../pricing/pkmnprices.ts";
 import { finishesOf, priceVariants } from "../pricing/printing-variants.ts";
 import { PriceResearchBudgetError } from "../pricing/research-budget.ts";
-import { printedCatalogName } from "../search/pkmnprices-catalog.ts";
+import { printedCatalogName } from "../search/catalog/pkmnprices-catalog.ts";
 import { parseConditionPrices } from "../value/market-data.ts";
 import { findCardForValue, hasFirstEdition, printingFrom, printingOptions } from "../value/service.ts";
 import { FLIP_CONDITIONS } from "../../shared/flips.ts";
