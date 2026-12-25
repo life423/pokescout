@@ -145,18 +145,18 @@ test("Search, filters, older entries and removing one", async t => {
     await chip("Grade").click();
     await page.waitForFunction(() => document.querySelectorAll("[data-entry]").length === 1);
     await chip("All").click();
-    await page.getByLabel("Search your history").fill("gengar");
+    await page.getByLabel("Search your recent cards").fill("gengar");
     await page.waitForFunction(() => document.querySelectorAll("[data-entry]").length === 1);
-    await page.getByLabel("Search your history").fill("pikachu");
+    await page.getByLabel("Search your recent cards").fill("pikachu");
     await page.getByText("Nothing matches “pikachu”").waitFor();
     await shot("no-match");
     await page.getByRole("button", { name: "Clear search" }).click();
 
     await row("Haunter").click();
-    await page.getByRole("button", { name: "Remove from history" }).click();
+    await page.getByRole("button", { name: "Remove from recent cards" }).click();
     await page.getByRole("button", { name: "Keep it" }).click();
     assert.ok(!state.calls.includes("DELETE /api/history"));
-    await page.getByRole("button", { name: "Remove from history" }).click();
+    await page.getByRole("button", { name: "Remove from recent cards" }).click();
     await page.getByRole("button", { name: "Remove", exact: true }).click();
     await row("Charizard").waitFor();
     assert.equal(await row("Haunter").count(), 0);
@@ -164,12 +164,12 @@ test("Search, filters, older entries and removing one", async t => {
     // A grade is deleted in My grades, not here.
     await row("Umbreon VMAX").click();
     await page.getByText("Why this grade").waitFor();
-    assert.equal(await page.getByRole("button", { name: "Remove from history" }).count(), 0);
+    assert.equal(await page.getByRole("button", { name: "Remove from recent cards" }).count(), 0);
 
     state.fail = true;
     await page.goBack();
     await chip("Flip").click();
-    await page.getByText("Your history didn't load").waitFor();
+    await page.getByText("Your recent cards didn't load").waitFor();
     state.fail = false;
     await page.getByRole("button", { name: "Try again" }).click();
     await row("151").waitFor();

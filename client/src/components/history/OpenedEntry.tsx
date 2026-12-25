@@ -143,8 +143,8 @@ function Remove({ id, onRemoved }: { id: string; onRemoved: () => void }) {
         setState("removing");
         try { await removeSearch(id); onRemoved(); } catch { setState("error"); }
     }
-    if (state === "idle") return <button type="button" className={styles.remove} onClick={() => setState("asking")}>Remove from history</button>;
-    return <div className={styles.ask} role="group" aria-label="Remove from history">
+    if (state === "idle") return <button type="button" className={styles.remove} onClick={() => setState("asking")}>Remove from recent cards</button>;
+    return <div className={styles.ask} role="group" aria-label="Remove from recent cards">
         <p role={state === "error" ? "alert" : undefined}>{state === "error" ? "It couldn't be removed. Try again." : "Remove this search for good?"}</p>
         <button type="button" autoFocus onClick={() => setState("idle")}>Keep it</button>
         <button type="button" data-danger disabled={state === "removing"} onClick={() => void remove()}>{state === "removing" ? "Removing…" : "Remove"}</button>

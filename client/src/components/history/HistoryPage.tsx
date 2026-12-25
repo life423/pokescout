@@ -94,7 +94,7 @@ export function HistoryPage({ flips, actions }: { flips: boolean; actions: Histo
             </header>
             <div className={styles.tools}>
                 <label className={styles.search}>
-                    <svg viewBox="0 0 24 24" aria-hidden="true">{PAGE_ICONS.search}</svg><span className={styles.hidden}>Search your history</span>
+                    <svg viewBox="0 0 24 24" aria-hidden="true">{PAGE_ICONS.search}</svg><span className={styles.hidden}>Search your recent cards</span>
                     <input ref={field} type="search" value={text} placeholder="Search by card or set" enterKeyHint="search" autoComplete="off" maxLength={100} onChange={event => setText(event.target.value)}
                         onKeyDown={event => { if (event.key === "Enter") event.currentTarget.blur(); }} />
                 </label>
@@ -104,10 +104,10 @@ export function HistoryPage({ flips, actions }: { flips: boolean; actions: Histo
         </div>
         <div className={styles.split}>
             <div hidden={alone} className={styles.list} aria-busy={list.state === "loading" || undefined}>
-                {list.state === "loading" && <ul className={styles.rows} aria-label="Loading your history">{[0, 1, 2, 3, 4].map(n => <li key={n} className={styles.waiting} />)}</ul>}
-                {list.state === "error" && <Message title="Your history didn't load" text="Nothing is lost. Try again in a moment."><button type="button" onClick={() => { setList({ state: "loading" }); setAttempt(n => n + 1); }}>Try again</button></Message>}
+                {list.state === "loading" && <ul className={styles.rows} aria-label="Loading your recent cards">{[0, 1, 2, 3, 4].map(n => <li key={n} className={styles.waiting} />)}</ul>}
+                {list.state === "error" && <Message title="Your recent cards didn't load" text="Nothing is lost. Try again in a moment."><button type="button" onClick={() => { setList({ state: "loading" }); setAttempt(n => n + 1); }}>Try again</button></Message>}
                 {list.state === "ready" && !entries.length && (place.text ? <Message title={`Nothing matches “${place.text}”`} text="Try the card's name or its set."><button type="button" onClick={() => { setText(""); field.current?.focus(); }}>Clear search</button></Message>
-                    : <Message title={place.kind ? `No ${KINDS[place.kind].short} history yet` : "Nothing here yet"} text={place.kind === "grade" ? "Cards you grade show up here." : "What you look up shows up here."} />)}
+                    : <Message title={place.kind ? `Nothing under ${KINDS[place.kind].short} yet` : "Nothing here yet"} text={place.kind === "grade" ? "Cards you grade show up here." : "What you look up shows up here."} />)}
                 {[...days].map(([day, rows]) => <section key={day}><h3 className={styles.day}>{day}</h3>
                     <ul className={styles.rows}>{rows.map(entry => <li key={entry.id}><Row entry={entry} current={wide && open?.id === entry.id} onOpen={() => openEntry(entry)} /></li>)}</ul></section>)}
                 {list.state === "ready" && list.next && <div className={styles.more}>
