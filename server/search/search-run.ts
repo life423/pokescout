@@ -15,7 +15,7 @@ import { StorageUnavailableError } from "../storage/config.ts";
 import { aiSpendingFailure, SearchCostLimitError } from "../ai/spending.ts";
 import { withAiUsageContext } from "../ai/usage-context.ts";
 import { withProviderContext } from "../lib/provider-context.ts";
-import { recordStep, startSearchTiming } from "../lib/search-timing.ts";
+import { costsBooked, recordStep, startSearchTiming } from "../lib/search-timing.ts";
 import { parseCardSearch, searchCards, SearchInputError } from "./card-search.ts";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
@@ -428,7 +428,8 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
                         console.error("Search run failed", { searchId, name: error instanceof Error ? error.name : "UnknownError" });
                         emit(run, { type: "error", message: failureMessage(error, !!run.data) });
                     }
-                }).finally(() => {
+                }).finally(async () => {
+                await costsBooked(searchId);
                 Object.assign(run.metrics, finishTiming(run.events, run.times));
                 if (!run.replaySource) console.info("search-timing-ms", JSON.stringify({ searchId, status: outcomeStatus(run), ...run.metrics.timing, spend: run.metrics.spend?.byCall }));
                 run.done = true; run.listeners.clear(); workingRuns--;

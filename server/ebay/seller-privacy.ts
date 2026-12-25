@@ -294,7 +294,7 @@ export function sellerPrivacy(directory: string, now = Date.now, saveEvery = 5_0
             if (listing) {
                 if (pause) await pause();
                 signal?.throwIfAborted();
-                let seen = 0, looked = 0;
+                let looked = 0;
                 for await (const item of await fs.opendir(directory, { bufferSize: 128 })) {
                     signal?.throwIfAborted();
                     if (item.isFile() && /^[a-f0-9]{40}\.json$/.test(item.name)) files.push(item.name);
@@ -302,8 +302,8 @@ export function sellerPrivacy(directory: string, now = Date.now, saveEvery = 5_0
                     if (files.length - looked >= 16) {
                         await look(files.slice(looked));
                         looked = files.length;
+                        if (pause) await pause();
                     }
-                    if (++seen % 128 === 0 && pause) await pause();
                 }
                 await look(files.slice(looked));
                 await cleanUnread(false);
@@ -346,8 +346,10 @@ export const activeSellerPrivacy = sellerPrivacy(path.join(DATA_DIR, "price-cach
 
 /** The longest one pass may wait for searches, in all. */
 const MAX_PAUSE_MS = 30 * 60_000;
-/** Clear a seller this long before the seven days are up: the hour until the next pass, and the longest pause. */
-export const CLEAR_AHEAD_MS = hour + MAX_PAUSE_MS;
+/** After that, how long a pass may go slowly beside a search before it goes at full speed again. */
+const MAX_SLOW_MS = hour;
+/** Clear a seller this long before the seven days are up: the hour until the next pass, the longest pause and the slow stretch. */
+export const CLEAR_AHEAD_MS = hour + MAX_PAUSE_MS + MAX_SLOW_MS;
 // Sweep early to keep the seven-day upper bound while online.
 // Startup catches downtime. Notifications can wake the same worker immediately.
 export function scheduleSellerCleanup(signal: AbortSignal, busy: () => boolean = () => false, soleWriter = false) {
@@ -391,10 +393,12 @@ export function scheduleSellerCleanup(signal: AbortSignal, busy: () => boolean =
 
 // Both readers share one pause. A search can run for many minutes and the scan
 // slows it badly on a small server, so the scan may wait up to half an hour in
-// all per hourly pass, even under back-to-back searches. Redaction on read and write is always immediate.
+// all per hourly pass, even under back-to-back searches. When it may wait no longer, it rests three times as long as
+// it works while a search runs, for up to an hour. Redaction on read and write is always immediate.
 export function cleanupYield(busy: () => boolean, signal: AbortSignal,
-    wait = () => delay(500, undefined, { signal }), clock = () => performance.now()) {
-    let remaining = MAX_PAUSE_MS;
+    wait = () => delay(500, undefined, { signal }), clock = () => performance.now(),
+    rest = (ms: number): Promise<unknown> => delay(ms, undefined, { signal })) {
+    let remaining = MAX_PAUSE_MS, slowLeft = MAX_SLOW_MS, slowed = false, workingSince = clock();
     let waiting: Promise<void> | undefined;
     async function pause(forMs: number) {
         const start = clock(), most = Math.min(remaining, forMs);
@@ -405,10 +409,31 @@ export function cleanupYield(busy: () => boolean, signal: AbortSignal,
             // On shutdown let the sweep drain its other reader before it throws.
             if (!signal.aborted) throw error;
         } finally {
-            remaining -= clock() - start;
+            workingSince = clock();
+            remaining -= workingSince - start;
             waiting = undefined;
             console.info("Routine seller scan resumed", { waitedMs: Math.round(clock() - start) });
         }
     }
-    return (forMs = Infinity) => waiting ?? (Math.min(remaining, forMs) > 0 && !signal.aborted && busy() ? waiting = pause(forMs) : undefined);
+    async function goSlowly() {
+        if (!slowed) console.info("Routine seller scan slowed beside active search");
+        slowed = true;
+        const start = clock();
+        try {
+            // Time before the search began counts as work too, so no single rest is long.
+            await rest(Math.min(3 * Math.min(start - workingSince, 1_000), slowLeft));
+        } catch (error) {
+            if (!signal.aborted) throw error;
+        } finally {
+            workingSince = clock();
+            slowLeft -= workingSince - start;
+            waiting = undefined;
+        }
+    }
+    return (forMs = Infinity) => {
+        if (waiting) return waiting;
+        if (signal.aborted || !busy()) return undefined;
+        if (Math.min(remaining, forMs) > 0) return waiting = pause(forMs);
+        return slowLeft > 0 && forMs > -MAX_SLOW_MS ? waiting = goSlowly() : undefined;
+    };
 }

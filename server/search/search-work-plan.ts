@@ -5,7 +5,7 @@ import { usesGradedQueue } from "../../shared/graded-queue.ts";
 import { readCache, writeCache } from "../lib/cache.ts";
 import { createKeyedLock } from "../lib/keyed-lock.ts";
 import { queuedWrites } from "../lib/queued-writes.ts";
-import { StorageUnavailableError } from "../storage/config.ts";
+import { StorageUnavailableError, storageBackend } from "../storage/config.ts";
 import { parseCardSearch, searchByCardNumber, SearchInputError } from "./card-search.ts";
 import { readReviewContext, reviewCriteriaCompatible } from "./review-context.ts";
 import type { ReviewEntry } from "../../shared/search-pipeline.ts";
@@ -31,9 +31,36 @@ const validSearchId = (value: unknown): value is string => typeof value === "str
 const validListingId = (value: unknown): value is string => typeof value === "string" && /^v1\|\d{9,15}\|0$/.test(value);
 const key = (searchId: string) => `private-search-work:v1:${createHash("sha256").update(searchId).digest("hex")}`;
 
+/** The plan is read before every check of a search, and only the process running that search changes it, always by saving
+ * it first. So file storage is read once, and then the plan as last saved is used. A database can have other writers. */
+const PLANS_AT_HAND = 20, AT_HAND_MS = 3_600_000;
+export function planAtHand(read: Store["read"], write: Store["write"], shared = () => storageBackend() !== "file", now = Date.now): Pick<Store, "read" | "write"> {
+    const plans = new Map<string, { plan: SearchWorkPlan; until: number }>();
+    // Callers get and give copies, so nothing they change later counts as saved.
+    const keep = (key: string, plan: SearchWorkPlan) => {
+        plans.delete(key); plans.set(key, { plan: structuredClone(plan), until: now() + AT_HAND_MS });
+        if (plans.size > PLANS_AT_HAND) plans.delete(plans.keys().next().value!);
+    };
+    return {
+        async read(key) {
+            const known = shared() ? undefined : plans.get(key);
+            if (known && now() < known.until) return structuredClone(known.plan);
+            const plan = await read(key);
+            if (plan) keep(key, plan);
+            return plan;
+        },
+        async write(key, plan) {
+            // After a failed save nobody knows what is stored, so the next read asks.
+            plans.delete(key);
+            await write(key, plan);
+            keep(key, plan);
+        },
+    };
+}
+
 /** One durable allocation per listing/stage. Retrying accepted work reuses its allocation. */
 export function createSearchWorkPlans(store: Store = {
-    read: cacheKey => readCache<SearchWorkPlan>(cacheKey, 12), write: writeCache, review: readReviewContext,
+    ...planAtHand(cacheKey => readCache<SearchWorkPlan>(cacheKey, 12), writeCache), review: readReviewContext,
 }) {
     const locked = createKeyedLock();
     type Admission = { listingId: string; criteria: Required<CardSearchRequest>; signal?: AbortSignal;

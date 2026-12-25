@@ -314,7 +314,7 @@ test("waiting for searches as long as allowed, with updates restarting the scan,
             const wait = cleanupYield(() => true, controller.signal, async () => {
                 at += minute; paused += minute;
                 if (restart && paused >= 15 * minute) controller.abort();
-            }, clock);
+            }, clock, async () => { at += minute; });
             return store.sweep(CLEAR_AHEAD_MS, controller.signal, wait, true);
         } };
     };
@@ -383,10 +383,11 @@ test("a seller that is due is cleared before the scan waits for a search", async
 test("both cleanup readers share a bounded pause and continuous searches cannot starve expiry", async () => {
     const tick = Promise.withResolvers<void>();
     let time = 0, busy = true;
+    const rests: number[] = [];
     const pause = cleanupYield(() => busy, new AbortController().signal, async () => {
         await tick.promise;
         time += 7.5 * 60_000;
-    }, () => time);
+    }, () => time, async ms => { rests.push(ms); time += ms; });
     const first = pause(), second = pause();
     assert.ok(first && second);
     busy = false;
@@ -397,6 +398,21 @@ test("both cleanup readers share a bounded pause and continuous searches cannot 
     busy = true;
     await pause();
     assert.equal(time, 30 * 60_000);
+
+    // It may wait no longer, so it rests three times as long as it worked, and both readers share that too.
+    time += 40;
+    const slow = pause();
+    assert.equal(pause(), slow);
+    await slow;
+    time += 5_000;
+    await pause();
+    assert.deepEqual(rests, [120, 3_000], "never one long rest");
+    busy = false;
+    assert.equal(pause(), undefined, "full speed without a search");
+    busy = true;
+    assert.equal(pause(-3_600_000), undefined, "full speed an hour after the scan had to go on");
+    for (let i = 0; i < 5_000; i++) { time += 1_000; await pause(); }
+    assert.equal(rests.reduce((sum, ms) => sum + ms), 3_600_000, "an hour of rest at most");
     assert.equal(pause(), undefined);
 });
 
