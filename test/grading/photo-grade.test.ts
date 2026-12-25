@@ -600,7 +600,13 @@ test("wear that slabs below PSA 6 share limits the grade, and a possible crease 
     assert.deepEqual([repeated.psa, repeated.cgc, repeated.condition], [4, 4.5, "MP"]);
     const unsure = grade("minor", "trace", "A pale line crosses the text, which may be a crease.");
     assert.equal(unsure.psa, null);
-    assert.match(unsure.summary, /could be a crease/);
+    assert.match(unsure.summary, /^One line on the front could be a crease/);
+    // Blastoise EX XY122, December 25: the message didn't say where to look.
+    const place = (...folds: [string, number[], string][]) => photoGradeResult("id", answer({ conditionAssessment: assessment({ grade: 7, cgcGrade: 7, findings: [clean("front", 1), clean("back", 2),
+        ...folds.map(([area, photoIndices, detail]) => ({ area, photoIndices, detail, severity: "minor" }))] }) }), ["front", "back"]).summary.split(" could be")[0];
+    assert.equal(place(["edges", [2], "A pale line at the top edge may be a crease."]), "One line near the top of the back");
+    assert.equal(place(["surface", [1], "White nicks along the bottom. A line in the upper left may be a crease."]), "One line near the top left of the front");
+    assert.equal(place(["front", [1], "A line may be a crease."], ["back", [2], "A line may be a crease."]), "One line on this card");
 });
 
 test("a listing's photos are put in the grader's order, front and back first", async () => {

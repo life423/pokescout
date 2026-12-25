@@ -1,7 +1,7 @@
 import { MAX_NOTES_LENGTH } from "../../shared/scanner/grade-notes.ts";
 import { parseCaptureHints, type CaptureHint } from "../../shared/scanner/capture-bundle.ts";
 import { isLamp, LAMP_KINDS } from "../../shared/scanner/capture-plan.ts";
-import { CONDITION_LIMITS, FINE_SEVERITIES, DUAL_GRADE_CONDITION_INSTRUCTIONS, DUAL_GRADE_CONDITION_SCHEMA, validateConditionAssessment, validDualGradeConditionShape, observedCrease, unresolvedPhotoFold } from "../search/listing-condition.ts";
+import { CONDITION_LIMITS, FINE_SEVERITIES, DUAL_GRADE_CONDITION_INSTRUCTIONS, DUAL_GRADE_CONDITION_SCHEMA, validateConditionAssessment, validDualGradeConditionShape, observedCrease, possibleFolds, unresolvedPhotoFold } from "../search/listing-condition.ts";
 import { gradeStore as defaultGradeStore, sha256, type GradeReceipt, type GradeRequest, type GradeStore } from "../ai/grade-store.ts";
 import { runUserPhotoGrade, GRADE_MODEL } from "../ai/text.ts";
 import { MAX_CLOSE_UPS, PHOTO_PROBLEMS, areaNotes, conditionCode, wearSummary, type LampChoice, type PhotoGradeResult, type PhotoProblem, type PhotoRole } from "../../shared/photo-grade.ts";
@@ -234,6 +234,19 @@ function withWearLimits(assessment: Reading): Reading {
         condition: limit === 4 && ["mint", "near-mint", "lightly-played"].includes(assessment.condition!) ? "moderately-played" : assessment.condition };
 }
 
+/** Where the possible crease is, as far as the findings agree: "near the top left of the back", "on the front" or "on this card". */
+function foldPlace(reading: Reading): string {
+    const folds = possibleFolds(reading);
+    const sides = new Set(folds.map(({ area, photoIndices }) => area === "front" || area === "back" ? area :
+        photoIndices.every(photo => photo === 1) ? "front" : photoIndices.every(photo => photo === 2) ? "back" : null));
+    const [side] = sides;
+    if (sides.size !== 1 || !side) return "on this card";
+    const text = folds.map(({ detail }) => detail.split(/[.!?;]/).filter(part => /\b(?:lines?|marks?|creas\w*|folds?|bends?|dents?)\b/i.test(part)).join(" ")).join(" ");
+    const only = (first: RegExp, second: RegExp, names: [string, string]) => first.test(text) === second.test(text) ? null : names[first.test(text) ? 0 : 1];
+    const spot = [only(/\b(?:top|upper)\b/i, /\b(?:bottom|lower)\b/i, ["top", "bottom"]), only(/\bleft\b/i, /\bright\b/i, ["left", "right"])].filter(Boolean).join(" ");
+    return spot ? `near the ${spot} of the ${side}` : `on the ${side}`;
+}
+
 /** The result shown to the user, from a validated answer. */
 export function photoGradeResult(id: string, output: unknown, roles: PhotoRole[]): Omit<PhotoGradeResult, "reused" | "savedForTraining" | "costUsd" | "allowance"> {
     const photoCount = roles.length;
@@ -258,7 +271,7 @@ export function photoGradeResult(id: string, output: unknown, roles: PhotoRole[]
     if (!check.usable) return retry(target);
     const graded = assessment.condition !== null && typeof assessment.grade === "number";
     if (!graded) return retry(target, "ungradable", unresolvedPhotoFold(value.conditionAssessment as Reading)
-        ? "One line on this card could be a crease. Add a close-up of it from another angle." : undefined);
+        ? `One line ${foldPlace(value.conditionAssessment as Reading)} could be a crease. Add a close-up of it from another angle.` : undefined);
     if (!faceShown(assessment, value.conditionAssessment, "front") || !faceShown(assessment, value.conditionAssessment, "back") || roles[0] !== "front" || roles[1] !== "back")
         return retry(target);
     // A clear face cannot cancel an explicitly obscured region on the other
