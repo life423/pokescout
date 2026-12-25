@@ -7,9 +7,9 @@ import { photosShowNoStamp, variantStampState, type ListingReview } from "../../
 import type { ListingDetails } from "../../server/ebay/listings.ts";
 import { listedAsDamaged, sellerDisclosesCardCrease, sellerDisclosesCardInk, sellerDisclosesCardPeel, sellerDisclosesCardTape,
     sellerDisclosesDamagedCondition, sellerDisclosesMintConflict, sellerDisclosesSevereDamage, unresolvedEdgeMark } from "../../server/ebay/card-damage.ts";
-import { passesPhotoChecks, recommendable } from "../../server/search/deal-evaluation.ts";
+import { passesPhotoChecks } from "../../server/search/deal-evaluation.ts";
 import { inspectDetailsForReview } from "../../server/search/card-search.ts";
-import { observedCrease } from "../../server/search/listing-condition.ts";
+import { observedCrease, recommendable } from "../../server/search/listing-condition.ts";
 
 /** Assessments saved before the stamp check (16f8d70, December 20) carry no stamp observation at all. */
 export const STALE_STAMP_REASON = "no variant-stamp observation (assessment predates the stamp check)";

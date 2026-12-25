@@ -1,5 +1,5 @@
 import { separateDamageClaims, structuralDamage } from "./structural-damage.ts";
-import type { ConditionAssessment } from "../../shared/listing-review.ts";
+import type { ConditionAssessment, ListingReview } from "../../shared/listing-review.ts";
 
 export const CONDITION_LABELS = ["mint", "near-mint", "lightly-played", "moderately-played", "heavily-played", "damaged"] as const;
 const AREAS = ["front", "back", "corners", "edges", "surface", "centering"] as const;
@@ -196,6 +196,17 @@ export function unresolvedPhotoFold(assessment: ConditionAssessment): boolean {
     const cited = assessment.findings.filter(f => f.photoIndices.length);
     if (cited.some(observedCrease)) return false;
     return cited.some(f => photoStructure(f.detail) === "unresolved") || photoStructure(assessment.summary) === "unresolved";
+}
+
+/** A raw copy is recommended only when Phase 2 could see what it graded. Others stay among the checked copies. */
+export function recommendable(review: Pick<ListingReview, "conditionAssessment">): boolean {
+    const assessment = review.conditionAssessment;
+    if (!assessment || assessment.confidence === "low" || !assessment.coverage.front || !assessment.coverage.back) return false;
+    // A specifically unresolved fold is a purchase risk even without a
+    // mirrored mark. Generic glare and moving reflections aren't folds.
+    if (unresolvedPhotoFold(assessment)) return false;
+    const seen = (area: string) => assessment.findings.some(finding => finding.area === area && finding.severity !== "unassessable");
+    return seen("corners") || seen("edges");
 }
 
 /** A positive, cited card crease matters even when its severity is understated. */
