@@ -3,7 +3,7 @@ import test from "node:test";
 import { chromium } from "playwright-core";
 import { fixtureServer } from "./fixture-server.mjs";
 
-const ROWS = ["Recent cards", "Movers", "Account", "Settings", "Admin", "Sign out"];
+const ROWS = ["Recent cards", "Movers", "Account", "Admin", "Sign out"];
 
 async function openApp(t, { reducedMotion = "reduce", admin = true, ...viewport } = {}) {
     const server = await fixtureServer(t);
@@ -77,19 +77,19 @@ test("the dock grows into the menu over a waiting page, and every way of closing
     assert.equal(await page.title(), "Pokescout · Movers");
     await show();
     assert.equal(await menu.locator('[aria-current="page"]').innerText(), "Movers");
-    await menu.getByRole("button", { name: "Settings" }).tap();
-    const drawer = page.getByRole("dialog", { name: "Settings" });
-    await drawer.waitFor();
-    await page.keyboard.press("Escape");
-    await drawer.waitFor({ state: "hidden" });
-    await show();
     await menu.getByRole("button", { name: "Account" }).tap();
-    const account = page.getByRole("dialog", { name: "Account" });
-    await account.getByText("tester@example.com").waitFor();
-    await account.getByText("Unlimited searches").waitFor();
+    await closed();
+    assert.equal(await page.title(), "Pokescout · Account");
+    const main = page.getByRole("main");
+    for (const text of ["tester@example.com", "Unlimited searches", "Ship to ZIP code"]) await main.getByText(text).waitFor();
+    assert.equal(await tabs.locator("[aria-current]").count(), 0, "Account is in the menu, not one of the tabs");
+    await show();
+    assert.equal(await menu.locator('[aria-current="page"]').innerText(), "Account");
     assert.equal(await page.evaluate(() => window.__pokescoutBack()), true);
-    await account.waitFor({ state: "hidden" });
-    assert.ok(await toggle.evaluate(element => element === document.activeElement), "closing a drawer returns to the menu's button");
+    await closed();
+    assert.equal(await page.title(), "Pokescout · Account", "Back closes the menu first");
+    assert.equal(await page.evaluate(() => window.__pokescoutBack()), true);
+    await page.waitForFunction(() => document.title === "Pokescout · Movers");
     assert.deepEqual(errors, []);
 });
 

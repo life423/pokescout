@@ -103,23 +103,26 @@ for (const width of [390, 2560]) {
     });
 }
 
-test("Save ZIP sits inside the open Settings drawer at every width", async t => {
+test("Save ZIP sits inside Settings, or a phone's Account page, at every width", async t => {
     const { page } = await open(t, "search", { width: 1920 });
     for (const [width, height] of [[1920, 1072], [2560, 1300], [1440, 900], [390, 844], [360, 740]]) {
+        const phone = width <= 640;
         await page.setViewportSize({ width, height });
         if (width >= 1280) await page.getByRole("navigation", { name: "Tools and account" }).getByRole("button", { name: "Settings" }).click();
         else {
             await page.getByRole("button", { name: /^(open |close )?menu$/i }).click();
-            await page.getByRole("button", { name: "Settings" }).or(page.getByRole("menuitem", { name: "Settings" })).first().click();
+            const place = phone ? "Account" : "Settings";
+            await page.getByRole("button", { name: place }).or(page.getByRole("menuitem", { name: place })).first().click();
         }
-        const drawer = page.getByRole("dialog", { name: "Settings" }), save = drawer.getByRole("button", { name: "Save ZIP" });
+        const drawer = phone ? page.getByRole("main") : page.getByRole("dialog", { name: "Settings" }), save = drawer.getByRole("button", { name: "Save ZIP" });
         await save.waitFor();
         const right = () => save.evaluate(button => button.getBoundingClientRect().right);
         t.diagnostic(`${width}: ${Math.round(await right())}px as it opens`);
-        await drawer.evaluate(panel => Promise.all(panel.getAnimations().map(animation => animation.finished)));
+        if (!phone) await drawer.evaluate(panel => Promise.all(panel.getAnimations().map(animation => animation.finished)));
         t.diagnostic(`${width}: ${Math.round(await right())}px once open`);
         assert.ok(await right() <= width - 8, `Save ZIP is cut off at ${width}`);
         if (shots) await page.screenshot({ path: `${shots}/settings-${width}.png` });
+        if (phone) continue;
         await page.keyboard.press("Escape");
         await drawer.waitFor({ state: "hidden" });
     }
