@@ -124,8 +124,8 @@ const look = { images: loadListingImages, grade: gradeListingPhotos };
  * graded, the copy's other photos get one try. All the photos are looked at when the two sides look near
  * mint, or better than the first check found with photos the grader wasn't sent: a crease or a scratch often shows only in a
  * close-up, and a mark seen in a single photo passes for a reflection. A better grade that never saw them doesn't count. `assessment` is missing when no grade came back. `numbers` are the collector
- * numbers it read, each from the photos alone. */
-export async function strongLook(review: ListingReview, searchId: string, signal: AbortSignal, deps: typeof look = look): Promise<{ assessment?: ConditionAssessment; photos: readonly number[]; status: string; problems?: string[]; numbers?: string[] }> {
+ * numbers it read, each from the photos alone. `everyPhoto` looks at all the photos whatever the two sides show. */
+export async function strongLook(review: ListingReview, searchId: string, signal: AbortSignal, deps: typeof look = look, everyPhoto = false): Promise<{ assessment?: ConditionAssessment; photos: readonly number[]; status: string; problems?: string[]; numbers?: string[] }> {
     const { listingId } = review;
     const load = async (photos: readonly number[]) => {
         const urls = photos.flatMap(index => review.photos.find(photo => photo.index === index)?.url ?? []);
@@ -137,7 +137,7 @@ export async function strongLook(review: ListingReview, searchId: string, signal
         if (result?.card?.number) numbers.push(result.card.number);
         return result;
     };
-    const pair = sides(review);
+    const [first, second] = review.strongGradePhotos ?? [], pair: [number, number] = first && second ? [first, second] : sides(review);
     /** Every photo the grader has looked at, a blurry one it turned down included. */
     const sent = new Set<number>(pair);
     let photos: readonly number[] = pair, images = await load(photos);
@@ -153,7 +153,7 @@ export async function strongLook(review: ListingReview, searchId: string, signal
     /** A better grade than the first check's, given without all the photos in which that check saw wear. */
     const unseen = () => (usable(result)?.grade ?? 0) > (before?.grade ?? 10) && worn.some(index => !sent.has(index));
     const closeUps = [...new Set([...worn, ...review.photos.map(photo => photo.index)])].filter(index => !photos.includes(index)).slice(0, MAX_CLOSE_UPS);
-    if (photos.length === 2 && closeUps.length && ((usable(result)?.grade ?? 0) >= NEAR_MINT_GRADE || unseen())) {
+    if (photos.length === 2 && closeUps.length && (everyPhoto || (usable(result)?.grade ?? 0) >= NEAR_MINT_GRADE || unseen())) {
         try {
             const all = [...photos, ...closeUps], views = await load(all), second = await ask(views);
             if (usable(second)) { photos = all; all.forEach(index => sent.add(index)); images = views; result = second; }
@@ -195,28 +195,35 @@ function anotherNumber(review: ListingReview, printed: string): ListingReview {
         ? { ...item, value: printed, evidence: note, relation: "conflicts" as const } : item);
     return { ...review, observations, verdict: "conflicting-evidence", identityStatus: "conflicting", identityTriage: "rejected", eligibleForComparison: false, summary: note, warnings: [note], remainingQuestions: [] };
 }
+/** Whether the strong grade came from every photo the copy has, as far as one look can hold them. */
+export const sawEveryPhoto = ({ photos, strongGradePhotos = [] }: ListingReview) =>
+    strongGradePhotos.length >= 2 + MAX_CLOSE_UPS || photos.every(photo => strongGradePhotos.includes(photo.index));
 /** Grade one checked copy again with the strong grader, charged to its search. Null when no grade came back. A copy whose printed
- * number isn't the searched one comes back as another card. */
-export function createStrongGrader(overrides: Partial<typeof live> = {}) {
+ * number isn't the searched one comes back as another card. With `everyPhoto`, a copy graded from its front and back only is
+ * graded again from all its photos: a crease often shows in just one of them. */
+export function createStrongGrader(overrides: Partial<typeof live> = {}, everyPhoto = false) {
     const deps = { ...live, ...overrides };
     return async (searchId: string, listingId: string, signal: AbortSignal): Promise<ListingReview | null> => {
         const saved = await deps.read(searchId, listingId);
         if (!saved || !confirmedCard(saved.review, saved.criteria)) return null;
-        if (saved.review.strongGrade) return saved.review;
+        const before = saved.review.strongGrade ? saved.review.photoAssessment ?? saved.review.conditionAssessment : undefined;
+        if (before && (!everyPhoto || sawEveryPhoto(saved.review))) return saved.review;
         const ungraded = (status: string, problems: string[] = []) => {
             console.warn("strong-grade-missing", { searchId, listingId, status, problems });
             return null;
         };
         try {
-            const { assessment, photos, status, problems, numbers = [] } = await strongLook(saved.review, searchId, signal, deps);
+            const { assessment, photos, status, problems, numbers = [] } = await strongLook(saved.review, searchId, signal, deps, everyPhoto);
             if (!assessment) return ungraded(status, problems);
+            // An extra photo that only made the grader less sure takes nothing away from the grade it gave before.
+            if (before && assessment.confidence === "low" && (assessment.grade ?? 0) >= (before.grade ?? 0)) return null;
             const wanted = saved.criteria.number ?? saved.review.resolvedCriteria?.number;
             if (wanted && normalizeCardNumber(wanted)?.number != null) {
                 const { agrees, printed } = await numberAgrees(saved.review, wanted, numbers, photos, url => charged(searchId, listingId, () => deps.number(url, signal)));
                 if (printed || !numbers.length) console.info("strong-grade-number", { searchId, listingId, wanted, numbers, printed, agrees });
                 if (!agrees && printed) return await deps.save(searchId, saved.criteria, anotherNumber(saved.review, printed));
             }
-            const review = withStrongGrade(saved.review, saved.criteria, assessment, photos);
+            const review = { ...withStrongGrade(saved.review, saved.criteria, assessment, photos), strongGradePhotos: [...photos] };
             // A grade and condition that contradict each other are no grade.
             return review.conditionAssessment?.grade ? await deps.save(searchId, saved.criteria, review) : ungraded("contradictory");
         } catch (error) {
@@ -230,3 +237,4 @@ export function createStrongGrader(overrides: Partial<typeof live> = {}) {
     };
 }
 export const gradeStrongly = createStrongGrader();
+export const gradeEveryPhoto = createStrongGrader({}, true);

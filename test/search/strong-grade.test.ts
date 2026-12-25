@@ -223,3 +223,25 @@ test("a copy whose printed number isn't the searched one is another card, whatev
     assert.equal((await run(null)).right, true, "a number too small to read says nothing against the copy");
     assert.equal((await run(null, { "front.jpg": "58/102" })).right, true);
 });
+
+test("a graded copy is graded again from all its photos when asked, once", async () => {
+    const close = [3, 4].map(index => ({ index, url: `close-${index}.jpg` })), first = { ...checked(), photos: [...checked().photos, ...close], reviewedPhotoCount: 4 };
+    let saved: ListingReview = first;
+    const sent: string[][] = [];
+    const deps = (answers: ConditionAssessment[]) => ({ number: async () => "58/102", read: async () => ({ criteria: criteria(), review: saved }), save: async (_id: string, _criteria: unknown, value: ListingReview) => saved = value,
+        images: (async (urls: string[]) => urls.map(url => ({ url, dataUrl: url }))) as never,
+        grade: (async (images: string[]) => { sent.push(images); return { status: "graded", card: { name: "Pikachu", number: "58/102", set: null }, assessment: answers.shift() ?? assert.fail() }; }) as never });
+    const four = reading("moderately-played", 4, "moderate"), creased = reading("damaged", 3);
+    creased.findings[0] = { area: "front", detail: "A crease crosses the top border.", severity: "major", photoIndices: [1, 3] };
+    await createStrongGrader(deps([four]))(searchId, first.listingId, signal);
+    assert.deepEqual([sent.length, saved.strongGradePhotos, saved.conditionAssessment!.grade], [1, [2, 1], 4]);
+    // An extra photo that only makes the grader less sure changes nothing.
+    assert.equal(await createStrongGrader(deps([four, { ...four, confidence: "low" }]), true)(searchId, first.listingId, signal), null);
+    assert.equal(saved.conditionAssessment!.confidence, "medium");
+    const again = await createStrongGrader(deps([four, creased]), true)(searchId, first.listingId, signal);
+    assert.deepEqual(sent.at(-1), ["front.jpg", "back.jpg", "close-3.jpg", "close-4.jpg"]);
+    assert.deepEqual([again!.conditionAssessment!.condition, again!.conditionAssessment!.grade, again!.strongGradePhotos], ["damaged", 3, [2, 1, 3, 4]]);
+    const looks = sent.length;
+    assert.equal(await createStrongGrader(deps([]), true)(searchId, first.listingId, signal), saved);
+    assert.equal(sent.length, looks, "nothing is left to look at");
+});

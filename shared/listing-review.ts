@@ -66,6 +66,8 @@ export interface ListingReview {
     backBorderRisk?: "unresolved" | "interrupted";
     /** The condition comes from the stronger AI's grade, not from the full check's own. */
     strongGrade?: boolean;
+    /** The photos behind that grade: the front, the back, then any others. */
+    strongGradePhotos?: number[];
     /** The app's own photo grade, kept when the seller's "Heavily played" or "Damaged" lowered the one shown. */
     photoAssessment?: ConditionAssessment;
     /** Internal mark, never shown: what this copy's full check still leaves open, and which extra checks were tried. */
