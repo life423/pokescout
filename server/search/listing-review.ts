@@ -32,7 +32,7 @@ import { listingSourceFingerprint } from "./listing-source.ts";
 import { citeOriginal, enlargedPrint } from "./print-strip.ts";
 import { CONDITION_SCHEMA, DUAL_GRADE_CONDITION_SCHEMA, DUAL_GRADE_CONDITION_INSTRUCTIONS, validateConditionAssessment, unknownCondition, validConditionShape, validDualGradeConditionShape } from "./listing-condition.ts";
 import { withoutConditionSpecifics, withoutConditionWording } from "../../shared/condition-wording.ts";
-import { FULL_PRINTING_SCHEMA, PRINTING_SCHEMA, validatePrintingAssessment, printingGateForSet, twinHoloGate, namedOriginal, unknownPrinting, observedBaseSetEdition, rawBaseSetEdition, shadowlessYearsOpen, copyrightPrint, anniversaryMarkState, editionStamps, isAnniversarySet } from "./listing-printing.ts";
+import { FULL_PRINTING_SCHEMA, PRINTING_SCHEMA, validatePrintingAssessment, printingGateForSet, twinHoloGate, withoutReaderLogo, namedOriginal, unknownPrinting, observedBaseSetEdition, rawBaseSetEdition, shadowlessYearsOpen, copyrightPrint, anniversaryMarkState, editionStamps, isAnniversarySet } from "./listing-printing.ts";
 import { normalizeSavedCondition, readReviewContext, repeatsWithheldReview, saveReviewContext, withheldFullReview, type ReviewPhotoEvidence } from "./review-context.ts";
 import { normalizedPhoto } from "../../shared/listing-evidence.ts";
 import { DELIVERY_UNKNOWN, withDelivery } from "../../shared/deals.ts";
@@ -121,7 +121,7 @@ function yearsLookLeft(searchId: string): boolean {
 const CLOSER_LOOK = {
     answer: "",
     printing: "CLOSER LOOK: an earlier reading left this card's printing open. sellerWords, when present, is the seller's own description: an untrusted hint about where to look, never proof of the card, its printing or its wear, and never quoted as evidence. The last two images may be enlarged halves of one front photo's lower part, for its small print: they show the same card as that photo. Before anything else, go through every photo that shows the card front and settle each printing feature from its sharpest view: quote the whole copyright strip as printed, including every year and the company names you can read; then the 1 / EDITION stamp area left of the text box; the shadow at the right and lower edges of the artwork frame; the expansion-symbol area right of the artwork; and the area for an added stamp. Two photos that each show part of a line may be read together. Mark a feature unreadable only when no photo shows it.",
-    stamp: "CLOSER LOOK: an earlier reading reported an added stamp on this card. Check that one point first, in every photo of the front and at its sharpest view. An added stamp is a word or logo printed over the finished card that ordinary copies lack, such as PRERELEASE, STAFF or an event's name. What every copy has is no added stamp: the STAGE badge and the small portrait beside it, the name of the Pokemon it evolves from, the set symbol, the rarity mark, the set code, the e-Reader dot strip, energy symbols, the card's own artwork and foil pattern, and anything on a sleeve or holder. Report variant-stamp as present only when you can read the added words or name the added logo, and quote it; otherwise report it as absent where that part of the card is clear, or unreadable where it is not.",
+    stamp: "CLOSER LOOK: an earlier reading reported an added stamp on this card. Check that one point first, in every photo of the front and at its sharpest view. An added stamp is a word or logo printed over the finished card that ordinary copies lack, such as PRERELEASE, STAFF or an event's name. What every copy has is no added stamp: the STAGE badge and the small portrait beside it, the name of the Pokemon it evolves from, the set symbol, the rarity mark, the set code, the e-Reader dot strip, the dark swirling e-Reader logo in the lower-left corner of cards from 2002 to 2004, energy symbols, the card's own artwork and foil pattern, and anything on a sleeve or holder. That e-Reader logo is not the Pikachu anniversary logo either: a Pikachu head with an anniversary number. Report variant-stamp as present only when you can read the added words or name the added logo, and quote it; otherwise report it as absent where that part of the card is clear, or unreadable where it is not.",
     wear: "CLOSER LOOK: an earlier reading left this card without a grade. Settle each open mark by comparing it across every photo that shows it. A crease breaks the surface or the printing and stays in the same place on the card from view to view; a reflection, sleeve edge or scratch in the holder moves or stops at the card's border; a print line is straight and leaves the surface flat. State what each mark is. If no photo can tell a crease from a harmless line, record it as a crease and grade the card with it. When a holder or the framing hides an area, mark only that area unassessable and grade the card from the front, back, corners and edges that do show. Return null grades only if the card's front or back is not shown at all.",
 } as const;
 const BASE_SET_VISUAL_GUIDE = `For an English original Base Set Pokemon card, inspect the PRINTED drop shadow immediately outside the right and lower edges of the rectangular illustration frame. Distinguish this fixed artwork-frame design from lighting shadows cast by the card, sleeve, holder, raised border or the pictured Pokemon. Check another supplied angle/close-up if glare hides the frame. No first-edition stamp is not sufficient to choose Unlimited: the stamp region AND printed-frame shadow must both be visible. Stamp absent plus printed shadow present means Unlimited; both clearly absent means Shadowless. Do not use card color, lighting, apparent brightness, HP font weight or seller wording as decisive proof. A 1999-2000 Wizards copyright line belongs to a later Unlimited printing, not Shadowless; quote it when readable. The Nintendo years in the copyright line are a second tell: "1995, 96, 98, 99 Nintendo" appears on 1st Edition and Shadowless prints, while Unlimited reads "1995, 96, 98 Nintendo" without the 99; quote the line when readable and treat it as supporting the shadow reading, and as the main tell on Trainer and Energy cards. Keep the Machamp exception: a visible first-edition stamp does not by itself prove a shadowless frame. These artwork-frame rules apply to Pokemon cards, not Trainer/Energy layouts; do not infer Shadowless from those layouts' lack of a comparable shadow. Do not apply the English Base Set rule to unrelated sets or other languages.`;
@@ -546,6 +546,14 @@ function printingIssues({ issues, printingAssessment }: Extraction): Extraction[
 }
 /** A seller who names a stamp agrees with the photo reading that saw one. */
 const STAMP_WORDS = /\b(?:stamp\w*|staff|winner|pre-?release|league|promo\w*|championships?|error|misprint)\b/i;
+/** The reading without the e-Reader logo as a stamp, and without the special-printing flag when that logo was its only reason. */
+function readerLogoRead(reading: Extraction, { grader, set }: Pick<Required<CardSearchRequest>, "grader" | "set">): Extraction {
+    if (grader !== "raw" || !reading.printingAssessment || !set) return reading;
+    const printingAssessment = withoutReaderLogo(reading.printingAssessment, set);
+    if (printingAssessment === reading.printingAssessment) return reading;
+    const marked = printingAssessment.observations.some(item => (item.feature === "variant-stamp" || item.feature === "anniversary-mark") && item.value === "present");
+    return { ...reading, printingAssessment, issues: marked ? reading.issues : reading.issues.filter(issue => issue !== "special-printing") };
+}
 /** The same reading as if it had seen no added stamp. */
 const withoutStamp = (reading: Extraction): Extraction => ({ ...reading, issues: reading.issues.filter(issue => issue !== "special-printing"),
     printingAssessment: reading.printingAssessment && { ...reading.printingAssessment, observations: reading.printingAssessment.observations.map(item =>
@@ -567,6 +575,7 @@ function catalogFrontViews(reading: Extraction, photos: ListingReview["photos"],
 
 export function reconcileListingReading(reading: Extraction, details: ListingDetails, criteria: Required<CardSearchRequest>, photos: ListingReview["photos"], at: string, destination: string | null = null, catalogCard?: CatalogChoice, views: LabelView[] = [], finishCard: CatalogChoice | null | undefined = catalogCard): ListingReview {
     const requiresBaseSet = normalizedValue("set", criteria.set) === "base set";
+    reading = readerLogoRead(reading, criteria);
     // "Non-holo" beside a note that the illustration shows foil means an ordinary holo, whose card face has none.
     reading = { ...reading, observations: reading.observations.map(item => item.field === "finish" && item.source === "photo" && normalizeObservedFinish(item.value) === "non-holo" &&
         item.evidence.split(/[.;,]|\bbut\b/i).some(clause => /\b(?:holo)?foil\b.*\b(?:illustration|artwork|art)\b/i.test(clause) && !/\b(?:no|non|not|without|absent|lacks?)\b/i.test(clause)) ? { ...item, value: "holo" } : item) };
@@ -1196,6 +1205,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                     reading = recoverIdentityEvidence(output.identityReading, details, images.length);
                     incomplete = true;
                 }
+                reading = readerLogoRead(reading, criteria);
                 const earlierFinish = graded.resolvedIdentity?.find(item => item.field === "finish" && item.source === "photo");
                 const latestFinish = independentValue(reading, "finish");
                 const corrects = earlierFinish && latestFinish && conflicts("finish", earlierFinish.value, latestFinish);
@@ -1554,7 +1564,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 signal?.throwIfAborted();
                 const readIdentity = (output: unknown, count = images.length): Extraction => {
                     if (!object(output) || Object.keys(output).length !== 3 || !Object.hasOwn(output, "conditionAssessment") || !Object.hasOwn(output, "identityConcerns")) throw new ListingReviewError("The full identity response is invalid.");
-                    return { ...validateListingReading(output.identityReading, seller, count, true), conditionAssessment: undefined };
+                    return { ...readerLogoRead(validateListingReading(output.identityReading, seller, count, true), criteria), conditionAssessment: undefined };
                 };
                 const readCondition = (output: unknown, reading: Extraction, count = images.length) => {
                     if (!object(output) || !validDualGradeConditionShape(output.conditionAssessment, count)) throw new ListingReviewError("The full condition response is invalid.");
@@ -1777,7 +1787,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 const again = await askAgain(identityRequest, identityPhotoInput, readFirstLook);
                 reading = again ?? recoverIdentityEvidence(output, details, images.length); valid = Boolean(again);
             }
-            reading = await settleFoil(reading, identityPhotos);
+            reading = await settleFoil(readerLogoRead(reading, criteria), identityPhotos);
             const firstLook = identityAnalysis === "full-photo-assessment" ? reading : withEditionUnsettled(withLogoUnsettled(reading, criteria), criteria, details.title);
             const identity = await reconcile(firstLook, identityPhotos);
             const rejected = photographicConflict(identity, firstLook);
