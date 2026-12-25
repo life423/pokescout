@@ -50,7 +50,8 @@ function Checked({ at, verb, children, action, onAction }: { at: string; verb?: 
 }
 function Facts({ items }: { items: [label: string, value: string | null | undefined | false][] }) {
     const known = items.filter((item): item is [string, string] => Boolean(item[1]));
-    return known.length ? <dl className={styles.facts}>{known.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl> : null;
+    // The first is what the search or grade came to; it stands out unless it came to nothing.
+    return known.length ? <dl className={styles.facts}>{known.map(([label, value], index) => <div key={label} data-main={index === 0 && known[0] === items[0] || undefined}><dt>{label}</dt><dd>{value}</dd></div>)}</dl> : null;
 }
 const EXPIRED = "eBay listings are only shown for 6 hours, so this is the summary.";
 

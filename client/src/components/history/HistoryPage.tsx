@@ -114,7 +114,7 @@ export function HistoryPage({ flips, actions }: { flips: boolean; actions: Histo
                     {list.more === "error" && <p role="alert">Older ones didn't load.</p>}
                     <button type="button" disabled={list.more === "loading"} onClick={() => void more()}>{list.more === "loading" ? "Loading…" : "Show older"}</button></div>}
             </div>
-            {open && <div className={styles.opened}>
+            {open && <div className={styles.opened} data-kind={open.kind}>
                 {alone && <button type="button" className={styles.back} onClick={close}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14.5 5.5-6.5 6.5 6.5 6.5" /></svg>{HISTORY_NAME}</button>}
                 <OpenedEntry key={open.id} entry={open} focus={alone} actions={actions} onRemoved={() => removed(open.id)} />
             </div>}
@@ -128,7 +128,7 @@ function Message({ title, text, children }: { title: string; text: string; child
 
 function Row({ entry, current, onOpen }: { entry: HistoryEntry; current: boolean; onOpen: () => void }) {
     const { figure, note, line } = rowText(entry);
-    return <button type="button" className={styles.row} data-entry={entry.id} aria-current={current || undefined} onClick={onOpen}>
+    return <button type="button" className={styles.row} data-kind={entry.kind} data-entry={entry.id} aria-current={current || undefined} onClick={onOpen}>
         <EntryPhoto entry={entry} className={styles.thumb} />
         <span className={styles.what}><KindTag kind={entry.kind} /><strong>{entry.name}</strong><span>{line}</span></span>
         <span className={styles.result}><strong>{figure}</strong><span>{note}</span><time dateTime={entry.at}>{timeText(entry.at)}</time></span>
