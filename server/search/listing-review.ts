@@ -43,7 +43,7 @@ import { plainText as norm } from "../../shared/text.ts";
 import { namesAnotherExpansion } from "../../shared/sets.ts";
 import { claimsFirstEdition, numberInTitle } from "./listing-title.ts";
 import { conflicts, disagree, explicitBaseSetEdition, normalizedValue, normalizeObservedFinish, same, TITLE_FINISH } from "./identity-values.ts";
-import { baseSlabEvidence, prepareSlabReading, twoPrintings } from "./graded/slab-evidence.ts";
+import { baseSlabEvidence, prepareSlabReading, tidySlabAnswer, twoPrintings } from "./graded/slab-evidence.ts";
 import { checkSlab } from "./graded/eligibility.ts";
 import { EDITION_LINES, checkCertificate, lookupPsa, parseLabelViews, type LabelView } from "./graded/certificate.ts";
 import { readIdentityReceipt, saveIdentityReceipt, reuseIdentityReceipt, identityPhotoHash, SLAB_SCHEMA_NAME, slabReceiptVersions, type IdentityReceipt } from "./identity-receipt.ts";
@@ -107,6 +107,9 @@ const SECOND_LOOK = {
     printing: "SECOND LOOK: an earlier reading could not settle the printing. Read the label's year, set and edition lines word for word, then inspect the card front: the copyright line (quote the Nintendo years), the expansion symbol area right of the art, the edition-stamp area and the artwork shadow. Mark a feature unreadable only if no photo shows it.",
     photos: "SECOND LOOK: an earlier reading recorded different values for the same field in different photos. Decide from the sharpest, most complete view of the label and card front. Report a conflict only if two clear views truly show different text or a different card.",
 } as const;
+/** A slab's label is read from the photos alone: with a false grade in the seller's text, 8 of 150 labels were read as that grade.
+ * The seller's own claims still join the review afterwards, as seller readings. */
+const SLAB_TITLE = "Graded Pokemon card";
 /** Stronger readings of the copyright years one search may buy, at about 5 cents each. */
 const YEARS_LOOKS = 2;
 const yearsLooks = new Map<string, number>();
@@ -1463,7 +1466,8 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 // evidence can be reconciled against a narrowed printing without another call.
                 identityAnalysis = "full-photo-assessment";
                 const output = reusedReading ? { slabStatus: receipt!.slabStatus } :
-                    await readAccepted({ prompt: JSON.stringify({ ...publicEvidence, analysisStage: "identity", analysisMode: "deep" }),
+                    await readAccepted({ prompt: JSON.stringify({ ...publicEvidence, listingTitle: SLAB_TITLE, itemSpecifics: {}, analysisStage: "identity", analysisMode: "deep",
+                            ...(secondLook && secondLook !== "printing" && { closerLook: "slab-label" }) }),
                         instructions: [SLAB_LABEL_INSTRUCTIONS, PHOTO_IDENTITY_INSTRUCTIONS, BASE_SET_VISUAL_GUIDE,
                             ...(secondLook ? [SECOND_LOOK[secondLook]] : [])].join("\n"),
                         schemaName: SLAB_SCHEMA_NAME, schema: SLAB_SCHEMA,
@@ -1489,7 +1493,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                     const predatesTranscript = reusedReading && transcript === undefined && receipt!.analysisVersion !== analysisVersion;
                     views = parseLabelViews(predatesTranscript ? [] : transcript, images.length) ?? fail();
                     if (!predatesTranscript && status === "standard" && !views.some(view => view.text)) status = "unreadable";
-                    reading = reusedReading ?? validateListingReading(observations, details, images.length, true);
+                    reading = reusedReading ?? validateListingReading(tidySlabAnswer(observations), details, images.length, true);
                 } catch (error) {
                     if (!(error instanceof ListingReviewError)) throw error;
                     const invalid = reconcileListingReading({ observations: [], issues: [] }, details, criteria, [], at, destination);

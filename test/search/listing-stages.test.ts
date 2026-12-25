@@ -1576,9 +1576,9 @@ test("a label read the photos leave unsure is marked so, and a second look reads
         Object.assign(value.printingAssessment.observations.find(item => item.feature === "expansion-symbol")!, symbol);
         return value;
     };
-    const instructions: string[] = [];
+    const instructions: string[] = [], prompts: Record<string, unknown>[] = [];
     const reviewer = (output: ReturnType<typeof slabReading>) => createListingReviewer({ ...base, ...receiptStore(), details: async () => offer,
-        read: async request => { instructions.push(request.instructions); return structuredClone(output); } });
+        read: async request => { instructions.push(request.instructions); prompts.push(JSON.parse(request.prompt)); return structuredClone(output); } });
     const blurred = reviewer(reading({ value: "unreadable", evidence: "The symbol area is hidden by glare." }));
     const first = await blurred(target);
     assert.equal(first.eligibleForComparison, false);
@@ -1590,6 +1590,11 @@ test("a label read the photos leave unsure is marked so, and a second look reads
     assert.equal(instructions.length, 2, "a second look never reuses it");
     assert.match(instructions[1]!, /SECOND LOOK/);
     assert.doesNotMatch(instructions[0]!, /SECOND LOOK/);
+    // Neither look is told what the seller says about the slab. A false grade there was read off the label.
+    for (const prompt of prompts) assert.deepEqual([prompt.listingTitle, prompt.itemSpecifics], ["Graded Pokemon card", {}]);
+    assert.deepEqual(prompts.map(prompt => prompt.closerLook), [undefined, undefined]);
+    await blurred(target, undefined, { secondLook: "label" });
+    assert.equal(prompts[2]!.closerLook, "slab-label", "a doubt about the label goes to the stronger model");
     const reprint = await reviewer(reading({ value: "present", evidence: "Base Set 2 symbol to the right of the art." }))(target);
     assert.equal(reprint.eligibleForComparison, false);
     assert.equal(reprint.labelUnsure, undefined, "a visible reprint mark is proof, not doubt");

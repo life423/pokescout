@@ -9,7 +9,7 @@ import { copyrightPrint } from "../listing-printing.ts";
 import { normalizeObservedEdition } from "../catalog/observed-catalog.ts";
 import { normalizedValue, normalizeObservedFinish, same } from "../identity-values.ts";
 import type { LabelView } from "./certificate.ts";
-import { labelEdition, labelGradeNumber, labelRelease, psaBaseSetLabel, readLabelText } from "./label-read.ts";
+import { GRADE_WORDS, gradeWordDisagrees, labelEdition, labelGradeNumber, labelRelease, psaBaseSetLabel, readLabelText } from "./label-read.ts";
 
 // What a slab label reading adds to the photo evidence: normalized label
 // spellings, the transcript's own readings, and whether one holder shows the
@@ -34,6 +34,37 @@ export const twoPrintings = (set: string) => isTwoEditionSet(set) && !/^base(?: 
 const labelNamesSet = (text: string, set: string) => text.includes(isTwoEditionSet.key(set)) ||
     isTwoEditionSet.key(set) === "team rocket" && /\bpokemon rocket\b/.test(text);
 
+const GRADE_WORD_ONLY = new RegExp(`^(?:${GRADE_WORDS})\\+?$`, "i");
+type Entry = Record<string, unknown>;
+const entry = (value: unknown): value is Entry => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+
+/** A slab answer ready for the strict checks every listing reading passes. A label whose grade was read plainly used to be
+ * thrown away whole over a side detail. Each detail below is dropped or settled by itself; a doubt about the grading company
+ * or the grade is left in place, so those answers still fail. */
+export function tidySlabAnswer(answer: Entry): Entry {
+    let { observations, unreadableFields, printingAssessment } = answer;
+    if (Array.isArray(observations) && Array.isArray(unreadableFields)) {
+        const unread = new Set<unknown>(unreadableFields);
+        // "No edition designation visible on the card; label line unclear ..." explains a missing value. It isn't one.
+        observations = observations.filter(item => {
+            const essay = entry(item) && ["edition", "finish"].includes(item.field as string) && typeof item.value === "string" && item.value.length > 100;
+            if (essay) unread.add(item.field);
+            return !essay;
+        });
+        // The label gives the number and the card's own small print can't be read: the number was still read.
+        if ((observations as unknown[]).some(item => entry(item) && item.field === "number" && item.source === "photo")) unread.delete("number");
+        unreadableFields = [...unread];
+    }
+    // A feature that no photo shows ("not applicable to this card layout") has no photo to cite. Left out, it proves nothing.
+    if (entry(printingAssessment) && entry(printingAssessment.features)) {
+        const { features, ...rest } = printingAssessment;
+        const uncited = (item: unknown) => entry(item) && item.value === "unreadable" && Array.isArray(item.photoIndices) && !item.photoIndices.length;
+        if (Object.values(features as Entry).some(uncited)) printingAssessment = { ...rest,
+            observations: Object.entries(features as Entry).filter(([, item]) => !uncited(item)).map(([feature, item]) => entry(item) ? { feature, ...item } : null) };
+    }
+    return { ...answer, observations, unreadableFields, printingAssessment };
+}
+
 /** The label reading as the reconciler sees it: recognized label spellings
  * normalized (a qualifier never becomes a plain grade), then the transcript's
  * own grader, grade, release, finish and edition added as photo readings. */
@@ -41,6 +72,9 @@ export function prepareSlabReading(reading: Extraction, views: LabelView[]): Ext
     // A blank edition line is recorded on the label view; as an "edition" value it is not an edition.
     reading = { ...reading, observations: reading.observations.filter(item => !(item.field === "edition" && item.source === "photo" &&
         !normalizeObservedEdition(item.value) && /\b(?:no|none|blank|empty|without)\b/i.test(item.value))) };
+    // "EX-MT" beside "6" is the word half of the same grade line, not a second grade.
+    if (reading.observations.some(item => item.field === "grade" && item.source === "photo" && labelGradeNumber(item.value)))
+        reading.observations = reading.observations.filter(item => !(item.field === "grade" && item.source === "photo" && GRADE_WORD_ONLY.test(item.value.trim())));
     for (const item of reading.observations) {
         if (item.source !== "photo") continue;
         if (item.field === "grader" && /^(?:psa|cgc|bgs(?: beckett)?|professional sports authenticator|certified guaranty company|beckett(?: grading services)?)$/.test(norm(item.value)))
@@ -54,7 +88,16 @@ export function prepareSlabReading(reading: Extraction, views: LabelView[]): Ext
         if (item.field === "grade") item.value = labelGradeNumber(item.value) ?? item.value;
         if (item.field === "finish") item.value = normalizeObservedFinish(item.value) ?? item.value;
     }
-    return withSlabTranscript(reading, views);
+    return withoutDoubtfulGrade(withSlabTranscript(reading, views), views);
+}
+
+/** A PSA number that contradicts its own printed word is no reading of the grade: it proves neither the requested slab nor
+ * another one. Without it the label is unsure, and a copy the buyer wants isn't turned down for a misread digit. */
+function withoutDoubtfulGrade(reading: Extraction, views: LabelView[]): Extraction {
+    const photo = (field: IdentityField) => reading.observations.filter(item => item.field === field && item.source === "photo");
+    if (!photo("grader").some(item => item.value === "PSA")) return reading;
+    const texts = [...views.map(view => view.text), ...photo("grade").map(item => item.evidence)];
+    return { ...reading, observations: reading.observations.filter(item => item.field !== "grade" || item.source !== "photo" || !gradeWordDisagrees(texts, item.value)) };
 }
 
 function withSlabTranscript(reading: Extraction, views: LabelView[]): Extraction {

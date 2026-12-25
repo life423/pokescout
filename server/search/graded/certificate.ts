@@ -1,6 +1,7 @@
 import { plainText as norm } from "../../../shared/text.ts";
 import { compareCardNumbers } from "../../../shared/card-number.ts";
 import type { ListingReview } from "../../../shared/listing-review.ts";
+import { GRADE_WORDS } from "./label-read.ts";
 import { setKey } from "../../../shared/sets.ts";
 import { readCache, writeCache } from "../../lib/cache.ts";
 import { readBoundedText } from "../../lib/http.ts";
@@ -22,18 +23,27 @@ export function certDigits(value: unknown) {
     return /^\d{6,12}$/.test(digits) && !/^0+$/.test(digits) ? digits : null;
 }
 
+const GRADED_LINE = new RegExp(String.raw`\b(?:${GRADE_WORDS})\+?\s+(?:10|[1-9](?:\.[05])?)\b`, "i");
 export function parseLabelViews(input: unknown, count: number): LabelView[] | null {
-    if (!Array.isArray(input) || input.length > count) return null;
+    if (!Array.isArray(input) || input.length > 10) return null;
     const result: LabelView[] = [];
     for (const item of input) {
-        if (!item || !Number.isInteger(item.photoIndex) || item.photoIndex < 1 || item.photoIndex > count ||
-            result.some(row => row.photoIndex === item.photoIndex) || typeof item.text !== "string" || item.text.length > 360) return null;
+        if (!item || !Number.isInteger(item.photoIndex) || item.photoIndex < 1 || item.photoIndex > count || typeof item.text !== "string" || item.text.length > 360) return null;
         // A partial serial must never invalidate an otherwise usable grading label.
         const digits = certDigits(item.certificate);
         const certificate = digits && new RegExp("\\b" + [...digits].join("[\\s-]*") + "\\b").test(item.text) ? digits : null;
         if (item.editionLine !== undefined && !EDITION_LINES.includes(item.editionLine)) return null;
-        result.push({ photoIndex: item.photoIndex, certificate, text: item.text.replace(/\s+/g, " ").trim(),
-            ...(item.editionLine && { editionLine: item.editionLine }) });
+        const view: LabelView = { photoIndex: item.photoIndex, certificate, text: item.text.replace(/\s+/g, " ").trim(),
+            ...(item.editionLine && { editionLine: item.editionLine }) };
+        const index = result.findIndex(row => row.photoIndex === view.photoIndex), other = result[index];
+        if (!other) { result.push(view); continue; }
+        // One label written down in two pieces ("MINT 9 ..." and "PSA 12345678"). Two whole labels in one photo are two slabs.
+        const [main, piece] = view.text.length > other.text.length ? [view, other] : [other, view];
+        const text = `${main.text} ${piece.text}`.trim();
+        if (text.length > 360 || view.certificate && other.certificate && view.certificate !== other.certificate ||
+            GRADED_LINE.test(main.text) && GRADED_LINE.test(piece.text)) return null;
+        const editionLine = [main, piece].find(row => row.editionLine === "printed")?.editionLine ?? main.editionLine;
+        result[index] = { photoIndex: view.photoIndex, certificate: main.certificate ?? piece.certificate, text, ...(editionLine && { editionLine }) };
     }
     return result;
 }

@@ -24,7 +24,7 @@ export function labelEdition(text: string) {
 }
 
 /** Words a label prints with its grade number ("GEM MT 10", "MINT 9", "EX 5"). Qualifiers such as OC or MK are not among them. */
-export const GRADE_WORDS = String.raw`gem[\s-]*(?:mt|mint)|mint|nm(?:[\s/-]*(?:mt|mint))?|near mint(?:[\s/-]*mint)?|ex(?:[\s/-]*mt)?|vg(?:[\s/-]*ex)?|good|fr|pr`;
+export const GRADE_WORDS = String.raw`gem[\s\u2013\u2014-]*(?:mt|mint)|mint|nm(?:[\s/\u2013\u2014-]*(?:mt|mint))?|near mint(?:[\s/-]*mint)?|ex(?:[\s/\u2013\u2014-]*mt)?|vg(?:[\s/\u2013\u2014-]*ex)?|good|fr|pr`;
 const GRADE_LINE = new RegExp(`^(?:(?:${GRADE_WORDS})\\s+)?(10|[1-9](?:\\.[05])?)(?:\\s+(?:${GRADE_WORDS}))?$`, "i");
 
 /** A grade line as its number ("MINT 9" and "9.0" are 9); null when anything else, such as a qualifier, remains. */
@@ -32,6 +32,31 @@ export function labelGradeNumber(value: string): string | null {
     const match = GRADE_LINE.exec(value.trim());
     return match ? String(Number(match[1])) : null;
 }
+
+/** The one number PSA prints with each grade word. A plus sign ("EX+") marks the half grade above it. */
+const PSA_WORDS: [RegExp, number][] = [[/^gem(?:mt|mint)$/, 10], [/^mint$/, 9], [/^(?:nmmt|nmmint|nearmintmint)$/, 8], [/^(?:nm|nearmint)$/, 7],
+    [/^exmt$/, 6], [/^ex$/, 5], [/^vgex$/, 4], [/^vg$/, 3], [/^good$/, 2], [/^fr$/, 1.5], [/^pr$/, 1]];
+const WORD = new RegExp(String.raw`\b(${GRADE_WORDS})(?![a-z])\s*(\+?)`, "gi");
+
+/** Whether a PSA label was transcribed with only grade words that belong to other numbers ("EX" with a 6; EX is a 5). A reader
+ * swayed by a seller's false grade still copied the printed word, so a mismatch means the label has to be read again. One
+ * word that fits is enough: "Charizard EX" puts a second one on the label. No word at all says nothing. */
+export function gradeWordDisagrees(texts: string[], grade: string): boolean {
+    const printed = texts.flatMap(text => [...text.matchAll(WORD)]).flatMap(([, word, plus]) => {
+        // Label rows are joined by spaces, so "VG EX" can be one word or the ends of two rows.
+        const readings = [word!, ...(/^\S+\s+\S+$/.test(word!) ? word!.split(/\s+/) : [])];
+        return readings.flatMap(reading => {
+            const base = PSA_WORDS.find(([pattern]) => pattern.test(reading.toLowerCase().replace(/[^a-z]/g, "")))?.[1];
+            return base === undefined ? [] : [base + (plus && base > 1 && base < 9 && base % 1 === 0 ? .5 : 0)];
+        });
+    });
+    return printed.length > 0 && !printed.includes(Number(grade));
+}
+
+/** Whether anything read off a slab names a qualifier, an alteration or a signature, spelled any way. The word
+ * "qualifier" by itself is the reader's ("PR is the qualifier"), not the label's. */
+export const mentionsQualifier = (texts: string[]) => texts.some(text =>
+    /\b(?:OC|MC|MK|ST|PD)\b|\(\s*OF\s*\)|\b(?:authentic|altered|trimmed|recolou?red|restored|auto(?:graph(?:ed)?)?|signed|signature)\b/i.test(text));
 
 /** A quoted main grade can corroborate a missing observation. Leave standalone
  * numbers, subgrades, autograph scores and ambiguous transcripts to the reader. */

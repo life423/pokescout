@@ -3,7 +3,7 @@ import type { IdentityField, ListingReview } from "../../../shared/listing-revie
 import { compareCardNumbers } from "../../../shared/card-number.ts";
 import { photographedEdition } from "../listing-printing.ts";
 import type { LabelView } from "./certificate.ts";
-import { labelEdition, readLabelText, type SlabStatus } from "./label-read.ts";
+import { labelEdition, mentionsQualifier, readLabelText, type SlabStatus } from "./label-read.ts";
 
 function labelConflict(label: NonNullable<ListingReview["slabLabel"]>, views: LabelView[]) {
     for (const view of views) {
@@ -36,7 +36,10 @@ export function checkSlab(review: ListingReview, status: SlabStatus, criteria: R
         review.summary = message;
     };
     review.limitations = "A photographed label cannot establish authenticity or verify the certificate with the grader.";
-    if (status !== "standard") return problem(concerns[status], status === "unreadable" ? "label" : undefined);
+    // Low grades are often called qualified ("PR 1") with no qualifier on the label. Without one in the transcript that is a doubt, not proof.
+    const unquoted = status === "qualified" && views.some(view => view.text) &&
+        !mentionsQualifier([...views.map(view => view.text), ...review.observations.flatMap(item => item.source === "photo" && item.field === "grade" ? [item.value, item.evidence] : [])]);
+    if (status !== "standard") return problem(concerns[status], status === "unreadable" || unquoted ? "label" : undefined);
     const field = (key: IdentityField) => review.resolvedIdentity?.find(item => item.field === key);
     const company = field("grader"), score = field("grade"), grader = criteria.grader;
     const samePhoto = (index: number) => company?.photoIndices.includes(index) && score?.photoIndices.includes(index) &&
