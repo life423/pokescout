@@ -30,7 +30,8 @@ export const STRONGER_VERIFY = VERIFY_MODEL !== TEXT_MODEL;
 /** Reads the copyright years when the photos hint at Shadowless: in a test the cheaper model dropped the "99" that proves it. */
 export const YEARS_MODEL = process.env.POKESCOUT_YEARS_MODEL || "gpt-6.2-sol";
 /** The second look at a slab label the first reading left in doubt. A repeat by the same model can repeat its mistake: on
- * 150 slabs the stronger one read every grade it was shown. It accepts no "none" effort, so that look thinks at "low". */
+ * 150 slabs the stronger one read every grade it was shown. It accepts no "none" effort, so that look thinks at "low".
+ * A doubt about the printing alone was not part of that test and stays with the first model. */
 export const LABEL_MODEL = process.env.POKESCOUT_LABEL_MODEL || "gpt-6.2-sol";
 const creditGate = createAiCreditGate();
 const shared = createSharedWork();

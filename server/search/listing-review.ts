@@ -1454,7 +1454,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 identityAnalysis = "full-photo-assessment";
                 const output = reusedReading ? { slabStatus: receipt!.slabStatus } :
                     await readAccepted({ prompt: JSON.stringify({ ...publicEvidence, listingTitle: SLAB_TITLE, itemSpecifics: {}, analysisStage: "identity", analysisMode: "deep",
-                            ...(secondLook && { closerLook: "slab-label" }) }),
+                            ...(secondLook && secondLook !== "printing" && { closerLook: "slab-label" }) }),
                         instructions: [SLAB_LABEL_INSTRUCTIONS, PHOTO_IDENTITY_INSTRUCTIONS, BASE_SET_VISUAL_GUIDE,
                             ...(secondLook ? [SECOND_LOOK[secondLook]] : [])].join("\n"),
                         schemaName: SLAB_SCHEMA_NAME, schema: SLAB_SCHEMA,

@@ -47,7 +47,7 @@ test("a misread digit neither proves the requested slab nor rules it out", () =>
 });
 
 test("a label called qualified is only turned down when a qualifier was read off it", () => {
-    assert.equal(mentionsQualifier(["PSA 1999 POKEMON GAME #4 CHARIZARD PR 1 1ST EDITION"]), false);
+    assert.equal(mentionsQualifier(["PSA 1999 POKEMON GAME #4 CHARIZARD PR 1 1ST EDITION", "PR is the qualifier"]), false);
     for (const text of ["PSA MINT 9 (OC)", "PSA MINT 9 OC", "PSA NM 7 (ST)", "PSA AUTHENTIC ALTERED", "PSA/DNA AUTO 10"]) assert.equal(mentionsQualifier([text]), true, text);
 });
 

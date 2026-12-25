@@ -1592,7 +1592,9 @@ test("a label read the photos leave unsure is marked so, and a second look reads
     assert.doesNotMatch(instructions[0]!, /SECOND LOOK/);
     // Neither look is told what the seller says about the slab. A false grade there was read off the label.
     for (const prompt of prompts) assert.deepEqual([prompt.listingTitle, prompt.itemSpecifics], ["Graded Pokemon card", {}]);
-    assert.deepEqual(prompts.map(prompt => prompt.closerLook), [undefined, "slab-label"]);
+    assert.deepEqual(prompts.map(prompt => prompt.closerLook), [undefined, undefined]);
+    await blurred(target, undefined, { secondLook: "label" });
+    assert.equal(prompts[2]!.closerLook, "slab-label", "a doubt about the label goes to the stronger model");
     const reprint = await reviewer(reading({ value: "present", evidence: "Base Set 2 symbol to the right of the art." }))(target);
     assert.equal(reprint.eligibleForComparison, false);
     assert.equal(reprint.labelUnsure, undefined, "a visible reprint mark is proof, not doubt");
