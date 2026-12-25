@@ -3,6 +3,7 @@ import type { CardPrinting } from "../../../../shared/card-sets.ts";
 import { wordFields, wordsFor, withWords } from "../../../../shared/search-words.ts";
 import { editionsOf, isTwoEditionSet } from "../../../../shared/catalog-photo.ts";
 import { useBack } from "../../back.ts";
+import { usePhone } from "../../phone.ts";
 import { useCardPeek } from "../find/card-peek.ts";
 import { useCardSets } from "../find/card-sets.ts";
 import { choiceText, fieldsFromWords, initialSearch, type ChoiceKind, type SearchInput } from "../find/search-fields.ts";
@@ -22,7 +23,7 @@ import styles from "./SmartSearch.module.css";
 export function SmartSearch({ text, onText, onSearch, section, placeholder, label, sets = false, conditions = false, editions = false, describedBy, onEmpty, children }: {
     text: string; onText: (text: string) => void; onSearch: (text: string) => void; section: "flip" | "value"; placeholder: string; label: string; sets?: boolean; conditions?: boolean; editions?: boolean; /** The id of a note about what was typed. */ describedBy?: string; /** Searched with nothing typed. The box is in use by then. */ onEmpty?: () => void; /** The button. */ children: (ready: boolean) => ReactNode;
 }) {
-    const id = useId(), finish = useSuggesting(), field = useRef<HTMLTextAreaElement>(null), form = useRef<HTMLFormElement>(null), panel = useRef<HTMLDivElement>(null);
+    const id = useId(), phone = usePhone(), finish = useSuggesting(), field = useRef<HTMLTextAreaElement>(null), form = useRef<HTMLFormElement>(null), panel = useRef<HTMLDivElement>(null);
     const [open, setOpen] = useState<ChoiceKind | null>(null);
     const { words, name, setOnly } = readSmartWords(text);
     const shown: SearchInput = { ...initialSearch, ...fieldsFromWords(wordFields(words)) };
@@ -46,7 +47,7 @@ export function SmartSearch({ text, onText, onSearch, section, placeholder, labe
         if (sets || !setOnly) add("condition", "Condition", choiceText("condition", shown), conditions ? undefined : "ungraded");
         if (editions && set && isTwoEditionSet(set) && editionsOf(set).length > 1) add("edition", "Edition", choiceText("edition", shown));
     }
-    const covers = setOnly ? setCards.cards.filter(card => card.image).slice(0, 3).map(card => card.image!) : coverImages(cardSets.picks, set, shown.number);
+    const covers = phone ? [] : setOnly ? setCards.cards.filter(card => card.image).slice(0, 3).map(card => card.image!) : coverImages(cardSets.picks, set, shown.number);
     const ready = Boolean(setOnly ? sets : name.length > 2);
     function write(next: string) { onText(next); finish.stop(); }
     function choose(kind: Exclude<ChoiceKind, "type">, changes: Partial<SearchInput>) { write(withWords(text, kind, wordsFor(kind, { ...shown, ...changes }))); }

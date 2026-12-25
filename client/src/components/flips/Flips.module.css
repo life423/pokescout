@@ -36,6 +36,9 @@
 /* The search and what counts as a flip share one row, as wide as the page. */
 .tools { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px 20px; }
 .tools > form { flex: 1 1 32rem; }
+/* Beside the goals the box is narrow, but what opens under it has the whole width. */
+@media (min-width: 62rem) { .tools { container-type: inline-size; } .tools > form > :nth-child(2) { width: max(100%, min(62rem, 100cqw)); } }
+@media (min-width: 100rem) { .tools > :last-child { padding-top: 14px; } }
 .tools .secondary { color: var(--text-soft); }
 .wrong { flex-basis: 100%; margin: 0; color: var(--error); font-size: var(--text-sm); }
 .gain { color: var(--move-up); }

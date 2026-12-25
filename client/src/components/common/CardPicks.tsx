@@ -34,7 +34,7 @@ export function Suggestions({ id, items, typed, active, onPick }: { id: string; 
     return <ul id={id} role="listbox" aria-label="Suggestions" className={styles.suggest}>{items.map((item, index) => {
         const at = item.name.toLowerCase().indexOf(typed.toLowerCase()), end = at + typed.length;
         return <li key={item.kind + item.value} id={`${id}-${index}`} role="option" aria-selected={index === active} onMouseDown={event => { event.preventDefault(); onPick(item); }}>
-            <span className={styles.stack} data-kind={item.kind} aria-hidden="true">{item.images.slice(0, item.kind === "set" ? 3 : 1).map(url => <img key={url} src={url} alt="" decoding="async" referrerPolicy="no-referrer" />)}</span>
+            <span className={styles.stack} data-kind={item.kind} aria-hidden="true">{item.images.slice(0, item.kind === "set" ? 3 : 1).map(url => <img key={url} src={url} alt="" decoding="async" referrerPolicy="no-referrer" onError={event => { event.currentTarget.hidden = true; }} />)}</span>
             <span><b>{at < 0 ? item.name : <>{item.name.slice(0, at)}<mark>{item.name.slice(at, end)}</mark>{item.name.slice(end)}</>}</b><small>{item.detail}</small></span></li>;
     })}</ul>;
 }
