@@ -14,6 +14,8 @@ export interface CatalogFront {
     digest: string; width: number; height: number;
     /** "made": drawn by us from another edition's scan by removing its stamp. Absent or "scan": a picture of the real card. */
     origin?: "scan" | "made";
+    /** Taken out of use. Never shown; its old address leads to the picture now used for the same printing. */
+    retired?: boolean;
 }
 type Card = Pick<CatalogChoice, "name" | "set" | "number"> & { catalogId?: string };
 const key = (id: string, edition: string, finish: string) => [id, edition, finish].join("/");
@@ -48,6 +50,7 @@ export function createCatalogLibrary(load: () => Promise<CatalogFront[]>, read: 
     let index = new Map<string,CatalogFront>();
     let printings = new Map<string, CatalogFront | null>();
     let hashes = new Set<string>();
+    let retired = new Map<string, CatalogFront>();
     let expires = 0, loading: Promise<void> | undefined;
     const images = new Map<string,Promise<Buffer | null>>();
     function refresh() {
@@ -56,8 +59,10 @@ export function createCatalogLibrary(load: () => Promise<CatalogFront[]>, read: 
         loading = Promise.resolve().then(load).then(rows => {
             const next = new Map<string,CatalogFront>();
             const byPrinting = new Map<string, CatalogFront | null>();
+            const old = new Map<string, CatalogFront>();
             for (const r of rows) {
                 if (!validFront(r)) continue;
+                if (r.retired) { old.set(r.digest, r); continue; }
                 const id = key(r.catalogId, r.edition, r.finish);
                 if (next.has(id)) throw Error("Conflicting active catalog images");
                 next.set(id,r);
@@ -66,10 +71,11 @@ export function createCatalogLibrary(load: () => Promise<CatalogFront[]>, read: 
             }
             index = next;
             printings = byPrinting;
+            retired = old;
             hashes = new Set([...index.values()].map(r=>r.digest));
             for (const hash of images.keys()) if (!hashes.has(hash)) images.delete(hash);
             expires = now() + cacheMs;
-        }).catch(() => { index.clear(); printings.clear(); hashes.clear(); expires = now() + 10_000; }).finally(() => { loading = undefined; });
+        }).catch(() => { index.clear(); printings.clear(); hashes.clear(); retired.clear(); expires = now() + 10_000; }).finally(() => { loading = undefined; });
         return loading;
     }
     function lookup(card: Card, edition?: string | null, finish?: string) {
@@ -83,6 +89,10 @@ export function createCatalogLibrary(load: () => Promise<CatalogFront[]>, read: 
             && /^[A-Z]*\d+\/[A-Z]*\d+$/i.test(card.number) && compareCardNumbers(r.number,card.number) === true)
             return found(r);
         if (shared?.catalogId.startsWith("tcgdex-")) return found(shared);
+    }
+    function replacement(hash: string) {
+        const old = retired.get(hash);
+        return old && (index.get(key(old.catalogId, old.edition, old.finish)) ?? printings.get(printingKey(old)!));
     }
     // Sleeping SQL must not keep a browser waiting for a decorative resource.
     async function available<T>(task: Promise<T>): Promise<T | null> {
@@ -108,7 +118,12 @@ export function createCatalogLibrary(load: () => Promise<CatalogFront[]>, read: 
         const hash = req.params.digest;
         if (typeof hash !== "string" || !digestPattern.test(hash)) { res.sendStatus(404); return; }
         if (await available(refresh()) === null) { res.sendStatus(503); return; }
-        if (!hashes.has(hash)) { res.sendStatus(404); return; }
+        if (!hashes.has(hash)) {
+            // Saved lookups keep the address they were given, so a replaced picture's address has to keep working.
+            const current = replacement(hash);
+            if (current) res.redirect(302, imageUrl(current)); else res.sendStatus(404);
+            return;
+        }
         let pending = images.get(hash);
         if (!pending) {
             if (images.size >= CACHED_IMAGES) images.delete(images.keys().next().value!);
@@ -142,7 +157,8 @@ export const catalogLibrary = createCatalogLibrary(async () => {
     const pool = await getPool(settings);
     const rows = await pool.request().query<CatalogFront>(`SELECT catalog_id AS catalogId, lang AS language,
         card_name AS name, set_name AS [set], collector_number AS number, edition, finish, image_sha AS digest,
-        width, height, origin FROM catalog.reference_images WHERE revoked_at IS NULL AND lang = 'en'`);
+        width, height, origin, CAST(IIF(revoked_at IS NULL, 0, 1) AS bit) AS retired
+        FROM catalog.reference_images WHERE lang = 'en'`);
     return rows.recordset;
 }, async hash => {
     const settings = dbSettings();
