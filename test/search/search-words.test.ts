@@ -30,6 +30,15 @@ test("a word stays plain when the search would not use it", () => {
     assert.deepEqual(lit("Charizard Base Set 2"), ["Base Set 2"]);
 });
 
+test("the whole phrase that leaves out damaged copies lights up, and an unclear one stays plain", () => {
+    for (const phrase of ["not a damaged", "isn't damaged", "no creases, bends or damaged", "un-damaged", "-damaged"])
+        assert.deepEqual([lit(`Raichu ${phrase}`), wordFields(readSearchWords(`Raichu ${phrase}`))], [[phrase], { condition: "exclude-damaged" }], phrase);
+    assert.equal(takeSearchWords("Raichu not a damaged card").rest, "Raichu card");
+    for (const phrase of ["not only damaged", "no shadow damaged"]) assert.deepEqual(lit(`Raichu ${phrase}`), [], phrase);
+    assert.deepEqual(lit("Raichu near mint, not damaged"), ["near mint"]);
+    assert.match(takeSearchWords("Raichu not LP or damaged").notes[0]!, /can't leave out “LP”/);
+});
+
 test("every choice writes words that read back as the same choice", () => {
     const choices = [...["first-edition", "shadowless", "unlimited"].map(edition => ["edition", { edition }] as const), ...["holo", "reverse-holo", "non-holo"].map(finish => ["finish", { finish }] as const),
         ...rawConditionFilters.slice(1).map(condition => ["condition", { condition }] as const), ["condition", { grader: "BGS", grade: "9.5" }] as const];
