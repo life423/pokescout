@@ -1,24 +1,24 @@
-// Browse includes the same list of possible flaws on every card in each of
-// these condition categories. Match the whole category-specific list so an
-// isolated, listing-specific disclosure remains evidence.
-const examples: Record<string, string[]> = {
-    "near mint or better": ["minor corner and edge wear"],
-    "lightly played (excellent)": ["moderate surface scuffing", "fuzzy corners", "moderate edge chipping"],
-    "moderately played (very good)": ["moderate creasing", "moderate to heavy edge chipping", "rounding and soft corner", "moderate discoloration"],
-    "heavily played (poor)": ["major creasing", "moderate discoloration", "major border wear", "heavily worn and rounded corners"],
+// eBay lists the same possible flaws under every card of a condition ("Moderate creasing", "Leggera sgualcitura"), in the
+// language of the site it was listed on. In 9,477 saved listings that field never held the seller's own words: those come
+// from the description, and are saved with this prefix.
+export const SELLER_NOTE = "Seller description: ";
+
+/** The seller's own notes from a saved listing, without eBay's stock text about the condition. */
+export const sellerNotes = (notes: readonly string[]): string[] => notes.filter(note => note.startsWith(SELLER_NOTE));
+
+const CONDITION = "Card Condition";
+const NEAR_MINT = "Near mint or better", LIGHT = "Lightly played (Excellent)", MODERATE = "Moderately played (Very good)", HEAVY = "Heavily played (Poor)";
+/** What eBay calls the card's condition on its Italian, German and French sites, and our English name for each value. */
+const TRANSLATED: Record<string, Record<string, string>> = {
+    "condizione della carta": { "near mint o migliore": NEAR_MINT, "lightly played (excellent)": LIGHT, "moderately played (very good)": MODERATE, "heavily played (poor)": HEAVY },
+    "kartenzustand": { "nahezu neuwertig oder besser (near mint or better)": NEAR_MINT, "leicht bespielt (exzellent/excellent)": LIGHT,
+        "gebraucht (sehr gut/very good)": MODERATE, "stark bespielt (minderwertig/poor)": HEAVY },
+    "état de la carte": { "lightly played/excellent (légers défauts)": LIGHT, "moderately played/very good (état moyen)": MODERATE, "heavily played/poor (très abîmée)": HEAVY },
 };
+const plain = (text: string) => text.normalize("NFC").trim().toLowerCase();
 
-export function cardSpecificNotes(condition: string | null | undefined, notes: string[]): string[] {
-    const key = condition?.trim().toLowerCase() ?? "";
-    if (!Object.hasOwn(examples, key)) return notes;
-    const template = examples[key];
-    if (notes.length < template.length) return notes;
-    const normalized = notes.map(note => note.trim().toLowerCase().replace("discolouration", "discoloration"));
-    const indices = template.map(example => normalized.indexOf(example));
-    return indices.includes(-1) ? notes : notes.filter((_, index) => !indices.includes(index));
-}
-
-export function hasSavedConditionExamples(listing: { cardCondition?: string | null; conditionNotes?: string[] }): boolean {
-    const notes = listing.conditionNotes;
-    return !!notes && cardSpecificNotes(listing.cardCondition, notes) !== notes;
+/** A condition field in English. A value we don't know keeps its own words. */
+export function englishCondition(name: string, value: string): [name: string, value: string] {
+    const values = Object.hasOwn(TRANSLATED, plain(name)) ? TRANSLATED[plain(name)]! : null;
+    return values ? [CONDITION, Object.hasOwn(values, plain(value)) ? values[plain(value)]! : value] : [name, value];
 }

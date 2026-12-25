@@ -14,7 +14,7 @@ import { createSharedWork } from "../lib/shared-work.ts";
 import { normalizedPhoto, photoEvidenceKey, searchPhotosFitDetails } from "../../shared/listing-evidence.ts";
 import type { BuyingOption, Seller } from "../../shared/types.ts";
 import { money } from "../../shared/money.ts";
-import { cardSpecificNotes, hasSavedConditionExamples } from "../../shared/ebay-condition-notes.ts";
+import { SELLER_NOTE, englishCondition, sellerNotes } from "../../shared/ebay-condition-notes.ts";
 import { withoutConditionWording } from "../../shared/condition-wording.ts";
 import { sellerImageUrls } from "./image-urls.ts";
 import { sellerHolderIssue } from "./holder.ts";
@@ -79,7 +79,7 @@ interface EbayItem {
     authenticityGuarantee?: { description?: string; termsWebUrl?: string };
     qualifiedPrograms?: string[];
     localizedAspects?: { name: string; value: string }[];
-    conditionDescriptors?: { name: string; values?: { content: string; additionalInfo?: string[] }[] }[];
+    conditionDescriptors?: { name: string; values?: { content: string }[] }[];
 }
 
 // Full details for analysis.
@@ -286,7 +286,7 @@ export function sellerDescriptionNotes(item: EbayItem): string[] {
                 if (disclosure && !/\b(?:during shipping|in transit|shipping damage|prevent damage|protect(?:ed|ion)? (?:against|from))\b/i.test(disclosure) &&
                     [sellerDisclosesCardCrease, sellerDisclosesCardPeel, sellerDisclosesDamagedCondition,
                         sellerDisclosesSevereDamage, sellerDisclosesCardTape, sellerDisclosesCardInk].some(check => check([disclosure]))) {
-                    priority.add("Seller description: " + disclosure);
+                    priority.add(SELLER_NOTE + disclosure);
                     if (priority.size === 8) return [...priority];
                     continue;
                 }
@@ -297,26 +297,18 @@ export function sellerDescriptionNotes(item: EbayItem): string[] {
             if (!conditionField && !holderDisclosure && (!structuralDamage(note) && !sellerDisclosesCardTape([note]) && !sellerDisclosesCardInk([note]) && !/\b(?:creas\w*|dent(?:ed|s)?|scratch\w*|whiten\w*|(?:corner|edge|surface) wear|chipping|scuff\w*|tear(?:ing)?|torn|damag\w*)\b/i.test(note) ||
                 /\b(?:may|might|could|possible|possibly|if|guidelines?|some cards|all cards|cards (?:can|have))\b/i.test(note) ||
                 !hasCardSubject && (includesGuide || /\b(?:sleeve|holder|case|toploader|packaging)\b/i.test(note)))) continue;
-            notes.add(`Seller description: ${note}`);
+            notes.add(SELLER_NOTE + note);
         }
     }
     return [...priority, ...notes].slice(0, 8);
 }
 
 function structuredCondition(item: EbayItem) {
-    const fields: Record<string, string> = {};
-    const conditionNotes: string[] = [];
-    for (const descriptor of item.conditionDescriptors ?? []) {
-        const content = descriptor.values?.[0]?.content;
-        if (typeof content === "string" && content.trim()) fields[descriptor.name] = content;
-        for (const value of descriptor.values ?? []) {
-            const notes = (value.additionalInfo ?? []).filter(note => typeof note === "string" && note.trim());
-            if (descriptor.name === "Card Condition") conditionNotes.push(...cardSpecificNotes(value.content, notes));
-            else conditionNotes.push(...notes);
-        }
-    }
-    conditionNotes.push(...sellerDescriptionNotes(item));
-    return { fields, cardCondition: fields["Card Condition"] ?? null, conditionNotes };
+    const fields = Object.fromEntries((item.conditionDescriptors ?? []).flatMap(({ name, values }) => {
+        const content = values?.[0]?.content;
+        return typeof content === "string" && content.trim() ? [englishCondition(name, content)] : [];
+    }));
+    return { fields, cardCondition: fields["Card Condition"] ?? null, conditionNotes: sellerDescriptionNotes(item) };
 }
 
 export const OFFER_QUOTE_MAX_AGE_MS = 5 * 60_000;
@@ -340,6 +332,9 @@ export function getListingDetails(...args: Parameters<typeof getListingDetailsAt
     return withShippingDestination(() => getListingDetailsAtDestination(...args));
 }
 
+/** Saved before eBay's stock condition text was left out. */
+const hasStockText = ({ conditionNotes = [] }: Partial<ListingDetails>) => sellerNotes(conditionNotes).length < conditionNotes.length;
+
 async function getListingDetailsAtDestination(
     itemId: string,
     { maxAgeHours = DETAILS_MAX_AGE_HOURS, keepReserve = false, expectedPhotos, expectedTitle, allowEndedCache = false, signal }: {
@@ -353,7 +348,7 @@ async function getListingDetailsAtDestination(
         const saved = await readCache<ListingDetails>(key, maxAgeHours);
         // Older details discarded seller descriptions and stored the category
         // examples as disclosures. Verify active items before making a decision.
-        if (saved && (allowEndedCache || !hasSavedConditionExamples(saved)) && (allowEndedCache || saved.availability !== "UNAVAILABLE" || await readCache(key, 1 / 60)) && (expectedTitle === undefined || expectedTitle.trim() === saved.title.trim()) &&
+        if (saved && (allowEndedCache || !hasStockText(saved)) && (allowEndedCache || saved.availability !== "UNAVAILABLE" || await readCache(key, 1 / 60)) && (expectedTitle === undefined || expectedTitle.trim() === saved.title.trim()) &&
             (expectedPhotos === undefined || (saved.searchPhotoKey !== undefined
                 ? saved.searchPhotoKey === photoEvidenceKey(expectedPhotos)
                 : searchPhotosFitDetails(expectedPhotos, saved.images)))) {
@@ -363,7 +358,7 @@ async function getListingDetailsAtDestination(
                 await writeCache(key, saved);
             }
             signal?.throwIfAborted();
-            return cachedShippingDestination(hasSavedConditionExamples(saved) ? { ...saved, conditionNotes: cardSpecificNotes(saved.cardCondition, saved.conditionNotes) } : saved);
+            return cachedShippingDestination(hasStockText(saved) ? { ...saved, conditionNotes: sellerNotes(saved.conditionNotes) } : saved);
         }
     }
 
