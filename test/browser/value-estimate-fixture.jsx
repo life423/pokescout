@@ -69,6 +69,7 @@ const answers = {
 };
 window.fetch = async (url, init) => {
     const { pathname, searchParams } = new URL(url, location.origin);
+    if (pathname === "/api/value") { const { target, remember } = JSON.parse(init.body); if (remember) (window.saved ??= []).push(target.condition); }
     if (!answers[pathname]) throw new Error("The fixture has no answer for " + pathname);
     // Long enough to see the page wait.
     if (caseName === "slow") await new Promise(resolve => setTimeout(resolve, 400));
@@ -79,5 +80,5 @@ window.fetch = async (url, init) => {
 
 createRoot(document.querySelector("main")).render(<>
     <p style={{ marginBottom: 16, color: "var(--text-muted)", fontSize: "var(--text-sm)" }}>Prototype with synthetic data. No real card, sale, offer or price.</p>
-    <CardValuePanel catalogId="synthetic" finish="holo" initialTarget={{ kind: "raw", condition: "LP" }} />
+    <CardValuePanel catalogId="synthetic" finish="holo" initialTarget={caseName === "scan" ? undefined : { kind: "raw", condition: "LP" }} remember />
 </>);

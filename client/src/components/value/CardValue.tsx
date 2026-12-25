@@ -13,6 +13,7 @@ import styles from "./CardValue.module.css";
 import { EmptyPhoto } from "../common/EmptyPhoto.tsx";
 import { StockPhoto } from "../common/StockPhoto.tsx";
 import { StoreOffer } from "../shop/StoreOffer.tsx";
+import { useBack } from "../../back.ts";
 
 // One card's value, laid out by Andrew's rules for this page:
 // - Pokescout's own price leads, in violet: what a copy sells for with Buy It Now, and what it goes for at auction beside it
@@ -83,7 +84,17 @@ export function CardValuePanel({ catalogId, finish, expectedEdition, firstEditio
     const priceColumn = useRef<HTMLDivElement>(null), chartColumn = useRef<HTMLDivElement>(null);
     const [held, setHeld] = useState({ price: 0, chart: 0 });
     const hold = () => setHeld({ price: priceColumn.current?.offsetHeight ?? 0, chart: chartColumn.current?.offsetHeight ?? 0 });
-    const pick = (next: ValueTarget) => { hold(); setMint(false); setTarget(next); };
+    // The one condition their history keeps: the one looked up or, after a scan that names none, the first one chosen.
+    // Looking at the others afterwards doesn't change what was saved.
+    const kept = useRef<ValueTarget | null>(initialTarget ?? null);
+    const choose = (next: ValueTarget, asMint = false) => {
+        hold();
+        setCompared(null);
+        if (!sameTarget(next, ANY)) kept.current ??= next;
+        setMint(asMint);
+        setTarget(next);
+    };
+    const pick = (next: ValueTarget) => choose(next);
     // The in-store offer, opened from the Pokescout price. It stays open through a change of condition.
     const [inStore, setInStore] = useState(false);
     const closeStore = useCallback(() => setInStore(false), []);
@@ -96,13 +107,34 @@ export function CardValuePanel({ catalogId, finish, expectedEdition, firstEditio
     const [view, setView] = useState<ChartView>("all");
     // Kept through a change of condition, like the chart's view.
     const [saleFilter, setSaleFilter] = useState<SaleFilter>("all");
+    // "Compare on the chart" leaves the sales list, so the phone's Back returns to it, with the chart as it was.
+    const [compared, setCompared] = useState<{ from: ChartView } | null>(null);
+    const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+    const compareButton = () => chartColumn.current?.querySelector<HTMLButtonElement>("[data-compare]");
+    useBack(compared !== null, () => {
+        setView(compared!.from);
+        setCompared(null);
+        const button = compareButton();
+        button?.focus({ preventScroll: true });
+        button?.scrollIntoView({ block: "center", behavior: calm() });
+    }, chartColumn);
+    // Scrolling back to the list by hand is a return too, so Back is free to leave the page again.
+    useEffect(() => {
+        const button = compared && compareButton();
+        if (!button) return;
+        let left = false;
+        const watch = new IntersectionObserver(([entry]) => { if (!entry!.isIntersecting) left = true; else if (left) setCompared(null); });
+        watch.observe(button);
+        return () => watch.disconnect();
+    }, [compared]);
     const compare = () => {
+        setCompared({ from: view });
         setView("types");
         const button = chartColumn.current?.querySelector<HTMLButtonElement>('[data-view="types"]');
         button?.focus({ preventScroll: true });
-        button?.closest("figure")?.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+        button?.closest("figure")?.scrollIntoView({ block: "start", behavior: calm() });
     };
-    useEffect(() => { if (initialTarget) pick(initialTarget); }, [initialTarget && targetKey(initialTarget)]);
+    useEffect(() => { if (initialTarget) { kept.current = initialTarget; pick(initialTarget); } }, [initialTarget && targetKey(initialTarget)]);
     useEffect(() => { answers.current.clear(); setVersion(n => n + 1); setPrices(null); }, [catalogId, finish, firstEdition]);
     // The card itself first: one cached catalog read. Its TCGplayer prices stand in only when the value can't be loaded.
     useEffect(() => {
@@ -120,7 +152,7 @@ export function CardValuePanel({ catalogId, finish, expectedEdition, firstEditio
         for (const item of wanted) {
             const key = targetKey(item);
             if (answers.current.has(key) && !waiting.current.has(key)) continue;
-            fetchCardValue({ catalogId, finish, firstEdition, target: item, ...(remember && sameTarget(item, target) && { remember }) }, controller.signal, result => {
+            fetchCardValue({ catalogId, finish, firstEdition, target: item, ...(remember && sameTarget(item, kept.current ?? ANY) && sameTarget(item, target) && { remember }) }, controller.signal, result => {
                 if (controller.signal.aborted) return;
                 waiting.current.add(key);
                 answers.current.set(key, result);
@@ -177,7 +209,7 @@ export function CardValuePanel({ catalogId, finish, expectedEdition, firstEditio
             <span className={styles.fieldLabel}>From your scan</span>
             {suggestions.map(item => <button key={item.label} type="button" className={styles.chip} aria-pressed={!mint && sameTarget(item.target, target)} onClick={() => pick(item.target)}>{item.label}</button>)}
         </div>}
-        <Choices target={target} mint={mint} onPick={pick} onMint={() => { hold(); setTarget(NEAR_MINT); setMint(true); }} />
+        <Choices target={target} mint={mint} onPick={pick} onMint={() => choose(NEAR_MINT, true)} />
         {!mint && current?.sold && <div className={styles.marketActivity} aria-live="polite">
             <strong>JustTCG</strong>
             {quotePending ? <span>Loading sales…</span>
@@ -189,7 +221,7 @@ export function CardValuePanel({ catalogId, finish, expectedEdition, firstEditio
         <div ref={chartColumn} className={styles.side} style={{ minHeight: !mint && loading && held.chart || undefined }}>
             {mint ? <div className={styles.mintGraph}><h4>Mint price over time</h4><p>The line starts once enough sold copies are graded Mint.</p></div>
                 : current ? <>
-                    <TrendGraph key={targetKey(current.target)} value={current} settling={quotePending} view={view} onView={setView} mix={rawAnswer?.mix ?? null} tcgplayer={tcgplayer} firstEdition={firstEdition} />
+                    <TrendGraph key={targetKey(current.target)} value={current} settling={quotePending} view={view} onView={next => { setCompared(null); setView(next); }} mix={rawAnswer?.mix ?? null} tcgplayer={tcgplayer} firstEdition={firstEdition} />
                     {foldSales && <button type="button" className={styles.fold} aria-expanded={salesOpen} aria-controls={salesOpen ? salesId : undefined} onClick={() => setSalesOpen(open => !open)}>
                         {salesOpen ? "Hide" : "See"} {salesBehind(current)}<span aria-hidden="true">{salesOpen ? "−" : "+"}</span></button>}
                     {salesOpen && <div id={salesId}><Sources value={current} tcgplayer={tcgplayer} tcgSales={quotePending ? "loading" : quote?.conditions ?? null}
@@ -709,7 +741,7 @@ function Sources({ value, tcgplayer: settled, tcgSales, filter, onFilter, onComp
             {kinds.fixed.length + kinds.auction.length > 0 && <div className={styles.filterRow}>
                 <div className={styles.views} role="group" aria-label="Sales to show">{([["all", "All", counted], ["fixed", KIND_NAMES.fixed, kinds.fixed], ["auction", KIND_NAMES.auction, kinds.auction]] as const).map(([key, name, sales]) =>
                     <button key={key} type="button" aria-pressed={shown === key} disabled={!sales.length} onClick={() => onFilter(key)}>{name} <span className={styles.filterCount}>{sales.length.toLocaleString("en-US")}</span></button>)}</div>
-                {!any && kinds.fixed.length > 0 && kinds.auction.length > 0 && <button type="button" className={styles.more} onClick={onCompare}>Compare on the chart</button>}
+                {!any && kinds.fixed.length > 0 && kinds.auction.length > 0 && <button type="button" className={styles.more} data-compare onClick={onCompare}>Compare on the chart</button>}
             </div>}
             <p className={styles.sourceNote}>Newest first. Shipping isn't included.</p>
             {value.salesCoverage?.complete === false && <p className={styles.sourceNote}>Based on a sample of {value.salesCoverage.sampled.toLocaleString("en-US")} saved {value.salesCoverage.sampled === 1 ? "sale" : "sales"}{graded ? "" : " across all conditions"}. Older sales may be missing.</p>}
