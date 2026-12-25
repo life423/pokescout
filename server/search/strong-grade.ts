@@ -1,3 +1,4 @@
+import { compareCardNumbers, normalizeCardNumber } from "../../shared/card-number.ts";
 import { type CardSearchRequest, matchesRawCondition } from "../../shared/card-search.ts";
 import { heavyPlayWord, listedAsDamaged, sellerConditionClass } from "../../shared/condition-wording.ts";
 import { anyCondition, supportedReview } from "../../shared/deals.ts";
@@ -13,6 +14,7 @@ import { withProviderContext } from "../lib/provider-context.ts";
 import { cornersHidden, withoutCorners } from "./cropped-photos.ts";
 import { observedCrease } from "./listing-condition.ts";
 import { loadListingImages } from "./listing-images.ts";
+import { printedNumber } from "./printed-number.ts";
 import { normalizeSavedCondition, readReviewContext, saveReviewContext } from "./review-context.ts";
 
 // The cheap full check settles which card a copy is, but its grade hardly tells a clean copy from a worn one. The Grade
@@ -110,6 +112,9 @@ export function withStrongGrade(review: ListingReview, criteria: CardSearchReque
     return normalizeSavedCondition(criteria, { ...anyCondition(review), conditionAssessment, photoAssessment: undefined, strongGrade: true });
 }
 
+/** Run paid AI work on one copy as part of its search. */
+const charged = <T>(searchId: string, listingId: string, work: () => Promise<T>) =>
+    withProviderContext({ searchId, listingId }, () => withAiUsageContext({ searchId, listingId, rawSearch: true }, work));
 const usable = (result: Awaited<ReturnType<typeof gradeListingPhotos>> | null) => result?.status === "graded" && result.assessment ? result.assessment : null;
 /** The photos in which a check saw wear. */
 const wornPhotos = (assessment: ConditionAssessment | null | undefined) => [...new Set((assessment?.findings ?? [])
@@ -118,15 +123,20 @@ const look = { images: loadListingImages, grade: gradeListingPhotos };
 /** What the strong grader makes of a checked copy's full-size front and back, and the photos it was sent. When those can't be
  * graded, the copy's other photos get one try. All the photos are looked at when the two sides look near
  * mint, or better than the first check found with photos the grader wasn't sent: a crease or a scratch often shows only in a
- * close-up, and a mark seen in a single photo passes for a reflection. A better grade that never saw them doesn't count. `assessment` is missing when no grade came back. */
-export async function strongLook(review: ListingReview, searchId: string, signal: AbortSignal, deps: typeof look = look): Promise<{ assessment?: ConditionAssessment; photos: readonly number[]; status: string; problems?: string[] }> {
+ * close-up, and a mark seen in a single photo passes for a reflection. A better grade that never saw them doesn't count. `assessment` is missing when no grade came back. `numbers` are the collector
+ * numbers it read, each from the photos alone. */
+export async function strongLook(review: ListingReview, searchId: string, signal: AbortSignal, deps: typeof look = look): Promise<{ assessment?: ConditionAssessment; photos: readonly number[]; status: string; problems?: string[]; numbers?: string[] }> {
     const { listingId } = review;
     const load = async (photos: readonly number[]) => {
         const urls = photos.flatMap(index => review.photos.find(photo => photo.index === index)?.url ?? []);
         return urls.length < photos.length ? null : (await deps.images(urls, signal, { maxImages: urls.length })).map(image => image.dataUrl);
     };
-    const ask = async (images: string[] | null) => images && withProviderContext({ searchId, listingId }, () =>
-        withAiUsageContext({ searchId, listingId, rawSearch: true }, () => deps.grade(images, { signal })));
+    const numbers: string[] = [];
+    const ask = async (images: string[] | null) => {
+        const result = images && await charged(searchId, listingId, () => deps.grade(images, { signal }));
+        if (result?.card?.number) numbers.push(result.card.number);
+        return result;
+    };
     const pair = sides(review);
     /** Every photo the grader has looked at, a blurry one it turned down included. */
     const sent = new Set<number>(pair);
@@ -156,11 +166,37 @@ export async function strongLook(review: ListingReview, searchId: string, signal
     }
     if (unseen()) return { photos, status: "unseen-wear" };
     if (result?.status !== "graded" || !result.assessment) return { photos, status: result?.status ?? "no-photo", problems: result?.retake?.problems };
-    return { photos, status: "graded", assessment: images && await cornersHidden(images) ? withoutCorners(result.assessment) : result.assessment };
+    return { photos, status: "graded", numbers, assessment: images && await cornersHidden(images) ? withoutCorners(result.assessment) : result.assessment };
 }
 
-const live = { ...look, read: readReviewContext, save: saveReviewContext };
-/** Grade one checked copy again with the strong grader, charged to its search. Null when no grade came back. */
+const live = { ...look, number: printedNumber, read: readReviewContext, save: saveReviewContext };
+/** How many photos of the front are enlarged to read its number. */
+const NUMBER_PHOTOS = 3;
+/** Whether the number printed on a copy is the searched card's. The full check reads the photos together with the seller's title
+ * and can repeat a wrong number from it: an ordinary Jolteon 20/64 sold as the holo 4/64 became the best deal. The strong grader
+ * never sees the title. When it read another number, or none, the enlarged front decides. A number nobody could read says nothing
+ * against the copy. `printed` is the last number read. */
+async function numberAgrees(review: ListingReview, wanted: string, numbers: readonly string[], photos: readonly number[], read: (url: string) => Promise<string | null>) {
+    const agrees = (printed: string) => compareCardNumbers(printed, wanted) === true;
+    if (numbers.length && numbers.every(agrees)) return { agrees: true };
+    const cited = review.observations.filter(item => item.source === "photo" && item.field === "number").map(item => item.photoIndex);
+    const fronts = review.conditionAssessment?.findings.filter(item => item.area === "front").flatMap(item => item.photoIndices) ?? [];
+    for (const index of [...new Set([photos[0], ...cited, ...fronts])].slice(0, NUMBER_PHOTOS)) {
+        const url = review.photos.find(photo => photo.index === index)?.url, printed = url && await read(url);
+        if (printed) return { agrees: agrees(printed), printed };
+    }
+    const other = numbers.find(number => !agrees(number));
+    return { agrees: !other, printed: other };
+}
+/** The same check of a copy that turned out to be another card. */
+function anotherNumber(review: ListingReview, printed: string): ListingReview {
+    const note = `The number printed on this card is ${printed}.`;
+    const observations = review.observations.map(item => item.source === "photo" && item.field === "number"
+        ? { ...item, value: printed, evidence: note, relation: "conflicts" as const } : item);
+    return { ...review, observations, verdict: "conflicting-evidence", identityStatus: "conflicting", identityTriage: "rejected", eligibleForComparison: false, summary: note, warnings: [note], remainingQuestions: [] };
+}
+/** Grade one checked copy again with the strong grader, charged to its search. Null when no grade came back. A copy whose printed
+ * number isn't the searched one comes back as another card. */
 export function createStrongGrader(overrides: Partial<typeof live> = {}) {
     const deps = { ...live, ...overrides };
     return async (searchId: string, listingId: string, signal: AbortSignal): Promise<ListingReview | null> => {
@@ -172,8 +208,14 @@ export function createStrongGrader(overrides: Partial<typeof live> = {}) {
             return null;
         };
         try {
-            const { assessment, photos, status, problems } = await strongLook(saved.review, searchId, signal, deps);
+            const { assessment, photos, status, problems, numbers = [] } = await strongLook(saved.review, searchId, signal, deps);
             if (!assessment) return ungraded(status, problems);
+            const wanted = saved.criteria.number ?? saved.review.resolvedCriteria?.number;
+            if (wanted && normalizeCardNumber(wanted)?.number != null) {
+                const { agrees, printed } = await numberAgrees(saved.review, wanted, numbers, photos, url => charged(searchId, listingId, () => deps.number(url, signal)));
+                if (printed || !numbers.length) console.info("strong-grade-number", { searchId, listingId, wanted, numbers, printed, agrees });
+                if (!agrees && printed) return await deps.save(searchId, saved.criteria, anotherNumber(saved.review, printed));
+            }
             const review = withStrongGrade(saved.review, saved.criteria, assessment, photos);
             // A grade and condition that contradict each other are no grade.
             return review.conditionAssessment?.grade ? await deps.save(searchId, saved.criteria, review) : ungraded("contradictory");

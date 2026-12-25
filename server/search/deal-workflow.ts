@@ -104,6 +104,10 @@ function orderByPrinting(rows: SearchListing[], criteria: CardSearchRequest): Se
     return interleave(relevant, other, 3);
 }
 
+/** Copies without a delivery cost are looked up this many at a time. */
+const DELIVERY_GROUP = 4;
+/** How many of them are fully checked at a time. The next lookups are chosen from these, and more are checked once too few are left for a group. */
+const DELIVERY_CHOICE = 16;
 /** Maximum reviews one search can keep in flight. */
 export const SEARCH_REVIEW_WORKERS = 96;
 /** Standard processing took about 32% more total worker time than Fast
@@ -305,6 +309,8 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
             const copy = outlook(row);
             reviews[row.id] = { ...reviews[row.id], result: review };
             record(row);
+            // The grader read another number on it, so it says nothing about the copies of this card.
+            if (review.identityTriage === "rejected") return;
             const result = rivals.get(row.id), miss = missed(copy, result ?? rival(review, copy.cents, criteria));
             if (miss !== null) dry = miss ? dry + 1 : 0;
         } catch (error) {
@@ -328,17 +334,31 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
             terms.price != null && terms.price > 0 && (criteria.maxPrice == null || terms.price <= criteria.maxPrice) &&
             (review.availablePhotoCount ?? 0) >= 2 && (review.awaitingDelivery || plausibleIdentity(review)));
     });
+    const checkedForDelivery = new Set<string>();
+    /** The next copies without a delivery cost to fully check, `count` at most. A check costs money and few copies can be
+     * looked up, so only enough are checked to choose the next lookups from. */
+    const takeForDelivery = (count: number) => {
+        if (count <= 0 || !gradesCopies() || reviewLimited) return [];
+        const rows = awaitingDelivery(all).filter(row => reviews[row.id]!.result!.identityAnalysis !== "full-photo-assessment" &&
+            !checkedForDelivery.has(row.id) && (!selectedCandidates || selectedCandidates.has(row.id)) && !sellerNamesDamage([row.title]) && !irrelevant(row))
+            .sort(byPromise).slice(0, count);
+        rows.forEach(row => checkedForDelivery.add(row.id));
+        return rows;
+    };
     const lookUpDelivery = async () => {
         // Once the money for grades is spent, only graded copies are compared, so another delivered price changes nothing.
         // With no grade at all the first ones stand in, and those still need delivered prices.
         while (metrics.attempted < DELIVERY_LOOKUP_CAP && !reviewTimedOut && !(gradesLimited && rivals.size)) {
             signal.throwIfAborted();
             // The first grade can't say which copies are clean, so any copy that could be one of the graded ones is looked up.
-            const next = awaitingDelivery(all).filter(row => {
+            const ready = awaitingDelivery(all).filter(row => {
                 const review = reviews[row.id]!.result!, terms = review.refreshedTerms!;
                 return review.awaitingDelivery && !lookedUp.has(row.id) && (!selectedCandidates || selectedCandidates.has(row.id)) && !sellerNamesDamage([row.title]) &&
                     !irrelevant(row) && confirmedCard(withDelivery(review, { ...terms, shipping: 0, total: terms.price }), criteria);
-            }).sort(byPromise).slice(0, Math.min(4, DELIVERY_LOOKUP_CAP - metrics.attempted));
+            }).sort(byPromise);
+            const unchecked = takeForDelivery(ready.length < DELIVERY_GROUP ? DELIVERY_CHOICE - ready.length : 0);
+            if (unchecked.length) { await assess(unchecked, true); continue; }
+            const next = ready.slice(0, Math.min(DELIVERY_GROUP, DELIVERY_LOOKUP_CAP - metrics.attempted));
             if (!next.length) return;
             await Promise.all(next.map(async row => {
                 const review = reviews[row.id]!.result!;
@@ -390,8 +410,6 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         const identities: SearchListing[] = [], conditions: SearchListing[] = [], seen = new Set<string>();
         let producerDone = !options.incoming, active = 0, assessing = 0, completed = 0, nextCondition = false, fatal: unknown, assessmentStarted = false;
         const checking = new Set<SearchListing>();
-        // Copies eBay gave no delivery cost can't be graded or settle another copy until a lookup, so their full checks come last.
-        const unquoted: SearchListing[] = [];
         /** Early grades need the exact card. Otherwise they wait until its printing is settled. */
         const exactCard = () => Boolean(criteria.set && criteria.number);
         let decideBroadening = options.decideBroadening;
@@ -473,8 +491,10 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
                 const nextLook = () => take(identities, [...conditions, ...checking]);
                 let listing = nextCondition ? nextCheck() : nextLook(), condition = nextCondition && !!listing;
                 if (!listing) { listing = nextCondition ? nextLook() : nextCheck(); condition = !nextCondition && !!listing; }
-                if (!listing && unquoted.length && producerDone && (!active || active === grading.size && !identities.length && !conditions.length)) {
-                    conditions.push(...unquoted.splice(0)); conditions.sort(byPromise); wake(); continue;
+                // The first copies without a delivery cost are checked while the last grades run.
+                if (!listing && exactCard() && producerDone && !checkedForDelivery.size && (!active || active === grading.size && !identities.length && !conditions.length)) {
+                    const rows = takeForDelivery(DELIVERY_CHOICE);
+                    if (rows.length) { conditions.push(...rows); wake(); continue; }
                 }
                 // Every copy left could only fill up the picks. Enough checked ones are waiting, so they are graded before more are checked.
                 const filler = !listing && exactCard() && !checking.size && active === grading.size ? nextGrade() : undefined;
@@ -519,7 +539,8 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
                         events.reviewed(listing.id, reviews[listing.id]!, ++completed);
                         if ((criteria.set && criteria.number || groupIdentifiedPrintings(reviews, criteria).length <= 1))
                         {
-                            (gradesCopies() && exactCard() ? unquoted : conditions).push(...awaitingDelivery([listing]));
+                            // Copies eBay gave no delivery cost can't be graded or settle another copy until a lookup, so only a few at a time are checked, and last.
+                            if (!(gradesCopies() && exactCard())) conditions.push(...awaitingDelivery([listing]));
                             conditions.push(...rankOffers({ ...data, verified: [], candidates: [listing] }, reviews, criteria, false).provisional); conditions.sort(byPromise);
                         }
                     }
@@ -702,7 +723,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
             // reason to purchase another image reading.
             await identify(all.filter(listing => selected.listingIds.includes(listing.id) &&
                 reviews[listing.id]?.result?.identityAnalysis === "full-photo-assessment"), true);
-            await assessAndGrade(pending);
+            await assessAndGrade(gradesCopies() ? pending.filter(listing => reviews[listing.id]?.result?.refreshedTerms?.total !== null) : pending);
         }
         const noConditionMatch = "The reviewed listings did not meet your condition and photo-evidence requirements.";
         const refreshed = new Set<string>();

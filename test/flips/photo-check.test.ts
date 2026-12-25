@@ -10,7 +10,7 @@ const { createListingReviewer } = await import("../../server/search/listing-revi
 const { passesPhotoChecks } = await import("../../server/search/deal-evaluation.ts");
 const { AiSpendingError } = await import("../../server/ai/spending.ts");
 const { checkPhotos } = await import("../../server/flips/photos.ts");
-const { numberCloseUps, printedNumber } = await import("../../server/flips/number.ts");
+const { numberCloseUps, printedNumber } = await import("../../server/search/printed-number.ts");
 
 // A made-up copy, read by Find's real rules from start to finish. Only the AI's answers and eBay are stand-ins.
 const listing: ListingDetails = { id: "v1|120000000009|0", title: "Pikachu RC7/RC25 Generations Radiant Collection", url: "https://www.ebay.com/itm/120000000009",
