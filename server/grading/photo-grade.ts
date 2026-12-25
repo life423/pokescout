@@ -198,6 +198,7 @@ function obscuredPhoto(reading: Reading, advice: string): number | null {
         else if (f.photoIndices.length === 1) targets.add(f.photoIndices[0]!);
         else namedSide(f.detail);
     }
+    // nosemgrep: ajinabraham.njsscan.generic.logic_bypass.node_logic_bypass -- which side of the card needs a photo, not an access decision
     if (!targets.size && reading.coverage.front !== reading.coverage.back) targets.add(reading.coverage.front ? 2 : 1);
     if (!targets.size) namedSide(advice);
     return targets.size === 1 ? [...targets][0]! : null;
