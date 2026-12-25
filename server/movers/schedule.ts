@@ -4,6 +4,7 @@ import { candidates, rankMovers } from "./rank.ts";
 import { createHistoryStore, marketDay, recordDay, withHistory, type HistoryStore } from "./history.ts";
 import { maxRequestsFromEnv, scanJustTcg, type ScanOptions, type ScanStop } from "./scan.ts";
 import { createPopularStore, mostPopular, type PopularStore } from "./popular.ts";
+import { keepScanRows } from "./scan-rows.ts";
 import { createMoversStore, type MoversStore } from "./store.ts";
 import { imageCountsText, missingImages, resolveMoverImages, type ImageCache, type ImageLookup, type ImageRunCounts } from "./images.ts";
 
@@ -35,8 +36,8 @@ async function withImages(snapshot: MoversSnapshot, images: ImageOptions | undef
 }
 
 /** One scan: rank and save only when the cursor reached the end. */
-export async function runMoversScan(options: Omit<ScanOptions, "key"> & { key?: string; store: MoversStore; now?: () => Date; images?: ImageOptions; history?: HistoryStore; popular?: PopularStore; archive?: MarketArchive }): Promise<RunResult> {
-    const { store, now = () => new Date(), images, history: historyStore = createHistoryStore(), popular = createPopularStore(), archive = createMarketArchive(), ...scan } = options;
+export async function runMoversScan(options: Omit<ScanOptions, "key"> & { key?: string; store: MoversStore; now?: () => Date; images?: ImageOptions; history?: HistoryStore; popular?: PopularStore; archive?: MarketArchive; keep?: typeof keepScanRows }): Promise<RunResult> {
+    const { store, now = () => new Date(), images, history: historyStore = createHistoryStore(), popular = createPopularStore(), archive = createMarketArchive(), keep = keepScanRows, ...scan } = options;
     const result = await scanJustTcg({ ...scan, key: options.key ?? moversKey() });
     if (!result.complete) return { saved: false, stop: result.stop, requestsUsed: result.requestsUsed, cards: result.cards.length };
     const pool = candidates(result.cards);
@@ -58,6 +59,8 @@ export async function runMoversScan(options: Omit<ScanOptions, "key"> & { key?: 
     await popular.save(mostPopular(pool.map(({ base }) => base))).catch(() => {});
     const pictured = await withImages(ranked, images, now);
     await store.save(pictured.snapshot);
+    // Last, so a slow or missing database holds up nothing.
+    await keep(day);
     return { saved: true, stop: result.stop, requestsUsed: result.requestsUsed, cards: result.cards.length, images: pictured.counts };
 }
 
@@ -151,6 +154,8 @@ export function startMoversSchedule(options: ScheduleOptions = {}): MoversSchedu
         return running;
     }
 
+    // Days an earlier run couldn't put in the database.
+    void keepScanRows();
     const timer = setInterval(() => { void check(); }, options.checkEveryMs ?? 10 * 60_000);
     timer.unref?.();
     void check();

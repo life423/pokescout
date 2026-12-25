@@ -91,10 +91,11 @@ test("a run saves only a complete scan and keeps the last good snapshot otherwis
     const history = { async load() { return kept; }, async save(value: PriceHistory) { kept = value; } };
     let busiest: readonly PopularCard[] = [];
     const popular = { async load() { return []; }, async save(cards: readonly PopularCard[]) { busiest = cards; } };
-    const archived: string[] = [];
+    const archived: string[] = [], databaseDays: (string | undefined)[] = [];
     const archive = { async load() { return null; }, async save(day: string) { archived.push(day); return { rows: 0, bytes: 0 }; } };
-    const done = await runMoversScan({ store, key: "test-key", fetch: pageFetch, sleep: async () => {}, now: at("2026-12-20T13:04:00Z"), history, popular, archive });
+    const done = await runMoversScan({ store, key: "test-key", fetch: pageFetch, sleep: async () => {}, now: at("2026-12-20T13:04:00Z"), history, popular, archive, keep: async day => { assert.ok(store.value, "after the lists are saved"); databaseDays.push(day); } });
     assert.deepEqual(archived, ["2026-12-20"], "the whole scan is kept, under its Central-time day");
+    assert.deepEqual(databaseDays, ["2026-12-20"], "and goes in the database too");
     const errors = t.mock.method(console, "error", () => {}), full = memoryStore();
     const unkept = await runMoversScan({ store: full, key: "test-key", fetch: pageFetch, sleep: async () => {}, now: at("2026-12-20T13:04:00Z"), history, popular, archive: { ...archive, async save() { throw new Error("disk full"); } } });
     assert.ok(unkept.saved && full.saves > 0, "the lists are saved without the archive");
