@@ -147,6 +147,21 @@ export function current(candidate: Candidate, criteria: Required<CardSearchReque
         criteria.minPrice !== null && terms.total < criteria.minPrice || criteria.maxPrice !== null && terms.total > criteria.maxPrice) return false;
     return passesPhotoChecks(details, review, criteria, now);
 }
+/** Why a copy failed `current`, for the server log. */
+function leftOutReason({ details, review }: Candidate, criteria: Required<CardSearchRequest>, now: number): string {
+    const terms = review.refreshedTerms;
+    if (listingSourceFingerprint(details) !== review.sourceFingerprint) return "listing changed";
+    if (details.price !== terms?.price || details.shipping !== terms?.shipping) return `price changed: ${terms?.price} + ${terms?.shipping} to ${details.price} + ${details.shipping}`;
+    if (details.availability !== "ACTIVE") return "not for sale";
+    if (criteria.grader === "raw") {
+        const { confidence, coverage } = review.conditionAssessment ?? {};
+        if (!recommendable(review)) return `unsure grade: confidence ${confidence}, front ${coverage?.front}, back ${coverage?.back}`;
+        if (!sellerWordsAllow(details, review)) return "seller's words";
+    }
+    if (!supportedReview(review, criteria, true)) return "photo check";
+    const { excluded, reasons } = inspectDetailsForReview(details, criteria, now, review.resolvedIdentity, photosShowNoStamp(review.printingAssessment, review.photos));
+    return excluded || reasons.length ? `listing details: ${reasons.join(" ")}`.slice(0, 300) : "quote";
+}
 const dollars = (value: number) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(value);
 function qualityLabel(candidate: Candidate): string {
     return `our photo grade ${rawGradeText(candidate)}, ${candidate.review.conditionAssessment!.condition!.replace(/-/g, " ")}`;
@@ -439,6 +454,7 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
             const destination = deps.destination(), now = deps.now();
             let cursor = 0, failure: unknown;
             const accepted: Candidate[] = [];
+            const leftOut = (listingId: string, why: string) => console.info("copy-left-out", { searchId, listingId, why });
             const gradedOffers: NonNullable<DealEvaluation["gradedOffers"]> = [];
             // Trusted receipts first, then cached current details; client grades,
             // descriptions and prices never enter the selection authority.
@@ -482,6 +498,7 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                                     : "This offer could not be confirmed at the final price check."] });
                             if (offerAvailable) accepted.push(candidate);
                         } else if (current(candidate, criteria, destination, now.getTime(), true)) accepted.push(candidate);
+                        else leftOut(id, leftOutReason(candidate, criteria, now.getTime()));
                     } catch (error) { failure ??= error; }
                 }
             }
@@ -647,14 +664,17 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                 try {
                     const details = await deps.finalist(pick.listingId, signal);
                     signal?.throwIfAborted();
-                    if (details.fromSearchSummary) return null;
+                    if (details.fromSearchSummary) { leftOut(pick.listingId, "no live read"); return null; }
                     const receivedAt = deps.now();
                     const terms = currentTerms(details, receivedAt.toISOString(), destination);
                     // A price change needs a new comparison, not an old reason
                     // attached to new terms. Changed photos also need review.
-                    if (terms.price !== prior.review.refreshedTerms?.price || terms.shipping !== prior.review.refreshedTerms?.shipping) return null;
+                    if (terms.price !== prior.review.refreshedTerms?.price || terms.shipping !== prior.review.refreshedTerms?.shipping) {
+                        leftOut(pick.listingId, leftOutReason({ details, review: prior.review }, criteria, receivedAt.getTime()));
+                        return null;
+                    }
                     const candidate = { details, review: { ...prior.review, refreshedTerms: terms } };
-                    if (!current(candidate, criteria, destination, receivedAt.getTime())) return null;
+                    if (!current(candidate, criteria, destination, receivedAt.getTime())) { leftOut(pick.listingId, leftOutReason(candidate, criteria, receivedAt.getTime())); return null; }
                     checkedOffers.set(pick.listingId, candidate);
                     if (details.cardCondition) pick.sellerCondition = details.cardCondition;
                     return pick;
@@ -666,6 +686,7 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                     }
                     if (error instanceof StorageUnavailableError || error instanceof EbayAuthenticationError || ebayBudgetFailure(error)?.reason === "ACCOUNTING") throw error;
                     if (ebayBudgetFailure(error) || ebayRateLimited(error)) finalReadsBlocked = true;
+                    leftOut(pick.listingId, `live read failed: ${error instanceof Error ? error.name : "unknown"}`);
                     return null;
                 }
             };
