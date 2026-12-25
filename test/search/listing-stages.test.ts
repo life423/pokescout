@@ -19,6 +19,7 @@ process.env.POKEMON_FLIPPER_DATA_DIR = temporary;
 process.env.OPENAI_TEXT_MODEL = "gpt-6-luna";
 delete process.env.EBAY_SHIP_TO_ZIP;
 const { createListingReviewer, LISTING_IDENTITY_SCHEMA, validateListingReading } = await import("../../server/search/listing-review.ts");
+const { createStrongGrader } = await import("../../server/search/strong-grade.ts");
 const { publicListingAnalysisBody, runPublicListingAnalysis, StructuredAiResponseError } = await import("../../server/ai/text.ts");
 const { writeCache } = await import("../../server/lib/cache.ts");
 const { saveReviewContext, readReviewContext } = await import("../../server/search/review-context.ts");
@@ -511,6 +512,29 @@ test("a full look that loses sight of the foil doesn't rule out a card printed o
     }
 });
 
+test("a finish the catalog overruled in the first look doesn't come back to rule the copy out", async () => {
+    // Nidoqueen 23/64, December 25: the first look saw foil on a card sold only without it. The full check read neither the finish nor the
+    // set symbol, so the foil was carried over with nothing left to overrule it.
+    const name = "Nidoqueen", number = "23/64", set = "Jungle", offer = { ...details, title: "Jungle #23/64 Nidoqueen (23) LP/EX", aspects: {} };
+    const reading = (finish: string | null, clear: boolean): any => ({ ...identity(), unreadableFields: ["year", "grade", ...(finish ? [] : ["finish"]), "edition"],
+        printingAssessment: { release: clear ? "other" : "unknown", edition: null, confidence: clear ? "medium" : "low", observations: [["anniversary-mark", "absent", "No anniversary logo."],
+            ["expansion-symbol", clear ? "present" : "unreadable", clear ? "Jungle set symbol at lower right" : "The symbol is not clear."], ["edition-stamp", clear ? "absent" : "unreadable", "Area below the artwork."],
+            ["variant-stamp", "absent", "No extra stamp."]].map(([feature, value, evidence]) => ({ feature, value, photoIndices: [1], evidence })) },
+        observations: [...[["name", name], ["number", number], ["language", "English"], ["grader", "raw"], ...(finish ? [["finish", finish]] : [])]
+            .map(([field, value]) => ({ field, value, source: "photo", photoIndex: 1, evidence: field === "finish" ? "Holofoil in illustration" : value })),
+            { field: "set", value: set, source: "title", photoIndex: null, evidence: "Jungle #23/64" }] });
+    for (const [only, kept] of [["non-holo", true], [undefined, false]] as const) {
+        const reviewer = createListingReviewer({ ...base, ...receiptStore(), page: async () => null, details: async () => offer,
+            read: async request => request.schemaName !== "listing_full_assessment_v2" ? reading("holo", true) : fullOutput(reading(null, false)),
+            finishPrinting: async () => ({ name, number, set, year: 1999, catalogId: "base2-23", finishes: only ? [only] : ["holo", "non-holo"], exclusiveFinish: only, sourceUrl: "https://api.tcgdex.net/v2/en/cards/base2-23" }) as any });
+        const local = { ...input, criteria: parseCardSearch({ name, set, number, finish: "non-holo", edition: "unlimited" }) };
+        assert.equal((await reviewer(local)).identityTriage, only ? "plausible" : "rejected");
+        const checked = await reviewer({ ...local, mode: "deep" });
+        // Kept means still open: what the photos left unread is looked at again.
+        assert.deepEqual([checked.identityTriage, checked.unsettled?.question, checked.unsettled?.closerLook], kept ? ["plausible", "printing", true] : ["rejected", undefined, undefined]);
+    }
+});
+
 test("the full gallery can reject a card accepted by lightweight triage", async () => {
     const wrong = { ...identity(), observations: identity().observations.map(item => item.field === "name" ? { ...item, value: "Charizard", evidence: "Printed name Charizard." } :
         item.field === "number" ? { ...item, value: "4/102", evidence: "Printed number 4/102." } : item) };
@@ -571,30 +595,23 @@ test("both condition modes and repeat searches reuse one target-independent comb
     assert.equal(JSON.stringify(prompt).includes("criteria"), false);
 });
 
-test("exact raw Buy It Now searches skip paid identity for a complete single-photo gallery", async () => {
-    const summary = { ...details, fromSearchSummary: true, images: details.images.slice(0, 1) };
-    const local = { ...input, searchId: "029bf346-d742-46e0-8af3-72cba514786e" };
-    let ready = 0, loaded = 0;
-    const reviewer = createListingReviewer({ ...base, ready: async () => { ready++; }, details: async () => summary,
-        images: async urls => { loaded++; return base.images(urls); },
-        readSaved: readReviewContext, save: saveReviewContext,
-        read: async () => assert.fail("one held photo cannot qualify for a raw condition check"),
-        saveReceipt: async () => assert.fail("no identity reading to save") });
-    for (let attempt = 1; attempt <= 2; attempt++) {
-        const result = await reviewer(local);
-        assert.equal(ready, attempt); assert.equal(loaded, attempt);
-        assert.equal(result.preflightExcluded, true);
-        assert.equal(result.analysisOutcome, "assessed");
-        assert.equal(result.needsFullReview, false);
-        assert.equal(result.eligibleForComparison, false);
-        assert.equal(result.conditionAssessment?.grade, null);
-        assert.equal(result.reviewedPhotoCount, 0);
-        assert.equal(result.availablePhotoCount, 1);
-        assert.deepEqual(result.listingSnapshot?.images, summary.images);
-        const saved = await readReviewContext(local.searchId, local.listingId);
-        assert.equal(saved?.review.preflightExcluded, true);
-        assert.equal(saved?.photoEvidence, undefined);
-    }
+test("an exact raw Buy It Now copy with one photo is checked like any other and counts as heavily played", async () => {
+    // Nidoqueen 23/64, December 25: four of these were left out unseen because "a condition check needs two views".
+    const summary = { ...details, fromSearchSummary: true, images: details.images.slice(0, 1) }, front = condition();
+    const seen = { ...identity(), printingAssessment: { ...originalPrinting(), observations: [...originalPrinting().observations,
+        { feature: "variant-stamp", value: "absent", photoIndices: [1], evidence: "The artwork and border have no extra stamp." }] } } as ReturnType<typeof identity>;
+    const cache = analysisCache(request => request.schemaName !== "listing_full_assessment_v2" ? seen :
+        fullOutput(seen, { ...front, condition: null, grade: null, cgcGrade: null, coverage: { ...front.coverage, back: false },
+            findings: front.findings.filter(item => item.area !== "back").map(item => ({ ...item, photoIndices: [1] })) }));
+    const reviewer = createListingReviewer({ ...base, ...receiptStore(), ...cache, details: async () => summary });
+    const first = await reviewer(input);
+    assert.deepEqual([first.preflightExcluded, first.identityTriage, first.needsFullReview], [undefined, "plausible", true]);
+    const full = await reviewer({ ...input, mode: "deep" });
+    assert.deepEqual([full.gradeOpen, full.conditionAssessment?.grade, full.eligibleForComparison], [true, null, false]);
+    assert.equal(cache.calls.length, 2, "no closer look: there is no other photo");
+    const kept = await createStrongGrader({ read: async () => ({ criteria, review: full }), save: async (_id, _criteria, value) => value,
+        number: async () => criteria.number!, grade: async () => assert.fail("a second side is needed") })(input.searchId, input.listingId, new AbortController().signal);
+    assert.deepEqual([kept?.conditionAssessment?.grade, kept?.conditionAssessment?.condition, kept?.cautiousGrade, kept?.eligibleForComparison], [3, "heavily-played", true, true]);
 });
 
 test("one sampled photo, unresolved printing and download failures stay on their existing paths", async () => {
@@ -613,7 +630,7 @@ test("one sampled photo, unresolved printing and download failures stay on their
     }
 });
 
-test("one-photo galleries skip the paid condition check; two or more use only the single combined full call", async () => {
+test("a condition check is one combined call, and waits when a one-photo view is only what loaded", async () => {
     for (const count of [1, 2, 3]) {
         const cache = analysisCache(request => request.schemaName !== "listing_full_assessment_v2" ? identity() :
             fullOutput(identity(), { ...condition(), findings: condition().findings.map(item => ({ ...item, photoIndices: [Math.min(item.photoIndices[0]!, count)] })) }));
@@ -621,15 +638,15 @@ test("one-photo galleries skip the paid condition check; two or more use only th
         await reviewer(input);
         const full = await reviewer({ ...input, mode: "deep" });
         assert.equal(full.mode, "deep"); assert.equal(full.conditionScreening, undefined);
-        if (count === 1) {
-            // One photo cannot show the back: no paid condition check, no grade, not comparable.
-            assert.equal(cache.calls.length, 1); assert.equal(full.conditionAssessment?.grade, null);
-            assert.equal(full.eligibleForComparison, false);
-            continue;
-        }
         assert.equal(cache.calls.length, 2);
         assert.equal(cache.calls[1]!.images.length, count);
     }
+    // Only one of three photos loaded. The others may load next time, so nothing is settled or paid for yet.
+    const cache = analysisCache();
+    const partial = createListingReviewer({ ...base, ...receiptStore(), ...cache, images: async urls => Object.assign(await base.images(urls.slice(0, 1)), { audit: { attempted: 3, failed: 2, omitted: 0, duplicates: [] } }) });
+    await partial(input);
+    const full = await partial({ ...input, mode: "deep" });
+    assert.deepEqual([cache.calls.length, full.gradeOpen, full.conditionAssessment?.grade, full.eligibleForComparison], [1, undefined, null, false]);
 });
 
 test("Dark Slowbro preserves a full photo reading when absent year and grade are repeated as blank seller fields", async () => {
