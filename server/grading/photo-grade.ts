@@ -4,6 +4,8 @@ import { isLamp, LAMP_KINDS } from "../../shared/scanner/capture-plan.ts";
 import { CONDITION_LIMITS, FINE_SEVERITIES, DUAL_GRADE_CONDITION_INSTRUCTIONS, DUAL_GRADE_CONDITION_SCHEMA, validateConditionAssessment, validDualGradeConditionShape, observedCrease, unresolvedPhotoFold } from "../search/listing-condition.ts";
 import { gradeStore as defaultGradeStore, sha256, type GradeReceipt, type GradeRequest, type GradeStore } from "../ai/grade-store.ts";
 import { runUserPhotoGrade, GRADE_MODEL } from "../ai/text.ts";
+import type { Borders } from "./card-borders.ts";
+import { centeringLimit, measureCentering } from "./centering.ts";
 import { MAX_CLOSE_UPS, PHOTO_PROBLEMS, areaNotes, conditionCode, wearSummary, type LampChoice, type PhotoGradeResult, type PhotoProblem, type PhotoRole } from "../../shared/photo-grade.ts";
 
 // The in-person grader. A user photographs their own card, as many shots as they
@@ -283,6 +285,15 @@ export function photoGradeResult(id: string, output: unknown, roles: PhotoRole[]
     };
 }
 
+/** The same grade, held to what the measured borders of its front allow. No measurement changes nothing. */
+export function withCentering<T extends { status: PhotoGradeResult["status"]; psa: number | null; cgc: number | null }>(result: T, borders: Pick<Borders, "leftRight" | "topBottom"> | null): T {
+    const limit = borders ? centeringLimit(borders) : 10;
+    if (limit === 10 || result.status !== "graded") return result;
+    return { ...result, psa: result.psa === null ? null : Math.min(result.psa, limit), cgc: result.cgc === null ? null : Math.min(result.cgc, limit + 0.5) };
+}
+/** Whether a measurement could still lower this grade. Lower ones skip the work. */
+export const centeringMatters = ({ status, psa, cgc }: Pick<PhotoGradeResult, "status" | "psa" | "cgc">) => status === "graded" && ((psa ?? 0) > 8 || (cgc ?? 0) > 8.5);
+
 /** A 10 needs the two lamp photos on the Grade page. Without them the page either asks for them, giving no grade yet,
  * or grades the card as a 9 at most. Every other result, and a caller that made no choice, passes through unchanged. */
 export function withLampRule<T extends Pick<PhotoGradeResult, "status" | "card" | "condition" | "psa" | "cgc" | "summary" | "areas">>(result: T, capture: CaptureHint[] | undefined, choice: LampChoice | null): T {
@@ -318,14 +329,15 @@ const listingGrader = graderFor("verify");
 export const bestDealGrader = graderFor("best-deal");
 /** The Grade page's grader for a listing's photos, paid from the search's own verify budget (call it inside that search's
  * usage context). `front` and `back` are photo numbers in `images`, counted from 1; up to ten others go as close-ups. */
-export async function gradeListingPhotos(images: string[], { front = 1, back = 2, signal, grade = listingGrader }: { front?: number; back?: number; signal?: AbortSignal; grade?: typeof listingGrader } = {}) {
+export async function gradeListingPhotos(images: string[], { front = 1, back = 2, signal, grade = listingGrader, measure = measureCentering }: { front?: number; back?: number; signal?: AbortSignal; grade?: typeof listingGrader; measure?: typeof measureCentering } = {}) {
     if (front === back || !images[front - 1] || !images[back - 1]) throw new PhotoGradeInputError("A listing grade needs a front and a back photo.");
     const ordered = [images[front - 1]!, images[back - 1]!, ...images.filter((_, index) => index !== front - 1 && index !== back - 1)].slice(0, MAX_PHOTOS);
     const roles = ordered.map((_, index): PhotoRole => index === 0 ? "front" : index === 1 ? "back" : "close-up");
     const run = await grade({ images: ordered, roles, notes: null }, signal);
-    const result = photoGradeResult("listing", run.output, roles);
+    const seen = photoGradeResult("listing", run.output, roles);
+    const result = withCentering(seen, centeringMatters(seen) ? await measure(ordered[0]!, seen.card) : null);
     // The same limited reading the result was built from, for callers that keep findings by photo.
     const assessment = result.status !== "graded" ? null
-        : withWearLimits(validateConditionAssessment((run.output as { conditionAssessment: unknown }).conditionAssessment, ordered.length));
+        : { ...withWearLimits(validateConditionAssessment((run.output as { conditionAssessment: unknown }).conditionAssessment, ordered.length)), grade: result.psa, cgcGrade: result.cgc };
     return { ...result, assessment, reused: run.reused };
 }

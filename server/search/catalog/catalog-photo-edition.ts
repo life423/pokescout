@@ -86,15 +86,8 @@ async function askAboutPhoto(bytes: Buffer, kind: string, signal?: AbortSignal):
         ? { firstEditionStamp: output.firstEditionStamp, artworkShadow: output.artworkShadow, copyrightNintendo99: output.copyrightNintendo99 } : null;
 }
 
-const shareReading = createSharedWork();
-/** One look per photo, even when a card's choices, prices and value all ask for it at once. */
-export const readPhoto = (url: string, signal?: AbortSignal): Promise<PhotoReading | null> => shareReading(url, shared => lookAtPhoto(url, shared), signal);
-async function lookAtPhoto(url: string, signal: AbortSignal): Promise<PhotoReading | null> {
-    const saved = await savedReading(url);
-    if (saved) return saved;
-    // Check 5's other answers only need the shape compared, which is free.
-    const earlier = await readSaved(url, 5);
-    if (!earlier && !process.env.OPENAI_API_KEY?.trim()) throw new Error("OPENAI_API_KEY is not set for this server");
+/** A catalog picture's file. Throws when it can't be downloaded or isn't a picture. */
+export async function downloadPhoto(url: string, signal: AbortSignal): Promise<{ bytes: Buffer; kind: "jpeg" | "png" | "webp" }> {
     // Image hosts often redirect to a storage server and label files as generic binary data,
     // so follow secure redirects and read the image type from the file's own first bytes.
     // TCGdex also serves each card at high resolution; small printed marks need it.
@@ -104,6 +97,19 @@ async function lookAtPhoto(url: string, signal: AbortSignal): Promise<PhotoReadi
     if (!bytes.length || bytes.length > 4 * 1024 * 1024) throw new Error("the photo is empty or too large");
     const kind = imageKind(bytes);
     if (!kind) throw new Error(`the download is not a JPEG, PNG or WebP image (${response.headers.get("content-type") ?? "no type"})`);
+    return { bytes, kind };
+}
+
+const shareReading = createSharedWork();
+/** One look per photo, even when a card's choices, prices and value all ask for it at once. */
+export const readPhoto = (url: string, signal?: AbortSignal): Promise<PhotoReading | null> => shareReading(url, shared => lookAtPhoto(url, shared), signal);
+async function lookAtPhoto(url: string, signal: AbortSignal): Promise<PhotoReading | null> {
+    const saved = await savedReading(url);
+    if (saved) return saved;
+    // Check 5's other answers only need the shape compared, which is free.
+    const earlier = await readSaved(url, 5);
+    if (!earlier && !process.env.OPENAI_API_KEY?.trim()) throw new Error("OPENAI_API_KEY is not set for this server");
+    const { bytes, kind } = await downloadPhoto(url, signal);
     const answer = earlier ?? await askAboutPhoto(bytes, kind, signal);
     // Never save an empty answer: it would stick forever. The next search asks again.
     if (!answer) throw new Error("the AI answer was not usable");

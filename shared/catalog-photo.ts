@@ -130,6 +130,11 @@ const inspected: { set: string; tcgdex: string; total: number; unlimited: Record
         "erika's kindness/103": "4ceade4a7884e4eb292070d20340df257b75775915dfc2f0c91897ad751ef2a6",
     } },
 ];
+/** A large scan of an Unlimited Base Set card, or undefined. Some scans above are too small to measure, and TCGdex's show the Shadowless layout. */
+export const unlimitedBaseScan = (set: string, number: string) => {
+    const card = parseInt(number, 10);
+    return /^base(?: set)?$/.test(setKey(set)) && card >= 1 && card <= baseSet.length && card !== 8 ? scanUrl(`base1-${card}u`) : undefined;
+};
 type PhotoCard = { name: string; number: string; set: string };
 /** Catalogs differ on punctuation ("Lt. Surge's"), so a name is compared by its letters and digits. */
 const photoKey = (card: PhotoCard) => [setKey(card.set), card.name.normalize("NFKD").toLowerCase().replace(/[^a-z0-9]+/g, ""), card.number.replace(/^0+(?=\d)/, "")].join("/");

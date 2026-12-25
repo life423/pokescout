@@ -363,7 +363,7 @@ test("a search buys a pack of photo grades; the free search first, then paid one
     assert.equal((await balance.status("a")).paid, 0);
 });
 
-async function server(options: { unlimited?: boolean; answers: unknown[]; email?: string }) {
+async function server(options: { unlimited?: boolean; answers: unknown[]; email?: string; borders?: { leftRight: number; topBottom: number } }) {
     const prior = process.env.POKESCOUT_UNLIMITED_EMAILS;
     process.env.POKESCOUT_UNLIMITED_EMAILS = "owner@example.com";
     const directory = fs.mkdtempSync(path.join(isolatedDataDir, "routes-"));
@@ -378,7 +378,7 @@ async function server(options: { unlimited?: boolean; answers: unknown[]; email?
     const history = savedGrades(path.join(directory, "history"));
     app.use("/api/my-grades", gradeHistoryRoutes(history));
     app.use("/api/photo-grade", photoGradeRoutes({ grade, history, balance, training, required: () => true, daily: async () => ({ committedUsd: 0, limitUsd: 3 }),
-        vpn: async () => false, cost: async () => 0.004 }));
+        vpn: async () => false, cost: async () => 0.004, measure: (async () => options.borders ?? null) as never }));
     const listener = app.listen(0, "127.0.0.1");
     await once(listener, "listening");
     const base = `http://127.0.0.1:${(listener.address() as AddressInfo).port}/api/photo-grade`;
@@ -425,6 +425,14 @@ test("a 10 asks for the lamp photos free, then is graded and charged once with t
         assert.deepEqual([lampLit.body.status, lampLit.body.psa, lampLit.body.savedToGrades], ["graded", 10, true]);
         assert.equal(lampLit.body.allowance.gradesLeft, 9);
         assert.equal(app.calls(), 2);
+    } finally { app.close(); }
+});
+
+test("a front measured clearly off center can't get a 10, and isn't asked for lamp photos it can't use", async () => {
+    const app = await server({ answers: [spotless()], borders: { leftRight: 58.1, topBottom: 51 } });
+    try {
+        const result = await app.post({ photos: { front: jpeg("clean"), back: jpeg("back") }, lamp: "ask" });
+        assert.deepEqual([result.body.status, result.body.psa, result.body.cgc], ["graded", 9, 9.5]);
     } finally { app.close(); }
 });
 
@@ -610,6 +618,15 @@ test("a listing's photos are put in the grader's order, front and back first", a
     assert.deepEqual(sent, { images: ["c", "a", "b", "d"], roles: ["front", "back", "close-up", "close-up"], notes: null });
     assert.deepEqual([result.status, result.psa, result.reused], ["graded", 5, false]);
     await assert.rejects(gradeListingPhotos(["a"], { grade }), PhotoGradeInputError);
+});
+
+test("a listing's measured borders limit its grade, and only a grade they could change is measured", async () => {
+    const measured: string[] = [], measure = async (front: string) => { measured.push(front); return { leftRight: 63, topBottom: 50, left: 2.3, right: 3.9, top: 3.6, bottom: 3.6 }; };
+    const grade = (output: unknown) => async () => ({ output, reused: false, receipt: null });
+    const top = await gradeListingPhotos(["back", "front"], { front: 2, back: 1, grade: grade(spotless()), measure });
+    assert.deepEqual([top.psa, top.cgc, top.assessment!.grade, top.assessment!.cgcGrade], [8, 8.5, 8, 8.5]);
+    assert.equal((await gradeListingPhotos(["front", "back"], { grade: grade(answer()), measure })).psa, 5);
+    assert.deepEqual(measured, ["front"]);
 });
 
 test("one area holds the grade back only when its wear is the worst and more than a tiny flaw", () => {

@@ -13,7 +13,8 @@ import { createVpnCheck } from "../accounts/vpn-check.ts";
 import { cookieValue, DEVICE_COOKIE } from "../accounts/cookies.ts";
 import type { Account } from "../accounts/users.ts";
 import { LAMP_CHOICES, parseCorrection, type LampChoice, type PhotoGradeAllowance, type PhotoGradeResult } from "../../shared/photo-grade.ts";
-import { createPhotoGrader, parsePhotos, photoGradeResult, PhotoGradeInputError, validPhotoGradeOutput, withLampRule, type CardPhotos } from "./photo-grade.ts";
+import { createPhotoGrader, parsePhotos, centeringMatters, photoGradeResult, PhotoGradeInputError, validPhotoGradeOutput, withCentering, withLampRule, type CardPhotos } from "./photo-grade.ts";
+import { measureCentering } from "./centering.ts";
 import { sha256 } from "../ai/grade-store.ts";
 import { createTrainingData, type TrainingData } from "./training-data.ts";
 
@@ -40,6 +41,7 @@ interface Dependencies {
     daily: () => Promise<{ committedUsd: number; limitUsd: number }>;
     vpn: (ip: string | null | undefined) => Promise<boolean>;
     cost: (gradeId: string) => Promise<number>;
+    measure: typeof measureCentering;
 }
 
 const MAX_WAITING = 1000;
@@ -48,7 +50,7 @@ const NEXT_FREE = "Your next free search, worth a new pack of photo grades, is r
 export function photoGradeRoutes(overrides: Partial<Dependencies> = {}) {
     const deps: Dependencies = {
         grade: createPhotoGrader(), history: savedGrades(), balance: createBalanceStore(), training: createTrainingData(),
-        required: () => true, daily: aiSpending.sharedDailyBudget, vpn: createVpnCheck(),
+        measure: measureCentering, required: () => true, daily: aiSpending.sharedDailyBudget, vpn: createVpnCheck(),
         cost: async gradeId => (await aiSpending.summary(gradeId)).committedUsd, ...overrides,
     };
     const router = Router();
@@ -109,7 +111,8 @@ export function photoGradeRoutes(overrides: Partial<Dependencies> = {}) {
             const run = await withAiUsageContext({ searchId: freshId }, () => deps.grade(photos, abort.signal));
             const waitingKey = sha256(JSON.stringify([user.id, photos])), held = run.reused ? waiting.get(waitingKey) : undefined;
             const id = held?.id ?? freshId;
-            const full = photoGradeResult(id, run.output, photos.roles), shown = withLampRule(full, photos.capture, lamp);
+            const seen = photoGradeResult(id, run.output, photos.roles);
+            const full = withCentering(seen, centeringMatters(seen) ? await deps.measure(photos.images[0]!, seen.card) : null), shown = withLampRule(full, photos.capture, lamp);
             const reused = run.reused && !held;
             if (shown.status !== "lamp") waiting.delete(waitingKey);
             if (shown.status === "graded" && !reused && !user.unlimited) {
