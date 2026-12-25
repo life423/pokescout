@@ -18,8 +18,9 @@ import { normalizeSavedCondition, readReviewContext, saveReviewContext } from ".
 // The cheap full check settles which card a copy is, but its grade hardly tells a clean copy from a worn one. The Grade
 // page's stronger AI then grades the copies that could still change the picks (grade-need.ts), and its grade decides.
 
-/** A grade sets aside several times its cost while it runs, so only a few overlap. */
-export const STRONG_GRADE_WORKERS = 10;
+/** A grade sets aside several times its cost while it runs, and the more run at once, the more are paid for after one of them
+ * has settled the matter. In saved searches 6 cost a tenth less than 10. */
+export const STRONG_GRADE_WORKERS = 6;
 
 /** Damage that a photo grade doesn't look for by name. It keeps a copy out, whatever its grade. */
 export const sellerNamesDamage = (notes: readonly string[]) =>
@@ -150,7 +151,7 @@ export async function strongLook(review: ListingReview, searchId: string, signal
             // The first grade is paid for and still stands. Only broken accounting stops the work; a cost limit stops the next copy.
             signal.throwIfAborted();
             if (aiSpendingFailure(error)?.code === "AI_ACCOUNTING") throw error;
-            console.warn("strong-grade-close-ups-failed", { searchId, listingId, error: error instanceof Error ? error.name : "unknown" });
+            console.warn("strong-grade-close-ups-failed", { searchId, listingId, error: error instanceof Error ? `${error.name}: ${error.message}`.slice(0, 200) : "unknown" });
         }
     }
     if (unseen()) return { photos, status: "unseen-wear" };

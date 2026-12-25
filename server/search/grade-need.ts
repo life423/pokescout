@@ -6,15 +6,16 @@ import { sellerSaysOutside, sellerSaysWithin } from "./strong-grade.ts";
 // Which copies need the stronger AI's grade. There is no fixed number: a copy is graded while its grade could still change
 // what the buyer is shown, and left alone once cheaper graded copies already match the best it could turn out to be.
 
-/** Clean copies that settle a dearer one sold as clean. Two, because a strong grade can be wrong or its offer gone.
- * One settles any other copy: a second bought more grades in saved searches but no better picks. */
-export const CLEAN_COPIES_NEEDED = 2;
 /** The picks shown. Until this many graded copies can be shown, any copy that could be one of them matters. */
 export const PICKS_WANTED = 5;
 /** The most one step of condition is worth in the final ranking (raw-rank.ts), so a dearer copy that only might be cleaner stops mattering there. */
 export const STEP_PREMIUM = 1.6;
 /** After this many copies in a row that only might have been better and weren't, the search stops looking for one among the rest. */
 export const DRY_STREAK = 12;
+
+/** An unlabelled copy whose first grade is this low has never earned a strong grade of 5 or more: 0 of 24 graded both ways.
+ * At WORN_GRADE it is graded only to fill up the picks, and at PLAYED_GRADE it counts as a played copy at best. */
+const WORN_GRADE = 3, PLAYED_GRADE = 4;
 
 /** 3 near mint or better, 2 lightly played, 1 played, 0 heavily worn or damaged. */
 export type Level = 0 | 1 | 2 | 3;
@@ -40,7 +41,7 @@ export interface Rival { cents: number; level: Level | null; weight: number }
 export const onlyOneCondition = (criteria: Pick<CardSearchRequest, "condition">) =>
     !["any", "exclude-damaged", "lightly-played-or-better", "moderately-played-or-better"].includes(criteria.condition ?? "any");
 
-/** What a copy could turn out to be, from its title and, once there is one, its full check. The first grade only ever adds hope. */
+/** What a copy could turn out to be, from its title and, once there is one, its full check. */
 export function prospect(listing: Pick<SearchListing, "title" | "condition">, cents: number, criteria: Pick<CardSearchRequest, "condition">, review?: ListingReview): Prospect {
     const { title, condition } = listing, lastResort = sellerSaysOutside(title, condition, criteria);
     if (onlyOneCondition(criteria)) {
@@ -51,8 +52,12 @@ export function prospect(listing: Pick<SearchListing, "title" | "condition">, ce
     const ceiling = sellerCeiling(title, condition);
     if (ceiling) return { cents, best: ceiling === "damaged" ? 0 : 1, claimed: false, lastResort: lastResort || ceiling === "damaged", longShot: false, rivals: 1 };
     const claimed = sellerSaysWithin(title, condition, { condition: "near-mint" });
-    const first = review?.conditionAssessment?.grade ?? 0;
-    return { cents, best: claimed || first >= 7 ? 3 : 2, claimed, lastResort, longShot: false, rivals: claimed ? CLEAN_COPIES_NEEDED : 1 };
+    const first = review?.conditionAssessment?.grade;
+    if (!claimed && first && first <= PLAYED_GRADE) {
+        const worn = first <= WORN_GRADE;
+        return { cents, best: worn ? 0 : 1, claimed, lastResort: lastResort || worn, longShot: false, rivals: 1 };
+    }
+    return { cents, best: claimed || (first ?? 0) >= 7 ? 3 : 2, claimed, lastResort, longShot: false, rivals: 1 };
 }
 
 /** Whether a graded copy counts toward the dry streak: true for a miss, false for a find, null when its title already said what to expect. */

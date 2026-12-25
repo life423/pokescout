@@ -16,11 +16,21 @@ test("a title sets how good a copy could be, and eBay's own condition field neve
     assert.equal(copy("Damaged", 50).lastResort, true);
 });
 
-test("a clean copy matters at any price until two clean ones cost no more", () => {
+test("a clean copy matters at any price until a clean one costs no more", () => {
     assert.equal(settled(copy("NM", 225), cheapWorn), false);
-    assert.equal(settled(copy("NM", 225), [...cheapWorn, graded(200, 3)]), false, "one strong grade may be wrong");
-    assert.equal(settled(copy("NM", 225), [...cheapWorn, graded(200, 3), graded(210, 3)]), true);
-    assert.equal(settled(copy("NM", 225), [...cheapWorn, graded(200, 3), graded(240, 3)]), false, "a dearer one settles nothing");
+    assert.equal(settled(copy("NM", 225), [...cheapWorn, graded(200, 3)]), true);
+    assert.equal(settled(copy("NM", 225), [...cheapWorn, graded(240, 3)]), false, "a dearer one settles nothing");
+});
+
+test("an unlabelled copy with a low first grade can only be a played pick or fill up the picks", () => {
+    const first = (grade: number, title = "", criteria: Parameters<typeof prospect>[2] = any) => prospect({ title: `Pichu 12/111 Neo Genesis ${title}`, condition: "" }, 6000, criteria,
+        { conditionAssessment: { grade } } as Parameters<typeof prospect>[3]);
+    assert.deepEqual([3, 4, 5, 7].map(grade => [first(grade).best, first(grade).lastResort]), [[0, true], [1, false], [2, false], [3, false]]);
+    assert.deepEqual([first(3, "NM").best, first(3, "NM").lastResort], [3, false], "the seller's title outweighs the first grade");
+    assert.equal(first(2, "", nearMint).lastResort, false, "a search for one condition keeps its own order");
+    assert.equal(settled(first(3), cheapWorn), true);
+    assert.equal(settled(first(3), cheapWorn.slice(0, 4)), false, "still graded when fewer than five can be shown");
+    assert.equal(settled(first(4), cheapWorn), false, "a played copy matters while it is the cheapest");
 });
 
 test("a copy that only might be cleaner stops mattering at the most a condition step is worth", () => {
