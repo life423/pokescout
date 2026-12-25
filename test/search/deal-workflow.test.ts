@@ -1548,6 +1548,18 @@ test("copies with no delivery cost are checked last, and only those that could s
     assert.deepEqual(dear.filter(row => deep.has(row.id)).length, 0, "the dearer ones get no full check");
 });
 
+test("delivery lookups stop once the copies already looked up settle the rest", async () => {
+    // Suicune 14/64, December 24: all 14 lookups were spent before any of those copies was graded.
+    const f = harness(Array.from({ length: 30 }, () => card())), criteria = exact(card());
+    f.rows.forEach((row, i) => { row.price = row.total = 100 + 20 * i; });
+    const lookups = undelivered(f);
+    const asked = regraded(f, f.rows.map(() => ["lightly-played", 6]), criteria);
+    const outcome = await runDealWorkflow(f.data, criteria, f.services, f.events, new AbortController().signal);
+    assert.deepEqual([...lookups].sort(), f.rows.slice(0, 8).map(row => row.id).sort(), "two groups of four show five picks");
+    assert.ok(f.rows.slice(0, 5).every(row => asked.includes(row.id)));
+    assert.equal(outcome.evaluation!.recommendations.length > 0, true);
+});
+
 test("a copy that cheaper graded copies have settled spends no lookup", async () => {
     const f = harness(Array.from({ length: 21 }, () => card()));
     f.rows.forEach((row, i) => { row.price = row.total = 100 + i; });

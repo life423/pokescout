@@ -356,6 +356,8 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
                     events.reviewed(row.id, reviews[row.id]!, metrics.recovered);
                 } catch (error) { failed(row, error, metrics.recovered); }
             }));
+            // Their grades may settle the copies still waiting, so the few lookups go to those that can yet change the picks.
+            await finishGrades();
         }
     };
     const assess = async (queue: SearchListing[], quiet = false) => {
