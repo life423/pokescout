@@ -102,6 +102,8 @@
 /* The chart, on its own panel. What outlines its labels and dots is the panel's color. */
 .graph { --chart-ground: var(--surface-panel); margin: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); padding: var(--space-5); border-radius: var(--radius-card); background: var(--chart-ground); }
 @container (max-width: 30rem) { .graph { padding: var(--space-4) var(--space-3); } }
+/* The narrowest phones: slimmer sides keep the title on one line, and the sentence always has room for two, so nothing moves between charts. */
+@container (max-width: 21rem) { .graph { padding-inline: var(--space-2); } .graph .sentence { min-height: 3em; } }
 .graphHead { display: grid; gap: var(--space-2); }
 .graphHead figcaption { font-weight: 700; font-size: var(--text-md); }
 .graphControls { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-3); }
