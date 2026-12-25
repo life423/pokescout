@@ -23,7 +23,8 @@ const MARKET_LEVEL: Record<ConditionCode, number> = { NM: 0.98, LP: 0.91, MP: 1.
 
 /** What a copy in each condition sells for as a share of a Near Mint one, measured on past sales. */
 const CONDITION_STEP: Record<ConditionCode, number> = { NM: 1, LP: 0.68, MP: 0.52, HP: 0.38, DMG: 0.29 };
-/** A condition says something about the ones beside it once this many of its copies sold in this many days. */
+/** A condition says something about the ones beside it once this many of its copies sold in this many days. With none that
+ * recent, the older sales its own price rests on speak too, but only where there is no market price. */
 const NEARBY_SALES = 3, NEARBY_DAYS = 60;
 /** A market price more than this many times off what the nearby conditions say is a wrong listing, not a price. */
 const NEARBY_WRONG = 2.5;
@@ -32,16 +33,17 @@ const NEARBY_WRONG = 2.5;
  * when none has. `salesOf` gives a condition's own counted sales. */
 export function nearbyPrice(condition: ConditionCode, salesOf: (condition: ConditionCode) => readonly CheckedSale[], day: string): NearbyPrice | null {
     const place = CONDITION_CODES.indexOf(condition), away = (code: ConditionCode) => Math.abs(CONDITION_CODES.indexOf(code) - place);
-    const found = CONDITION_CODES.filter(code => code !== condition)
+    const within = (days: number) => CONDITION_CODES.filter(code => code !== condition)
         // Two as near as each other: the more worn one first.
         .sort((a, b) => away(a) - away(b) || CONDITION_CODES.indexOf(b) - CONDITION_CODES.indexOf(a))
         .flatMap(code => {
-            const recent = salesOf(code).filter(sale => sale.soldOn <= day && daysBetween(sale.soldOn, day) <= NEARBY_DAYS);
+            const recent = salesOf(code).filter(sale => sale.soldOn <= day && daysBetween(sale.soldOn, day) <= days);
             const price = recent.length >= NEARBY_SALES ? pokescoutPrice({ kind: "raw", condition: code }, recent, day, null) : null;
-            return price ? [{ condition: code, sales: price.salesUsed, price: price.price * CONDITION_STEP[condition] / CONDITION_STEP[code] }] : [];
+            return price ? [{ condition: code, sales: price.salesUsed, lastSale: price.lastSale!, price: price.price * CONDITION_STEP[condition] / CONDITION_STEP[code] }] : [];
         }).slice(0, 2);
+    const recent = within(NEARBY_DAYS), found = recent.length ? recent : within(Infinity);
     if (!found.length) return null;
-    return { price: Math.exp(found.reduce((sum, item) => sum + Math.log(item.price), 0) / found.length), from: found.map(({ condition: code, sales }) => ({ condition: code, sales })) };
+    return { lastSale: found.map(item => item.lastSale).sort().at(-1)!, price: Math.exp(found.reduce((sum, item) => sum + Math.log(item.price), 0) / found.length), from: found.map(({ condition: code, sales }) => ({ condition: code, sales })) };
 }
 
 /** Counted sales by how they sold. An accepted offer was a Buy It Now listing; a sale of unknown kind is in neither. */
@@ -58,7 +60,7 @@ export function pokescoutPrice(target: ValueTarget, counted: readonly CheckedSal
     const known = counted.filter(sale => sale.soldOn <= day), { auction, fixed } = salesByType(known);
     const own = fixed.length >= KIND_SALES ? fixed : known, sold = priceOn(own, day);
     const listed = target.kind === "raw" && market !== null && Number.isFinite(market) && market > 0 ? market * MARKET_LEVEL[target.condition as ConditionCode] : null;
-    const beside = target.kind === "raw" && nearby && (listed === null || Math.max(listed / nearby.price, nearby.price / listed) > NEARBY_WRONG) ? nearby : null;
+    const beside = target.kind === "raw" && nearby && (listed === null || daysBetween(nearby.lastSale, day) <= NEARBY_DAYS && Math.max(listed / nearby.price, nearby.price / listed) > NEARBY_WRONG) ? nearby : null;
     const level = beside ? beside.price : listed;
     if (!sold && level === null) return null;
     const count = sold?.count ?? 0;

@@ -128,7 +128,7 @@ export interface PokescoutPrice {
     nearby?: NearbyPrice;
 }
 /** What one condition should sell for, going by the conditions beside it. */
-export interface NearbyPrice { price: number; from: { condition: ConditionCode; sales: number }[] }
+export interface NearbyPrice { price: number; lastSale: string; from: { condition: ConditionCode; sales: number }[] }
 
 export interface CardValue {
     /** Absent for any condition, and null when nothing has sold and no market price is known. */

@@ -31,7 +31,7 @@ test("a price moved to keep the conditions in order moves its earlier days as mu
 });
 
 test("a price worked out from nearby conditions moves the way the market price moved", () => {
-    const today = pokescoutPrice(lp, [], date(3), null, { price: 90, from: [{ condition: "MP", sales: 4 }] })!;
+    const today = pokescoutPrice(lp, [], date(3), null, { price: 90, lastSale: date(3), from: [{ condition: "MP", sales: 4 }] })!;
     const tcgplayer = [{ date: date(1), price: 50 }, { date: date(2), price: 80 }, { date: date(3), price: 100 }];
     assert.deepEqual(pokescoutLine(lp, [], today, tcgplayer, days(1, 3)).map(day => [day.price, day.basis]), [[45, "nearby"], [72, "nearby"], [90, "nearby"]]);
 });
@@ -52,7 +52,7 @@ test("what a price rests on is said in words", () => {
     assert.equal(basisText({ basis: "all-sales", salesUsed: 3, lastSale: date(2) }, value => value.slice(5), "TCGplayer's price"), "3 eBay sales and TCGplayer's price · newest 12-02");
     assert.equal(text("market", 0, null), "TCGplayer market price, no sales yet");
     assert.equal(basisText({ basis: "nearby", salesUsed: 0, lastSale: null }, value => value), "Nearby conditions, no sales yet");
-    assert.equal(nearbyText({ price: 1, from: [{ condition: "LP", sales: 15 }, { condition: "MP", sales: 9 }] }), "15 Lightly Played and 9 Moderately Played sales");
+    assert.equal(nearbyText({ price: 1, lastSale: date(3), from: [{ condition: "LP", sales: 15 }, { condition: "MP", sales: 9 }] }), "15 Lightly Played and 9 Moderately Played sales");
 });
 
 test("line names never overlap or leave the plot", () => {
