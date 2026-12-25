@@ -17,7 +17,7 @@ export function SampleCamera({ look, view, onPhoto, onSkip, onBack }: AddPhoto &
     return <div className={camera.overlay} role="dialog" aria-modal="true" aria-label="Take a photo"><div className={camera.screen}>
         <header className={camera.top}>
             <button type="button" className={camera.round} onClick={onBack} aria-label="Back"><BackIcon /></button>
-            <p className={camera.title}>{look.place}</p><span className={camera.spacer} />
+            <p className={camera.title}>{look.ask ?? look.place}</p><span className={camera.spacer} />
         </header>
         <div className={camera.viewfinder} ref={box}>
             <img src={view} alt="" style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover" }} />

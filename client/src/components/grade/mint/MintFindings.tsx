@@ -1,6 +1,7 @@
 import styles from "./MintCheck.module.css";
 
-export interface MintFinding { photo: string; place: string; found: string; wear: boolean; /** Where the flaw is in the photo, so a crop keeps it in view. */ focus?: string }
+export interface MintFinding { photo: string; place: string; found: string; wear: boolean; /** Where the flaw is in the photo, so a crop keeps it in view. */ focus?: string;
+    /** Where it is on the card, to mark it there. */ side?: "front" | "back"; at?: { x: number; y: number } }
 
 /** After the final look: what each new photo showed, next to the grade it led to. */
 export function MintFindings({ title, summary, findings }: { title: string; summary: string; findings: readonly MintFinding[] }) {

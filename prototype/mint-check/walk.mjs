@@ -6,7 +6,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { chromium } from "playwright-core";
 
-const [, , page_, out, only] = process.argv, SIZES = [[360, 740], [390, 844], [820, 1180], [1440, 900], [2560, 1300]].filter(([width]) => !only || width === Number(only));
+const [, , page_, out, only] = process.argv, SIZES = [[360, 740], [390, 844], [820, 1180], [1440, 900], [1920, 960], [2560, 1300]].filter(([width]) => !only || width === Number(only));
 await mkdir(out, { recursive: true });
 const browser = await chromium.launch({ channel: "chrome", args: ["--disable-gpu"] });
 for (const [width, height] of SIZES) {
@@ -20,10 +20,10 @@ for (const [width, height] of SIZES) {
         const bad = await page.evaluate(() => {
             const open = document.querySelector("[role=dialog]"), scope = open ?? document;
             const wide = document.documentElement.scrollWidth > innerWidth + 1 ? ["page is wider than the screen"] : [];
-            for (const control of scope.querySelectorAll("button, h2")) {
+            for (const control of scope.querySelectorAll("button, h2, textarea")) {
                 const box = control.getBoundingClientRect(), name = control.textContent || control.getAttribute("aria-label");
                 if (!box.width) continue;
-                if (control.tagName === "BUTTON" && box.height < 44) wide.push(`small: ${name} ${box.height}`);
+                if (control.tagName !== "H2" && box.height < 44) wide.push(`small: ${name} ${box.height}`);
                 if (box.left < -1 || box.right > innerWidth + 1) wide.push(`off side: ${name}`);
                 if (open && (box.bottom > innerHeight + 1 || box.top < -1)) wide.push(`off screen: ${name}`);
                 if (control.scrollWidth > control.clientWidth + 1 && !control.querySelector("img")) wide.push(`cut: ${name}`);
@@ -36,43 +36,68 @@ for (const [width, height] of SIZES) {
     const add = async () => { await button(phone ? "Take the photo" : "Choose a photo").click(); };
     const open = async card => { await page.goto("about:blank"); await page.goto(`${pathToFileURL(page_)}#${card}`); await page.waitForTimeout(300); };
 
+    const see = name => page.getByRole("heading", { name, exact: true }).waitFor();
+    const nothingElse = async () => { await see("Anything else you've noticed?"); await button("Nothing to add").click(); };
+    // On a phone and a tablet, typing about one spot is behind a link; a large screen always has the box.
+    const type = async text => { if (width < 1100) await button("Type what you see").click(); await page.getByRole("textbox").fill(text); };
+    const pick = async name => { await button(name).click(); await page.waitForTimeout(450); };
+
     await open("ninetales"); await shot("01-worn-card-nothing-extra", { full: true });
     assert.equal(await page.getByText("could be mint").count(), 0);
     await open("raichu"); await shot("02-could-be-mint", { full: true });
     await button("Check if it's mint").click(); await shot("03-loading", { settle: 350 });
-    await page.getByRole("heading", { name: "Do you see white on this corner?" }).waitFor(); await shot("04-whole-card", { settle: 150 }); await shot("05-question", { settle: 1500 });
+    await see("Do you see white on this corner?"); await shot("04-whole-card", { settle: 150 }); await shot("05-question", { settle: 1500 });
     await button("Yes").click(); await shot("06-close-up");
     await add(); if (!phone) await shot("07-checking-photo", { settle: 250 });
-    await page.getByRole("heading", { name: "Any white along this edge?" }).waitFor(); await button("Not sure").click(); await page.waitForTimeout(400); await add();
-    await page.getByRole("heading", { name: "Is there a scratch by the tail?" }).waitFor(); await shot("08-holo-question", { settle: 1500 });
-    await button("Yes").click(); await page.waitForTimeout(400); await add();
-    await page.getByRole("heading", { name: "This one came out blurry" }).waitFor(); await shot("09-poor-photo");
+    await see("Any white along this edge?"); await pick("Not sure"); await add();
+    await see("Is there a scratch by the tail?"); await shot("08-holo-question", { settle: 1500 });
+    await pick("Yes"); await add();
+    await see("This one came out blurry"); await shot("09-poor-photo");
     await button(phone ? "Take it again" : "Choose another photo").click(); if (phone) { await page.waitForTimeout(300); await add(); }
-    await page.getByRole("heading", { name: "Taking the final look…" }).waitFor(); await shot("10-final-look", { settle: 500 });
-    await page.getByRole("heading", { name: "Near mint, not mint" }).waitFor(); await shot("11-result-not-mint", { full: true });
+    await see("Anything else you've noticed?"); await shot("19-anything-else"); await nothingElse();
+    await see("Taking the final look…"); await shot("10-final-look", { settle: 500 });
+    await see("Near mint, not mint"); await shot("11-result-not-mint", { full: true });
 
+    // Nothing typed and nothing seen: no photo is ever asked for.
     await open("raichu"); await button("Check if it's mint").click();
-    for (const _ of [1, 2, 3]) { await button("No").click(); await page.waitForTimeout(500); }
-    await page.getByRole("heading", { name: "Your grade stays the same" }).waitFor(); await shot("12-no-flaws-seen", { full: true });
+    for (const question of ["Do you see white on this corner?", "Any white along this edge?", "Is there a scratch by the tail?"]) { await see(question); await pick("No"); }
+    await nothingElse(); await see("Your grade stays the same"); await shot("12-no-flaws-seen", { full: true });
+
+    // Typed, but nothing a photo would show: still none.
+    await open("raichu"); await button("Check if it's mint").click();
+    for (const question of ["Do you see white on this corner?", "Any white along this edge?", "Is there a scratch by the tail?"]) { await see(question); await pick("No"); }
+    await see("Anything else you've noticed?"); await page.getByRole("textbox").fill("I bought it from my cousin"); await button("Add this").click();
+    await see("Your grade stays the same");
+
+    // Typed about one spot: the photo that shows it comes next. Typed at the end: sun, then zoom.
+    await open("raichu"); await button("Check if it's mint").click(); await see("Do you see white on this corner?");
+    await type("A tiny white speck right on the corner"); await shot("20-typed-about-spot"); await button("Add this").click(); await shot("21-reading-note", { settle: 300 });
+    await page.getByText("Take one zoomed in").waitFor(); await shot("22-zoom-from-note", { settle: 1400 }); await add();
+    for (const question of ["Any white along this edge?", "Is there a scratch by the tail?"]) { await see(question); await pick("No"); }
+    await see("Anything else you've noticed?"); await page.getByLabel("Drop the connection once").evaluate(box => box.click());
+    await page.getByRole("textbox").fill("A faint scratch by the tail when I tilt it"); await shot("23-typed-at-the-end"); await button("Add this").click();
+    await see("Your note didn't send"); await shot("24-note-error"); await button("Try again").click();
+    await page.getByText("Take one in bright sun").waitFor(); await shot("25-sun-from-note", { settle: 1400 }); await add();
+    await page.getByText("Now one zoomed in").waitFor(); await page.waitForTimeout(500); await add();
+    await see("Near mint, not mint"); await shot("26-result-after-notes", { full: true });
 
     await open("raichu"); await page.getByLabel("Drop the connection once").check(); await button("Check if it's mint").click();
-    await page.getByRole("heading", { name: "The questions didn't load" }).waitFor(); await shot("13-questions-error"); await button("Try again").click();
-    await button("Yes").click(); await page.waitForTimeout(400); await button(phone ? "Skip" : "Skip this spot").click(); await page.getByRole("heading", { name: "Any white along this edge?" }).waitFor();
+    await see("The questions didn't load"); await shot("13-questions-error"); await button("Try again").click();
+    await pick("Yes"); await button(phone ? "Skip" : "Skip this spot").click(); await see("Any white along this edge?");
     await button("Stop, keep PSA 8").click(); await button("Keep checking").waitFor(); await shot("14-stopped-partway", { full: true });
-    await page.getByLabel("Drop the connection once").check(); await button("Keep checking").click(); await button("Yes").click(); await page.waitForTimeout(400); await add();
-    await page.getByRole("heading", { name: "Is there a scratch by the tail?" }).waitFor(); await button("No").click();
-    await page.getByRole("heading", { name: "The final look didn't finish" }).waitFor(); await shot("18-final-look-error"); await button("Try again").click();
-    await page.getByRole("heading", { name: "Near mint, not mint" }).waitFor();
+    await button("Keep checking").click(); await pick("Yes"); await add();
+    await see("Is there a scratch by the tail?"); await pick("No"); await see("Anything else you've noticed?");
+    await page.getByLabel("Drop the connection once").evaluate(box => box.click()); await nothingElse();
+    await see("The final look didn't finish"); await shot("18-final-look-error"); await button("Try again").click(); await see("Near mint, not mint");
 
-    await open("blastoise"); await button("Check if it's mint").click(); await button("No").click(); await page.waitForTimeout(500);
-    await page.getByRole("heading", { name: "Do you see a thin line in the holo?" }).waitFor(); await button("No").click(); await page.waitForTimeout(500);
-    await shot("15-lamp-photo"); await add(); await page.waitForTimeout(1500); await add();
-    await page.getByRole("heading", { name: "It's mint" }).waitFor(); await shot("16-result-mint", { full: true });
-    await button("Grade another card").click(); await page.getByLabel("Drop the connection once").check(); await button("Check if it's mint").click();
-    await page.getByRole("heading", { name: "The questions didn't load" }).waitFor(); await button("Try again").click(); await button("Not sure").click(); await page.waitForTimeout(400); await add();
-    await page.getByRole("heading", { name: "Do you see a thin line in the holo?" }).waitFor(); await button("No").click(); await page.waitForTimeout(600);
-    await button(phone ? "Skip" : "Skip this spot").click(); await page.waitForTimeout(600); await button(phone ? "Skip" : "Skip this spot").click();
-    await page.getByRole("heading", { name: "Your grade stays the same" }).waitFor(); await shot("17-lamp-skipped", { full: true });
+    await open("blastoise"); await button("Check if it's mint").click(); await pick("No");
+    await see("Do you see a thin line in the holo?"); await pick("No");
+    await shot("15-lamp-photo"); await add(); await page.waitForTimeout(1500); await add(); await nothingElse();
+    await see("It's mint"); await shot("16-result-mint", { full: true });
+    await button("Grade another card").click(); await button("Check if it's mint").click(); await pick("No");
+    await see("Do you see a thin line in the holo?"); await pick("No");
+    for (const _ of [1, 2]) { await page.waitForTimeout(500); await page.getByRole("button", { name: /^Skip/ }).click(); }
+    await nothingElse(); await see("Your grade stays the same"); await shot("17-lamp-skipped", { full: true });
     assert.deepEqual(errors, [], `errors at ${width}`);
     console.log(width, "ok");
     await context.close();
