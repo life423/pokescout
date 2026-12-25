@@ -172,6 +172,17 @@ test("the verified deal is the most chromatic color in the interface", () => {
     }
 });
 
+test("the words on Find's best deal read where its panel is greenest", () => {
+    const css = fs.readFileSync(path.join(root, "client/src/components/find/CardsToBeat.module.css"), "utf8");
+    const share = css.match(/\.spot\[data-won\] \{[^}]*color-mix\(in oklab, var\(--deal-fill\) (\d+)%, var\(--surface\)\)/);
+    assert.ok(share, "the crowned spot is tinted with the deal color");
+    const greenest = mix("deal-fill", Number(share[1]), "surface");
+    for (const text of ["text", "text-soft", "quiet-action", "link", "deal"]) {
+        assert.ok(wcag(text, greenest) >= 4.5, `--${text}: WCAG ${wcag(text, greenest).toFixed(2)}`);
+        assert.ok(apca(text, greenest) >= 60, `--${text}: APCA Lc ${apca(text, greenest).toFixed(1)}`);
+    }
+});
+
 test("neutrals share one hue and step up in lightness", () => {
     const steps = ["surface-image", "bg", "surface-panel", "surface", "surface-raised", "surface-hover"].map(lch);
     for (let i = 1; i < steps.length; i++) assert.ok(steps[i][0] > steps[i - 1][0], "each surface is lighter than the one beneath it");

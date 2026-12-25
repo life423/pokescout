@@ -47,7 +47,8 @@
 .spot[data-beaten] img[data-lead] { filter: brightness(.55) saturate(.6); }
 .spot[data-beaten] .price { color: var(--quiet-action); }
 
-.spot[data-won] { translate: 0 -8px; background: var(--surface-raised); box-shadow: inset 0 0 0 2px var(--deal), 0 26px 60px -14px color-mix(in oklch, var(--deal) 45%, transparent); }
+.spot[data-won] { translate: 0 -8px; background: linear-gradient(100deg, var(--surface-raised) 30%, color-mix(in oklab, var(--deal-fill) 70%, var(--surface))); box-shadow: inset 0 0 0 1.5px var(--deal-edge), 0 24px 60px -26px var(--deal-glow); }
+.spot[data-won] .price { color: var(--deal); }
 .spot[data-won] img[data-lead] { padding: 3px; background: var(--foil); }
 .crown { position: absolute; z-index: 12; top: -13px; left: 20px; padding: 4px 12px; border-radius: var(--radius-pill); background: var(--deal); color: var(--on-deal); font-size: var(--text-sm); font-weight: 750; white-space: nowrap; animation: crown 560ms cubic-bezier(.2, 1.5, .4, 1) 260ms both; }
 @keyframes crown { from { opacity: 0; transform: translateY(14px) scale(.6); } }

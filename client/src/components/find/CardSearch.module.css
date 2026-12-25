@@ -73,7 +73,7 @@
 /* Room for the price lookup while its prices load, so the page below moves once. */
 .lookupRoom { min-height: 38rem; }
 .artGlowDim { opacity: .2; }
-.matched { color: var(--text-muted); font-size: var(--text-xs); font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+.matched { color: var(--section-find); font-size: var(--text-xs); font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
 .yourCardInfo h3 { margin-top: 6px; font-size: 2.25rem; line-height: 1.05; font-weight: 800; letter-spacing: -.03em; overflow-wrap: anywhere; }
 .yourCardInfo h3:focus { outline: none; }
 .specs { margin: 18px 0 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr)); border-block: 1px solid var(--border-soft); }
@@ -236,12 +236,14 @@
 .summaryStages[data-done] i:nth-child(2) { background: var(--stage-search); }
 .summaryStages[data-done] i:nth-child(3) { background: var(--stage-confirm); }
 .summaryStages[data-done] i:nth-child(4) { background: var(--stage-condition); }
-.summaryStages[data-success] i:nth-child(5) { background: var(--section-find); }
+/* A finished search ends in the best deal's own color. */
+.summaryStages[data-success] i:nth-child(n) { background: var(--deal-edge); }
+.summaryStages[data-success] i:nth-child(5) { background: var(--deal); }
 .summaryStages[data-success] + .summaryText strong::before { content: "✓ "; }
 .summaryText { display: flex; flex-direction: column; gap: 4px; }
 .summaryText strong { font-size: var(--text-md); font-weight: 700; }
 .summaryText p { color: var(--text-soft); font-size: var(--text-sm); line-height: 1.5; }
-.summaryText .summaryBest { color: var(--section-value); font-weight: 650; }
+.summaryText .summaryBest { color: var(--deal); font-weight: 750; }
 .summaryAdmin { padding-top: var(--space-3); border-top: 1px solid var(--border-soft); color: var(--text-muted); font-size: var(--text-xs); }
 .summaryAdmin span { display: flex; justify-content: space-between; color: var(--text-soft); font-weight: 600; }
 .summaryAdmin em { font-style: normal; color: var(--text-muted); font-weight: 500; }

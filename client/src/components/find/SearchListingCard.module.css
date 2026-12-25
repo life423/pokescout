@@ -1,5 +1,5 @@
 .card { min-width: 0; overflow: hidden; border-radius: var(--radius-card); background: var(--layer-2); box-shadow: var(--elev-2); }
-.best { background: var(--layer-3); box-shadow: var(--elev-3), inset 0 0 0 1px color-mix(in oklch, var(--foil-mint) 45%, transparent); border-radius: 22px; }
+.best { background: var(--layer-3); box-shadow: inset 0 0 0 1.5px var(--deal-edge), inset 0 1px 0 var(--sheen), 0 28px 80px -30px var(--deal-glow); border-radius: 22px; }
 .bestBadge { display: inline-flex; align-items: center; gap: 6px; margin: 0 0 var(--space-2); padding: 5px 12px 5px 9px; border-radius: var(--radius-pill);
     background: color-mix(in oklch, var(--deal) 14%, transparent); color: var(--deal); font-size: var(--text-sm); font-weight: 750; }
 .conditionHeadline { margin: var(--space-1) 0 0; color: var(--text); font-size: clamp(1.375rem, 2.4vw, 1.875rem); font-weight: 750; line-height: 1.15; letter-spacing: -.02em; }
@@ -82,6 +82,17 @@ p.questions { padding-left: 0; }
 .totalLabel, .breakdown, .tax { color: var(--text-muted); font-size: var(--text-xs); }
 .total { font-size: var(--text-xl); font-weight: 650; font-variant-numeric: tabular-nums; letter-spacing: -.03em; }
 .breakdown { text-align: right; }
+/* The best pick's price stands in its own panel, like the profit on Flip's best flip. */
+.best:not([data-expanded="true"]) .price { padding: 14px 16px 16px; border: 0; border-radius: 16px; background: var(--deal-fill); }
+.best:not([data-expanded="true"]) :is(.totalLabel, .breakdown, .tax) { color: var(--text-soft); }
+.best:not([data-expanded="true"]) .total { font-size: 1.875rem; font-weight: 800; }
+@media (min-width: 60.01rem) { .best:not([data-expanded="true"]) .body { grid-template-columns: 104px minmax(0, 1fr) 264px; } }
+@media (min-width: 40.01rem) and (max-width: 60rem) { .best:not([data-expanded="true"]) .body { grid-template-columns: 84px minmax(0, 1fr) 208px; } }
+/* On a phone the price keeps its own width, so a five-figure one still clears the button. */
+@media (max-width: 40rem) {
+    .best:not([data-expanded="true"]) .price { grid-template-columns: minmax(0, 1fr) auto; padding: var(--space-3); }
+    .best:not([data-expanded="true"]) .total { font-size: 1.5rem; }
+}
 .tax { margin-bottom: var(--space-3); }
 .ebayLink, .primaryLink { display: flex; justify-content: center; align-items: center; gap: var(--space-3); width: 100%; min-height: var(--tap); margin-top: auto; border: 1px solid var(--border-control); border-radius: var(--radius-control); padding: var(--space-2) var(--space-3); font-size: var(--text-sm); text-decoration: none; white-space: nowrap; }
 .ebayLink { color: var(--text); font-weight: 600; }
@@ -298,9 +309,8 @@ p.questions { padding-left: 0; }
 .rowButton { width: 100%; display: grid; grid-template-columns: 32px 52px minmax(0, 1fr) auto 18px; align-items: center; gap: var(--space-4); padding: var(--space-3) var(--space-4) var(--space-3) var(--space-3);
     border: 0; border-radius: inherit; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .rowButton:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.row .rank { color: var(--verified); }
-.rank { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--surface-raised); box-shadow: inset 0 0 0 1px var(--border-control);
-    color: var(--text); font-weight: 800; font-size: .9375rem; font-variant-numeric: tabular-nums; }
+.rank { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--surface-raised); box-shadow: inset 0 0 0 1px var(--border);
+    color: var(--text-soft); font-weight: 800; font-size: .9375rem; font-variant-numeric: tabular-nums; }
 .rowThumb { display: grid; place-items: center; width: 52px; height: 70px; overflow: hidden; border-radius: 7px; background: var(--surface-image); }
 .rowThumb .photoFrame, .rowThumb .photoFrame img { width: 100%; height: 100%; min-height: 0; border-radius: 0; object-fit: cover; }
 .rowThumb .photoFrame span { font-size: .5rem; text-align: center; }
