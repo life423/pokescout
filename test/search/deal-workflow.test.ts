@@ -1548,6 +1548,48 @@ test("copies with no delivery cost are checked last, and only those that could s
     assert.deepEqual(dear.filter(row => deep.has(row.id)).length, 0, "the dearer ones get no full check");
 });
 
+test("delivery lookups stop once the copies already looked up settle the rest", async () => {
+    // Suicune 14/64, December 24: all 14 lookups were spent before any of those copies was graded.
+    const f = harness(Array.from({ length: 30 }, () => card())), criteria = exact(card());
+    f.rows.forEach((row, i) => { row.price = row.total = 100 + 20 * i; });
+    const lookups = undelivered(f);
+    const asked = regraded(f, f.rows.map(() => ["lightly-played", 6]), criteria);
+    const outcome = await runDealWorkflow(f.data, criteria, f.services, f.events, new AbortController().signal);
+    assert.deepEqual([...lookups].sort(), f.rows.slice(0, 8).map(row => row.id).sort(), "two groups of four show five picks");
+    assert.ok(f.rows.slice(0, 5).every(row => asked.includes(row.id)));
+    assert.equal(outcome.evaluation!.recommendations.length > 0, true);
+});
+
+test("no delivery is looked up once the money for grades is spent, unless no copy got one", async () => {
+    for (const paid of [3, 0]) {
+        const f = harness(Array.from({ length: 20 }, () => card())), criteria = exact(card());
+        f.rows.forEach((row, i) => { row.price = row.total = 100 + 20 * i; });
+        const lookups = undelivered(f);
+        regraded(f, f.rows.map(() => ["moderately-played", 4]), criteria);
+        const grade = f.services.regrade!;
+        let left = paid;
+        f.services.regrade = async (...args) => { if (left-- <= 0) throw new SearchRequestFailure("The photo review budget has been reached.", "limit"); return grade(...args); };
+        const outcome = await runDealWorkflow(f.data, criteria, f.services, f.events, new AbortController().signal);
+        assert.equal(outcome.status, "limited");
+        assert.equal(lookups.length, paid ? 4 : DELIVERY_LOOKUP_CAP);
+        assert.equal(outcome.evaluation!.evaluatedListingIds.length, paid || DELIVERY_LOOKUP_CAP);
+    }
+});
+
+test("a photo check refused for money doesn't stop the copies already checked from being graded", async () => {
+    const f = harness(Array.from({ length: 10 }, () => card())), criteria = exact(card());
+    f.rows.forEach((row, i) => { row.price = row.total = 100 + 20 * i; });
+    const lookups = undelivered(f), asked = regraded(f, f.rows.map(() => ["lightly-played", 6]), criteria), review = f.services.review;
+    f.services.review = async (...args) => {
+        if (lookups.includes(f.rows[3]!.id) && args[0].id === f.rows[3]!.id) throw new SearchRequestFailure("The photo review budget has been reached.", "limit");
+        return review(...args);
+    };
+    const outcome = await runDealWorkflow(f.data, criteria, f.services, f.events, new AbortController().signal);
+    assert.equal(outcome.status, "limited");
+    assert.ok(f.rows.slice(0, 3).every(row => asked.includes(row.id)));
+    assert.deepEqual([...outcome.evaluation!.evaluatedListingIds].sort(), [...asked].sort());
+});
+
 test("a copy that cheaper graded copies have settled spends no lookup", async () => {
     const f = harness(Array.from({ length: 21 }, () => card()));
     f.rows.forEach((row, i) => { row.price = row.total = 100 + i; });
