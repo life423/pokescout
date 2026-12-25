@@ -111,13 +111,15 @@ const DELIVERY_GROUP = 4;
 const DELIVERY_CHOICE = 16;
 /** Maximum reviews one search can keep in flight. */
 export const SEARCH_REVIEW_WORKERS = 96;
-/** Standard processing took about 32% more total worker time than Fast
- * on the same photo requests. Allow enough overlap for comparable speed.
- * The global queue and spending caps still apply. */
-export const RAW_REVIEW_WORKERS = 22;
-/** An ungraded search's first looks send one small photo each and mostly wait for the reply, so many more
- * can overlap. Full condition checks hold up to ten large photos and keep to RAW_REVIEW_WORKERS. */
-export const RAW_FIRST_LOOK_WORKERS = 56;
+/** How many full condition checks an ungraded search runs at a time. Each one sends up to ten large photos. More at
+ * once pays for copies that a grade already under way would have ruled out: at 22, replays of 138 saved searches cost
+ * about 4 cents more each and found no better picks. The global queue and spending caps still apply. */
+export const RAW_REVIEW_WORKERS = 12;
+/** First looks send one small photo each and mostly wait for the reply, so more of them overlap. At 56, a search
+ * looked at copies that the first grades would have spared. */
+export const RAW_FIRST_LOOK_WORKERS = 24;
+/** First looks finished before a crowded or misleading focused page opens the broader search. */
+const BROADEN_AFTER = 22;
 export interface WorkflowServices {
     recover?(id: string, fingerprint: string, signal: AbortSignal): Promise<ListingReview["refreshedTerms"] | null>;
     graded?(data: CardSearchResponse, emit: (event: GradedEvent) => void, signal: AbortSignal): Promise<GradedOutcome>;
@@ -552,8 +554,8 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
                     active--;
                     if (condition) { assessing--; checking.delete(listing); }
                     // On a crowded or misleading focused page, open broad discovery after
-                    // one worker-pool's worth of first looks, while review is still running.
-                    if (!reviewLimited && !reviewTimedOut && !fatal && completed >= RAW_REVIEW_WORKERS) considerBroadPage();
+                    // the first BROADEN_AFTER first looks, while review is still running.
+                    if (!reviewLimited && !reviewTimedOut && !fatal && completed >= BROADEN_AFTER) considerBroadPage();
                     wake();
                 }
             }
