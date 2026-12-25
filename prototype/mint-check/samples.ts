@@ -87,7 +87,7 @@ export const SAMPLES: Sample[] = [{
         const { photos } = progress;
         const top = mintTop(this.looks, progress), clean: Grade = { ...blastoiseFirst, condition: "M", conditionName: "Mint" };
         const findings = ([["corner", "Front, top right corner", "Sharp, no white"], ["holo", "Holo, left of Blastoise", "Clean, no line"], ["left", "Lamp on the left", "No hairlines"], ["right", "Lamp on the right", "No hairlines or dents"]] as const)
-            .flatMap(([id, place, found]) => photos[id] ? [{ photo: photos[id], place, found, wear: false, ...id === "corner" ? { focus: "50% 0%" } : {} }] : []).concat(noted(progress));
+            .flatMap(([id, place, found]) => photos[id] ? [{ photo: photos[id], place, found, wear: false, ...id === "corner" ? { focus: "50% 22%" } : {} }] : []).concat(noted(progress));
         return top === 10 ? { title: "It's mint", summary: "Every spot we checked is clean, under the lamp too.", findings, grade: { ...clean, psa: 10, cgc: 10, summary: "Clean corners, edges, holo and centering." } }
             : top === 9 ? { title: "It earned a 9", summary: "Every spot we checked is clean up close.", findings, grade: clean }
             : { title: "Your grade stays the same", summary: "What you added looks clean.", findings, grade: blastoiseFirst };
