@@ -68,6 +68,8 @@ export async function runGradedSelection(data: CardSearchResponse, input: CardSe
         unchecked.sort((a, b) => Number(doubtful.has(a.id)) - Number(doubtful.has(b.id)) || Number(later.has(a.id)) - Number(later.has(b.id)) || priceFloor(a) - priceFloor(b) || a.id.localeCompare(b.id));
     }
     enqueue([...listings.values()].filter(row => allowed.has(row.id)));
+    /** Copies whose lead photo seemed to show another grade than the title claims. */
+    const labelDoubts = new Set<string>();
     const checking = new Map<string, SearchListing>(), quoting = new Map<string, SearchListing>();
     let reviewing = 0, secondLooks = 0, misses = 0;
     const accepted = new Map<string, ListingReview>();
@@ -144,9 +146,14 @@ export async function runGradedSelection(data: CardSearchResponse, input: CardSe
         if (review && review.listingId !== row.id) throw new Error("Mismatched listing review.");
         // Unsure is never a rejection. A copy that could still make the picks gets
         // one focused second look; a copy shown to be wrong never does.
-        const unsure = !review || review.analysisOutcome !== "assessed" ? "label" : supportedReview(review, criteria, true) ? undefined : review.labelUnsure;
+        const unsure = !review || review.analysisOutcome !== "assessed" ? "label" : supportedReview(review, criteria, true) ? (labelDoubts.has(row.id) ? "label" : undefined) : review.labelUnsure;
         if (!review || unsure && closerLook(row)) {
-            review = await services.review(row, criteria, "initial", signal, unsure);
+            const first = review;
+            review = await services.review(row, criteria, "initial", signal, unsure).catch(error => {
+                // The stronger look can cost more than the search has left. The first reading then stands, and the search goes on.
+                if (first && aiSpendingFailure(error) instanceof SearchCostLimitError) return first;
+                throw error;
+            });
             signal.throwIfAborted();
             if (review.listingId !== row.id) throw new Error("Mismatched listing review.");
         }
@@ -229,6 +236,7 @@ export async function runGradedSelection(data: CardSearchResponse, input: CardSe
                     if (fatal(error)) throw error;
                 } finally { checking.delete(row!.id); }
                 signal.throwIfAborted();
+                if (result.labelDoubt) labelDoubts.add(row!.id);
                 if (result.plausible) pending.set(row!.id, row!);
                 else emit({ type: "screened", id: row!.id, reason: result.reason ?? "The lead photo shows a different card." });
             });

@@ -24,7 +24,11 @@ export interface PhotoCheckReading {
     anniversaryLogo: Mark;
     collectorNumber: string;
 }
-export interface PhotoCheck { plausible: boolean; reason?: string }
+export interface PhotoCheck {
+    plausible: boolean; reason?: string;
+    /** The label looked like another grader or grade than the title claims. The full label read has to be confirmed. */
+    labelDoubt?: true;
+}
 
 const TEXT = { type: "string", maxLength: 40 };
 const SCHEMA = { type: "object", additionalProperties: false,
@@ -70,7 +74,10 @@ export function judgePhotoCheck(reading: PhotoCheckReading | null, criteria: Req
     const numbered = claimed && [...title.matchAll(/\b\d{1,3}\s*\/\s*\d{2,3}\b/g)].some(match => compareCardNumbers(match[0], criteria.number) === true);
     if (!numbered && !unread(reading.collectorNumber) && criteria.number && compareCardNumbers(reading.collectorNumber, criteria.number) === false)
         return { plausible: false, reason: `The card is numbered ${reading.collectorNumber.trim()}. You asked for ${criteria.number}.` };
-    return { plausible: true };
+    // Only a grading company or a grade that was plainly read counts; "BGA" for a small PSA label is a misspelling, not another company.
+    const otherLabel = /^(?:PSA|CGC|BGS|SGC|TAG|ACE)$/.test(norm(reading.grader)) && norm(reading.grader) !== norm(criteria.grader) ||
+        grade !== null && Number(grade) !== Number(criteria.grade);
+    return { plausible: true, ...(claimed && otherLabel && { labelDoubt: true as const }) };
 }
 
 function validReading(output: unknown): PhotoCheckReading | null {

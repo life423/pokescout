@@ -1392,6 +1392,26 @@ test("second looks stop at the per-search limit even when they stay unsure", asy
     assert.deepEqual(result.evaluation?.recommendations.map(p => p.total), [150]);
 });
 
+test("a copy whose lead photo seemed to show another grade gets a second look, and the first reading stands when that look costs too much", async () => {
+    for (const affordable of [true, false]) {
+        const f = gradedFixture([100, 110, 120, 130]);
+        const read = f.services.review;
+        const looks: string[] = [];
+        f.services.check = async row => ({ plausible: true, ...(row.id === f.ids[0] && { labelDoubt: true as const }) });
+        f.services.review = async (row, criteria, mode, signal, secondLook) => {
+            if (secondLook) {
+                looks.push(`${row.id}:${secondLook}`);
+                if (!affordable) throw new SearchCostLimitError();
+            }
+            return read(row, criteria, mode, signal);
+        };
+        const result = await runDealWorkflow(f.data, f.target, f.services, f.events, new AbortController().signal);
+        assert.deepEqual(looks, [`${f.ids[0]}:label`]);
+        assert.equal(result.status, "complete", result.note);
+        assert.deepEqual(result.evaluation?.recommendations.map(p => p.total), [100, 110, 120]);
+    }
+});
+
 test("Expedition Charizard BGS 8 finds the $2170.53 copy by the set name sellers write, without the card-number fallback", async () => {
     const printing = card({ name: "Charizard", number: "6/165", set: "Expedition Base Set", year: 2002 });
     const f = gradedFixture([2819.30, 3335.96, 2170.53], printing, "BGS", "8");
