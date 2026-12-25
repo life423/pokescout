@@ -255,6 +255,9 @@ function conditionGuideStart(parts: string[]): number {
 /** Words that tie a line to the copy for sale, not to a grade. */
 const OF_THIS_COPY = /\b(?:this|the card|your card|see|shown|pictured|there (?:is|are|was)|has|have|front|back|top|bottom|left|right|middle|cent(?:er|re)|actual)\b|^\W*(?:card )?condition\b/i;
 
+/** Accented letters written out in a description, such as "H&uuml;lle". Left alone, their semicolon cuts the word in two. */
+const ACCENTS: Record<string, string> = { uml: "\u0308", grave: "\u0300", acute: "\u0301", circ: "\u0302", cedil: "\u0327", tilde: "\u0303" };
+
 // Only retain short condition statements. Seller HTML also contains policies,
 // shipping instructions, templates and sometimes an entire grading guide.
 export function sellerDescriptionNotes(item: EbayItem): string[] {
@@ -263,6 +266,7 @@ export function sellerDescriptionNotes(item: EbayItem): string[] {
         if (!source) continue;
         const plain = source.slice(0, 200_000).replace(/<!--[\s\S]*?-->|<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, " ")
             .replace(/<\/?(?:br|p|div|li)\b[^>]*>/gi, "\n").replace(/<[^>]*>/g, " ")
+            .replace(/&([a-z])(uml|grave|acute|circ|cedil|tilde);/gi, (_, letter, mark) => (letter + ACCENTS[mark.toLowerCase()]).normalize("NFC"))
             .replace(/&(?:nbsp|amp|quot|apos|#39|#160);/gi, " ");
         const includesGuide = /\bflaws may include\b/i.test(plain);
         const parts = plain.split(/[.!?;\n]+/).map(part => part.trim()).filter(Boolean), guide = conditionField ? Infinity : conditionGuideStart(parts);
