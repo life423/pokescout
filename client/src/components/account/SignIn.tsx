@@ -28,7 +28,7 @@ export function SignIn({ available, notice }: { available: boolean; notice?: str
         timer.current = window.setTimeout(() => {
             timer.current = null;
             setBusy(false);
-            setError("Google sign-in didn't open in this tab. Try again, or open Pokescout directly in your browser.");
+            setError("Google is taking a while to open. Try again, or open Pokescout in your usual browser.");
         }, 4000);
     }
     return <div className={styles.panel}>

@@ -16,9 +16,6 @@ export interface AccountState {
 export function fetchAccount(signal?: AbortSignal): Promise<AccountState> {
     return request("/api/account", { signal, cache: "no-store" });
 }
-export function startGoogleSignIn(): Promise<{ authorizationUrl: string }> {
-    return request("/api/account/google/start", { method: "POST" });
-}
 export function signOut(): Promise<AccountState> {
     return request("/api/account/sign-out", { method: "POST" });
 }

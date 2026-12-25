@@ -2,7 +2,6 @@ import { isolatedDataDir } from "../fixtures/isolated-data.ts";
 import assert from "node:assert/strict";
 import { generateKeyPairSync, sign } from "node:crypto";
 import { once } from "node:events";
-import fs from "node:fs/promises";
 import path from "node:path";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
@@ -86,9 +85,10 @@ async function serve(t: test.TestContext, overrides: Partial<AccountDependencies
     const call = (url: string, init: RequestInit & { cookie?: string } = {}) =>
         fetch(base + url, { ...init, redirect: "manual", headers: { "X-Pokemon-Flipper": "1", ...(init.cookie ? { cookie: init.cookie } : {}) } });
     const start = async () => {
-        const response = await call("/api/account/google/start", { method: "POST" });
-        assert.equal(response.status, 200);
-        const url = new URL((await response.json()).authorizationUrl);
+        const response = await call("/account/google/start");
+        assert.equal(response.status, 303);
+        assert.equal(response.headers.get("cache-control"), "no-store");
+        const url = new URL(response.headers.get("location")!);
         return { url, cookie: response.headers.get("set-cookie")!.split(";")[0] };
     };
     return { call, start, base, accounts: deps.accounts, accountFile, setOwner: (value: NodeJS.ProcessEnv) => { owner = value; } };
@@ -96,7 +96,7 @@ async function serve(t: test.TestContext, overrides: Partial<AccountDependencies
 
 test("sign-in round trip: only the starting browser finishes, the session gates the API, and sign-out ends it", async t => {
     let nonce = "";
-    const { call, start, base } = await serve(t, { exchange: async (_s, code, verifier) => {
+    const { call, start } = await serve(t, { exchange: async (_s, code, verifier) => {
         assert.equal(code, "auth-code"); assert.ok(verifier.length >= 43);
         return idToken(good(nonce));
     } });
@@ -131,19 +131,6 @@ test("sign-in round trip: only the starting browser finishes, the session gates 
 
     await call("/api/account/sign-out", { method: "POST", cookie: session });
     assert.equal((await call("/api/ping", { cookie: session })).status, 401, "a signed-out session no longer works");
-
-    // Top-level GET /account/google/start redirects straight to Google, refuses cross-site requests, and completes the same round trip.
-    const crossSite = await fetch(base + "/account/google/start", { redirect: "manual", headers: { "Sec-Fetch-Site": "cross-site" } });
-    assert.equal(crossSite.status, 403);
-    const navStart = await fetch(base + "/account/google/start", { redirect: "manual", headers: { "Sec-Fetch-Site": "same-origin" } });
-    assert.equal(navStart.status, 303);
-    const navUrl = new URL(navStart.headers.get("location")!);
-    assert.equal(navUrl.origin + navUrl.pathname, "https://accounts.google.com/o/oauth2/v2/auth");
-    const navCookie = navStart.headers.get("set-cookie")!.split(";")[0];
-    nonce = navUrl.searchParams.get("nonce")!;
-    const navDone = await call(`/account/google/callback?state=${navUrl.searchParams.get("state")}&code=auth-code`, { cookie: navCookie });
-    assert.equal(navDone.status, 303);
-    assert.equal(navDone.headers.get("location"), "/?signin=ok");
 });
 
 test("declining at Google and an unconfirmed token both return without a session", async t => {
@@ -158,21 +145,27 @@ test("declining at Google and an unconfirmed token both return without a session
 });
 
 test("sign-in reports unavailable instead of starting when Google is not configured", async t => {
-    const { call, base } = await serve(t, { settings: () => null });
-    assert.equal((await call("/api/account/google/start", { method: "POST" })).status, 409);
+    const { call } = await serve(t, { settings: () => null });
     assert.equal((await (await call("/api/account")).json()).available, false);
-    const navUnavailable = await fetch(base + "/account/google/start", { redirect: "manual", headers: { "Sec-Fetch-Site": "same-origin" } });
+    const navUnavailable = await call("/account/google/start");
     assert.equal(navUnavailable.status, 303);
     assert.equal(navUnavailable.headers.get("location"), "/?signin=failed");
 });
 
-test("SignIn starts Google via top-level link and recovers if navigation does not unload the page", async () => {
-    const source = await fs.readFile(path.join(import.meta.dirname, "../../client/src/components/account/SignIn.tsx"), "utf8");
-    assert.match(source, /<a\s+href="\/account\/google\/start"/, "uses a top-level anchor navigation instead of async fetch + location.assign");
-    assert.doesNotMatch(source, /location\.assign\(/, "avoids async location.assign that can stall in embedded browsers");
-    assert.match(source, /pageshow/, "clears busy state on bfcache restore");
-    assert.match(source, /visibilitychange/, "clears busy state when returning to the tab");
-    assert.match(source, /setTimeout\(/, "recovers with an error message if the tab does not navigate away");
+test("only Pokescout's own page starts a sign-in; a browser sent here from another site gets the sign-in page", async t => {
+    const { base } = await serve(t);
+    const open = (site?: string) => fetch(base + "/account/google/start", { redirect: "manual", headers: site ? { "Sec-Fetch-Site": site } : {} });
+    for (const site of ["same-origin", "none", undefined]) {
+        const response = await open(site);
+        assert.equal(new URL(response.headers.get("location")!).hostname, "accounts.google.com", String(site));
+        assert.match(response.headers.get("set-cookie") ?? "", /^ps_signin=.*HttpOnly; SameSite=Lax/);
+    }
+    for (const site of ["cross-site", "same-site"]) {
+        const response = await open(site);
+        assert.equal(response.status, 303);
+        assert.equal(response.headers.get("location"), "/", site);
+        assert.equal(response.headers.get("set-cookie"), null, `${site} starts nothing`);
+    }
 });
 
 test("the Android app signs in with a Google-signed ID token from the phone's sign-in sheet, once per token", async t => {
@@ -265,13 +258,12 @@ test("changing the owner in .env ends the old owner's session on the next reques
     assert.equal((await call("/api/ping", { cookie: session })).status, 401, "no owner set: nobody is signed in");
 });
 
-test("signed out, only sign-in status, start sign-in and sign-out are reachable; every other path and method is refused", async t => {
+test("signed out, only sign-in status and sign-out are reachable; every other path and method is refused", async t => {
     const { call } = await serve(t);
     assert.equal((await call("/api/account")).status, 200);
     assert.equal((await call("/api/account/")).status, 200);
-    assert.equal((await call("/api/account/google/start", { method: "POST" })).status, 200);
     assert.equal((await call("/api/account/sign-out", { method: "POST" })).status, 200);
-    for (const [method, url] of [["GET", "/api/ping"], ["POST", "/api/account"], ["GET", "/api/account/google/start"], ["GET", "/api/account/sign-out"],
+    for (const [method, url] of [["GET", "/api/ping"], ["POST", "/api/account"], ["POST", "/api/account/google/start"], ["GET", "/api/account/sign-out"],
         ["DELETE", "/api/account"], ["GET", "/api/account/anything"], ["GET", "/api/ACCOUNT/../ping"], ["GET", "/api/%61ccount"], ["PUT", "/api/value/scan"], ["GET", "/api/"]]) {
         const response = await call(url, { method });
         assert.equal(response.status, 401, `${method} ${url}`);

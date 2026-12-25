@@ -33,8 +33,8 @@ export function defaultAccountDependencies(): AccountDependencies {
         accounts: createAccountStore(), sessions: createSessionStore(), exchange: (s, c, v, r) => exchangeCode(s, c, v, r), keys: () => googleKeys(), now: Date.now };
 }
 
-/** The only /api endpoints a signed-out browser may call: read sign-in status, start sign-in, sign out. */
-const OPEN_ENDPOINTS = new Set(["GET /account", "HEAD /account", "POST /account/google/start", "POST /account/sign-out"]);
+/** The only /api endpoints a signed-out browser may call: read sign-in status, sign out. */
+const OPEN_ENDPOINTS = new Set(["GET /account", "HEAD /account", "POST /account/sign-out"]);
 // Lax, not Strict: the session cookie is set on Google's redirect back, which some browsers (Safari) drop for Strict.
 // Cross-site requests are already refused by localApi (custom header, same origin, Sec-Fetch-Site), so Strict adds nothing.
 // Secure follows https: on localhost there is no network to protect it from, and Safari refuses Secure cookies over http://localhost.
@@ -110,11 +110,6 @@ export function accountRoutes(deps: AccountDependencies = defaultAccountDependen
             account: account && { email: account.email, name: account.name, picture: account.picture ?? null },
             searches: account && deps.balance ? { ...await deps.balance.status(account.id, { ip: req.ip, device }), unlimited: isUnlimited(account.email, undefined, account.unlimited) } : null });
     });
-    api.post("/google/start", (req, res) => {
-        const settings = deps.settings();
-        if (!settings) { res.status(409).json({ error: "Sign-in is temporarily unavailable." }); return; }
-        res.json({ authorizationUrl: beginAttempt(req, res, settings) });
-    });
     api.post("/sign-out", async (req, res) => {
         const token = cookieValue(req, sessionCookie);
         if (token) await deps.sessions.end(token);
@@ -122,11 +117,13 @@ export function accountRoutes(deps: AccountDependencies = defaultAccountDependen
         res.json({ signInRequired: true, available: deps.settings() !== null, account: null, searches: null });
     });
 
-    // Top-level navigation start: a direct link click avoids losing the user gesture across an async fetch
-    // and matches hosted 302/303 sign-in redirects inside embedded browsers.
+    // The sign-in button is a plain link here. A page that first waits for a fetch and then changes its own address
+    // can be ignored by a browser pane inside another app, which left the button stuck.
     callback.get("/account/google/start", (req, res) => {
         privateResponse(res);
-        if (req.get("sec-fetch-site") === "cross-site") { res.status(403).type("text").send("Start sign-in from Pokescout."); return; }
+        // Only Pokescout's own page (or a typed address) starts one. Azure's sign-in gate also sends the browser back here
+        // from Google when its session had run out, and that counts as cross-site, so it gets the sign-in page, not an error.
+        if (!["same-origin", "none", undefined].includes(req.get("sec-fetch-site"))) { res.redirect(303, "/"); return; }
         const settings = deps.settings();
         if (!settings) { res.redirect(303, "/?signin=failed"); return; }
         res.redirect(303, beginAttempt(req, res, settings));
