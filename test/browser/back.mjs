@@ -80,7 +80,7 @@ test("Back closes what's open, then goes back a page, and photos taken for a gra
     assert.equal(await back(), true);
     assert.equal(await page.getByRole("button", { name: "Menu", exact: true }).getAttribute("aria-expanded"), "false");
     await page.getByRole("button", { name: "Menu", exact: true }).click();
-    await page.getByText("Settings", { exact: true }).first().click();
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
     const drawer = page.getByRole("dialog", { name: "Settings" });
     await drawer.waitFor();
     assert.equal(await back(), true);

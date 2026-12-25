@@ -1,0 +1,49 @@
+/* The button is a see-through circle; its three lines turn into an X. */
+.button { position: relative; width: var(--tap); height: var(--tap); padding: 0; border: 0; border-radius: 50%; background: var(--bar-button); color: var(--text); cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.button[aria-expanded="true"] { touch-action: none; }
+/* While the menu folds away after a pick, what opened beneath it gets the taps. */
+.button[data-picked] { animation: untouchable .8s; }
+.bars, .bars::before, .bars::after { position: absolute; top: 50%; left: 50%; width: 20px; height: 2px; margin: -1px 0 0 -10px; background: currentColor; transition: transform .2s, background-color .2s; }
+.bars::before, .bars::after { content: ""; top: 0; left: 0; margin: 0; }
+.bars::before { transform: translateY(-6px); }
+.bars::after { transform: translateY(6px); }
+@media (hover: hover) {
+    .button:hover .bars::before { transform: translateY(-7.5px); }
+    .button:hover .bars::after { transform: translateY(7.5px); }
+}
+.button[aria-expanded="true"] .bars { background-color: transparent; }
+.button[aria-expanded="true"] .bars::before, .button[aria-expanded="true"] .bars::after { background: var(--text); }
+.button[aria-expanded="true"] .bars::before { transform: rotate(135deg); }
+.button[aria-expanded="true"] .bars::after { transform: rotate(-135deg); }
+
+/* Over the page and its tabs, under the button (App.module.css lifts that while the menu is open). */
+.screen { position: fixed; inset: 0; z-index: 34; overflow: hidden; pointer-events: none; }
+.circle { position: absolute; width: 38px; height: 38px; margin: -19px 0 0 -19px; border-radius: 50%; visibility: hidden;
+    background: radial-gradient(color-mix(in oklch, var(--foil-lavender) 34%, var(--card-back-ink)), var(--card-back-ink) 44%);
+    transition: transform .8s cubic-bezier(.86, 0, .07, 1), visibility 0s .8s; }
+.screen[data-open] .circle { transform: scale(80); visibility: visible; transition-delay: 0s; }
+/* The links sit above the middle, nearer the thumb that opened them. */
+.panel { position: absolute; inset: 0; display: grid; grid-template-rows: minmax(min(60px, 9dvh), 1fr) auto minmax(min-content, 2fr); padding-block: env(safe-area-inset-top) calc(var(--space-4) + env(safe-area-inset-bottom)); overflow: hidden auto; overscroll-behavior: contain; touch-action: none;
+    visibility: hidden; opacity: 0; transform: translateX(-50%); transition: transform .8s cubic-bezier(.68, -.55, .265, 1.55), opacity .3s, visibility 0s .8s; }
+/* The words wait until the circle is behind them, so they never show over the page, and can be touched once they have nearly landed. */
+.screen[data-open] .panel { visibility: visible; opacity: 1; transform: none; transition-delay: 0s, .36s, 0s; pointer-events: auto; animation: untouchable .45s; }
+@keyframes untouchable { from, to { pointer-events: none; } }
+.links { grid-row: 2; display: grid; justify-items: center; gap: min(8px, 1dvh); margin: 0; padding: 0; list-style: none; }
+/* The highlight is the solid half of a slanted background, slid across the words. */
+.link { min-height: clamp(36px, (100dvh - 190px) / var(--links), 64px); padding: 0 min(1.375rem, 5vw); border: 0; color: var(--text); font-size: min(var(--text-xl), 7.2vw, 9dvh); font-weight: 300; text-transform: uppercase; white-space: nowrap; cursor: pointer;
+    user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
+    background: linear-gradient(120deg, transparent 50%, var(--primary) 50%) 0 / 240%; transition: background-position .4s, color .4s, transform .4s; }
+.number { margin-right: .55em; }
+.link[aria-current] { color: var(--primary); }
+.link[data-lit], .link:focus-visible { background-position: 100%; color: var(--on-primary); transform: translateX(8px); }
+.link:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+@media (hover: hover) { .link:hover { background-position: 100%; color: var(--on-primary); transform: translateX(8px); } }
+.account { grid-row: 3; align-self: end; padding: var(--space-4) var(--space-4) 0; color: var(--text-soft); font-size: min(var(--text-sm), 4.5vw); text-align: center; overflow-wrap: anywhere; }
+@media (prefers-reduced-motion: reduce) {
+    /* Every part, or each level inside would turn visible a frame after its parent (base.css gives everything a tiny transition). */
+    .screen *, .bars, .bars::before, .bars::after { transition: none !important; }
+    .screen[data-open] .panel, .button[data-picked] { animation: none; }
+    .panel, .link[data-lit], .link:focus-visible, .link:hover { transform: none; }
+}
+@media (forced-colors: active) { .circle { background: Canvas; } .bars, .bars::before, .bars::after { background: ButtonText !important; } .button[aria-expanded="true"] .bars { background: transparent !important; } .link[data-lit], .link:focus-visible { outline: 3px solid Highlight; } }

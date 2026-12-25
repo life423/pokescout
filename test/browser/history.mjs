@@ -164,7 +164,7 @@ test("On a phone, choosing Recent cards in the menu closes the open card, and Ba
     await page.locator("[data-entry]:visible").first().click();
     await page.getByRole("button", { name: "Recent cards", exact: true }).waitFor();
     await page.getByRole("button", { name: "Menu", exact: true }).click();
-    await page.locator("header").getByRole("button", { name: "Recent cards", exact: true }).click();
+    await page.getByRole("navigation", { name: "Menu", exact: true }).getByRole("button", { name: "Recent cards", exact: true }).click();
     await page.getByRole("searchbox").filter({ visible: true }).waitFor();
     assert.equal(await page.locator("[data-entry]:visible").count() > 1, true, "the list is back");
     await page.goBack();

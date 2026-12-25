@@ -1,0 +1,89 @@
+import { useEffect, useRef, useState, type PointerEvent } from "react";
+import { createPortal } from "react-dom";
+import { useBack } from "../../back.ts";
+import type { AccountState } from "../../api";
+import type { MenuItem } from "./AccountMenu";
+import styles from "./PhoneMenu.module.css";
+
+/** Long enough to see the highlight reach the link that was picked. */
+const PICK_MS = 260;
+const linkAt = (event: PointerEvent) => {
+    const link = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>("[data-link]");
+    return link ? Number(link.dataset.link) : null;
+};
+
+/** Makes everything on the page except `keep` unreachable, and returns the undo. */
+function setAside(keep: HTMLElement, alsoKeep: HTMLElement) {
+    const aside: HTMLElement[] = [];
+    for (let node = keep; node !== document.body && node.parentElement; node = node.parentElement)
+        for (const other of node.parentElement.children)
+            if (other instanceof HTMLElement && other !== node && other !== alsoKeep && !other.inert) { other.inert = true; aside.push(other); }
+    return () => { for (const element of aside) element.inert = false; };
+}
+
+/** The phone's three-line menu. A circle behind the button spreads until it fills the screen and the links swing in from the left;
+ * closing plays both backwards. A finger does what a mouse's hover does: the highlight follows it, and letting go on a link picks it. */
+export function PhoneMenu({ account, balanceLine, items, onSignOut }: { account: NonNullable<AccountState["account"]>; balanceLine: string | null; items: MenuItem[]; onSignOut: () => void }) {
+    const [open, setOpen] = useState(false), [picked, setPicked] = useState(false), [lit, setLit] = useState<number | null>(null);
+    const [spot, setSpot] = useState({ left: 0, top: 0 });
+    const button = useRef<HTMLButtonElement>(null), screen = useRef<HTMLDivElement>(null);
+    const finger = useRef<{ id: number; onLink: boolean } | null>(null), picking = useRef(0), byKeyboard = useRef(false);
+    const links: MenuItem[] = [...items, { label: "Sign out", onSelect: onSignOut }];
+
+    const close = () => { clearTimeout(picking.current); setOpen(false); };
+    const toggle = (keyboard: boolean) => {
+        if (open) return close();
+        const box = button.current!.getBoundingClientRect();
+        setSpot({ left: box.left + box.width / 2, top: box.top + box.height / 2 });
+        byKeyboard.current = keyboard;
+        setPicked(false); setLit(null); setOpen(true);
+    };
+    const pick = (index: number) => {
+        setLit(index);
+        clearTimeout(picking.current);
+        picking.current = window.setTimeout(() => {
+            // The link goes away with the menu, so the focus moves to the button first: closing Settings returns it there.
+            button.current?.focus({ preventScroll: true });
+            setPicked(true); setOpen(false); links[index].onSelect();
+        }, matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : PICK_MS);
+    };
+
+    useBack(open, close);
+    useEffect(() => () => clearTimeout(picking.current), []);
+    useEffect(() => {
+        if (!open) return;
+        const restore = setAside(button.current!, screen.current!), overflow = document.body.style.overflow;
+        document.body.style.overflow = "hidden";
+        if (byKeyboard.current) screen.current!.querySelector("button")?.focus({ preventScroll: true });
+        const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") { close(); button.current?.focus(); } };
+        document.addEventListener("keydown", onKey);
+        return () => { document.removeEventListener("keydown", onKey); document.body.style.overflow = overflow; restore(); };
+    }, [open]);
+
+    return <>
+        {/* `detail` is 0 when a keyboard or a screen reader presses it; only they get the focus moved. */}
+        <button ref={button} type="button" className={styles.button} aria-label="Menu" aria-expanded={open} data-picked={picked || undefined} onClick={event => toggle(event.detail === 0)}><span className={styles.bars} /></button>
+        {createPortal(<div ref={screen} className={styles.screen} data-open={open || undefined}>
+            <div className={styles.circle} style={spot} />
+            <nav className={styles.panel} aria-label="Menu" style={{ "--links": links.length } as React.CSSProperties}
+                onPointerDown={event => { if (event.pointerType === "mouse") return; const at = linkAt(event); finger.current = { id: event.pointerId, onLink: at !== null }; setLit(at); }}
+                onPointerMove={event => { if (event.pointerId === finger.current?.id) setLit(linkAt(event)); }}
+                onPointerUp={event => {
+                    if (event.pointerId !== finger.current?.id) return;
+                    const { onLink } = finger.current, at = linkAt(event);
+                    finger.current = null;
+                    // Sliding off the links lets go of them; a plain tap beside them closes the menu.
+                    if (at !== null) pick(at); else if (onLink) setLit(null); else close();
+                }}
+                onPointerCancel={() => { finger.current = null; setLit(null); }}
+                // A finger is handled above, so the browser mustn't add a click of its own.
+                onTouchEnd={event => { if (event.cancelable) event.preventDefault(); }}
+                onClick={event => { if (!(event.target as Element).closest("[data-link]")) close(); }}>
+                <ul className={styles.links}>{links.map((item, index) => <li key={item.label}>
+                    <button type="button" className={styles.link} data-link={index} data-lit={lit === index || undefined} aria-current={item.current ? "page" : undefined} onClick={() => pick(index)}>
+                        <span className={styles.number} aria-hidden="true">{String(index + 1).padStart(2, "0")}</span><span>{item.label}</span></button></li>)}</ul>
+                <div className={styles.account}><p>{account.email}</p>{balanceLine && <p>{balanceLine}</p>}</div>
+            </nav>
+        </div>, document.body)}
+    </>;
+}
