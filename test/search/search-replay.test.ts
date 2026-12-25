@@ -125,6 +125,19 @@ test("a search with no recording says so and sends nothing", async () => {
     assert.match(last.message, /Lugia/);
 });
 
+test("an old recording stops replaying but its files stay: they are collected data", async () => {
+    const directory = temporary();
+    let clock = Date.parse("2026-12-01T00:00:00Z");
+    const recordings = createSearchRecordings(directory, () => clock);
+    await recordings.save(recordedId, criteria as any, { batches: [], result: data(recordedId) }, { job: { kind: "new" }, events: [] });
+    assert.equal((await recordings.list()).length, 1);
+    const files = fs.readdirSync(directory).sort();
+    clock += 400 * 24 * 3600_000;
+    assert.equal((await recordings.list()).length, 0);
+    assert.deepEqual(fs.readdirSync(directory).sort(), files);
+    assert.equal(files.length, 2);
+});
+
 test("replay serves saved answers whatever their age; a zero lifetime still means never reuse", async () => {
     const directory = temporary();
     let clock = Date.parse("2026-12-01T00:00:00Z"), replaying = false;

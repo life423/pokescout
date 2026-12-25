@@ -56,8 +56,9 @@ export function pastSearches(directory = DIRECTORY, settings = dbSettings(), con
         const names = await fs.readdir(directory).catch(error => { if ((error as NodeJS.ErrnoException).code === "ENOENT") return [] as string[]; throw error; });
         for (const name of names.filter(name => /^[0-9a-f]{64}\.json$/.test(name))) {
             const file = path.join(directory, name);
-            if (!(await local(file)).some(row => row.copies.some(gone))) continue;
-            await update(file, rows => rows.map(row => ({ ...row, copies: row.copies.filter(copy => !gone(copy)) })));
+            if (!(await local(file)).some(row => [...row.copies, ...row.replaced ?? []].some(gone))) continue;
+            await update(file, rows => rows.map(row => ({ ...row, copies: row.copies.filter(copy => !gone(copy)),
+                ...(row.replaced && { replaced: row.replaced.filter(copy => !gone(copy)) }) })));
         }
     }
 
@@ -69,14 +70,24 @@ export function pastSearches(directory = DIRECTORY, settings = dbSettings(), con
     };
 
     return {
-        /** Saving the same search again replaces it. */
+        /** Saving the same search again shows the newest result. The eBay copies it replaces are kept aside, never dropped. */
         async save(owner: string, row: SavedSearch): Promise<void> {
             const { entry, search, copies } = row;
-            if (!settings) return update(file(owner), rows => [row, ...rows.filter(other => other.entry.id !== entry.id)]);
+            if (!settings) return update(file(owner), rows => {
+                const old = rows.find(other => other.entry.id === entry.id), current = new Set(copies.map(copy => JSON.stringify(copy)));
+                const replaced = old ? [...old.replaced ?? [], ...old.copies.filter(copy => !current.has(JSON.stringify(copy)))] : [];
+                return [{ ...row, ...(replaced.length && { replaced }) }, ...rows.filter(other => other !== old)];
+            });
             await (await request(owner)).input("id", sql.UniqueIdentifier, entry.id).input("kind", sql.VarChar(8), entry.kind).input("at", sql.DateTime2(3), new Date(entry.at))
                 .input("text", sql.NVarChar(400), searchText(entry)).input("entry", sql.NVarChar(sql.MAX), JSON.stringify(entry))
                 .input("result", sql.VarBinary(sql.MAX), await pack(JSON.stringify(search))).input("copies", sql.NVarChar(sql.MAX), JSON.stringify(copies))
                 .query(`${LOCK}
+                    WITH incoming AS (SELECT c.seller,c.readAt,c.copy FROM OPENJSON(@copies) j
+                        CROSS APPLY OPENJSON(j.value) WITH(seller char(64) '$.seller', readAt datetime2(3) '$.readAt', copy nvarchar(max) '$.copy' AS JSON) c)
+                    INSERT dbo.saved_search_replaced_copies(owner_id,search_id,position,seller_key,read_at,copy_json)
+                        SELECT o.owner_id,o.search_id,o.position,o.seller_key,o.read_at,o.copy_json FROM dbo.saved_search_copies o
+                        WHERE o.owner_id=@owner AND o.search_id=@id
+                        AND NOT EXISTS(SELECT 1 FROM incoming i WHERE i.seller=o.seller_key AND i.readAt=o.read_at AND i.copy=o.copy_json);
                     DELETE FROM dbo.saved_searches WHERE owner_id=@owner AND search_id=@id;
                     INSERT dbo.saved_searches(owner_id,search_id,kind,searched_at,search_text,entry_json,result_gz) VALUES(@owner,@id,@kind,@at,@text,@entry,@result);
                     INSERT dbo.saved_search_copies(owner_id,search_id,position,seller_key,read_at,copy_json)
@@ -113,7 +124,10 @@ export function pastSearches(directory = DIRECTORY, settings = dbSettings(), con
         async remove(owner: string, ids: readonly string[]): Promise<void> {
             if (!settings) return update(file(owner), rows => rows.filter(({ entry }) => !ids.includes(entry.id)));
             await (await request(owner)).input("ids", sql.NVarChar(sql.MAX), JSON.stringify(ids))
-                .query("DELETE FROM dbo.saved_searches WHERE owner_id=@owner AND search_id IN (SELECT CONVERT(uniqueidentifier,value) FROM OPENJSON(@ids))");
+                .query(`${LOCK}
+                    DELETE FROM dbo.saved_search_replaced_copies WHERE owner_id=@owner AND search_id IN (SELECT CONVERT(uniqueidentifier,value) FROM OPENJSON(@ids));
+                    DELETE FROM dbo.saved_searches WHERE owner_id=@owner AND search_id IN (SELECT CONVERT(uniqueidentifier,value) FROM OPENJSON(@ids));
+                    COMMIT;`);
         },
         /** Files only: the database's copies go with the rest of a seller's rows (db/observations.ts). */
         async purgeSellers(keys: readonly string[]): Promise<void> {
