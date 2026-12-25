@@ -59,9 +59,10 @@ test("the daily AI limit stays conservative for older or invalid configurations"
 });
 
 test("a raised day ends by itself at midnight Central and never lifts a tighter setting", () => {
-    const during = Date.parse("2026-12-24T05:59:00Z"), after = Date.parse("2026-12-24T06:00:00Z"), before = Date.parse("2026-12-23T05:59:00Z");
+    const during = Date.parse("2026-12-26T05:59:00Z"), after = Date.parse("2026-12-26T06:00:00Z"), before = Date.parse("2026-12-23T05:59:00Z");
     for (const env of [{}, { POKESCOUT_DAILY_AI_USD: "30" }, { POKESCOUT_DAILY_AI_USD: "1000" }])
-        assert.deepEqual([before, during, after].map(at => dailyAiLimit(env, at)), [30, 80, 30]);
+        assert.deepEqual([before, during, after].map(at => dailyAiLimit(env, at)), [30, 60, 30]);
+    assert.deepEqual(["2026-12-24T05:59:00Z", "2026-12-24T06:00:00Z", "2026-12-25T06:00:00Z"].map(at => dailyAiLimit({}, Date.parse(at))), [80, 100, 60]);
     assert.equal(dailyAiLimit({ POKESCOUT_DAILY_AI_USD: "0" }, during), 0);
     assert.equal(dailyAiLimit({ POKESCOUT_DAILY_AI_USD: "5" }, during), 5);
     assert.equal(dailyAiLimit({ POKESCOUT_DAILY_AI_USD: "broken" }, during), 0);
