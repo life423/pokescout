@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import sharp from "sharp";
+import { SearchCostLimitError } from "../../server/ai/spending.ts";
 import { parseCardSearch } from "../../server/search/card-search.ts";
 import { confirmedCard, createStrongGrader, otherPhotos, sellerSaysOutside, sellerSaysWithin, sellerWordsAllow, withStrongGrade } from "../../server/search/strong-grade.ts";
 import { normalizeSavedCondition } from "../../server/search/review-context.ts";
@@ -244,4 +245,23 @@ test("a graded copy is graded again from all its photos when asked, once", async
     const looks = sent.length;
     assert.equal(await createStrongGrader(deps([]), true)(searchId, first.listingId, signal), saved);
     assert.equal(sent.length, looks, "nothing is left to look at");
+});
+
+test("a search near its cost limit looks at as many of the best deal's photos as it can pay for", async () => {
+    const first: ListingReview = { ...checked(), photos: [...checked().photos, ...[3, 4, 5, 6].map(index => ({ index, url: `close-${index}.jpg` }))], reviewedPhotoCount: 6, strongGrade: true, strongGradePhotos: [2, 1] };
+    const run = async (affordable: number) => {
+        const sent: number[] = [];
+        const result = await createStrongGrader({ number: async () => "58/102", read: async () => ({ criteria: criteria(), review: first }), save: async (_id, _criteria, value) => value,
+            images: (async (urls: string[]) => urls.map(url => ({ url, dataUrl: url }))) as never,
+            grade: (async (images: string[]) => {
+                sent.push(images.length);
+                if (images.length > affordable) throw new SearchCostLimitError();
+                return { status: "graded", card: { name: "Pikachu", number: "58/102", set: null }, assessment: reading("damaged", 3) };
+            }) as never }, true)(searchId, first.listingId, signal);
+        return { sent, photos: result?.strongGradePhotos };
+    };
+    assert.deepEqual(await run(6), { sent: [2, 6], photos: [2, 1, 3, 4, 5, 6] });
+    assert.deepEqual(await run(4), { sent: [2, 6, 4], photos: [2, 1, 3, 4] });
+    assert.deepEqual(await run(3), { sent: [2, 6, 4, 3], photos: [2, 1, 3] });
+    assert.deepEqual(await run(2), { sent: [2, 6, 4, 3], photos: [2, 1] }, "the grade it had stands");
 });

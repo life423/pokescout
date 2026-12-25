@@ -312,7 +312,10 @@ export function createPhotoGrader({ run = runUserPhotoGrade, store = defaultGrad
     };
 }
 
-const listingGrader = createPhotoGrader({ run: (request, signal, settled, usable) => runUserPhotoGrade(request, signal, settled, usable, "verify") });
+const graderFor = (stage: "verify" | "best-deal") => createPhotoGrader({ run: (request, signal, settled, usable) => runUserPhotoGrade(request, signal, settled, usable, stage) });
+const listingGrader = graderFor("verify");
+/** The same grader with the little money a search keeps back from its other photo checks. */
+export const bestDealGrader = graderFor("best-deal");
 /** The Grade page's grader for a listing's photos, paid from the search's own verify budget (call it inside that search's
  * usage context). `front` and `back` are photo numbers in `images`, counted from 1; up to ten others go as close-ups. */
 export async function gradeListingPhotos(images: string[], { front = 1, back = 2, signal, grade = listingGrader }: { front?: number; back?: number; signal?: AbortSignal; grade?: typeof listingGrader } = {}) {

@@ -9,7 +9,7 @@ import { withAiUsageContext } from "../ai/usage-context.ts";
 import { sellerDisclosesCardCrease, sellerDisclosesCardInk, sellerDisclosesCardPeel, sellerDisclosesCardTape, sellerDisclosesDamagedCondition,
     sellerDisclosesMintConflict, sellerDisclosesSevereDamage, unresolvedEdgeMark } from "../ebay/card-damage.ts";
 import type { ListingDetails } from "../ebay/listings.ts";
-import { gradeListingPhotos } from "../grading/photo-grade.ts";
+import { bestDealGrader, gradeListingPhotos } from "../grading/photo-grade.ts";
 import { withProviderContext } from "../lib/provider-context.ts";
 import { cornersHidden, withoutCorners } from "./cropped-photos.ts";
 import { observedCrease } from "./listing-condition.ts";
@@ -124,7 +124,8 @@ const look = { images: loadListingImages, grade: gradeListingPhotos };
  * graded, the copy's other photos get one try. All the photos are looked at when the two sides look near
  * mint, or better than the first check found with photos the grader wasn't sent: a crease or a scratch often shows only in a
  * close-up, and a mark seen in a single photo passes for a reflection. A better grade that never saw them doesn't count. `assessment` is missing when no grade came back. `numbers` are the collector
- * numbers it read, each from the photos alone. `everyPhoto` looks at all the photos whatever the two sides show. */
+ * numbers it read, each from the photos alone. `everyPhoto` looks at all the photos whatever
+ * the two sides show, or at as many as the search can still pay for. */
 export async function strongLook(review: ListingReview, searchId: string, signal: AbortSignal, deps: typeof look = look, everyPhoto = false): Promise<{ assessment?: ConditionAssessment; photos: readonly number[]; status: string; problems?: string[]; numbers?: string[] }> {
     const { listingId } = review;
     const load = async (photos: readonly number[]) => {
@@ -152,10 +153,16 @@ export async function strongLook(review: ListingReview, searchId: string, signal
     const before = review.photoAssessment ?? review.conditionAssessment, worn = wornPhotos(before);
     /** A better grade than the first check's, given without all the photos in which that check saw wear. */
     const unseen = () => (usable(result)?.grade ?? 0) > (before?.grade ?? 10) && worn.some(index => !sent.has(index));
-    const closeUps = [...new Set([...worn, ...review.photos.map(photo => photo.index)])].filter(index => !photos.includes(index)).slice(0, MAX_CLOSE_UPS);
+    let closeUps = [...new Set([...worn, ...review.photos.map(photo => photo.index)])].filter(index => !photos.includes(index)).slice(0, MAX_CLOSE_UPS);
     if (photos.length === 2 && closeUps.length && (everyPhoto || (usable(result)?.grade ?? 0) >= NEAR_MINT_GRADE || unseen())) {
         try {
-            const all = [...photos, ...closeUps], views = await load(all), second = await ask(views);
+            let all = [...photos, ...closeUps], views = await load(all), second: typeof result = null;
+            for (;;) try { second = await ask(views); break; } catch (error) {
+                // Each photo needs money set aside, so a search near its limit looks at half as many.
+                if (!everyPhoto || closeUps.length < 2 || !(aiSpendingFailure(error) instanceof SearchCostLimitError)) throw error;
+                closeUps = closeUps.slice(0, Math.floor(closeUps.length / 2));
+                all = [...photos, ...closeUps]; views = views && views.slice(0, all.length);
+            }
             if (usable(second)) { photos = all; all.forEach(index => sent.add(index)); images = views; result = second; }
         } catch (error) {
             // The first grade is paid for and still stands. Only broken accounting stops the work; a cost limit stops the next copy.
@@ -237,4 +244,4 @@ export function createStrongGrader(overrides: Partial<typeof live> = {}, everyPh
     };
 }
 export const gradeStrongly = createStrongGrader();
-export const gradeEveryPhoto = createStrongGrader({}, true);
+export const gradeEveryPhoto = createStrongGrader({ grade: (images, options) => gradeListingPhotos(images, { ...options, grade: bestDealGrader }) }, true);
