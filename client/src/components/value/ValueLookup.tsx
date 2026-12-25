@@ -98,14 +98,14 @@ export function ValueLookup({ initialQuery, initialCard, initialFound, start }: 
         {camera && <CameraCapture side="front" auto title="Scan a card" onCapture={photo => void read(photo)} onCancel={() => setCamera(false)}
             onUpload={() => { setCamera(false); fileInput.current?.click(); }} />}
 
-        <header className={styles.intro}>
+        <header className={styles.intro} data-answered={!idle || undefined}>
             <h2 id="value-title">Check a card's <span className={styles.gold}>value</span></h2>
             <p className={styles.lede}>{scanner && phone ? "Scan it or type it to see what it's worth." : scanner ? "Scan or type a card to see what it's worth."
                 : "Type a name, set, card number or nickname to see what it's worth."}</p>
         </header>
         <div ref={ways} className={styles.ways} data-scan={scanner ? small ? "small" : "big" : undefined} data-typing={typing || undefined}>
             {scanner && <ScanButton small={small} again={!!scan} onScan={startScan} onMinimize={() => setSmallScan(true)} />}
-            <SmartSearch text={text} onText={setText} section="value" label="Card" conditions editions onSearch={query => { closeKeyboard(); setText(query); void find(query); }}
+            <SmartSearch text={text} onText={setText} section="value" label="Card" conditions editions answered={!!found?.options.length && text.trim() === typed?.text} onSearch={query => { closeKeyboard(); setText(query); void find(query); }}
                 placeholder={scanner && small ? "Type a card, or scan it" : scanner ? "Or type it: moonbreon" : "Try Blastoise Base Set PSA 9"}>
                 {() => <button type="submit" className={styles.submit} disabled={typed?.phase === "finding"} aria-busy={typed?.phase === "finding" || undefined}>{typed?.phase === "finding" ? "Finding…" : <>Check<span className={styles.wide}> value</span></>}</button>}
             </SmartSearch>
