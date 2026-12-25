@@ -4,7 +4,7 @@ const DAILY_USD = 30;
 /** No day may ever be given more, raised or not. The database enforces the same ceiling (schema 012). */
 export const MOST_DAILY_USD = 100;
 /** Days Andrew asked for a higher ceiling, by Central date. Each one ends by itself at midnight. */
-const RAISED: Record<string, number> = { "2026-12-23": 80 };
+const RAISED: Record<string, number> = { "2026-12-23": 80, "2026-12-24": 100, "2026-12-25": 60 };
 
 /** One hard daily ceiling for every Pokescout OpenAI caller. Legacy
  * settings can only tighten their former $3 ceiling. Zero pauses spending, and a
