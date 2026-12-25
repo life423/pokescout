@@ -257,6 +257,8 @@ export function sellerDescriptionNotes(item: EbayItem): string[] {
             // A generic grade definition is not a finding on this individual copy.
             if (/^(?:MP|HP|LP|NM|DMG)\s*[-:\u2013\u2014]\s*[a-z ]{2,30} cards will have\b/i.test(note) &&
                 !/\b(?:this|actual|specific|listed) (?:card|copy)\b/i.test(note)) continue;
+            // Nor is a list of what a grade allows, such as "major edge chipping, tears, or paper loss".
+            if (/,.*\bor\b/i.test(note) && !/\b(?:cards?|copy|this|it|has|have|with|shows?|there|front|back|corners?|see|note)\b/i.test(note)) continue;
             // Extract direct disclosures before dropping routine return or shipping
             // text. Keep the note limit but reserve space for buyer protections.
             if (note && note.length <= 600 && !includesGuide) {

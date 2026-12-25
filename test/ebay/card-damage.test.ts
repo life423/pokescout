@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { listedAsDamaged, sellerDisclosesCardCrease, sellerDisclosesCardPeel, sellerDisclosesCardInk } from "../../server/ebay/card-damage.ts";
+import { listedAsDamaged, sellerDisclosesSevereDamage, sellerDisclosesCardCrease, sellerDisclosesCardPeel, sellerDisclosesCardInk } from "../../server/ebay/card-damage.ts";
 
 test("damage labels concern the card itself", () => {
     for (const title of ["Raichu 14/102 Damaged", "Raichu DMG", "Damaged card in a sleeve"]) assert.ok(listedAsDamaged(title));
@@ -99,4 +99,8 @@ test("Kabutops seller grade definitions are separate from actual copy damage", (
         "<p>HP - Heavily Played cards will have very worn edges/corners, severe and prominent creases.</p>";
     assert.deepEqual(sellerDescriptionNotes({ description: guide }), []);
     assert.equal(sellerDisclosesCardCrease(sellerDescriptionNotes({ description: guide + "<p>This card has a crease.</p>" })), true);
+    // Dark Alakazam 407245627378, December 24: a clean copy was dropped over its seller's list of what a grade allows.
+    assert.deepEqual(sellerDescriptionNotes({ description: "<li>Major edge chipping, tears, or paper loss</li>" }), []);
+    for (const own of ["Edge chipping and paper loss on the back", "This card has edge chipping, a small tear, or paper loss"])
+        assert.equal(sellerDisclosesSevereDamage(sellerDescriptionNotes({ description: own })), true, own);
 });

@@ -1773,12 +1773,13 @@ test("the seller's condition words never change the order of the picks", async (
 
 test("the best deal is graded from all its photos before it is shown, and the next one takes over when a crease turns up", async () => {
     // Dark Alakazam 147462429396, December 24: the best deal had a crease that shows in its second photo, but was graded from two others.
-    const run = async (creased: number[], { photos = 3, seen = [1, 2], fail = false } = {}) => {
+    const run = async (creased: number[], { photos = 3, seen = [1, 2], fail = false, gone = [] as number[] } = {}) => {
         const rows = [1, 2, 3, 4, 5].map(index => ({ ...listing(index, 100 + index), images: Array.from({ length: photos }, (_, n) => `https://i.ebayimg.com/images/g/c${index}p${n}/s-l1600.jpg`) }));
-        const looks: string[] = [];
+        const looks: string[] = [], live: string[] = [];
         const f = fixture(rows, rows.map(() => 6), {
             select: async ({ prompt }: { prompt: string }) => ({ picks: (JSON.parse(prompt).candidates as { listingId: string; condition: { grade: number } }[])
                 .sort((a, b) => b.condition.grade - a.condition.grade || a.listingId.localeCompare(b.listingId)).slice(0, 5).map(row => pick(row.listingId, "quality-for-price", null, null)) }),
+            finalist: async (listingId: string) => { live.push(listingId); return { ...rows.find(row => row.id === listingId)!, ...(gone.some(index => id(index) === listingId) && { availability: "OUT_OF_STOCK" as const }) }; },
             everyPhoto: async (_search: string, listingId: string) => {
                 looks.push(listingId);
                 if (fail) return null;
@@ -1788,7 +1789,7 @@ test("the best deal is graded from all its photos before it is shown, and the ne
             } });
         for (const [key, value] of f.reviews) f.reviews.set(key, { ...value, strongGrade: true, strongGradePhotos: seen, reviewedPhotoCount: photos, availablePhotoCount: photos });
         const result = await f.evaluate(request(rows.map(row => row.id)));
-        return { looks, picks: result.recommendations.map(row => row.listingId), changed: result.verifiedReviews?.map(row => row.listingId) };
+        return { looks, live, result, picks: result.recommendations.map(row => row.listingId), changed: result.verifiedReviews?.map(row => row.listingId) };
     };
     const sound = await run([]);
     assert.deepEqual([sound.looks, sound.picks[0], sound.changed], [[id(1)], id(1), undefined], "a sound copy costs one look and stays");
@@ -1800,4 +1801,9 @@ test("the best deal is graded from all its photos before it is shown, and the ne
     assert.deepEqual((await run([1], { seen: [1, 2, 3] })).looks, [], "already graded from all of them");
     const failed = await run([1], { fail: true });
     assert.deepEqual([failed.looks, failed.picks[0]], [[id(1)], id(1)], "no new grade leaves the old one");
+    // The same search an hour later: the best deal was lost at its live read, and the next pick was shown without the look.
+    const lost = await run([2], { gone: [1] });
+    assert.deepEqual([lost.looks, lost.picks[0]], [[id(2), id(3)], id(3)], "the new best deal gets the look too");
+    assert.deepEqual([lost.result.evaluatedListingIds.includes(id(1)), lost.result.excludedListingIds], [false, [id(1)]]);
+    assert.equal(new Set(lost.live).size, lost.live.length, "no copy is read twice");
 });
