@@ -1660,6 +1660,24 @@ test("a copy whose shipping fell at its live read is compared again at the new p
     }
 });
 
+test("a copy that joins the picks late keeps its place when its shipping fell", async () => {
+    // Two ways in: the best deal is gone and the rest are compared again, or a pick is sold and the next copy fills its place.
+    for (const gone of [1, 3]) {
+        const rows = [1, 2, 3, 4, 5, 6].map(index => ({ ...listing(index, 100 + index), shipping: 10 })), live: string[] = [];
+        const f = fixture(rows, rows.map(() => 6), {
+            select: async ({ prompt }: { prompt: string }) => ({ picks: (JSON.parse(prompt).candidates as { listingId: string; total: number }[])
+                .sort((a, b) => a.total - b.total).slice(0, 5).map(row => pick(row.listingId, "quality-for-price", null, null)) }),
+            finalist: async (listingId: string) => { live.push(listingId); return { ...rows.find(row => row.id === listingId)!, ...(listingId === id(6) && { shipping: 9 }), ...(listingId === id(gone) && { availability: "OUT_OF_STOCK" as const }) }; } });
+        for (const [key, value] of f.reviews) f.reviews.set(key, { ...value, refreshedTerms: { ...value.refreshedTerms!, shipping: 10, total: value.refreshedTerms!.price! + 10 } });
+        const result = await f.evaluate(request(rows.map(row => row.id)));
+        const late = result.recommendations.find(row => row.listingId === id(6)), review = result.verifiedReviews?.findLast(row => row.listingId === id(6));
+        assert.equal(late?.total, 115, `without copy ${gone}`);
+        assert.equal(result.evidence.find(row => row.listingId === id(6))!.key, dealEvidenceKey(review!), "the page accepts the new price");
+        assert.equal(result.recommendations.length, 5);
+        assert.equal(new Set(live).size, live.length, "no copy is read twice");
+    }
+});
+
 test("limited back visibility cannot force clear evidence behind cheaper copies in live selection", async () => {
     for (const n of [2, 6]) {
         const rows = Array.from({ length: n }, (_, i) => listing(i + 1, 100 - i / 10));

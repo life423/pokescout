@@ -662,7 +662,7 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
             let finalReadsBlocked = false;
             /** Copies whose price or shipping fell since they were compared. They are compared again at the new price. */
             const cheaperNow = new Map<string, Candidate>();
-            const verifyPick = async (pick: DealRecommendation) => {
+            const verifyPick = async (pick: DealRecommendation, backup = false) => {
                 // A copy already read live needs no further call.
                 if (finalReadsBlocked && !liveReads.get(pick.listingId)) return null;
                 attemptedFinalists.add(pick.listingId);
@@ -679,6 +679,16 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                     // attached to new terms. Changed photos also need review.
                     const moved = { ...prior, held: undefined, details, review: { ...prior.review, refreshedTerms: terms } };
                     if ((terms.total ?? Infinity) < (prior.review.refreshedTerms?.total ?? 0) && current(moved, criteria, destination, receivedAt.getTime())) {
+                        // A backup carries no comparison yet, so it takes the place at its new price.
+                        if (backup) {
+                            console.info("copy-cheaper", { searchId, listingId: details.id, total: terms.total, backup });
+                            pool = pool.map(row => row === prior ? moved : row);
+                            verifiedReviews.push(moved.review);
+                            checkedOffers.set(pick.listingId, moved);
+                            if (details.cardCondition) pick.sellerCondition = details.cardCondition;
+                            pick.total = terms.total!;
+                            return pick;
+                        }
                         cheaperNow.set(pick.listingId, moved);
                         return null;
                     }
@@ -735,19 +745,26 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                 selected = pool.length ? await choose(pool) : { picks: [], omittedAlternatives: 0, comparisons: {} };
                 return true;
             };
-            for (let round = 0; criteria.grader === "raw" && !finalReadsBlocked && round < PRICE_ROUNDS; round++) {
-                await Promise.all(selected.picks.map(pick => limitFinalists(async () => {
-                    if (!await stillThere(pick) && cheaperNow.has(pick.listingId)) attemptedFinalists.delete(pick.listingId);
-                })));
-                if (!cheaperNow.size) break;
-                pool = pool.map(row => cheaperNow.get(row.details.id) ?? row);
-                for (const { details, review } of cheaperNow.values()) {
-                    console.info("copy-cheaper", { searchId, listingId: details.id, total: review.refreshedTerms!.total });
-                    verifiedReviews.push(review);
+            /** Reads the picks live and compares again while a price fell. True when one did. */
+            const settlePrices = async () => {
+                let fell = false;
+                for (let round = 0; criteria.grader === "raw" && !finalReadsBlocked && round < PRICE_ROUNDS; round++) {
+                    await Promise.all(selected!.picks.map(pick => limitFinalists(async () => {
+                        if (!await stillThere(pick) && cheaperNow.has(pick.listingId)) attemptedFinalists.delete(pick.listingId);
+                    })));
+                    if (!cheaperNow.size) break;
+                    fell = true;
+                    pool = pool.map(row => cheaperNow.get(row.details.id) ?? row);
+                    for (const { details, review } of cheaperNow.values()) {
+                        console.info("copy-cheaper", { searchId, listingId: details.id, total: review.refreshedTerms!.total });
+                        verifiedReviews.push(review);
+                    }
+                    cheaperNow.clear();
+                    selected = await choose(pool);
                 }
-                cheaperNow.clear();
-                selected = await choose(pool);
-            }
+                return fell;
+            };
+            await settlePrices();
             const settleBestDeal = async () => {
                 while (looksAgain && lostLeaders.size < BEST_DEAL_READS) {
                     const lead = selected!.picks[0], best = pool.find(row => row.details.id === lead?.listingId);
@@ -770,12 +787,15 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
             const cheaper = !looksAgain || finalReadsBlocked ? [] : selected.picks.slice(1).filter(pick => pick.total < leadTotal).sort((a, b) => a.total - b.total)
                 .flatMap(pick => { const row = pool.find(other => other.details.id === pick.listingId); return row && unseenPhotos(row) && gradeOf(row) >= 4 ? [{ pick, row }] : []; });
             if (cheaper[0] && await stillThere(cheaper[0].pick) && await lookAgain(cheaper[0].row)) await settleBestDeal();
-            if (verifiedReviews.length || lostLeaders.size) {
+            // A new best deal brings in picks that weren't read live yet, and their prices can have fallen too.
+            if ((lostLeaders.size || looked.size) && await settlePrices()) await settleBestDeal();
+            const recordPool = () => {
                 result.verifiedReviews = verifiedReviews;
                 result.evaluatedListingIds = pool.map(row => row.details.id);
                 result.excludedListingIds = listingIds.filter(id => !pool.some(row => row.details.id === id));
                 result.evidence = pool.map(row => ({ listingId: row.details.id, key: dealEvidenceKey(row.review) }));
-            }
+            };
+            if (verifiedReviews.length || lostLeaders.size) recordPool();
             const checkedPicks = await Promise.all(selected.picks.map(pick => limitFinalists(() => verifyPick(pick))));
             // Keep an expensive copy in the evidence, but don't promote it as a deal
             // when two live, comparable copies each cost less than half as much.
@@ -821,15 +841,17 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                 })).sort((a,b) => a.beaten - b.beaten || gradeOf(b.row) - gradeOf(a.row) ||
                     a.row.review.refreshedTerms!.total! - b.row.review.refreshedTerms!.total!);
                 let filled = 0;
+                const known = verifiedReviews.length;
                 for (const { row } of backups.slice(0, 5)) {
                     if (filled >= vacancies || finalReadsBlocked) break;
                     signal?.throwIfAborted();
                     const total = row.review.refreshedTerms!.total!;
                     const verified = await verifyPick({ listingId: row.details.id, label: "good-deal",
-                        sourceFingerprint: row.review.sourceFingerprint!, total, reason: citedCondition(row, null).text });
+                        sourceFingerprint: row.review.sourceFingerprint!, total, reason: citedCondition(row, null).text }, true);
                     if (!deterministic && verified && redundantOffer(verified)) redundant.add(verified.listingId);
                     else if (verified) { checkedPicks.push(verified); filled++; }
                 }
+                if (verifiedReviews.length > known) recordPool();
                 console.info("raw-finalists", { vacancies, filled });
             }
             // A recovered quote may expire while slower reads or backups finish.

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { parseCardSearch } from "../../server/search/card-search.ts";
-import { reconcileListingReading, validateConditionReading } from "../../server/search/listing-review.ts";
+import { reconcileListingReading, validateConditionReading, withoutSellerMistakes } from "../../server/search/listing-review.ts";
 import { describesSetCode } from "../../shared/sets.ts";
 
 const at = "2026-12-23T19:13:00.000Z";
@@ -45,4 +45,31 @@ test("one number written two ways is not a concern about the card", () => {
             "The card reads 5/132."]) assert.equal(concerns(kind, note).length, 1, note);
     }
     assert.equal(concerns("multiple-copies", "Photo 1 shows 005/132; photo shows 5/132.").length, 1);
+});
+
+test("a warning that only corrects the seller doesn't rule out the photographed card", () => {
+    const left = (kind: string, evidence: string, change: object = {}) =>
+        withoutSellerMistakes(concerns(kind, evidence), { ...review(["absent", "No extra stamp"]), ...change } as any).length;
+    for (const kind of ["different-card", "different-release"]) {
+        for (const note of ["The title gives number 12/90, but the photographed card reads 156/131.", "Seller specifics name another expansion than the symbol in the photo.",
+            "Card number is too small to confirm the listing title."]) assert.equal(left(kind, note), 0, note);
+        for (const note of ["Photo 1 and photo 2 show different cards; the title names one.", "Title says original, but the card has a Celebrations logo.", "Title says 2002, but the copyright line is later.",
+            "The front reads 156/131 and the back photo has another number than the title.", "The symbol belongs to another expansion."]) assert.equal(left(kind, note), 1, note);
+    }
+    const mistake = "The title gives number 12/90, but the photographed card reads 156/131.";
+    assert.equal(left("different-card", mistake, { verdict: "unclear" }), 1);
+    assert.equal(left("different-card", mistake, { observations: [] }), 1);
+});
+
+test("one borrowed picture among the seller's own front and back photos is not a stock listing", () => {
+    const left = (stock: number[], change: Record<string, number[]> = {}, evidence = "Photo 3 looks like a catalog picture.") => validateConditionReading({
+        conditionAssessment: { condition: "lightly-played", grade: 6, cgcGrade: 6.5, summary: "Light wear on the edges.", confidence: "medium", coverage: { front: true, back: true, surface: true },
+            findings: ["front", "back", "corners", "edges", "surface", "centering"].map(area => ({ area, detail: `Light wear on the ${area}.`, photoIndices: change[area] ?? (area === "back" ? [2] : [1]), severity: "minor" })) },
+        identityConcerns: [{ kind: "stock-photo", photoIndices: stock, evidence }] }, 3).concerns.length;
+    assert.equal(left([3]), 0);
+    assert.equal(left([3], { front: [1, 3], surface: [3, 1] }), 0);
+    assert.equal(left([1]), 1, "the only front");
+    assert.equal(left([2, 3]), 1, "the only back");
+    assert.equal(left([3], { surface: [3] }), 1, "a finding that rests on it alone");
+    assert.equal(left([3], {}, "Photo 3 says the card is not included."), 1);
 });

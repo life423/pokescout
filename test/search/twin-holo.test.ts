@@ -1,0 +1,37 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { parseCardSearch } from "../../server/search/card-search.ts";
+import { reconcileListingReading } from "../../server/search/listing-review.ts";
+
+const at = "2026-12-25T14:23:00.000Z";
+interface Shown { name?: string; number?: string; set?: string; copyright?: string; finish?: string; numberPhoto?: number; symbolPhoto?: number; symbol?: string; card?: object }
+function review({ name = "Houndoom", number = "H11/H32", set = "Aquapolis", copyright, finish = "holo", numberPhoto = 1, symbolPhoto = 1, symbol = "Small expansion mark visible beside the collector number", card }: Shown) {
+    const details: any = { id: "v1|120000000070|0", title: `${name} ${number} ${set} Holo`, url: "https://www.ebay.com/itm/120000000070", images: [1, 2].map(n => `https://i.ebayimg.com/images/g/twin${n}/s-l1600.jpg`),
+        price: 300, shipping: 0, shippingDestination: null, buyingOption: "FIXED_PRICE", bids: 0, endTime: null, seller: { username: "fixture", feedbackPercentage: 100, feedbackScore: 1000 },
+        condition: "Ungraded", cardCondition: null, conditionNotes: [], availability: "ACTIVE", aspects: {}, retrievedAt: at };
+    const photo = (field: string, value: string, photoIndex = 1) => ({ field, value, source: "photo", photoIndex, evidence: value });
+    const mark = (feature: string, value: string, evidence: string, index = 1) => ({ feature, value, photoIndices: [index], evidence });
+    return reconcileListingReading({ observations: [photo("name", name), photo("number", number, numberPhoto), photo("language", "English"), photo("finish", finish),
+        { field: "set", value: set, source: "title", photoIndex: null, evidence: set }], issues: [], unreadableFields: ["year", "grader", "grade"],
+    printingAssessment: { release: "other", edition: null, confidence: "medium", observations: [mark("anniversary-mark", "absent", "No Pikachu logo"), mark("expansion-symbol", "present", symbol, symbolPhoto),
+        copyright ? mark("copyright-line", "present", copyright) : mark("copyright-line", "unreadable", "Small print is blurred"), mark("edition-stamp", "absent", "No edition stamp"),
+        mark("front-layout", "present", "Complete card front"), mark("variant-stamp", "absent", "No added stamp")] } } as any, details,
+    parseCardSearch({ name, number, set, finish: "holo", condition: "any" }), details.images.map((url: string, i: number) => ({ index: i + 1, url })), at, null, undefined, [], card as any);
+}
+test("a holo with the same number in Aquapolis and Skyridge needs its copyright year", () => {
+    const early = "©1995-2002 Nintendo, Creatures, GAMEFREAK. ©1999-2002 Wizards.", late = "©1995-2003 Nintendo, Creatures, GAMEFREAK. ©1999-2003 Wizards.";
+    assert.equal(review({ copyright: early }).verdict, "likely-match");
+    assert.equal(review({ copyright: late }).verdict, "conflicting-evidence", "a Skyridge card sold as Aquapolis");
+    assert.equal(review({ copyright: late, set: "Skyridge" }).verdict, "likely-match");
+    assert.equal(review({ copyright: early, set: "Skyridge", name: "Arcanine", number: "H2/H32" }).verdict, "conflicting-evidence");
+    assert.equal(review({}).verdict, "unclear", "no year read: open, never ruled out");
+    assert.equal(review({ name: "Espeon", number: "H9/H32" }).verdict, "likely-match", "one card has this number");
+});
+test("a holo-only card stays a holo when its number or symbol was read from a close-up", () => {
+    const card = { catalogId: "neo4-6", name: "Dark Gengar", number: "6/105", set: "Neo Destiny", year: 2002, finishes: ["holo"], exclusiveFinish: "holo", sourceUrl: "https://api.tcgdex.net/v2/en/cards/neo4-6" };
+    const flat = { name: "Dark Gengar", number: "6/105", set: "Neo Destiny", finish: "non-holo", copyright: "©1995-2000 Nintendo, Creatures, GAMEFREAK", card };
+    for (const close of [{ numberPhoto: 2 }, { numberPhoto: 2, symbolPhoto: 2 }]) assert.equal(review({ ...flat, ...close }).verdict, "likely-match", JSON.stringify(close));
+    assert.equal(review({ ...flat, symbolPhoto: 2 }).verdict, "conflicting-evidence", "the symbol is on a photo that shows neither name nor number");
+    assert.equal(review({ ...flat, numberPhoto: 2, symbol: "Team Rocket symbol" }).verdict, "conflicting-evidence", "another set's symbol");
+    assert.equal(review({ ...flat, numberPhoto: 2, card: { ...card, exclusiveFinish: undefined, finishes: ["holo", "non-holo"] } }).verdict, "conflicting-evidence", "sold in both");
+});

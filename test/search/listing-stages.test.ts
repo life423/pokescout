@@ -1622,7 +1622,9 @@ test("Scyther: a contact graphic cannot disqualify two separately cited card fac
     assert.equal(check(3, graphic).concerns.length, 0);
     assert.equal(check(1, graphic).assessment.grade, null);
     assert.equal(check(3, graphic, true).assessment.grade, null);
-    assert.equal(check(3, "Promotional graphic shows a stock image of the card.").assessment.grade, null);
+    // The seller's own front and back are still there, so the borrowed picture says nothing about this copy.
+    assert.equal(check(3, "Promotional graphic shows a stock image of the card.").assessment.grade, 8);
+    assert.equal(check(1, "Photo 1 is a stock image of the card.").assessment.grade, null);
 });
 
 test("a raw second opinion cannot dispatch a Browse call reserved for final prices", async () => {

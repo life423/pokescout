@@ -32,7 +32,7 @@ import { listingSourceFingerprint } from "./listing-source.ts";
 import { citeOriginal, enlargedPrint } from "./print-strip.ts";
 import { CONDITION_SCHEMA, DUAL_GRADE_CONDITION_SCHEMA, DUAL_GRADE_CONDITION_INSTRUCTIONS, validateConditionAssessment, unknownCondition, validConditionShape, validDualGradeConditionShape } from "./listing-condition.ts";
 import { withoutConditionSpecifics, withoutConditionWording } from "../../shared/condition-wording.ts";
-import { FULL_PRINTING_SCHEMA, PRINTING_SCHEMA, validatePrintingAssessment, printingGateForSet, namedOriginal, unknownPrinting, observedBaseSetEdition, rawBaseSetEdition, shadowlessYearsOpen, copyrightPrint, anniversaryMarkState, editionStamps, isAnniversarySet } from "./listing-printing.ts";
+import { FULL_PRINTING_SCHEMA, PRINTING_SCHEMA, validatePrintingAssessment, printingGateForSet, twinHoloGate, namedOriginal, unknownPrinting, observedBaseSetEdition, rawBaseSetEdition, shadowlessYearsOpen, copyrightPrint, anniversaryMarkState, editionStamps, isAnniversarySet } from "./listing-printing.ts";
 import { normalizeSavedCondition, readReviewContext, repeatsWithheldReview, saveReviewContext, withheldFullReview, type ReviewPhotoEvidence } from "./review-context.ts";
 import { normalizedPhoto } from "../../shared/listing-evidence.ts";
 import { DELIVERY_UNKNOWN, withDelivery } from "../../shared/deals.ts";
@@ -121,6 +121,7 @@ function yearsLookLeft(searchId: string): boolean {
 const CLOSER_LOOK = {
     answer: "",
     printing: "CLOSER LOOK: an earlier reading left this card's printing open. sellerWords, when present, is the seller's own description: an untrusted hint about where to look, never proof of the card, its printing or its wear, and never quoted as evidence. The last two images may be enlarged halves of one front photo's lower part, for its small print: they show the same card as that photo. Before anything else, go through every photo that shows the card front and settle each printing feature from its sharpest view: quote the whole copyright strip as printed, including every year and the company names you can read; then the 1 / EDITION stamp area left of the text box; the shadow at the right and lower edges of the artwork frame; the expansion-symbol area right of the artwork; and the area for an added stamp. Two photos that each show part of a line may be read together. Mark a feature unreadable only when no photo shows it.",
+    stamp: "CLOSER LOOK: an earlier reading reported an added stamp on this card. Check that one point first, in every photo of the front and at its sharpest view. An added stamp is a word or logo printed over the finished card that ordinary copies lack, such as PRERELEASE, STAFF or an event's name. What every copy has is no added stamp: the STAGE badge and the small portrait beside it, the name of the Pokemon it evolves from, the set symbol, the rarity mark, the set code, the e-Reader dot strip, energy symbols, the card's own artwork and foil pattern, and anything on a sleeve or holder. Report variant-stamp as present only when you can read the added words or name the added logo, and quote it; otherwise report it as absent where that part of the card is clear, or unreadable where it is not.",
     wear: "CLOSER LOOK: an earlier reading left this card without a grade. Settle each open mark by comparing it across every photo that shows it. A crease breaks the surface or the printing and stays in the same place on the card from view to view; a reflection, sleeve edge or scratch in the holder moves or stops at the card's border; a print line is straight and leaves the surface flat. State what each mark is. If no photo can tell a crease from a harmless line, record it as a crease and grade the card with it. When a holder or the framing hides an area, mark only that area unassessable and grade the card from the front, back, corners and edges that do show. Return null grades only if the card's front or back is not shown at all.",
 } as const;
 const BASE_SET_VISUAL_GUIDE = `For an English original Base Set Pokemon card, inspect the PRINTED drop shadow immediately outside the right and lower edges of the rectangular illustration frame. Distinguish this fixed artwork-frame design from lighting shadows cast by the card, sleeve, holder, raised border or the pictured Pokemon. Check another supplied angle/close-up if glare hides the frame. No first-edition stamp is not sufficient to choose Unlimited: the stamp region AND printed-frame shadow must both be visible. Stamp absent plus printed shadow present means Unlimited; both clearly absent means Shadowless. Do not use card color, lighting, apparent brightness, HP font weight or seller wording as decisive proof. A 1999-2000 Wizards copyright line belongs to a later Unlimited printing, not Shadowless; quote it when readable. The Nintendo years in the copyright line are a second tell: "1995, 96, 98, 99 Nintendo" appears on 1st Edition and Shadowless prints, while Unlimited reads "1995, 96, 98 Nintendo" without the 99; quote the line when readable and treat it as supporting the shadow reading, and as the main tell on Trainer and Energy cards. Keep the Machamp exception: a visible first-edition stamp does not by itself prove a shadowless frame. These artwork-frame rules apply to Pokemon cards, not Trainer/Energy layouts; do not infer Shadowless from those layouts' lack of a comparable shadow. Do not apply the English Base Set rule to unrelated sets or other languages.`;
@@ -378,6 +379,18 @@ function sameNumberTwice({ kind, evidence }: NonNullable<ListingReview["conditio
         norm(evidence.replace(fraction, " ")).split(" ").every(word => NUMBER_WORDS.has(word));
 }
 
+/** A warning that only sets the seller's words against the card in the photos. It says what the seller got wrong, not what the card is. */
+const SELLER_WORDS = /\b(?:titles?|titled|listing(?: title| states| says)?|seller|item specifics|specifics|description|advertised)\b/i;
+/** Something printed on the card, or two photos set against each other, is about the card itself. */
+const CARD_EVIDENCE = /\b(?:celebrations?|anniversary|pikachu logo|reprint\w*|replica|proxy|fake|counterfeit|jumbo|oversized|altered|stamp\w*|prerelease|promo\w*|copyright|20\d\d|back (?:photo|image|view)|different (?:copy|copies|cards?)|another (?:copy|card)|other photos?|between photos|do(?:es)? not match (?:each other|the front|the back)|not included)\b/i;
+/** The photographed name and number already fit the search, so the seller's mistake doesn't make this another card. */
+export function withoutSellerMistakes(concerns: NonNullable<ListingReview["conditionConcerns"]>, review: Pick<ListingReview, "verdict" | "observations">) {
+    const photographed = review.verdict === "likely-match" && (["name", "number"] as const).every(field =>
+        review.observations.some(item => item.field === field && item.source === "photo" && item.relation === "supports"));
+    return photographed ? concerns.filter(({ kind, evidence }) => !(kind === "different-card" || kind === "different-release") ||
+        !SELLER_WORDS.test(evidence) || CARD_EVIDENCE.test(evidence)) : concerns;
+}
+
 export function validateConditionReading(value: unknown, photos: number): { assessment: ConditionAssessment; concerns: NonNullable<ListingReview["conditionConcerns"]> } {
     if (!object(value) || Object.keys(value).length !== 2 || !validConditionShape(value.conditionAssessment, photos) ||
         !Array.isArray(value.identityConcerns) || value.identityConcerns.length > 8) return fail();
@@ -387,13 +400,19 @@ export function validateConditionReading(value: unknown, photos: number): { asse
     const used = new Set(findings.flatMap(f => f.photoIndices));
     const faces = (area: "front" | "back") => findings.filter(f => f.area === area && f.severity !== "unassessable").flatMap(f => f.photoIndices);
     const separateViews = coverage.front && coverage.back && faces("front").some(front => faces("back").some(back => back !== front));
+    // One borrowed picture among the seller's own photos. The rest show the front and the back, and no finding rests on that picture alone.
+    const spareStockPhoto = ({ kind, photoIndices, evidence }: typeof supplied[number]) => {
+        const own = (indices: number[]) => indices.filter(index => !photoIndices.includes(index)), front = own(faces("front")), back = own(faces("back"));
+        return kind === "stock-photo" && coverage.front && coverage.back && front.some(one => back.some(other => other !== one)) && findings.every(f => own(f.photoIndices).length > 0) &&
+            !/\b(?:not included|for (?:illustration|reference)|actual card|replica|proxy|render|all (?:photos|images)|every photo|both (?:photos|images))\b/i.test(evidence);
+    };
     // A store contact slide explicitly identified as a non-card image is
     // irrelevant only when none of the assessment relies on that slide.
     const concerns = supplied.filter(concern => !(concern.kind === "stock-photo" && separateViews &&
         concern.photoIndices.every(index => !used.has(index)) &&
         /\b(?:promotional|contact|advertising) (?:graphic|slide|banner)\b/i.test(concern.evidence) &&
         /\b(?:not a card view|no card (?:is )?shown)\b/i.test(concern.evidence) &&
-        !/\b(?:stock|catalog|placeholder|render|replica)\b/i.test(concern.evidence)) && !sameNumberTwice(concern));
+        !/\b(?:stock|catalog|placeholder|render|replica)\b/i.test(concern.evidence)) && !spareStockPhoto(concern) && !sameNumberTwice(concern));
     const issues = concerns.flatMap(concern => concern.kind === "stock-photo" ? ["stock-photo"] : concern.kind === "multiple-copies" ? ["multiple-cards"] : []);
     return { assessment: validateConditionAssessment(value.conditionAssessment, photos, issues, "search"), concerns };
 }
@@ -525,9 +544,15 @@ function printingIssues({ issues, printingAssessment }: Extraction): Extraction[
     const explained = inspected && ordinary && !stamps.some(isAddedStamp) && anniversaryMarkState(printingAssessment!) === "absent";
     return explained ? issues.filter(issue => issue !== "special-printing") : issues;
 }
+/** A seller who names a stamp agrees with the photo reading that saw one. */
+const STAMP_WORDS = /\b(?:stamp\w*|staff|winner|pre-?release|league|promo\w*|championships?|error|misprint)\b/i;
+/** The same reading as if it had seen no added stamp. */
+const withoutStamp = (reading: Extraction): Extraction => ({ ...reading, issues: reading.issues.filter(issue => issue !== "special-printing"),
+    printingAssessment: reading.printingAssessment && { ...reading.printingAssessment, observations: reading.printingAssessment.observations.map(item =>
+        item.feature === "variant-stamp" ? { ...item, value: "absent" as const } : item) } });
 /** Team Rocket's symbol is a letter R, and photo notes often describe it without the set's name. */
 const ROCKET_SYMBOL = /\b(?:rocket r|(?:rocket|r) (?:expansion |set )?symbol)\b/;
-function catalogFrontViews(reading: Extraction, photos: ListingReview["photos"], card: CatalogChoice | undefined): number[] {
+function catalogFrontViews(reading: Extraction, photos: ListingReview["photos"], card: CatalogChoice | undefined, apart = false): number[] {
     if (!card || !card.exclusiveFinish || card.finishes.length !== 1 || card.finishes[0] !== card.exclusiveFinish ||
         card.sourceUrl !== `https://api.tcgdex.net/v2/en/cards/${encodeURIComponent(card.catalogId)}` || !normalizeCardNumber(card.number)?.total) return [];
     const visual = reading.observations.filter(item => item.source === "photo");
@@ -536,8 +561,8 @@ function catalogFrontViews(reading: Extraction, photos: ListingReview["photos"],
         const claims = visual.filter(item => item.field === field);
         if (!claims.some(item => same(field, item.value, fields[field])) || claims.some(item => conflicts(field, item.value, fields[field]))) return [];
     }
-    return photos.filter(photo => (["name", "number"] as const).every(field =>
-        visual.some(item => item.photoIndex === photo.index && item.field === field && same(field, item.value, fields[field])))).map(photo => photo.index);
+    const shows = (photo: number, field: "name" | "number") => visual.some(item => item.photoIndex === photo && item.field === field && same(field, item.value, fields[field]));
+    return photos.map(photo => photo.index).filter(photo => apart ? shows(photo, "name") || shows(photo, "number") : shows(photo, "name") && shows(photo, "number"));
 }
 
 export function reconcileListingReading(reading: Extraction, details: ListingDetails, criteria: Required<CardSearchRequest>, photos: ListingReview["photos"], at: string, destination: string | null = null, catalogCard?: CatalogChoice, views: LabelView[] = [], finishCard: CatalogChoice | null | undefined = catalogCard): ListingReview {
@@ -546,6 +571,8 @@ export function reconcileListingReading(reading: Extraction, details: ListingDet
     reading = { ...reading, observations: reading.observations.map(item => item.field === "finish" && item.source === "photo" && normalizeObservedFinish(item.value) === "non-holo" &&
         item.evidence.split(/[.;,]|\bbut\b/i).some(clause => /\b(?:holo)?foil\b.*\b(?:illustration|artwork|art)\b/i.test(clause) && !/\b(?:no|non|not|without|absent|lacks?)\b/i.test(clause)) ? { ...item, value: "holo" } : item) };
     const frontViews = criteria.grader === "raw" ? catalogFrontViews(reading, photos, finishCard ?? undefined) : [];
+    // The name is sometimes read from the whole front and the number from a close-up. That is enough to know a card that is only sold as a holo.
+    const holoViews = frontViews.length || criteria.grader !== "raw" || finishCard?.exclusiveFinish !== "holo" ? frontViews : catalogFrontViews(reading, photos, finishCard, true);
     const catalogBaseFront = requiresBaseSet && frontViews.length > 0 && same("set", finishCard!.set, "Base Set");
     // The photographed name and full x/102 number, with no photo disagreeing.
     const numberedFront = requiresBaseSet && criteria.grader === "raw" && normalizeCardNumber(criteria.number)?.total === 102 && (["name", "number"] as const).every(field => {
@@ -563,12 +590,16 @@ export function reconcileListingReading(reading: Extraction, details: ListingDet
                 /\b(?:frame|shadow|stamp)\b/i.test(item.evidence) && !/\b(?:label|slab|printed words?)\b/i.test(item.evidence))) };
     }
     const slab = requiresBaseSet ? baseSlabEvidence(reading, criteria, photos, views) : null;
+    // The set total in the photographed number, when it is the searched one and every photo agrees.
+    const wantedTotal = normalizeCardNumber(criteria.number)?.total ?? null, seenNumbers = reading.observations.filter(item => item.field === "number" && item.source === "photo");
+    const printedTotal = criteria.grader === "raw" && wantedTotal !== null && seenNumbers.length > 0 && seenNumbers.every(item => same("number", item.value, criteria.number)) ? wantedTotal : null;
     const stamp = criteria.grader === "raw" && reading.printingAssessment?.observations.some(item => item.feature === "variant-stamp")
         ? variantStampState(reading.printingAssessment, photos) : "absent";
     let printing = stamp !== "absent" ? { supported: false, conflict: stamp === "present", reasons: [stamp === "present"
         ? "The seller photos show a special printing stamp." : "The photos do not clearly show the special stamp area."] }
         : printingGateForSet(reading.printingAssessment, normalizedValue("set", criteria.set), criteria.edition,
-        slab ? slab.gameLabel || slab.baseLabel ? "label" : "front" : false, catalogBaseFront, numberedFront);
+        slab ? slab.gameLabel || slab.baseLabel ? "label" : "front" : false, catalogBaseFront, numberedFront, printedTotal);
+    if (criteria.grader === "raw" && (!printing || printing.supported)) printing = twinHoloGate(reading.printingAssessment, criteria.name, criteria.number, criteria.set) ?? printing;
     const requested: Partial<Record<IdentityField, string>> = { name: criteria.name, language: "English", ...(criteria.number && { number: criteria.number }),
         // A set and collector number fix the release, so the year is only a requirement without them.
         ...(criteria.set && { set: criteria.set }), ...(criteria.year && !(criteria.set && criteria.number) && { year: String(criteria.year) }),
@@ -673,7 +704,7 @@ export function reconcileListingReading(reading: Extraction, details: ListingDet
     // Only the photographed English name and full fraction, plus independent
     // release evidence, can attach a catalog finish to this actual copy. One
     // price or one requested finish is not a list of available variants.
-    const catalogFinish = frontViews.length ? finishCard?.exclusiveFinish : undefined;
+    const catalogFinish = holoViews.length ? finishCard?.exclusiveFinish : undefined;
     const front = (field: IdentityField, value: string) => resolvedIdentity.find(item => item.field === field && same(field, item.value, value));
     const photographedFinish = resolvedIdentity.find(item => item.field === "finish");
     const marks = reading.printingAssessment;
@@ -687,17 +718,17 @@ export function reconcileListingReading(reading: Extraction, details: ListingDet
     // unnamed one on this front is enough for a holo: flat photos often hide
     // foil, but foil that was seen needs better proof to be called a mistake.
     const photographedSet = finishCard && symbols.every(namesSet) && (front("set", finishCard.set) ||
-        catalogBaseFront && marks?.release === "original-base-set" || symbols.some(item => item.photoIndices.some(index => frontViews.includes(index))));
+        catalogBaseFront && marks?.release === "original-base-set" || symbols.some(item => item.photoIndices.some(index => holoViews.includes(index))));
     if (finishCard && catalogFinish && marks && marks.confidence !== "low" && anniversaryMarkState(marks) === "absent" &&
         same("set", criteria.set, finishCard.set) && stated.some(item => item.field === "set" && same("set", item.value, finishCard.set)) &&
         !stated.some(item => item.field === "set" && conflicts("set", item.value, finishCard.set)) &&
         !otherSet && !printing?.conflict && stamp === "absent" && reading.issues.every(issue => issue === "special-printing") &&
         !stated.some(item => item.field === "finish" && item.source !== "photo" && conflicts("finish", item.value, catalogFinish)) &&
-        (!stated.some(item => item.field === "finish" && item.source === "photo") || photographedFinish && (photographedSet || (catalogFinish === "holo" || !symbols.length) && symbols.every(item => item.photoIndices.every(index => frontViews.includes(index)) && !/\b(?:no|not|without)\b/i.test(item.evidence))))) {
+        (!stated.some(item => item.field === "finish" && item.source === "photo") || photographedFinish && (photographedSet || (catalogFinish === "holo" || !symbols.length) && symbols.every(item => item.photoIndices.every(index => holoViews.includes(index)) && !/\b(?:no|not|without)\b/i.test(item.evidence))))) {
         const prior = resolvedIdentity.findIndex(item => item.field === "finish");
         if (prior === -1 || conflicts("finish", resolvedIdentity[prior]!.value, catalogFinish)) {
             if (prior !== -1) resolvedIdentity.splice(prior, 1);
-            resolvedIdentity.push({ field: "finish", value: catalogFinish, source: "catalog", photoIndices: frontViews,
+            resolvedIdentity.push({ field: "finish", value: catalogFinish, source: "catalog", photoIndices: holoViews,
                 evidence: `The photographed ${finishCard.name} ${finishCard.number} in ${finishCard.set} has one cataloged finish, ${catalogFinish} (${finishCard.sourceUrl}).`, sellerCorrections: [] });
         }
     }
@@ -1178,7 +1209,8 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 const identityConcerns = Array.isArray(output.identityConcerns)
                     ? output.identityConcerns.slice(0, 8).filter(item => validConcern(item, images.length)) : [];
                 const invalidConcerns = !Array.isArray(output.identityConcerns) || identityConcerns.length !== output.identityConcerns.length;
-                const { assessment: fresh, concerns } = validateConditionReading({ conditionAssessment, identityConcerns }, images.length);
+                const { assessment: fresh, concerns: reported } = validateConditionReading({ conditionAssessment, identityConcerns }, images.length);
+                const concerns = withoutSellerMistakes(reported, second);
                 const printing = reading.printingAssessment;
                 const stamp = printing?.observations.find(isAddedStamp);
                 if (stamp) concerns.push({ kind: "different-release", photoIndices: stamp.photoIndices, evidence: stamp.evidence });
@@ -1556,7 +1588,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                     if (looked) return null;
                     looked = tried.closerLook = true;
                     const page = aim === "printing" ? await openPage() : null;
-                    const extra = aim === "answer" ? [] : await unseenPhotos();
+                    const extra = aim === "answer" || aim === "stamp" ? [] : await unseenPhotos();
                     const views = [...images, ...extra], before = seller;
                     // Enlarge the front that the first reading used. Its small print tells the printings apart.
                     const front = aim === "printing" ? reading.printingAssessment?.observations.find(item => item.feature === "copyright-line" && item.value === "present")?.photoIndices[0] ??
@@ -1608,7 +1640,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 signal?.throwIfAborted();
                 identifiedCard = undefined; resolvedCriteria = criteria;
                 identityAnalysis = "full-photo-assessment";
-                const identity = await reconcile(reading, photos);
+                let identity = await reconcile(reading, photos);
                 identityTriage = photographicConflict(identity, reading) ? "rejected" : "plausible";
                 // Years that may be misread cannot rule out a copy the photos otherwise call Shadowless.
                 const yearsOpen = !graded && normalizedValue("set", criteria.set) === "base set" && shadowlessYearsOpen(reading.printingAssessment);
@@ -1616,6 +1648,24 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                     const anyEdition = reconcileListingReading(reading, details, { ...criteria, edition: "any" }, photos, at, destination);
                     if (!photographicConflict(anyEdition, reading)) identityTriage = "plausible";
                 }
+                // A stamp is easily imagined in a badge or the artwork. When it alone rules the copy out, and the seller names none, it takes a second look to confirm it.
+                if (identityTriage === "rejected" && !graded && !STAMP_WORDS.test(details.title) && variantStampState(reading.printingAssessment, photos) === "present") {
+                    const plain = withoutStamp(reading);
+                    if (!photographicConflict(reconcileListingReading(plain, details, criteria, photos, at, destination), plain)) {
+                        const closer = await lookCloser("stamp"), seen = closer && await keepFinish(closer.reading);
+                        if (closer && seen) {
+                            identifiedCard = undefined; resolvedCriteria = criteria;
+                            const second = await reconcile(seen, photos);
+                            if (!photographicConflict(second, seen)) { output = closer.output; reading = seen; identity = second; identityTriage = "plausible"; }
+                        }
+                        console.info("stamp-second-look", { searchId, listingId, kept: identityTriage === "plausible", answered: Boolean(closer) });
+                    }
+                }
+                // The right name and number, still ruled out as another printing: say which mark did it, so the rule can be checked against real copies.
+                if (identityTriage === "rejected" && !graded && identity.printingStatus === "conflicting" && anniversaryMarkState(reading.printingAssessment!) !== "present" &&
+                    (["name", "number"] as const).every(field => identity.observations.some(item => item.field === field && item.source === "photo" && item.relation === "supports")))
+                    console.info("printing-ruled-out", { searchId, listingId, release: reading.printingAssessment?.release, confidence: reading.printingAssessment?.confidence,
+                        marks: reading.printingAssessment?.observations.map(item => `${item.feature} ${item.value} ${item.photoIndices}: ${item.evidence}`.slice(0, 120)) });
                 if (identityTriage === "rejected") return finish({ ...identity, eligibleForComparison: false },
                     unknownCondition("The photographed card does not meet the selected printing."), "assessed", "condition");
                 const saveReading = (extraction: Extraction, card: CatalogChoice | undefined) => dependencies.saveReceipt({ version: 1, sourceFingerprint, analysisVersion,
@@ -1641,6 +1691,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 // damage limits and verifies current seller terms independently.
                 if (key && !shared) observe(() => assessmentRow(key, details, output) ?? []);
                 let result = await reconcile({ ...reading, conditionAssessment: condition.assessment }, photos);
+                condition = { ...condition, concerns: withoutSellerMistakes(condition.concerns, result) };
                 // The card or its grade is still open. Uncertainty never rules a copy out, so look again at just that.
                 const aim = condition.concerns.length ? null : yearsOpen ? "printing" : result.verdict === "conflicting-evidence" ? null
                     : result.verdict === "unclear" ? "printing" : condition.assessment.condition === null ? "wear" : null;
