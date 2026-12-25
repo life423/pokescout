@@ -77,6 +77,8 @@ interface Dependencies {
 const BEST_DEAL_LOOKS = 3;
 /** How many best deals in one search may be lost at their live read before the rest are left to the final check. */
 const BEST_DEAL_READS = 3;
+/** How often the picks are compared again because one got cheaper. */
+const PRICE_ROUNDS = 2;
 const REASONS = ["quality-for-price", "cleaner-copy", "lower-total", "only-reviewed-match"] as const;
 export const DEAL_SELECTION_SCHEMA = { type: "object", additionalProperties: false, required: ["picks"], properties: {
     picks: { type: "array", minItems: 1, maxItems: 5, items: { type: "object", additionalProperties: false,
@@ -658,8 +660,11 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
             /** Each finalist is read live once, whatever is compared again afterwards. */
             const liveReads = new Map<string, { details: ListingDetails; receivedAt: Date } | null>();
             let finalReadsBlocked = false;
+            /** Copies whose price or shipping fell since they were compared. They are compared again at the new price. */
+            const cheaperNow = new Map<string, Candidate>();
             const verifyPick = async (pick: DealRecommendation) => {
-                if (finalReadsBlocked) return null;
+                // A copy already read live needs no further call.
+                if (finalReadsBlocked && !liveReads.get(pick.listingId)) return null;
                 attemptedFinalists.add(pick.listingId);
                 const prior = pool.find(row => row.details.id === pick.listingId);
                 if (!prior || liveReads.get(pick.listingId) === null) return null;
@@ -672,6 +677,11 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                     const terms = currentTerms(details, receivedAt.toISOString(), destination);
                     // A price change needs a new comparison, not an old reason
                     // attached to new terms. Changed photos also need review.
+                    const moved = { ...prior, held: undefined, details, review: { ...prior.review, refreshedTerms: terms } };
+                    if ((terms.total ?? Infinity) < (prior.review.refreshedTerms?.total ?? 0) && current(moved, criteria, destination, receivedAt.getTime())) {
+                        cheaperNow.set(pick.listingId, moved);
+                        return null;
+                    }
                     if (terms.price !== prior.review.refreshedTerms?.price || terms.shipping !== prior.review.refreshedTerms?.shipping) {
                         leftOut(pick.listingId, leftOutReason({ details, review: prior.review }, criteria, receivedAt.getTime()));
                         return null;
@@ -701,27 +711,43 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
             /** Whether the copy can still be bought as compared. A copy that can isn't a finalist yet. */
             const stillThere = async (pick: DealRecommendation) => {
                 if (await verifyPick(pick)) { attemptedFinalists.delete(pick.listingId); checkedOffers.delete(pick.listingId); return true; }
-                if (!finalReadsBlocked) liveReads.set(pick.listingId, null);
+                if (!finalReadsBlocked && !cheaperNow.has(pick.listingId)) liveReads.set(pick.listingId, null);
                 return false;
             };
             const unseenPhotos = (row: Candidate) => Boolean(row.review.strongGrade) && !sawEveryPhoto(row.review) && !looked.has(row.details.id);
             /** Grades a pick from all its photos. True when that changed its grade, and the copies were compared again. */
             const lookAgain = async (row: Candidate) => {
                 looked.add(row.details.id);
-                const seen = await deps.everyPhoto(searchId, row.details.id, signal ?? new AbortController().signal).catch(error => {
+                const graded = await deps.everyPhoto(searchId, row.details.id, signal ?? new AbortController().signal).catch(error => {
                     signal?.throwIfAborted();
                     if (!(aiSpendingFailure(error) instanceof SearchCostLimitError)) throw error;
                     return null;
                 });
                 signal?.throwIfAborted();
                 console.info("best-deal-photos", { searchId, listingId: row.details.id, best: row.details.id === selected!.picks[0]?.listingId,
-                    before: gradeOf(row), after: seen?.conditionAssessment?.grade ?? null, photos: seen?.strongGradePhotos?.length });
+                    before: gradeOf(row), after: graded?.conditionAssessment?.grade ?? null, photos: graded?.strongGradePhotos?.length });
+                // The saved check still holds the price from before the last live read.
+                const seen = graded && { ...graded, refreshedTerms: row.review.refreshedTerms };
                 if (!seen || dealEvidenceKey(seen) === dealEvidenceKey(row.review)) return false;
                 verifiedReviews.push(seen);
-                pool = pool.map(other => other === row ? { ...row, review: seen } : other).filter(other => current(other, criteria, destination, now.getTime(), true));
+                pool = pool.map(other => other === row ? { ...row, review: seen } : other).filter(other => other.review !== seen ||
+                    current(other, criteria, destination, Math.max(now.getTime(), Date.parse(other.details.retrievedAt ?? "") || 0), true));
                 selected = pool.length ? await choose(pool) : { picks: [], omittedAlternatives: 0, comparisons: {} };
                 return true;
             };
+            for (let round = 0; criteria.grader === "raw" && !finalReadsBlocked && round < PRICE_ROUNDS; round++) {
+                await Promise.all(selected.picks.map(pick => limitFinalists(async () => {
+                    if (!await stillThere(pick) && cheaperNow.has(pick.listingId)) attemptedFinalists.delete(pick.listingId);
+                })));
+                if (!cheaperNow.size) break;
+                pool = pool.map(row => cheaperNow.get(row.details.id) ?? row);
+                for (const { details, review } of cheaperNow.values()) {
+                    console.info("copy-cheaper", { searchId, listingId: details.id, total: review.refreshedTerms!.total });
+                    verifiedReviews.push(review);
+                }
+                cheaperNow.clear();
+                selected = await choose(pool);
+            }
             const settleBestDeal = async () => {
                 while (looksAgain && lostLeaders.size < BEST_DEAL_READS) {
                     const lead = selected!.picks[0], best = pool.find(row => row.details.id === lead?.listingId);

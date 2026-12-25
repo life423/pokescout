@@ -1630,6 +1630,36 @@ test("deterministic selection skips a repriced winner, promotes verified replace
     }
 });
 
+test("a copy whose shipping fell at its live read is compared again at the new price, not dropped", async () => {
+    // Gengar 267850087686, December 24: 348 + 10.44 became 348 + 3.48 and the copy disappeared.
+    for (const looks of [false, true]) {
+        const rows = [1, 2, 3, 4, 5, 6].map(index => ({ ...listing(index, 100 + index), shipping: 10, images: [0, 1, 2].map(n => `https://i.ebayimg.com/images/g/c${index}p${n}/s-l1600.jpg`) }));
+        const live: string[] = [], totals: number[] = [];
+        const f = fixture(rows, rows.map(() => 6), {
+            select: async ({ prompt }: { prompt: string }) => {
+                const offers = JSON.parse(prompt).candidates as { listingId: string; total: number }[];
+                totals.push(offers.find(row => row.listingId === id(3))!.total);
+                return { picks: offers.sort((a, b) => a.total - b.total).slice(0, 5).map(row => pick(row.listingId, "quality-for-price", null, null)) };
+            },
+            finalist: async (listingId: string) => { live.push(listingId); return { ...rows.find(row => row.id === listingId)!, ...(listingId === id(3) && { shipping: 3 }) }; },
+            // The saved check still has the old price.
+            everyPhoto: async (_search: string, listingId: string) => {
+                const old = f.reviews.get(listingId)!;
+                return { ...old, strongGradePhotos: [1, 2, 3], conditionAssessment: { ...old.conditionAssessment!, grade: 7, cgcGrade: 7 } };
+            } });
+        for (const [key, value] of f.reviews) f.reviews.set(key, { ...value, refreshedTerms: { ...value.refreshedTerms!, shipping: 10, total: value.refreshedTerms!.price! + 10 },
+            reviewedPhotoCount: 3, availablePhotoCount: 3,
+            ...(looks && { strongGrade: true, strongGradePhotos: [1, 2] }) });
+        const result = await f.evaluate(request(rows.map(row => row.id)));
+        assert.deepEqual([totals[0], totals[1]], [113, 106]);
+        const best = result.recommendations[0]!, review = result.verifiedReviews!.findLast(row => row.listingId === id(3))!;
+        assert.deepEqual([best.listingId, best.total, review.refreshedTerms!.shipping], [id(3), 106, 3]);
+        assert.equal(result.recommendations.length, 5);
+        assert.equal(result.evidence.find(row => row.listingId === id(3))!.key, dealEvidenceKey(review), "the page accepts the new price");
+        assert.equal(new Set(live).size, live.length, "no copy is read twice");
+    }
+});
+
 test("limited back visibility cannot force clear evidence behind cheaper copies in live selection", async () => {
     for (const n of [2, 6]) {
         const rows = Array.from({ length: n }, (_, i) => listing(i + 1, 100 - i / 10));
