@@ -1,0 +1,18 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { isExpansionName, setsAgree } from "../../shared/sets.ts";
+import { conflicts } from "../../server/search/identity-values.ts";
+
+test("a set matches however sellers write it, and never another set", () => {
+    // Charizard 6/165, December 25: sellers who wrote "Expedition" were taken to sell another set, so 90 of 110 copies were ruled out.
+    for (const [written, catalog] of [["Expedition", "Expedition Base Set"], ["E-Card Expedition", "Expedition Base Set"], ["EX Deoxys", "Deoxys"], ["EX Ruby and Sapphire", "Ruby & Sapphire"],
+        ["EX Fire Red & Leaf Green", "FireRed & LeafGreen"], ["EX Team Rocket Returns", "Team Rocket Returns"], ["Diamond & Pearl Stormfront", "Stormfront"], ["Black & White Base Set", "Black & White"],
+        ["HGSS Undaunted", "Undaunted"], ["Neo Genesis 1st Edition", "Neo Genesis"], ["Rocket", "Team Rocket"], ["Pokemon Jungle Set", "Jungle"]] as const) {
+        assert.equal(setsAgree(written, catalog), true, `${written}, ${catalog}`);
+        assert.equal(conflicts("set", written, catalog), false, `${written}, ${catalog}`);
+    }
+    for (const [written, catalog] of [["Base Set", "Expedition Base Set"], ["Base Set", "Black & White"], ["Base Set 2", "Base Set"], ["Team Rocket", "Team Rocket Returns"], ["Neo Destiny", "Neo Genesis"],
+        ["EX Dragon", "Dragon Frontiers"], ["Black & White", "Plasma Storm"], ["Aquapolis", "Expedition Base Set"], ["Platinum", "Arceus"]] as const)
+        assert.equal(conflicts("set", written, catalog), true, `${written}, ${catalog}`);
+    assert.equal(isExpansionName("Deoxys"), false, "alone it is a card");
+});

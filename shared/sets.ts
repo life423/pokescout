@@ -8,6 +8,8 @@ function register(name: string, ...aliases: string[]) {
 }
 for (const name of ["Dragon", "Sandstorm", "Hidden Legends", "Unseen Forces", "Crystal Guardians"])
     register("EX " + name, name);
+// Nearly every seller writes "Expedition". As two sets, 90 of 110 checked copies of Charizard 6/165 were ruled out.
+register("Expedition Base Set", "Expedition", "Expedition Base", "E-Card Expedition", "Expedition E-Card", "E-Reader Expedition");
 register("Supreme Victors", "Platinum Supreme Victors");
 register("Sun & Moon", "SM Base Set", "SM Base", "Sun & Moon Base Set", "Sun & Moon Base");
 register("Wizards Black Star Promos", "Wizards Black Star Promo", "WoTC Promo", "WoTC Promos", "WoTC Black Star Promo",
@@ -98,7 +100,20 @@ const SET_CODES = new Map(Object.entries({
     SSP: "Surging Sparks", PRE: "Prismatic Evolutions", JTG: "Journey Together", DRI: "Destined Rivals", BLK: "Black Bolt", WHT: "White Flare", MEG: "Mega Evolution",
     PFL: "Phantasmal Flames", ASC: "Ascended Heroes", POR: "Perfect Order", CRI: "Chaos Rising", PBL: "Pitch Black", DLR: "Delta Reign",
 }).map(([code, name]) => [code.toLowerCase(), name]));
-const comparable = (name: string) => plainText(knownExpansionName(name) ?? name).replace(/^(?:sv )?(?:scarlet violet )?151$/, "151");
+/** Sets that sellers write with the era in front ("EX Deoxys"). Not registered above: "Deoxys" or "Emerald" alone may be a card or a word. */
+const ERA_FIRST = new RegExp(["ex (?=(?:ruby sapphire|team magma vs team aqua|firered leafgreen|team rocket returns|deoxys|emerald|delta species|legend maker|holon phantoms|dragon frontiers|power keepers)$)",
+    "(?:dp|diamond pearl) (?=(?:mysterious treasures|secret wonders|great encounters|majestic dawn|legends awakened|stormfront)$)", "(?:pl|platinum) (?=(?:rising rivals|arceus)$)",
+    "(?:hgss|hs|heartgold soulsilver) (?=(?:unleashed|undaunted|triumphant)$)",
+    "(?:bw|black white) (?=(?:emerging powers|noble victories|next destinies|dark explorers|dragons exalted|boundaries crossed|plasma storm|plasma freeze|plasma blast|legendary treasures)$)",
+].map(era => `^${era}`).join("|"));
+/** One spelling for a set's name, for comparing two of them. */
+function comparable(name: string): string {
+    const text = plainText(knownExpansionName(name) ?? name).replace(/^pokemon (?=.)/, "").replace(/ and /g, " ").replace(/\bfire red leaf green\b/, "firered leafgreen")
+        // The edition is compared on its own.
+        .replace(/^((?:neo|gym) \w+|jungle|fossil|(?:team )?rocket)(?: set)?(?: (?:(?:1st|first) edition|unlimited))?$/, "$1")
+        .replace(/^(diamond pearl|black white) base(?: set)?$/, "$1").replace(ERA_FIRST, "").replace(/^rocket$/, "team rocket");
+    return text.replace(/^(?:sv )?(?:scarlet violet )?151$/, "151");
+}
 /** A set read from a card or listing: "OBF EN" and "Obsidian Flames (OBF)" are Obsidian Flames. A code beside another set's
  * name is left as written. Only for a value known to be a set, because "Mew" and "Gen" are ordinary words anywhere else. */
 export function observedSetName(value: string): string {
