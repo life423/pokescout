@@ -1616,6 +1616,18 @@ test("a grade the grader wasn't sure of doesn't spare the dearer copies theirs",
     assert.ok(outcome.evaluation!.evaluatedListingIds.filter(id => !unsure.has(id)).length >= 5, "five copies that can be picks are graded");
 });
 
+test("a copy fully checked in an earlier search still gets its delivery cost looked up", async () => {
+    // Dark Alakazam 1/82, December 24: the repeated search looked up none of its 59 such copies and lost its best deal.
+    const f = harness(Array.from({ length: 3 }, () => card())), lookups = undelivered(f), review = f.services.review;
+    f.services.review = async (...args) => {
+        const result = await review(...args);
+        return args[2] === "initial" ? { ...result, identityAnalysis: "full-photo-assessment" } : result;
+    };
+    const outcome = await runDealWorkflow(f.data, exact(card()), f.services, f.events, new AbortController().signal);
+    assert.deepEqual([...lookups].sort(), f.rows.map(row => row.id).sort());
+    assert.equal(outcome.evaluation?.evaluatedListingIds.length, 3);
+});
+
 test("only as many copies without a delivery cost are fully checked as the lookups can choose from", async () => {
     // Mewtwo 10/102, December 24: 74 such copies got a full check for 21 cents and could never be picked, because only 14 can be looked up.
     const f = harness(Array.from({ length: 70 }, () => card())), criteria = exact(card());

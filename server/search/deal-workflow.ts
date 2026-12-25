@@ -341,7 +341,8 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
      * looked up, so only enough are checked to choose the next lookups from. */
     const takeForDelivery = (count: number) => {
         if (count <= 0 || !gradesCopies() || reviewLimited) return [];
-        const rows = awaitingDelivery(all).filter(row => reviews[row.id]!.result!.identityAnalysis !== "full-photo-assessment" &&
+        // A copy fully checked in an earlier search starts this one with its card settled, but its wear and price still need the check.
+        const rows = awaitingDelivery(all).filter(row => reviews[row.id]!.result!.reviewStage !== "condition" &&
             !checkedForDelivery.has(row.id) && (!selectedCandidates || selectedCandidates.has(row.id)) && !sellerNamesDamage([row.title]) && !irrelevant(row))
             .sort(byPromise).slice(0, count);
         rows.forEach(row => checkedForDelivery.add(row.id));

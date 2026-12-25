@@ -31,6 +31,10 @@ export const sellerNamesDamage = (notes: readonly string[]) =>
 const unseenCrease = (notes: readonly string[], assessment: ConditionAssessment | undefined) =>
     sellerDisclosesCardCrease(notes) && !assessment?.findings.some(observedCrease);
 
+/** The seller's own words that rule a copy out, for the server log. */
+export const damagingWords = (notes: readonly string[]) =>
+    (notes.find(note => sellerNamesDamage([note]) || sellerDisclosesCardCrease([note])) ?? "condition").slice(0, 160);
+
 /** Whether the seller's words leave a copy's photo grade believable. They never set a grade. */
 export function sellerWordsAllow({ title, cardCondition, conditionNotes }: Pick<ListingDetails, "title" | "cardCondition" | "conditionNotes">, review: ListingReview): boolean {
     const assessment = review.conditionAssessment, notes = [title, ...conditionNotes];

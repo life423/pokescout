@@ -83,7 +83,7 @@ export function expected(copy: Prospect, weight: number): Rival {
 /** No grade this copy could get would change the picks, going by the copies graded so far.
  * Without `fill`, a copy that could only make up the number of picks counts as settled too. */
 export function settled(copy: Prospect, rivals: Iterable<Rival>, dry = 0, fill = true): boolean {
-    let shown = 0, sound = 0, fair = 0, better = 0, usual = 0, cheaper = 0;
+    let shown = 0, fair = 0, better = 0, usual = 0, cheaper = 0;
     /** The least a miss usually comes to: a copy that might have been clean often turns out played, not only lightly played. */
     const miss = Math.min(copy.best - 1, 1);
     /** What the copy will probably come to: what its title says, or a step less than the best it could be. */
@@ -91,7 +91,6 @@ export function settled(copy: Prospect, rivals: Iterable<Rival>, dry = 0, fill =
     for (const other of rivals) {
         if (other.level === null) continue;
         shown += other.weight;
-        if (other.level > 0) sound += other.weight;
         if (other.level > 0 && other.cents <= copy.cents * POOR_VALUE * STEP_PREMIUM ** (other.level - likely)) fair += other.weight;
         // A copy sold as clean is worth finding at any price until clean ones that cost less are known.
         const premium = other.level >= copy.best ? 1 : copy.claimed ? Infinity : STEP_PREMIUM ** (copy.best - other.level);
@@ -100,8 +99,7 @@ export function settled(copy: Prospect, rivals: Iterable<Rival>, dry = 0, fill =
         if (other.level >= miss && other.cents <= copy.cents) cheaper += other.weight;
     }
     // A long run of misses says this copy probably misses too. Where such misses can still be picks, it matters if it costs less than those found.
-    // A copy that can only be a played one was never part of that hunt.
-    if (!copy.claimed && !(copy.best < 2 && fill && fair < PICKS_WANTED) && dry >= (copy.longShot || sound >= PICKS_WANTED ? DRY_STREAK : 2 * DRY_STREAK) && (copy.longShot || !usual || cheaper >= 1)) return true;
+    if (!copy.claimed && dry >= (copy.longShot || fair >= PICKS_WANTED ? DRY_STREAK : 2 * DRY_STREAK) && (copy.longShot || !usual || cheaper >= 1)) return true;
     if (copy.lastResort) return !fill || shown >= PICKS_WANTED;
     return (!fill || fair >= PICKS_WANTED) && better >= copy.rivals;
 }
