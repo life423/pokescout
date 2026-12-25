@@ -118,6 +118,7 @@ export function MoversPage({ onCheckValue, onFindCard, load = fetchMovers }: {
         {/* Tablet and desktop: a slim toolbar beside the title. */}
         <section className={styles.intro} data-layout="toolbar">
             <div className={styles.titles}>
+                <p className={styles.section}>Movers</p>
                 <h1 className={styles.title}><Mark direction={direction} />{title}</h1>
                 <p className={styles.subtitle}>Near Mint English cards, TCGplayer market price.{data?.generatedAt && <> <span>{sinceText(data.generatedAt, period)} {updatedText(data.generatedAt)}</span></>}</p>
             </div>
