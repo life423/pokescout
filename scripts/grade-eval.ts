@@ -30,8 +30,10 @@ const cases = (JSON.parse(await fs.readFile(file, "utf8")) as Case[])
     .filter(item => (!flag("--set") || item.set === flag("--set")) && (!flag("--split") || item.split === flag("--split")))
     .slice(0, Number(flag("--limit") ?? Infinity));
 
+/** The views a case names, as the Grade page sends them. Null when it names none. */
+const views = (item: Case) => item.photos.some(photo => photo.kind) ? item.photos.map(photo => ({ kind: photo.kind ?? photo.role, issues: [] })) : undefined;
 const read = (item: Case, output: unknown, extra: Pick<Outcome, "costUsd" | "ms">): Outcome => {
-    const result = photoGradeResult(item.id, output, item.photos.map(photo => photo.role));
+    const result = photoGradeResult(item.id, output, item.photos.map(photo => photo.role), views(item));
     const reading = (output as { conditionAssessment?: { grade: number | null; findings?: Outcome["findings"] } } | null)?.conditionAssessment;
     return { id: item.id, status: result.status, raw: reading?.grade ?? null, psa: result.psa, cgc: result.cgc, condition: result.condition,
         findings: reading?.findings ?? [], summary: result.summary, output, ...extra };
@@ -61,7 +63,7 @@ if (flag("--rescore")) {
         let last: Outcome;
         try {
             const images = await Promise.all(item.photos.map(photo => dataUrl(photo.file)));
-            const photos = parsePhotos({ front: images[0], back: images[1], closeUps: images.slice(2) });
+            const photos = parsePhotos({ front: images[0], back: images[1], closeUps: images.slice(2), capture: views(item) });
             const run = await withAiUsageContext({ searchId }, () => grade({ ...photos, roles: item.photos.map(photo => photo.role) as PhotoRole[] }));
             const costUsd = (await aiSpending.summary(searchId)).committedUsd;
             spent += costUsd;

@@ -30,7 +30,9 @@ export interface PhotoGradeResult {
     /** "lamp": the card could be a 10, and the two lamp photos decide it. No grade is given yet and nothing is charged. */
     status: "graded" | "retake" | "ungradable" | "lamp";
     /** Present when the photos cannot be graded: what was wrong, and which photo (numbered from 1 in the order sent) to retake. */
-    retake: { problems: PhotoProblem[]; advice: string; photo: number; role: PhotoRole } | null;
+    retake: { problems: PhotoProblem[]; advice: string; photo: number; role: PhotoRole;
+        /** Only a clear holder is in the way: close-ups of the back's corners can settle it, so the page asks for those. */
+        closeUps?: boolean } | null;
     card: { name: string | null; number: string | null; set: string | null } | null;
     condition: ConditionCode | null;
     psa: number | null;

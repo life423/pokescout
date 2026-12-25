@@ -15,11 +15,16 @@ export const SHOT_KINDS = [
     "tilt",
     "slab-label", "slab-front", "slab-back",
     "lamp-left", "lamp-right",
+    "back-corner-top-left", "back-corner-top-right", "back-corner-bottom-left", "back-corner-bottom-right",
 ] as const;
 export type ShotKind = typeof SHOT_KINDS[number];
 /** The front again, twice, with one lamp low at the side. Asked for only before a 10, never in the normal guide. */
 export const LAMP_KINDS = ["lamp-left", "lamp-right"] as const satisfies readonly ShotKind[];
 export const isLamp = (kind: string) => (LAMP_KINDS as readonly string[]).includes(kind);
+
+/** The back's four corners through a clear holder. Asked for only when a holder hides wear in the full photos. */
+export const BACK_CORNER_KINDS = CORNERS.map(corner => `back-corner-${corner}` as const);
+export const isBackCorner = (kind: string) => (BACK_CORNER_KINDS as readonly string[]).includes(kind);
 
 /** Which guide the viewfinder draws: the whole card, one corner's bracket, a slab's label box, or the whole slab. */
 export type FrameGuide = "card" | "corner" | "label" | "slab";
@@ -77,6 +82,12 @@ export const LAMP_PLAN: readonly CaptureStep[] = [
     { kind: "lamp-left", title: "Lamp on the left", shortLabel: "Left lamp", tip: "Put one lamp low on the left and turn off other lights. Hold the phone straight above the card.", guide: "card", required: false, autoCapture: false },
     { kind: "lamp-right", title: "Lamp on the right", shortLabel: "Right lamp", tip: "Keep the card where it is and move the lamp to the right.", guide: "card", required: false, autoCapture: false },
 ];
+
+/** The four close-ups for a card that stays in its holder. The person decides the moment, as with every close-up. */
+export const BACK_CORNER_PLAN: readonly CaptureStep[] = CORNERS.map(corner => ({
+    kind: `back-corner-${corner}`, title: `Back, ${CORNER_NAMES[corner].toLowerCase()}`, shortLabel: `back ${CORNER_NAMES[corner].toLowerCase()}`,
+    tip: "Get close. Fit this corner and the edges beside it. If the plastic shines, tilt the phone a little.", guide: "corner", corner, required: false, autoCapture: false,
+}));
 
 /** The first step with no photo and not skipped, or null when every step is settled. */
 export function nextStep(plan: readonly CaptureStep[], taken: ReadonlySet<ShotKind>, skipped: ReadonlySet<ShotKind>): CaptureStep | null {

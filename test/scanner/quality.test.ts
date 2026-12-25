@@ -228,3 +228,10 @@ test("scanner quality: a side lamp may be dim and shine on the card, but not bla
     assert.ok(assessShot(frame({ light: .05 }), { kind: "lamp-right", holder: "none" }).issues.includes("too-dark"));
     assert.match(issueText("lamp-left", "too-dark"), /lamp/);
 });
+
+test("scanner quality: a close-up of the back is checked like a front corner, and shine is on the holder", () => {
+    const shine = frame({ glare: { left: 30, top: 40, right: 60, bottom: 90 } });
+    const back = assessShot(shine, { kind: "back-corner-top-left", holder: "slab" }), front = assessShot(shine, { kind: "corner-top-left", holder: "slab" });
+    assert.deepEqual([back.verdict, back.issues, back.warnings], [front.verdict, front.issues, front.warnings]);
+    assert.ok([...back.issues, ...back.warnings].includes("glare-on-holder"));
+});

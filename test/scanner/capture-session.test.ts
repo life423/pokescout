@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { buildBundle, canFinishEarly, captureReducer, initialCapture, readyToSend, resumeCapture, stepIndex, type CaptureAction, type CaptureState } from "../../shared/scanner/capture-session.ts";
 import { validateCaptureBundle } from "../../shared/scanner/capture-bundle.ts";
-import { LAMP_PLAN } from "../../shared/scanner/capture-plan.ts";
+import { BACK_CORNER_KINDS, BACK_CORNER_PLAN, LAMP_PLAN } from "../../shared/scanner/capture-plan.ts";
 import { shot } from "./fixtures.ts";
 
 const run = (state: CaptureState, ...actions: CaptureAction[]) => actions.reduce(captureReducer, state);
@@ -157,4 +157,13 @@ test("the lamp steps walk left then right, keep one photo when stepping out, and
     assert.equal(run(start, { type: "skip" }).current, "lamp-right");
     const retake = resumeCapture({ startAt: "lamp-left", steps: LAMP_PLAN, shots: [shot("lamp-left"), shot("lamp-right")], at: AT });
     assert.equal(run(retake, { type: "take", shot: shot("lamp-left") }).screen, "review");
+});
+
+test("the back's close-ups walk all four corners and one can be retaken alone", () => {
+    let state = resumeCapture({ startAt: "back-corner-top-left", steps: BACK_CORNER_PLAN, holder: "slab", shots: [shot("front"), shot("back")], at: AT });
+    assert.deepEqual([state.current, state.shots], ["back-corner-top-left", {}]);
+    for (const kind of BACK_CORNER_KINDS) { assert.equal(state.current, kind); state = run(state, { type: "take", shot: shot(kind) }); }
+    assert.equal(state.screen, "review");
+    const retake = resumeCapture({ startAt: "back-corner-top-right", steps: BACK_CORNER_PLAN, holder: "slab", shots: BACK_CORNER_KINDS.map(kind => shot(kind)), at: AT });
+    assert.equal(run(retake, { type: "take", shot: shot("back-corner-top-right") }).screen, "review");
 });

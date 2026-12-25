@@ -9,15 +9,15 @@ import { ownBudget } from "../../scripts/grade-eval/own-budget.ts";
 const folder = () => mkdtempSync(path.join(os.tmpdir(), "own-budget-"));
 const USD = 1e9;
 
-test("the test budget stops at $30 in total, whatever the day, and takes back what wasn't used", async () => {
+test("the test budget stops at $31 in total, whatever the day, and takes back what wasn't used", async () => {
     const file = path.join(folder(), "total.json"), budget = ownBudget(file);
     assert.deepEqual(await budget.allocate("2026-12-23", 0.1 * USD), { allocated: 0.25 * USD, granted: 0.25 * USD });
     await budget.release("2026-12-23", 0.2 * USD);
     assert.equal((await budget.allocate("2026-12-24", 0)).allocated, 0.05 * USD);
-    await budget.allocate("2026-12-24", 29.9 * USD);
-    assert.deepEqual(await budget.allocate("2026-12-25", 0.1 * USD), { allocated: 29.95 * USD, granted: 0 });
+    await budget.allocate("2026-12-24", 30.9 * USD);
+    assert.deepEqual(await budget.allocate("2026-12-25", 0.1 * USD), { allocated: 30.95 * USD, granted: 0 });
     // Never more than is left, even when the usual share would be bigger.
-    assert.deepEqual(await budget.allocate("2026-12-25", 0.05 * USD), { allocated: 30 * USD, granted: 0.05 * USD });
+    assert.deepEqual(await budget.allocate("2026-12-25", 0.05 * USD), { allocated: 31 * USD, granted: 0.05 * USD });
     writeFileSync(file, '{"allocated":"0"}');
     await assert.rejects(budget.allocate("2026-12-25", 1), /damaged/);
 });

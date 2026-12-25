@@ -11,7 +11,7 @@ import express from "express";
 import { createBalanceStore, NoSearchesLeftError } from "../../server/accounts/balance.ts";
 import { AiSpendingError, estimateRequestUsd, requestTier, STAGE_CEILINGS } from "../../server/ai/spending.ts";
 import { createGradeStore, rubricFor, sha256 } from "../../server/ai/grade-store.ts";
-import { createPhotoGrader, MAX_PHOTOS, tidyPhotoGradeOutput, PHOTO_GRADE_SCHEMA, parsePhotos, photoGradeResult, photoPrompt, withLampRule, PHOTO_GRADE_INSTRUCTIONS, PHOTO_GRADE_SCHEMA_NAME, PhotoGradeInputError, gradeListingPhotos } from "../../server/grading/photo-grade.ts";
+import { createPhotoGrader, MAX_PHOTOS, tidyPhotoGradeOutput, PHOTO_GRADE_SCHEMA, parsePhotos, photoGradeResult, photoPrompt, withHolderRule, withLampRule, PHOTO_GRADE_INSTRUCTIONS, PHOTO_GRADE_SCHEMA_NAME, PhotoGradeInputError, gradeListingPhotos } from "../../server/grading/photo-grade.ts";
 import { createTrainingData } from "../../server/grading/training-data.ts";
 import { photoGradeRoutes } from "../../server/grading/routes.ts";
 import { userPhotoGradeBody, runUserPhotoGrade } from "../../server/ai/text.ts";
@@ -620,4 +620,45 @@ test("one area holds the grade back only when its wear is the worst and more tha
     assert.equal(limitingArea(areas("trace", "none-visible", "none-visible", "none-visible")), null, "a tiny flaw");
     assert.equal(limitingArea(areas("unassessable", null, "none-visible", null)), null);
     assert.equal(limitingArea([]), null);
+});
+
+const backCorners = ["back-corner-top-left", "back-corner-top-right", "back-corner-bottom-left", "back-corner-bottom-right"];
+const hints = (...kinds: string[]) => ["front", "back", ...kinds].map(kind => ({ kind, issues: [] })) as never;
+const unusable = (...problems: string[]) => answer({ photoCheck: { usable: false, problems, retakePhoto: 1, advice: "Take the card out of the holder." } });
+
+test("a holder in the way asks for close-ups of the back, and never to take the card out", () => {
+    const rule = (output: unknown, capture?: never) => withHolderRule(photoGradeResult("id", output, ["front", "back"]), output, capture);
+    const ask = rule(unusable("in-thick-holder"));
+    assert.deepEqual([ask.status, ask.retake?.closeUps, ask.retake?.role, ask.psa], ["retake", true, "back", null]);
+    assert.match(ask.summary, /^Leave the card in its holder/);
+    assert.equal(rule(unusable("in-thick-holder"), hints(...backCorners.slice(1))).retake?.closeUps, true, "three close-ups are not the full set");
+    // The same step is never asked for twice, and another problem needs the photo itself again.
+    for (const other of [rule(unusable("in-thick-holder"), hints(...backCorners)), rule(unusable("in-thick-holder", "glare"))]) {
+        assert.deepEqual([other.status, other.retake?.closeUps, other.retake?.photo], ["retake", undefined, 1]);
+        assert.match(other.retake!.advice, /^Leave the card in its holder/);
+        assert.equal(other.summary, other.retake!.advice);
+    }
+    const glare = photoGradeResult("id", retakeAnswer(), ["front", "back"]), graded = photoGradeResult("id", answer(), ["front", "back"]);
+    assert.equal(withHolderRule(glare, retakeAnswer()), glare, "other retakes keep the grader's own advice");
+    assert.equal(withHolderRule(graded, answer()), graded);
+});
+
+test("close-ups of the back carry their own guide, each corner needs its own photo, and other prompts stay the same", () => {
+    const parse = (closeUps: string[]) => parsePhotos({ front: jpeg("f"), back: jpeg("b"), closeUps, capture: hints(...backCorners) });
+    const parsed = parse(["1", "2", "3", "4"].map(jpeg)), prompt = photoPrompt(parsed.roles, null, parsed.capture);
+    assert.match(prompt, /holderGuide/);
+    assert.doesNotMatch(prompt, /lampGuide/);
+    assert.doesNotMatch(photoPrompt(["front", "back"], null, hints()), /holderGuide/);
+    assert.throws(() => parse(["1", "2", "3", "3"].map(jpeg)), /separate close-up of each corner/);
+    assert.throws(() => parse(["1", "2", "3", "b"].map(jpeg)), /separate close-up of each corner/);
+});
+
+test("the full set of back close-ups can show the back's corners and edges for a high grade", () => {
+    const findings = ["front", "back", "surface", "corners", "edges"].flatMap(area => [1, 2].filter(photo => !(area === "front" && photo === 2) && !(area === "back" && photo === 1))
+        .map(photo => ({ area, severity: "none-visible", detail: `Clean ${area} in photo ${photo}.`,
+            photoIndices: photo === 2 && (area === "corners" || area === "edges") ? [3, 4, 5, 6] : [photo] })));
+    const output = answer({ conditionAssessment: assessment({ findings, grade: 9, cgcGrade: 9, condition: "mint" }) });
+    const roles = ["front", "back", "close-up", "close-up", "close-up", "close-up"] as never;
+    assert.equal(photoGradeResult("id", output, roles, hints(...backCorners)).status, "graded");
+    assert.notEqual(photoGradeResult("id", output, roles).status, "graded", "unnamed close-ups still can't stand in for the back");
 });

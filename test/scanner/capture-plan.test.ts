@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { canFinish, capturePlan, durationText, nextStep, type ShotKind } from "../../shared/scanner/capture-plan.ts";
+import { BACK_CORNER_KINDS, BACK_CORNER_PLAN, canFinish, capturePlan, durationText, nextStep, type ShotKind } from "../../shared/scanner/capture-plan.ts";
 
 const kinds = (holder: Parameters<typeof capturePlan>[0]["holder"], holo: boolean) => capturePlan({ holder, holo }).map(step => step.kind);
 
@@ -46,4 +46,11 @@ test("scanner plan: duration copy", () => {
     assert.equal(durationText(3), "under 30 seconds");
     assert.equal(durationText(7), "about a minute");
     assert.equal(durationText(12), "about 2 minutes");
+});
+
+test("scanner plan: the back's close-ups are asked for on their own, one per corner, and never take themselves", () => {
+    assert.deepEqual(BACK_CORNER_PLAN.map(step => step.kind), [...BACK_CORNER_KINDS]);
+    assert.equal(new Set(BACK_CORNER_PLAN.map(step => step.corner)).size, 4);
+    assert.ok(BACK_CORNER_PLAN.every(step => step.guide === "corner" && !step.autoCapture && !step.required));
+    assert.ok(!capturePlan({ holder: "none", holo: true }).some(step => BACK_CORNER_KINDS.includes(step.kind as never)));
 });

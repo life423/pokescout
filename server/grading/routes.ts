@@ -13,7 +13,7 @@ import { createVpnCheck } from "../accounts/vpn-check.ts";
 import { cookieValue, DEVICE_COOKIE } from "../accounts/cookies.ts";
 import type { Account } from "../accounts/users.ts";
 import { LAMP_CHOICES, parseCorrection, type LampChoice, type PhotoGradeAllowance, type PhotoGradeResult } from "../../shared/photo-grade.ts";
-import { createPhotoGrader, parsePhotos, photoGradeResult, PhotoGradeInputError, validPhotoGradeOutput, withLampRule, type CardPhotos } from "./photo-grade.ts";
+import { createPhotoGrader, parsePhotos, photoGradeResult, PhotoGradeInputError, validPhotoGradeOutput, withHolderRule, withLampRule, type CardPhotos } from "./photo-grade.ts";
 import { sha256 } from "../ai/grade-store.ts";
 import { createTrainingData, type TrainingData } from "./training-data.ts";
 
@@ -28,6 +28,7 @@ import { createTrainingData, type TrainingData } from "./training-data.ts";
 // one search from their allowance on a pack of photo grades (10 by default), and is
 // charged only for a delivered grade: a retake request or a repeat of the same photos is free.
 //
+// A card in a holder that hides wear stays in it: the page is asked for four close-ups of the back, free.
 // A 10 needs two photos lit by a lamp from the side. Without them the page is asked for them first, free;
 // the grade is charged once, when it is delivered with the lamp photos or without them (9 at most).
 
@@ -109,7 +110,7 @@ export function photoGradeRoutes(overrides: Partial<Dependencies> = {}) {
             const run = await withAiUsageContext({ searchId: freshId }, () => deps.grade(photos, abort.signal));
             const waitingKey = sha256(JSON.stringify([user.id, photos])), held = run.reused ? waiting.get(waitingKey) : undefined;
             const id = held?.id ?? freshId;
-            const full = photoGradeResult(id, run.output, photos.roles), shown = withLampRule(full, photos.capture, lamp);
+            const full = withHolderRule(photoGradeResult(id, run.output, photos.roles, photos.capture), run.output, photos.capture), shown = withLampRule(full, photos.capture, lamp);
             const reused = run.reused && !held;
             if (shown.status !== "lamp") waiting.delete(waitingKey);
             if (shown.status === "graded" && !reused && !user.unlimited) {

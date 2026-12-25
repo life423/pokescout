@@ -2,7 +2,7 @@
 // Only the scoring scripts load it, before they start; nothing in the app imports it. Set TEST_BUDGET_FILE
 // to a JSON file outside the repo, then:
 //   node --import tsx --import ./scripts/grade-eval/own-budget.ts scripts/grade-eval.ts ...
-// The total never starts over: once $30 has been set aside across all runs and days, no more calls are sent.
+// The total never starts over: once $31 has been set aside across all runs and days, no more calls are sent.
 import "dotenv/config";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -10,7 +10,7 @@ import { aiSpending, createAiSpendingGuard } from "../../server/ai/spending.ts";
 import { withFileLease } from "../../server/lib/file-lease.ts";
 import { DATA_DIR } from "../../server/lib/paths.ts";
 
-const UNITS = 1e9, TOTAL = 30 * UNITS, SHARE = UNITS / 4;
+const UNITS = 1e9, TOTAL = 31 * UNITS, SHARE = UNITS / 4;
 
 /** The same promise the shared budget makes, kept in one file: `allocated` counts everything spent or set aside so far. */
 export function ownBudget(file: string) {
@@ -48,5 +48,5 @@ if (file) {
     writeFileSync(path.join(directory, "ai-spending.json"), JSON.stringify({ paused: false, perSearchCapUsd: null }));
     const budget = ownBudget(path.resolve(file));
     Object.assign(aiSpending, createAiSpendingGuard({ directory, ...budget }));
-    console.log(`Using the test budget: $${((await budget.allocate("", 0)).allocated / UNITS).toFixed(2)} of $30 used so far.`);
+    console.log(`Using the test budget: $${((await budget.allocate("", 0)).allocated / UNITS).toFixed(2)} of $31 used so far.`);
 }

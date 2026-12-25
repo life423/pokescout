@@ -440,3 +440,63 @@ test("finishing without the lamp photos says so to the server and shows the grad
     assert.deepEqual(posts[1], posts[0]);
     assert.deepEqual(errors, []);
 });
+
+const holderAsk = { ...retake, summary: "Leave the card in its holder and add close-ups of the back's four corners.",
+    retake: { problems: ["in-thick-holder"], advice: "Leave the card in its holder and add close-ups of the back's four corners.", photo: 2, role: "back", closeUps: true } };
+const backCorners = ["top-left", "top-right", "bottom-left", "bottom-right"].map(corner => "back-corner-" + corner);
+
+test("a card in a holder is asked for four close-ups of the back on a phone, then graded with them", async t => {
+    const { page, posts, errors } = await openGrade(t, true, [holderAsk, { ...graded, psa: 7, cgc: 7 }]);
+    const [front, , back] = await prints(page);
+    await page.locator("input[type=file]").setInputFiles([front, back]);
+    await button(page, "Grade my card").first().tap();
+    await page.getByRole("heading", { name: "Four close-ups of the back" }).waitFor();
+    assert.equal(await page.getByText(/out of (the|its) holder/i).count(), 0);
+    await checkLayout(page, "holder-ask-phone", [[360,740],[820,1180],[390,844]]);
+    await button(page, "Take the close-ups").tap();
+    for (const [index, name] of ["top left", "top right", "bottom left", "bottom right"].entries()) {
+        await page.getByText(new RegExp(`Back, ${name} · ${index + 1} of 4`)).waitFor();
+        await page.locator("video").waitFor();
+        await page.evaluate(i => window.paint("front", -20 * i), index);
+        await page.waitForTimeout(350);
+        await button(page, `Take the back ${name} photo`).tap();
+        if (index === 0) {
+            await page.getByText(/Back, top right · 2 of 4/).waitFor();
+            await button(page, "Back").tap();
+            await page.getByText(/1 of 4 added/).waitFor();
+            assert.equal(await button(page, "Finish my grade").count(), 0, "all four are needed");
+            await checkLayout(page, "holder-one-phone", [[390,844]]);
+            await button(page, "Take the other 3").tap();
+        }
+    }
+    await button(page, "Finish my grade").waitFor();
+    await checkLayout(page, "holder-done-phone", [[360,740],[390,844]]);
+    await button(page, "Finish my grade").tap();
+    await page.getByText("Why this grade").waitFor();
+    assert.deepEqual(posts.map(p => p.capture.map(c => c.kind)), [["front", "back"], ["front", "back", ...backCorners]]);
+    assert.equal(new Set([posts[1].back, ...posts[1].closeUps]).size, 5);
+    assert.deepEqual(errors, []);
+});
+
+test("on a computer the back's close-ups are chosen as files, a copy is refused, and a 10 can still ask for the lamp photos", async t => {
+    const { page, posts, choices, errors } = await openGrade(t, false, [holderAsk, lampAsk, { ...graded, psa: 9, cgc: 9.5 }]);
+    const [front, shift, back, extra, next] = await prints(page);
+    const picker = page.locator("input[type=file]");
+    await picker.setInputFiles([front, back]);
+    await button(page, "Grade my card").first().click();
+    await button(page, "Choose the close-ups").waitFor();
+    await checkLayout(page, "holder-ask", lampLayouts);
+    await picker.setInputFiles([extra, extra]);
+    await page.getByRole("alert").getByText(/same photo again/).waitFor();
+    await button(page, "Choose the other 3").waitFor();
+    await picker.setInputFiles([next, shift, front]);
+    await button(page, "Finish my grade").waitFor();
+    await button(page, "Retake the top left close-up").waitFor();
+    await checkLayout(page, "holder-done", lampLayouts);
+    await button(page, "Finish my grade").click();
+    await button(page, "Finish without them").click();
+    await page.getByText("Why this grade").waitFor();
+    assert.deepEqual(posts[2].capture.map(c => c.kind), ["front", "back", ...backCorners], "going on without the lamp keeps the close-ups");
+    assert.deepEqual(choices, ["ask", "ask", "skip"]);
+    assert.deepEqual(errors, []);
+});

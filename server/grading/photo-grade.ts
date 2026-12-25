@@ -1,6 +1,6 @@
 import { MAX_NOTES_LENGTH } from "../../shared/scanner/grade-notes.ts";
 import { parseCaptureHints, type CaptureHint } from "../../shared/scanner/capture-bundle.ts";
-import { isLamp, LAMP_KINDS } from "../../shared/scanner/capture-plan.ts";
+import { BACK_CORNER_KINDS, isBackCorner, isLamp, LAMP_KINDS } from "../../shared/scanner/capture-plan.ts";
 import { CONDITION_LIMITS, FINE_SEVERITIES, DUAL_GRADE_CONDITION_INSTRUCTIONS, DUAL_GRADE_CONDITION_SCHEMA, validateConditionAssessment, validDualGradeConditionShape, observedCrease, unresolvedPhotoFold } from "../search/listing-condition.ts";
 import { gradeStore as defaultGradeStore, sha256, type GradeReceipt, type GradeRequest, type GradeStore } from "../ai/grade-store.ts";
 import { runUserPhotoGrade, GRADE_MODEL } from "../ai/text.ts";
@@ -117,9 +117,10 @@ export function parsePhotos(input: unknown): CardPhotos {
     if (capture === null) throw new PhotoGradeInputError("The photo guide doesn't match these photos. Check the selected views.");
     if (capture) {
         // The two lamp photos are compared with each other and with the front, so a copy of either proves nothing.
-        const lamps = images.filter((_, index) => index === 0 || isLamp(capture[index]!.kind)).map(image => photoBytes(image as string));
-        if (lamps.some((photo, index) => lamps.slice(index + 1).some(other => other.equals(photo))))
+        if (hasCopies(images.filter((_, index) => index === 0 || isLamp(capture[index]!.kind)) as string[]))
             throw new PhotoGradeInputError("Two of these photos are the same. Take one with the lamp on the left and one with it on the right.");
+        if (hasCopies(images.filter((_, index) => index === 1 || isBackCorner(capture[index]!.kind)) as string[]))
+            throw new PhotoGradeInputError("Two of these photos are the same. Take a separate close-up of each corner of the back.");
     }
     // Plain face labels add no information. Keep the original cache key for
     // those repeats, including callers that uploaded generic close-ups.
@@ -128,11 +129,17 @@ export function parsePhotos(input: unknown): CardPhotos {
 }
 
 const photoBytes = (image: string) => Buffer.from(image.slice(image.indexOf(",") + 1), "base64");
+function hasCopies(images: string[]): boolean {
+    const photos = images.map(photoBytes);
+    return photos.some((photo, index) => photos.slice(index + 1).some(other => other.equals(photo)));
+}
 const LAMP_GUIDE = `"lamp-left" and "lamp-right" show the front again with one lamp low at that side and other lights off, so uneven brightness and long shadows are expected and are not wear. Low light shows hairline scratches, print lines and small dents that flat light hides: search both photos for them. A mark at the same spot on the artwork in both photos is on the card. A bright patch that moves with the lamp is a reflection. A crisp line that shows from one side only can still be a real scratch, because it catches light from one direction: report it as one-angle.`;
+const HOLDER_GUIDE = `The card stays in its clear holder. The "back-corner" views are close-ups, taken through the plastic, of the back's four corners and the edges beside them. Use them with photos 1 and 2 to judge the corners and edges: follow each edge from end to end and look for white paper, nicks, chips, dents and lifted layers. A full photo through plastic often can't show small wear, so wear that is plain in one of these close-ups counts even when photo 2 doesn't show it. Bright lines, scratches and dust on the plastic are not wear. When the corners and edges can be seen in the close-ups, the holder is no reason to refuse a grade.`;
 export const photoPrompt = (roles: PhotoRole[], ownerNotes?: string | null, capture?: CaptureHint[]) => JSON.stringify({
     ownerNotes: ownerNotes || null, task: "in-person-grade",
     ...(capture && { captureGuide: "Requested views and possible image quality problems only. Corner views target the front. Check the images yourself. These hints never establish card identity, visibility, damage or grade." }),
     ...(capture?.some(hint => isLamp(hint.kind)) && { lampGuide: LAMP_GUIDE }),
+    ...(capture?.some(hint => isBackCorner(hint.kind)) && { holderGuide: HOLDER_GUIDE }),
     photos: roles.map((role, index) => ({ photo: index + 1, is: role, capture: capture?.[index] })),
 });
 
@@ -210,12 +217,15 @@ function faceShown(reading: Reading, output: { coverage: Record<"front" | "back"
         reading.findings.some(f => f.severity !== "unassessable" && f.photoIndices.includes(side === "front" ? 1 : 2));
 }
 
-function missingPerimeter(reading: Reading): number | null {
+function missingPerimeter(reading: Reading, capture?: CaptureHint[]): number | null {
     // Close-ups have no verified face or region binding. They can corroborate
     // a finding, but cannot replace evidence from the corresponding face.
+    // The exception is the full set of back corners asked for through a holder.
+    const backCorners = hasBackCorners(capture) ? capture!.flatMap((hint, index) => isBackCorner(hint.kind) ? [index + 1] : []) : [];
     for (const [photo, side] of [[2, "back"], [1, "front"]] as const) {
         for (const area of [side, "corners", "edges"]) {
-            if (!reading.findings.some(f => f.area === area && f.severity !== "unassessable" && f.photoIndices.includes(photo)))
+            if (!reading.findings.some(f => f.area === area && f.severity !== "unassessable" && (f.photoIndices.includes(photo) ||
+                photo === 2 && area !== "back" && f.photoIndices.some(index => backCorners.includes(index)))))
                 return photo;
         }
     }
@@ -234,7 +244,7 @@ function withWearLimits(assessment: Reading): Reading {
 }
 
 /** The result shown to the user, from a validated answer. */
-export function photoGradeResult(id: string, output: unknown, roles: PhotoRole[]): Omit<PhotoGradeResult, "reused" | "savedForTraining" | "costUsd" | "allowance"> {
+export function photoGradeResult(id: string, output: unknown, roles: PhotoRole[], capture?: CaptureHint[]): Omit<PhotoGradeResult, "reused" | "savedForTraining" | "costUsd" | "allowance"> {
     const photoCount = roles.length;
     const empty = { id, card: null, condition: null, psa: null, cgc: null, confidence: "low" as const, areas: [] };
     if (!validPhotoGradeOutput(output, photoCount))
@@ -263,7 +273,7 @@ export function photoGradeResult(id: string, output: unknown, roles: PhotoRole[]
     // A clear face cannot cancel an explicitly obscured region on the other
     // face. Ask for evidence instead of treating poor visibility as wear.
     if (Math.max(assessment.grade ?? 0, assessment.cgcGrade ?? 0) >= 9) {
-        const missing = missingPerimeter(assessment);
+        const missing = missingPerimeter(assessment, capture);
         if (missing || assessment.findings.some(f => f.severity === "unassessable"))
             return retry(check.retakePhoto ?? missing ?? target);
         // Either estimate can be high even if the accompanying condition is
@@ -280,6 +290,20 @@ export function photoGradeResult(id: string, output: unknown, roles: PhotoRole[]
         card, condition: conditionCode(assessment.condition), psa: assessment.grade, cgc: assessment.cgcGrade ?? null,
         confidence: assessment.confidence, summary: wearSummary(areas, assessment.findings.some(observedCrease)), areas,
     };
+}
+
+const hasBackCorners = (capture?: CaptureHint[]) => BACK_CORNER_KINDS.every(kind => capture?.some(hint => hint.kind === kind));
+/** The Grade page never tells anyone to take a card out of its holder. When only the holder is in the way it asks for
+ * close-ups of the back's corners, once; otherwise the photo is taken again with the card left where it is. */
+export function withHolderRule<T extends Pick<PhotoGradeResult, "status" | "retake" | "summary">>(result: T, output: unknown, capture?: CaptureHint[]): T {
+    const check = (output as { photoCheck?: { usable?: unknown; problems?: unknown } } | null)?.photoCheck;
+    if (result.status === "graded" || check?.usable !== false || !Array.isArray(check.problems) || !check.problems.includes("in-thick-holder")) return result;
+    if (check.problems.every(problem => problem === "in-thick-holder") && !hasBackCorners(capture)) {
+        const advice = "Leave the card in its holder and add close-ups of the back's four corners.";
+        return { ...result, status: "retake", summary: advice, retake: { problems: ["in-thick-holder"], advice, photo: 2, role: "back", closeUps: true } };
+    }
+    const advice = "Leave the card in its holder. Take the photo again in soft light, tilting the phone a little until the plastic stops shining.";
+    return { ...result, summary: advice, ...(result.retake && { retake: { ...result.retake, advice } }) };
 }
 
 /** A 10 needs the two lamp photos on the Grade page. Without them the page either asks for them, giving no grade yet,

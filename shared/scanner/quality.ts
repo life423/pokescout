@@ -4,7 +4,7 @@
 // grader makes every condition call. Pure math on a small grey frame, so the same code
 // runs in the browser, in the Android WebView and in tests.
 
-import { isHardHolder, isLamp, type Holder, type ShotKind } from "./capture-plan.ts";
+import { isBackCorner, isHardHolder, isLamp, type Holder, type ShotKind } from "./capture-plan.ts";
 
 /** Bumped whenever a threshold or rule changes, so a bundle says which checks passed it. */
 export const CHECK_VERSION = "scanner-quality-3";
@@ -162,7 +162,7 @@ export function frameChange(a: LumaFrame, b: LumaFrame, share: Region = { x0: 0,
     return count ? sum / count : 0;
 }
 
-const isCorner = (kind: ShotKind) => kind.startsWith("corner-");
+const isCorner = (kind: ShotKind) => kind.startsWith("corner-") || isBackCorner(kind);
 
 /** RMS change in the central artwork after removing a linear exposure
  * change. A new exposure of the same texture is not a new card face.
