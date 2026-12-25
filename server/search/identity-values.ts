@@ -69,6 +69,8 @@ export function same(field: IdentityField, observed: string, wanted: string): bo
 export function conflicts(field: IdentityField, a: string, b: string): boolean {
     // A missing denominator is incomplete evidence, never a different card by itself.
     if (field === "number") return compareCardNumbers(a, b) === false;
+    // "Neo" alone names the series, not another set than Neo Genesis.
+    if (field === "set" && [[a, b], [b, a]].some(([series, set]) => ["neo", "gym", "ex"].includes(norm(series!)) && norm(set!).startsWith(norm(series!) + " "))) return false;
     return !same(field, a, b);
 }
 /** Whether two readings of one listing can't both be right. A card's copyright and release years differ, and eBay's details often say 1999 for a

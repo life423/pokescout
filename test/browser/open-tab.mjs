@@ -4,7 +4,7 @@ import { chromium } from "playwright-core";
 import { build } from "vite";
 
 const ORIGIN = "https://pokescout.test";
-const PAGES = ["Check value", "Flip a card", "Movers", "Grade a card", "Sniper", "Training photos", "Admin", "Find a card"];
+const PAGES = ["Check value", "Flip a card", "Movers", "Grade a card", "Sniper", "Admin", "Find a card"];
 
 /** The built app, signed in as an administrator, with every other API call refused. */
 async function openApp(t) {

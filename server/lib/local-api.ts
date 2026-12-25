@@ -1,14 +1,6 @@
 import type { RequestHandler } from "express";
 import { allowedHost } from "./hardening.ts";
 
-const LOCAL_HOSTS = ["localhost", "127.0.0.1", "[::1]"];
-
-/** A request that arrived for localhost. The app answers no other name (see localHostOnly). */
-export function isLocalRequest(hostHeader: string | undefined): boolean {
-    try { return LOCAL_HOSTS.includes(new URL(`http://${hostHeader}`).hostname); }
-    catch { return false; }
-}
-
 // A website in another tab must not be able to spend the local app's API keys
 // through a simple cross-origin GET, form or DNS-rebinding request. The marker
 // is not a secret: browsers require a successful preflight to send it cross-origin.

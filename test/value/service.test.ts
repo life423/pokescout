@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import express from "express";
 import { catalogQueries, findCardForValue, findListedCard, finishesOf, hasFirstEdition, printingFrom, printingOptions, valueCard, ValueInputError, variantFor } from "../../server/value/service.ts";
-import { resolvePkmnPricesCatalog } from "../../server/search/pkmnprices-catalog.ts";
+import { resolvePkmnPricesCatalog } from "../../server/search/catalog/pkmnprices-catalog.ts";
 import { valueCatalog } from "../../server/value/dated-catalog.ts";
-import { resolveCatalog, type CatalogQuery } from "../../server/search/catalog.ts";
+import { resolveCatalog, type CatalogQuery } from "../../server/search/catalog/catalog.ts";
 import { createSearchInterpreter, SearchInterpretationError } from "../../server/search/interpret.ts";
 import { createSearchPlanner } from "../../server/search/plan.ts";
 import { parseSale, parseVolume } from "../../server/value/market-data.ts";
@@ -785,8 +785,8 @@ test("a card from Movers is found by its id, on the printing listed, without rea
 test("the find route opens the listed card, and reads the text only when the catalog lacks it or the card is malformed", async t => {
     const calls: string[] = [];
     const app = express(); app.use(express.json());
-    app.use("/api/value", valueRoutes({ creditsLeft: async () => null, find: async () => { calls.push("text"); return { from: "text" }; },
-        listed: async (card: { tcgplayerId: string }) => { calls.push("id " + card.tcgplayerId); return card.tcgplayerId === "404" ? null : { from: "id" }; } } as any));
+    app.use("/api/value", valueRoutes({ creditsLeft: async () => null, find: async () => { calls.push("text"); return { from: "text", options: [] }; },
+        listed: async (card: { tcgplayerId: string }) => { calls.push("id " + card.tcgplayerId); return card.tcgplayerId === "404" ? null : { from: "id", options: [] }; } } as any));
     const server = app.listen(0, "127.0.0.1"); t.after(() => server.close());
     await new Promise(done => server.once("listening", done));
     const post = async (card?: unknown) => (await (await fetch(`http://127.0.0.1:${(server.address() as { port: number }).port}/api/value/find`,

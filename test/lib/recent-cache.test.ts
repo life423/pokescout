@@ -46,7 +46,8 @@ test("a failed save is forgotten and logged, never thrown", async t => {
     await store.writeRecent("review", { step: 1 });
     await drainSharedWork();
     assert.equal(logged.mock.callCount(), 1);
-    await assert.rejects(store.readRecent("review", 12), /could not be read/);
+    // With a file where the folder was, Linux refuses the read and Windows finds nothing. Neither serves the copy that wasn't saved.
+    assert.equal(await store.readRecent("review", 12).catch((error: Error) => { assert.match(error.message, /could not be read/); return null; }), null);
 });
 
 test("keeping a record at hand never keeps a seller longer, or past a deletion notice", async t => {

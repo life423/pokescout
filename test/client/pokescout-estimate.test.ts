@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { CheckedSale } from "../../shared/market-value.ts";
 import { pokescoutPrice } from "../../shared/pokescout-price.ts";
-import { basisText, pokescoutLine, spreadLabels } from "../../client/src/components/pokescout-estimate.ts";
+import { basisText, pokescoutLine, spreadLabels } from "../../client/src/components/value/pokescout-estimate.ts";
 
 const date = (day: number) => `2026-12-${String(day).padStart(2, "0")}`;
 const days = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, index) => date(from + index));
@@ -25,10 +25,20 @@ test("an earlier day's market price moves the way TCGplayer's did", () => {
     assert.deepEqual(pokescoutLine(lp, [], today, [], days(1, 4)).map(day => day.date), [date(4)]);
 });
 
+test("a wrong market price that appears or is corrected overnight doesn't bend our line", () => {
+    const today = pokescoutPrice(lp, [], date(4), 100)!, line = (prices: number[]) => pokescoutLine(lp, [], today, prices.map((price, index) => ({ date: date(index + 1), price })), days(1, 4)).map(day => day.price);
+    assert.deepEqual(line([800, 800, 3700, 3700]), [91, 91, 91, 91]);
+    assert.deepEqual(line([400, 800, 3700, 800]), [45.5, 91, 91, 91]);
+    // A jump today leaves the line ending on the price above it, with no step up to it.
+    assert.equal(today.price, 91);
+    assert.deepEqual(line([800, 800, 800, 3700]), [91, 91, 91, 91]);
+});
+
 test("what a price rests on is said in words", () => {
     const text = (basis: "buy-it-now" | "all-sales" | "market", salesUsed: number, lastSale: string | null = date(2)) => basisText({ basis, salesUsed, lastSale }, value => value.slice(5));
     assert.equal(text("buy-it-now", 1), "1 Buy It Now sale · newest 12-02");
     assert.equal(text("all-sales", 1240), "1,240 eBay sales · newest 12-02");
+    assert.equal(basisText({ basis: "all-sales", salesUsed: 3, lastSale: date(2) }, value => value.slice(5), true), "3 eBay sales and TCGplayer's price · newest 12-02");
     assert.equal(text("market", 0, null), "TCGplayer market price, no sales yet");
 });
 

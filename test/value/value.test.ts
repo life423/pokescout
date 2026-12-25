@@ -7,7 +7,7 @@ import { titleCondition, createTitleReader, type TitleRead } from "../../server/
 import { decidePrintings } from "../../server/value/printing.ts";
 import { estimateValue } from "../../server/value/estimate.ts";
 import { capWeights, priceOn, weightedMedian } from "../../shared/sale-price.ts";
-import { mixedPrice, type CardPrinting, type SoldSale, type ValueTarget } from "../../shared/market-value.ts";
+import { mixedPrice, wrongPrices, type CardPrinting, type SoldSale, type ValueTarget } from "../../shared/market-value.ts";
 
 // Recorded PKMNPrices responses for Base Set Charizard (December 2026). No live calls.
 const fixture = (name: string) => JSON.parse(fs.readFileSync(new URL(`../fixtures/value/${name}`, import.meta.url), "utf8"));
@@ -63,9 +63,22 @@ test("titles state conditions plainly, and hedges count as the lower one", () =>
     assert.equal(titleCondition("Chansey 3/102 Base Set no creases"), null);
 });
 
+test("a crystal card's own type isn't a misprint, and its 30th Celebration reprint is another card", () => {
+    const check = (set: string, title: string) => identityProblem(sale(300, "2026-12-17", { title }), { ...printing, name: "Lugia", number: "149/147", set }, raw("NM"));
+    for (const [set, title] of [["Aquapolis", "Crystal Lugia 149/147 Aquapolis Holo"], ["ME: 30th Celebration", "Crystal Lugia 149/147 30th Celebration NM"]] as const) assert.equal(check(set, title), null, title);
+    assert.equal(check("Aquapolis", "Crystal Lugia 149/147 30th Celebration NM"), "wrong-card");
+    assert.equal(check("ME: 30th Celebration", "2003 Pokemon Aquapolis Crystal Lugia 149/147"), "wrong-card");
+    assert.equal(check("Aquapolis", "Lugia 149/147 Aquapolis misprint"), "special-printing");
+    // Fossil's crystal error stays apart from the normal card.
+    assert.equal(identityProblem(sale(301, "2026-12-17", { title: "Charizard 4/102 crystal error" }), printing, raw("NM")), "special-printing");
+});
+
 test("not the card: another number, slabs (words between grader and grade too), lots, trimmed and special printings", () => {
     const check = (title: string, extra: Partial<SoldSale> = {}, read?: TitleRead) => identityProblem(sale(300, "2026-12-17", { title, ...extra }), printing, raw("NM"), read);
     assert.equal(check("Charizard 11/102 Base Set Holo"), "wrong-card");
+    // Base Set 2 reprints share the name and are worth far less; "Base 4/102" is still the first set.
+    for (const title of ["Pokemon Charizard Holo Base Set II 4", "2000 Pokemon Game Base II #4 Charizard Holo", "Charizard Base 2 #4 Holo"]) assert.equal(check(title), "wrong-card", title);
+    assert.equal(check("Charizard Base 4/102 Holo"), null);
     assert.equal(check("ACE Graded Charizard 4/102 Base Set"), "graded-as-raw");
     assert.equal(check("Charizard 4/102 PSA 9 Mint"), "graded-as-raw");
     assert.equal(check("Charizard 4/102 Base Set Holo Rare English 1999 PSA EX 5"), "graded-as-raw");
@@ -85,9 +98,18 @@ test("not the card: another number, slabs (words between grader and grade too), 
     const slab = (title: string, extra: Partial<SoldSale> = {}) => identityProblem(sale(1200, "2026-12-17", { title, grader: "PSA", grade: "8", ...extra }), printing, psa8);
     assert.equal(slab("Charizard 4/102 PSA 8 NM-MT"), null);
     assert.equal(slab("Charizard 4/102 PSA 9"), "other-grade");
+    for (const title of ["Charizard 4/102 PSA 8(OC)", "Charizard 4/102 PSA 8 (ST)", "Charizard 4/102 PSA NM-MT 8 MK"]) assert.equal(slab(title), "other-grade", title);
+    for (const title of ["Charizard 4/102 PSA 8 1st print", "Charizard 4/102 PSA 8 of 1999", "Charizard 4/102 PSA 8 St. Louis"]) assert.equal(slab(title), null, title);
     assert.equal(slab("Charizard 4/102 PSA 8", { grade: "9" }), "other-grade");
     assert.equal(identityProblem(sale(9000, "2026-12-17", { grader: "CGC", grade: "10", qualifier: "Pristine" }), printing,
         { kind: "graded", grader: "CGC", grade: "10", qualifier: null }), "other-grade");
+});
+
+test("PSA's label wording with no grader named is a slab, and a card number or count beside a condition isn't", () => {
+    const problem = (title: string, own = printing) => identityProblem(sale(200, "2026-12-01", { title }), own, raw("NM"));
+    for (const title of ["POKEMON 1999 CHARIZARD-HOLO #4 NM 7", "1999 Pokemon Game Charizard Holo #4 Mint 9", "Charizard-Holo #4 GEM MT 10", "Charizard 4/102 GEM MINT MEW 10", "Charizard 4/102 PSA GEM MT 10", "Charizard 4/102 CGC BLUE 9.5", "Charizard 4/102 SPA 10", "Charizard 4/102 DCM Gem Mint 9"]) assert.equal(problem(title), "graded-as-raw", title);
+    for (const title of ["Charizard Holo Base Set NM 4/102", "Charizard 4/102 NM 7 pictures ungraded", "Charizard Base Set NM/LP", "Charizard 4/102 Near Mint 1999", "Charizard Gem Mint 4/102"]) assert.equal(problem(title), null, title);
+    assert.equal(problem("Pokemon Base Set Hitmonchan Holo NM 7", { ...printing, name: "Hitmonchan", number: "7/102" }), null);
 });
 
 test("Shining Charizard: a numbered NM/MT 6 label is not used as an ungraded Near Mint sale", () => {
@@ -316,4 +338,35 @@ test("audit fixes: hit points don't hide a condition, another Pokemon under an e
         { source: "tcgplayer", currency: "USD", condition: "Near Mint", variant: "Holofoil", market_price: 900, created_at: "2026-12-01T00:00:00Z" },
         { source: "tcgplayer", currency: "USD", condition: "Near Mint", variant: "Holofoil", market_price: 1000, created_at: "2026-12-18T00:00:00Z" }] };
     assert.equal(parseConditionPrices(detail, "Holofoil")[0]!.price, 1000);
+});
+
+test("the fewest prices that keep the rest in step with each other are marked, whichever way they are off", () => {
+    const wrong = (values: [string, number][], sold: [string, number | null, number][] = []) => wrongPrices(values.map(([condition, price]) => ({ condition, price })) as Parameters<typeof wrongPrices>[0],
+        sold.map(([condition, price, salesUsed]) => ({ condition, price, salesUsed })) as Parameters<typeof wrongPrices>[1]);
+    assert.deepEqual(wrong([["NM", 3699.99], ["LP", 4799.87], ["MP", 470], ["HP", 294], ["DMG", 246]]), ["NM", "LP"]);
+    assert.deepEqual(wrong([["DMG", 1], ["HP", 80], ["MP", 100], ["LP", 120], ["NM", 200]]), ["DMG"]);
+    assert.deepEqual(wrong([["NM", 900], ["LP", 100]]), ["NM"]);
+    assert.deepEqual(wrong([["DMG", 246], ["HP", 294], ["MP", 470], ["LP", 640], ["NM", 799.68]]), []);
+    assert.deepEqual(wrong([["NM", 300], ["LP", 246], ["MP", 244], ["HP", 285]]), []);
+    assert.deepEqual(wrong([["NM", 300]]), []);
+    assert.deepEqual(wrong([]), []);
+    // One price in the middle, too high or too low, is marked alone.
+    assert.deepEqual(wrong([["NM", 800], ["LP", 640], ["MP", 4800], ["HP", 294], ["DMG", 246]]), ["MP"]);
+    assert.deepEqual(wrong([["NM", 800], ["LP", 6400], ["MP", 470], ["HP", 294], ["DMG", 246]]), ["LP"]);
+    assert.deepEqual(wrong([["NM", 80], ["LP", 640], ["MP", 470], ["HP", 294], ["DMG", 246]]), ["NM"]);
+    // A real card: Heavily Played stood at $48 for months, below Damaged, and was later corrected to $185.
+    assert.deepEqual(wrong([["NM", 350], ["LP", 174.97], ["MP", 225], ["HP", 48.24], ["DMG", 85.85]]), ["HP"]);
+    // The widest real gap from Near Mint to Damaged in a year was nine times.
+    assert.deepEqual(wrong([["NM", 900], ["DMG", 100]]), []);
+});
+
+test("a price far over what copies sell for on eBay is marked, once enough have sold", () => {
+    const wrong = (price: number, sold: number | null, salesUsed: number) => wrongPrices([{ condition: "NM", price }], [{ condition: "any", price: 1, salesUsed: 50 }, { condition: "NM", price: sold, salesUsed }]);
+    assert.deepEqual(wrong(3700, 800, 3), ["NM"]);
+    assert.deepEqual(wrong(3700, 800, 2), [], "two sales say too little");
+    assert.deepEqual(wrong(3700, null, 0), []);
+    assert.deepEqual(wrong(1600, 800, 30), [], "twice the sales is still possible");
+    assert.deepEqual(wrong(20, 4, 30), [], "a few dollars either way is not a mistake");
+    // The price sales overrule no longer counts against the others.
+    assert.deepEqual(wrongPrices([{ condition: "NM", price: 900 }, { condition: "LP", price: 700 }, { condition: "MP", price: 100 }], [{ condition: "NM", price: 200, salesUsed: 9 }, { condition: "LP", price: 150, salesUsed: 9 }]), ["NM", "LP"]);
 });

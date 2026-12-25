@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createFinishLookup, resolveCatalog, type CatalogDependencies, type CatalogResolution } from "../../server/search/catalog.ts";
+import { createFinishLookup, resolveCatalog, type CatalogDependencies, type CatalogResolution } from "../../server/search/catalog/catalog.ts";
 import { StorageUnavailableError } from "../../server/storage/index.ts";
 import { PriceResearchBudgetError } from "../../server/pricing/research-budget.ts";
 

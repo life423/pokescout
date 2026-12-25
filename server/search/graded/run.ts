@@ -122,21 +122,31 @@ export async function runGradedSelection(data: CardSearchResponse, input: CardSe
         }
         publish(current.result, current.offerChecked);
     };
+    /** A copy that could still make the picks, with one of the search's few closer looks spent on it. */
+    const closerLook = (row: SearchListing) => {
+        if (limited || secondLooks >= SECOND_LOOK_LIMIT || !couldPlace(row)) return false;
+        secondLooks++;
+        return true;
+    };
     const inspect = async (row: SearchListing) => {
         const retries = changed.has(row.id) ? [row.id] : [];
         await services.schedule?.([row.id], retries);
         for (const id of retries) { retried.add(id); changed.delete(id); }
         signal.throwIfAborted();
         emit({ type: "started", id: row.id });
-        let review = await services.review(row, criteria, "initial", signal);
+        // A check that failed or gave no usable answer says nothing about the copy, so it is asked again.
+        let review = await services.review(row, criteria, "initial", signal).catch(error => {
+            signal.throwIfAborted();
+            if (fatal(error) || !closerLook(row)) throw error;
+            return null;
+        });
         signal.throwIfAborted();
-        if (review.listingId !== row.id) throw new Error("Mismatched listing review.");
+        if (review && review.listingId !== row.id) throw new Error("Mismatched listing review.");
         // Unsure is never a rejection. A copy that could still make the picks gets
         // one focused second look; a copy shown to be wrong never does.
-        if (review.labelUnsure && review.analysisOutcome === "assessed" && !supportedReview(review, criteria, true) &&
-            secondLooks < SECOND_LOOK_LIMIT && couldPlace(row)) {
-            secondLooks++;
-            review = await services.review(row, criteria, "initial", signal, review.labelUnsure);
+        const unsure = !review || review.analysisOutcome !== "assessed" ? "label" : supportedReview(review, criteria, true) ? undefined : review.labelUnsure;
+        if (!review || unsure && closerLook(row)) {
+            review = await services.review(row, criteria, "initial", signal, unsure);
             signal.throwIfAborted();
             if (review.listingId !== row.id) throw new Error("Mismatched listing review.");
         }

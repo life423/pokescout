@@ -15,6 +15,7 @@ import { normalizedPhoto, photoEvidenceKey, searchPhotosFitDetails } from "../..
 import type { BuyingOption, Seller } from "../../shared/types.ts";
 import { money } from "../../shared/money.ts";
 import { cardSpecificNotes, hasSavedConditionExamples } from "../../shared/ebay-condition-notes.ts";
+import { withoutConditionWording } from "../../shared/condition-wording.ts";
 import { sellerImageUrls } from "./image-urls.ts";
 import { sellerHolderIssue } from "./holder.ts";
 import { createHash } from "node:crypto";
@@ -60,6 +61,7 @@ interface EbayItem {
     currentBidPrice?: Amount;
     minimumPriceToBid?: Amount;
     bidCount?: number;
+    uniqueBidderCount?: number;
     itemEndDate?: string;
     itemOriginDate?: string;
     itemCreationDate?: string;
@@ -69,7 +71,8 @@ interface EbayItem {
     description?: string;
     image?: { imageUrl: string };
     additionalImages?: { imageUrl: string }[];
-    shippingOptions?: { shippingCost?: Amount; shippingCostType?: string;
+    returnTerms?: { returnsAccepted?: boolean; returnPeriod?: { value?: number; unit?: string } };
+    shippingOptions?: { shippingCost?: Amount; shippingCostType?: string; minEstimatedDeliveryDate?: string; maxEstimatedDeliveryDate?: string;
         shipToLocationUsedForEstimate?: { country?: string; postalCode?: string } }[];
     categories?: { categoryId: string }[];
     seller?: { username?: string; feedbackPercentage?: string; feedbackScore?: number };
@@ -100,6 +103,9 @@ export interface ListingDetails {
     auctionBids?: { currentBid: number | null; minimumBid: number | null };
     // null when eBay does not supply a usable delivery quote.
     shipping: number | null;
+    /** When the quoted delivery should arrive, and how long the buyer can send it back (0: no returns). Details saved before these were read have neither. */
+    arrives?: { from: string | null; to: string };
+    returnDays?: number;
     buyingOption: BuyingOption;
     bids: number;
     /** Older snapshots stored an omitted bid count as zero. New auction reads preserve its provenance. */
@@ -148,8 +154,18 @@ function listingDates(item: EbayItem) {
     return { ...(listedAt ? { listedAt } : {}), ...(createdAt ? { createdAt } : {}) };
 }
 
+const validDay = (value: unknown): string | null => typeof value === "string" && Number.isFinite(Date.parse(value)) ? new Date(value).toISOString().slice(0, 10) : null;
+/** Delivery dates of the option the shipping price comes from, and the return window. What eBay leaves out stays out. */
+export function deliveryTerms(item: Pick<EbayItem, "shippingOptions" | "returnTerms">, zip: string | null): Pick<ListingDetails, "arrives" | "returnDays"> {
+    const option = item.shippingOptions?.find(option => shippingQuote({ shippingOptions: [option] }, zip) !== null);
+    const from = validDay(option?.minEstimatedDeliveryDate), to = validDay(option?.maxEstimatedDeliveryDate);
+    const { returnsAccepted, returnPeriod } = item.returnTerms ?? {};
+    const days = returnsAccepted === false ? 0 : returnsAccepted && returnPeriod?.unit === "CALENDAR_DAY" && Number.isInteger(returnPeriod.value) && returnPeriod.value! > 0 ? returnPeriod.value : undefined;
+    return { ...(to && { arrives: { from: from && from < to ? from : null, to } }), ...(days !== undefined && { returnDays: days }) };
+}
+
 type ShippingDrop = "none" | "calculated-no-echo" | "calculated-no-zip" | "non-US" | "postal-no-zip" | "postal-mismatch" | "non-USD" | "invalid-cost";
-export function shippingQuote(item: Pick<EbayItem, "shippingOptions">, zip: string | null,
+export function shippingQuote(item: Pick<EbayItem, "shippingOptions"> & { buyingOptions?: string[] }, zip: string | null,
     dropped?: (reason: ShippingDrop, firstDigitMatches?: boolean) => void): number | null {
     if (!item.shippingOptions?.length) dropped?.("none");
     for (const option of item.shippingOptions ?? []) {
@@ -160,8 +176,10 @@ export function shippingQuote(item: Pick<EbayItem, "shippingOptions">, zip: stri
         if (option.shippingCostType === "CALCULATED" && (!echoed || !/\d/.test(echoed))) {
             dropped?.("calculated-no-echo"); continue;
         }
-        if (echoed && !zip) { dropped?.("postal-no-zip"); continue; }
-        if (echoed && zip && (echoed.length !== 5 || ![...echoed].every((digit, i) => digit === "*" || digit === zip[i]))) {
+        // A flat or free rate is the same for every US ZIP, so only a calculated quote has to be for ours. Bids stay strict.
+        const flat = option.shippingCostType === "FIXED" && !item.buyingOptions?.includes("AUCTION");
+        if (!flat && echoed && !zip) { dropped?.("postal-no-zip"); continue; }
+        if (!flat && echoed && zip && (echoed.length !== 5 || ![...echoed].every((digit, i) => digit === "*" || digit === zip[i]))) {
             dropped?.("postal-mismatch", echoed[0] === "*" ? undefined : echoed[0] === zip[0]);
             continue;
         }
@@ -172,22 +190,36 @@ export function shippingQuote(item: Pick<EbayItem, "shippingOptions">, zip: stri
     }
     return null;
 }
-export function quotedShipping(item: Pick<EbayItem, "shippingOptions">): number | null {
+export function quotedShipping(item: Pick<EbayItem, "shippingOptions"> & { buyingOptions?: string[] }): number | null {
     return shippingQuote(item, configuredShippingZip());
 }
 
-// eBay sets the opening minimum even before the first bid. On mixed-format
-// auctions the ordinary price can be the Buy It Now price.
-export function auctionBidTerms(item: Pick<EbayItem, "currentBidPrice" | "minimumPriceToBid" | "bidCount">) {
+/** Bids on an auction, or null when eBay doesn't say. A search result states zero bids as bidCount 0;
+ * a full read leaves bidCount out and states zero bidders instead. */
+function bidCountOf(item: Pick<EbayItem, "bidCount" | "uniqueBidderCount">): number | null {
+    if (item.bidCount === undefined) return item.uniqueBidderCount === 0 ? 0 : null;
+    return Number.isSafeInteger(item.bidCount) && item.bidCount >= 0 ? item.bidCount : null;
+}
+
+// eBay sets the opening minimum even before the first bid, and gives that starting price as
+// currentBidPrice too. On mixed-format auctions the ordinary price can be the Buy It Now price.
+export function auctionBidTerms(item: Pick<EbayItem, "currentBidPrice" | "minimumPriceToBid" | "bidCount" | "uniqueBidderCount">) {
     const nativeBid = (amount?: Amount) => {
         if (amount?.convertedFromCurrency && amount.convertedFromCurrency !== "USD") return null;
         const price = toAmount(amount);
         return price !== null && price > 0 && money(price) === price ? price : null;
     };
     return {
-        currentBid: item.bidCount === 0 ? null : nativeBid(item.currentBidPrice),
+        currentBid: bidCountOf(item) === 0 ? null : nativeBid(item.currentBidPrice),
         minimumBid: nativeBid(item.minimumPriceToBid),
     };
+}
+
+/** The same terms for a listing we show. Search results leave the minimum out: before the first bid it is the starting price. */
+function shownBidTerms(item: EbayItem) {
+    const terms = auctionBidTerms(item);
+    if (terms.minimumBid !== null || bidCountOf(item) !== 0) return terms;
+    return { ...terms, minimumBid: auctionBidTerms({ minimumPriceToBid: item.currentBidPrice }).minimumBid };
 }
 
 // What buying it costs right now: the current bid for an auction, the
@@ -202,7 +234,7 @@ function priceDetails(item: EbayItem) {
         buyingOption,
         bestOffer: item.buyingOptions?.includes("BEST_OFFER") ?? false,
         bids: item.bidCount ?? 0,
-        ...(isAuction && { bidCountKnown: Number.isSafeInteger(item.bidCount) && item.bidCount! >= 0 }),
+        ...(isAuction && { bidCountKnown: bidCountOf(item) !== null }),
         // Fixed-price listings usually have no end date.
         endTime: item.itemEndDate ?? null,
     };
@@ -554,6 +586,42 @@ function validRecovery(held: ListingDetails, live: ListingDetails, zip: string |
         Number.isFinite(live.shipping) && live.shipping >= 0 && listingSourceFingerprint(live) === listingSourceFingerprint(held);
 }
 
+/** Seller pages one search may open to settle copies its photos left open. They share the delivery lookups'
+ * allowance, so most of that still goes to delivery costs. */
+export const SELLER_PAGE_CAP = 4;
+const sellerPages = new Map<string, number>();
+/** The seller's description as plain text, without markup or condition words. */
+export function sellerWords(description: string | undefined): string {
+    return withoutConditionWording((description ?? "").slice(0, 200_000).replace(/<!--[\s\S]*?-->|<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, " ")
+        .replace(/<[^>]*>/g, " ").replace(/&(?:nbsp|amp|quot|apos|#39|#160);/gi, " ").replace(/\s+/g, " ")).slice(0, 1500);
+}
+/** The full eBay page of a copy a raw search left open: its item specifics and description. Null when this search has no
+ * call left for it, or the page now shows other photos. A delivery cost on the page is kept for the search. */
+export async function readSellerPage(id: string, fingerprint: string, signal?: AbortSignal): Promise<{ details: ListingDetails; words: string } | null> {
+    const scope = summaryScope(), zip = configuredShippingZip();
+    if (!scope || replayIgnoresCacheAge()) return null;
+    const held = await searchSummaryDetails(id);
+    if (!held || listingSourceFingerprint(held) !== fingerprint) return null;
+    if (!held.fromSearchSummary) return { details: held, words: "" };
+    const opened = sellerPages.get(scope) ?? 0;
+    if (opened >= SELLER_PAGE_CAP) return null;
+    if (sellerPages.size > 200) sellerPages.delete(sellerPages.keys().next().value!);
+    sellerPages.set(scope, opened + 1);
+    if ((await ebayUsage())?.braking) return null;
+    const item = await ebayGet<EbayItem>("/buy/browse/v1/item/" + encodeURIComponent(id), { signal, recoveryId: id });
+    const live = toListingDetails(item);
+    signal?.throwIfAborted();
+    if (listingSourceFingerprint(live) !== fingerprint) return null;
+    if (held.shipping == null && validRecovery(held, live, zip)) await updateSummaries(scope, async save => {
+        const rows = await readCache<SummaryPage>(summaryCacheKey(scope), 1), latest = rows?.[id]?.details;
+        if (!rows || !latest || latest.shipping != null || !validRecovery(latest, live, zip)) return;
+        rows[id] = { details: live, at: Date.now() };
+        await save(rows);
+        searchSummaries.set(summaryKey(scope, id), rows[id]);
+    }, signal);
+    return { details: live, words: sellerWords(item.description) };
+}
+
 /** Only invoked by the raw workflow after a copy's condition check. Persist attempts before
  * dispatch so retries, workers and continuations share the same lookups. */
 export async function recoverFinalistQuote(id: string, fingerprint: string, signal: AbortSignal) {
@@ -594,7 +662,8 @@ function toListingDetails(item: EbayItem): ListingDetails {
         url: item.itemWebUrl,
         images: photosOf(item),
         ...priceDetails(item),
-        ...(item.buyingOptions?.includes("AUCTION") ? { auctionBids: auctionBidTerms(item) } : {}),
+        ...deliveryTerms(item, configuredShippingZip()),
+        ...(item.buyingOptions?.includes("AUCTION") ? { auctionBids: shownBidTerms(item) } : {}),
         ...listingDates(item),
         seller: toSeller(item.seller),
         // authenticityVerification refers to the seller, not an inspection of this card.

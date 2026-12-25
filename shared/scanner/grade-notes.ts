@@ -4,7 +4,7 @@
 
 export { MAX_NOTES_LENGTH } from "./capture-bundle.ts";
 
-/** Quick-add chips under the notes box. Tapping one adds its text as a new line. */
+/** Quick-add chips under the notes box. Tapping one adds its text as a new line; tapping it again takes it out. */
 export const NOTE_CHIPS = [
     { label: "More wear than it shows", text: "There's more wear in person than the photos show." },
     { label: "Possible crease or dent", text: "I think there may be a crease or dent." },
@@ -17,6 +17,13 @@ export function addNoteLine(notes: string, line: string, max = 500): string {
     if (notes.includes(line)) return notes;
     const next = notes.trim() ? `${notes.replace(/\s+$/, "")}\n${line}` : line;
     return next.slice(0, max);
+}
+
+/** A chip works like a switch: its text goes in on its own line, or comes out with everything else left as it was. */
+export function toggleNoteLine(notes: string, line: string, max = 500): string {
+    if (!notes.includes(line)) return addNoteLine(notes, line, max);
+    const lines = notes.split("\n"), at = lines.findIndex(entry => entry.trim() === line);
+    return at < 0 ? notes.replace(line, "").trim() : lines.filter((_, index) => index !== at).join("\n");
 }
 
 export interface NoteAnswer {

@@ -108,16 +108,17 @@ export function adminRoutes(balance: BalanceStore, accounts: AccountStore, sessi
     router.get("/summary", async (_req, res) => {
         const day = centralDay(Date.now()), { searches } = await balance.snapshot();
         const settledUsd = { free: 0, paid: 0, unlimited: 0, repeat: 0 };
-        let freeSearches = 0, paidSearches = 0;
+        let freeSearches = 0, paidSearches = 0, unlimitedSearches = 0;
         for (const [id, charge] of Object.entries(searches)) {
             if (charge.day !== day) continue;
             if (charge.kind === "free") freeSearches++;
             if (charge.kind === "paid") paidSearches++;
+            if (charge.kind === "unlimited") unlimitedSearches++;
             const cost = await spending(id);
             settledUsd[charge.kind] += cost.settledUsd;
         }
         const all = Object.values((await accounts.snapshot()).accounts);
-        res.json({ sharedDailyBudget: await aiSpending.sharedDailyBudget(), totalAccounts: all.length, newAccounts: all.filter(a => centralDay(Date.parse(a.createdAt)) === day).length, searchStartDay: day, freeSearches, paidSearches,
+        res.json({ sharedDailyBudget: await aiSpending.sharedDailyBudget(), totalAccounts: all.length, newAccounts: all.filter(a => centralDay(Date.parse(a.createdAt)) === day).length, searchStartDay: day, freeSearches, paidSearches, unlimitedSearches,
             settledUsd });
     });
     return router;

@@ -299,7 +299,7 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
         if (width === 390 || width === 1440) {
             await page.evaluate(async () => {
                 const { React, createRoot } = await import("/test/browser/raw-fixture.jsx");
-                const { SearchProgress } = await import("/client/src/components/SearchProgress.tsx");
+                const { SearchProgress } = await import("/client/src/components/find/SearchProgress.tsx");
                 const photos = ["busy", "busy", "pass", "unchecked", "fail"].map((verdict, i) => ({
                     id: String(i), image: "/client/public/favorites/base1-4.png", verdict, look: i ? "condition" : "identity",
                 }));
@@ -311,7 +311,7 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
                     identified: 4, matched: 2, assessed: 1, photos, listings: [], spots: [], onStop() {} }));
             });
             const progress = page.locator("#progressFixture");
-            await progress.getByText("Unsure", { exact: true }).first().waitFor({ timeout: 3000 });
+            await progress.getByText("Checked", { exact: true }).first().waitFor({ timeout: 3000 });
             const areas = progress.getByRole("complementary", { name: "Inspection lens" }).getByRole("list");
             assert.equal(await areas.locator('li[aria-current="step"]').count(), 1, "one current scan area");
             assert.equal(await areas.locator("small").count(), 0, "scan labels stay on a single row without reading subtitles");
@@ -330,18 +330,17 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
                     lens: rgb('aside[aria-label="Inspection lens"]', "backgroundColor"),
                     sweep: rgb('aside[aria-label="Inspection lens"] img + span', "backgroundColor"),
                     pass: label('[data-verdict="pass"]'),
-                    unsure: label('[data-verdict="unchecked"]'),
+                    open: label('[data-verdict="unchecked"]'),
                 };
             });
             for (const key of ["identity", "condition", "lens", "sweep"]) {
                 const [r, g, b] = colors[key];
                 assert.ok(b > r && g > r, key + " should use blue or cyan during scanning");
             }
-            const { pass, unsure } = colors;
+            const { pass, open } = colors;
             assert.ok(pass[1] > Math.max(pass[0], pass[2]), "accepted copies use green");
-            assert.ok(unsure[0] >= unsure[1] && unsure[1] > unsure[2], "uncertain copies use amber");
-            await progress.getByRole("button", { name: /ruled out/i }).click({ timeout: 3000 });
-            await progress.getByRole("list", { name: "Listings ruled out" }).waitFor({ timeout: 3000 });
+            assert.ok(Math.max(...open) - Math.min(...open) < 60, "copies still open use a neutral color");
+            assert.equal(await progress.getByText(/unsure|not confirmed/i).count(), 0, "uncertainty is never shown");
             await page.evaluate(() => window.removeProgress());
         }
         // Reattach to a partial run with picks. A populated shortlist must
@@ -415,7 +414,7 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
                     window.reviewFixture = () => Object.entries(outcome.reviews).forEach(([listingId, entry], i) => send({ type: "reviewed", listingId, entry, completed: i + 1 }));
                     window.finishFixture = () => {
                         if (disconnect) {
-                            disconnect = false;
+                            disconnect = false; window.reviewFixture();
                             controller.error(new TypeError("network error"));
                             return;
                         }
@@ -457,28 +456,34 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
         if (!timedOut && !disconnect) {
             // Opened while the search runs, a listing leaves eBay's calls to the search; the rest of its photos load once it is over.
             await page.evaluate(() => window.reviewFixture());
-            const early = page.getByRole("dialog", { name: "Listing details" });
+            // On a phone it opens over the page; elsewhere on the page, moving to its place in the list once it is a pick.
+            const early = width <= 640 ? page.getByRole("dialog", { name: "Listing details" }) : page.locator("main");
             await page.getByRole("button", { name: "Open the listing: Moderately played, $19.99" }).press("Enter", { timeout: 3000 });
-            await early.getByRole("article").waitFor({ timeout: 3000 });
+            await early.locator('article[data-expanded="true"]').waitFor({ timeout: 3000 });
             await page.waitForTimeout(300);
             assert.deepEqual(galleryRequests, []);
             await page.evaluate(() => window.finishFixture());
-            await early.getByText("Best pick").waitFor({ timeout: 3000 });
+            await early.locator('article[data-expanded="true"]').getByText("Best pick").waitFor({ timeout: 3000 });
+            assert.equal(await page.locator('article[data-expanded="true"]').count(), 1);
             await page.waitForTimeout(300);
             assert.deepEqual(galleryRequests, ["v1|123456789012|0"]);
             await page.keyboard.press("Escape");
-            await early.waitFor({ state: "detached", timeout: 3000 });
+            await page.locator('article[data-expanded="true"]').waitFor({ state: "detached", timeout: 3000 });
         } else await page.evaluate(() => window.finishFixture());
         if (disconnect) {
             const alert = page.getByRole("alert");
             await alert.waitFor({ timeout: 3000 });
             assert.match(await alert.innerText(), /Connection lost/);
+            // The copies found before the connection dropped stay in view, and nothing is called a deal.
+            await page.getByRole("button", { name: "Open the listing: Moderately played, $19.99" }).waitFor({ timeout: 3000 });
+            assert.equal(await page.getByText("✓ Best deal").count(), 0);
             assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
             assert.equal(await page.getByText(/No matching listing|No matching offers passed|Try search again/).count(), 0);
             const resume = alert.getByRole("button", { name: /^Resume .*search$/ });
             if (width < 500) await resume.tap({ timeout: 3000 });
             else await resume.press("Enter", { timeout: 3000 });
-            await page.getByText(/0 of 549 listings checked/).first().waitFor({ timeout: 3000 });
+            // The drop can swallow the last check sent before it.
+            await page.getByText(/[12] of 549 listings checked/).first().waitFor({ timeout: 3000 });
             assert.deepEqual(await page.evaluate(() => window.searchRequests), ["offline", "offline"]);
             await page.evaluate(() => window.finishFixture());
         }
@@ -501,14 +506,27 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
         const beat = page.getByRole("region", { name: "Cards to beat" });
         await beat.getByText("✓ Best deal").waitFor({ timeout: 3000 });
         await beat.getByText("547 not checked").waitFor({ timeout: 3000 });
-        // The front card opens its own listing over the page: by touch and the app's Back on a phone, by keyboard on larger screens.
-        const front = beat.getByRole("button", { name: "Open the listing: Moderately played, $19.99" }), details = page.getByRole("dialog", { name: "Listing details" });
+        // The front card opens its own listing: over the page on a phone (by touch and the app's Back), in the list on larger screens (by keyboard).
+        const front = beat.getByRole("button", { name: "Open the listing: Moderately played, $19.99" }), small = width <= 640;
+        const details = small ? page.getByRole("dialog", { name: "Listing details" }) : page.locator('main article[data-expanded="true"]');
         await front.scrollIntoViewIfNeeded();
         if (width < 500) await front.tap(); else await front.press("Enter");
-        await details.getByRole("article", { name: /Raichu 14\/102/ }).waitFor({ timeout: 3000 });
+        if (small) await details.getByRole("article", { name: /Raichu 14\/102/ }).waitFor({ timeout: 3000 });
+        else assert.equal(await page.getByRole("dialog").count(), 0, "nothing covers the page");
         await details.getByRole("heading", { name: "Seller photos" }).waitFor({ timeout: 3000 });
-        assert.deepEqual(await details.evaluate(el => [el.scrollWidth <= el.clientWidth, el.getBoundingClientRect().width <= innerWidth, document.documentElement.scrollWidth <= innerWidth]), [true, true, true], width + ": the listing fits");
-        assert.equal(await details.locator("article").getAttribute("id"), null, "the listing in the results is the only one with its id");
+        // Opening rearranges the card, so give a slow machine time to finish before measuring.
+        const fits = () => details.evaluate(el => [el.scrollWidth <= el.clientWidth, el.getBoundingClientRect().width <= innerWidth, document.documentElement.scrollWidth <= innerWidth]);
+        for (let tries = 0; tries < 30 && (await fits()).includes(false); tries++) await page.waitForTimeout(100);
+        assert.deepEqual(await fits(), [true, true, true], width + ": the listing fits");
+        if (small) assert.equal(await details.locator("article").getAttribute("id"), null, "the listing in the results is the only one with its id");
+        else {
+            await page.waitForFunction(() => { const top = document.querySelector('main article[data-expanded="true"]').getBoundingClientRect().top; return top >= 0 && top < innerHeight / 2; }, null, { timeout: 3000 });
+            // The open listing takes the whole width, so the summary beside the results must be out of its way.
+            assert.ok(await page.evaluate(() => {
+                const listing = document.querySelector('main article[data-expanded="true"]').getBoundingClientRect(), summary = document.querySelector('[data-rail] > [role="status"]')?.getBoundingClientRect();
+                return !summary || summary.bottom <= listing.top || summary.top >= listing.bottom || summary.left >= listing.right;
+            }), width + ": the summary covers the open listing");
+        }
         await page.waitForTimeout(300);
         if (process.env.POKESCOUT_UI_AUDIT === "1") await page.screenshot({ path: "output/front-card-listing-" + width + ".png" });
         const leave = () => width < 500 ? page.evaluate(() => window.__pokescoutBack()) : page.keyboard.press("Escape");
@@ -518,20 +536,21 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
         await leave(); await enlarged.waitFor({ state: "detached", timeout: 3000 });
         assert.equal(await details.count(), 1, "leaving a photo stays on its listing");
         await leave(); await details.waitFor({ state: "detached", timeout: 3000 });
-        assert.ok(await front.evaluate(button => document.activeElement === button), width + ": back on the card that was opened");
+        if (small) assert.ok(await front.evaluate(button => document.activeElement === button), "back on the card that was opened");
+        else assert.ok(await page.evaluate(() => document.activeElement?.closest("main article") !== null), width + ": back on the listing in the list");
         await page.locator("main").getByText(/Seller’s condition is “Heavily played \(Poor\)”/).first().waitFor({ timeout: 3000 });
         if (width === 2560) {
             // The area far to the left of the actual article must stay the same
             // page color as the far right, including once preview popovers can open.
             const pick = page.locator("main article[data-why]").first();
-            await pick.scrollIntoViewIfNeeded({ timeout: 4000 });
+            await pick.evaluate(el => el.scrollIntoView({ block: "end" })); // away from the glow at the top of the page
             const box = await pick.boundingBox();
             assert.ok(box.x > 500);
             const y = Math.round(box.y + box.height / 2);
             const margin = x => page.screenshot({ clip: { x, y, width: 220, height: 8 }, animations: "disabled" });
             assert.ok((await margin(4)).equals(await margin(width - 240)), "a result painted a stripe in the left margin");
         }
-        await page.getByText("Photo estimates", { exact: true }).first().waitFor({ timeout: 3000 });
+        await page.getByText("Our photo grade", { exact: true }).first().waitFor({ timeout: 3000 });
         await page.getByText("PSA 5", { exact: true }).first().waitFor({ timeout: 3000 });
         await page.getByText("CGC 5.5", { exact: true }).first().waitFor({ timeout: 3000 });
         assert.equal(await page.getByText(/about a PSA/i).count(), 0);
@@ -629,7 +648,7 @@ test("Find only warns about a different seller set, retaining other corrections"
                 field: "set", value, source: i ? "item-specifics" : "title", photoIndex: null,
                 evidence: i ? "Set: " + value : listing.title, supersededByPhoto: value !== "Base Set 2",
                 relation: value === "Base Set 2" ? "supports" : "inconclusive",
-            }]);
+            }]).concat(["1/130", "001/130"].map(value => ({ field: "number", value, source: value === "1/130" ? "title" : "item-specifics", photoIndex: null, evidence: value, relation: "supports" })));
             const fact = (field, value, sellerCorrections = []) => ({ field, value, sellerCorrections,
                 source: "photo", photoIndices: [1], evidence: "Synthetic front" });
             const result = { listingId: listing.id, sourceFingerprint: "fixture", identityStatus: "confirmed", verdict: "likely-match",
@@ -658,5 +677,6 @@ test("Find only warns about a different seller set, retaining other corrections"
         await row.locator("h3 button").click({ timeout: 3000 });
         await row.getByText("Card details and sources").click({ timeout: 3000 });
         assert.equal(await row.getByText("Seller detail corrected by photo evidence").count(), index === 3 ? 1 : 0);
+        assert.equal(await row.locator("li").filter({ has: page.getByText("Card number", { exact: true }) }).count(), 1, "1/130 and 001/130 are one number");
     }
 });

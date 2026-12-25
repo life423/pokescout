@@ -176,6 +176,27 @@ test("display preserves a reported zero, an omitted count and a positive count f
     }
 });
 
+test("an auction nobody has bid on shows its starting price, however eBay leaves the count out", async () => {
+    // Shapes eBay returned on Dec 24 2026. A search result says bidCount 0 and leaves the minimum out; a full read
+    // leaves bidCount out and says no bidders. Both give the starting price as currentBidPrice. 152 is a Buy It Now price.
+    const usd = (value: string) => ({ currency: "USD", value });
+    const shapes = [{ bidCount: 0 }, { uniqueBidderCount: 0, minimumPriceToBid: usd("100.00") }];
+    for (const [index, shape] of shapes.entries()) {
+        const id = `v1|${100000000030 + index}|0`;
+        await rememberSearchSummaries([{ itemId: id, title: "Sample", buyingOptions: ["FIXED_PRICE", "AUCTION"],
+            image: { imageUrl: "https://i.ebayimg.com/images/g/fixture/s-l1600.jpg" }, itemWebUrl: "https://example.invalid",
+            itemEndDate: base.endTime, price: usd("152.00"), currentBidPrice: usd("100.00"), ...shape }]);
+        const details = (await searchSummaryDetails(id))!, seen = Date.parse(details.retrievedAt!);
+        assert.deepEqual(details.auctionBids, { currentBid: null, minimumBid: 100 });
+        const card = auctionCard(details, raw("moderately-played"), criteria, market())!;
+        assert.equal(card.nextBid, 100);
+        assert.deepEqual(displayBid(card, seen), { label: "Starting price", amount: 100, next: null, count: 0, status: null });
+        assert.deepEqual(displayBid(card, seen + 300_001), { label: "Starting price", amount: 100, next: null, count: 0, status: "Bids may have changed" });
+    }
+    // Bidders but no count: bidding has started, so nothing is called a starting price.
+    assert.equal(auctionBidTerms({ uniqueBidderCount: 2, currentBidPrice: usd("100.00") }).currentBid, 100);
+});
+
 test("a busy card's limited sample still supports an estimate, and says how many days it covers", () => {
     const busy = (sales: string[], count = 13) => ({ ...market("MP", count), checkedAt: "2026-12-23T21:30:00Z",
         sales: sales.map(soldOn => ({ soldOn })), salesCoverage: { sampled: 180, complete: false } }) as unknown as CardValue;

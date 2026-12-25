@@ -1,0 +1,136 @@
+/* The searching panel: a five-stage track, a funnel of live counts and the photos being checked. */
+.panel { position: relative; display: grid; gap: 14px; padding: 20px 22px; border-radius: 20px; background: color-mix(in srgb, var(--verified) 4%, var(--layer-2));
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--verified) 20%, transparent), var(--elev-2); }
+.visuallyHidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+.track { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; margin: 0; padding: 0; list-style: none; }
+.track li { display: grid; gap: 8px; min-width: 0; }
+.bar { position: relative; height: 4px; border-radius: 999px; background: var(--border-soft); overflow: hidden; }
+.track li[data-state="done"] .bar { background: var(--stage-pick); }
+.track li[data-state="done"] .stageLabel::before { content: "✓ "; color: var(--stage-pick); font-weight: 700; }
+/* The active stage carries the comet: the brand colours travelling along it. */
+.track li[data-state="active"] .bar::after { content: ""; position: absolute; inset: 0; width: 60%;
+    background: linear-gradient(90deg, transparent, var(--stage), var(--text), var(--stage), transparent); animation: travel 1.4s cubic-bezier(.45, 0, .55, 1) infinite; }
+@keyframes travel { from { transform: translateX(-100%); } to { transform: translateX(170%); } }
+.stageLabel { overflow: hidden; color: var(--quiet-action); font-size: var(--text-xs); white-space: nowrap; text-overflow: ellipsis; }
+.track li[data-state="active"] .bar { background: color-mix(in srgb, var(--stage) 25%, var(--border-soft)); }
+.track li[data-state="active"] .stageLabel { color: var(--stage); font-weight: 650; }
+.track li[data-state="done"] .stageLabel { color: var(--stage); }
+
+.headline { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
+.headline h3 { font-size: 1.0625rem; font-weight: 700; letter-spacing: -.01em; }
+.checkedCount { color: var(--verified); font-size: var(--text-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+.funnel { position: relative; display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; color: var(--quiet-action); font-size: var(--text-sm); }
+.count { display: inline-flex; align-items: baseline; gap: 6px; }
+.count strong { color: var(--text); font-size: 1.125rem; font-weight: 700; font-stretch: 72%; font-variant-numeric: tabular-nums; }
+.arrow { align-self: center; width: 14px; height: 1px; background: var(--border-control); }
+
+/* The inspection row: the listings (newest first, always in full colour) beside the lens.
+   A card under review wears a pulsing stage ring, and the one in the lens lifts out of the row.
+   Keepers get a green check; ruled-out cards grey, show their reason, then leave the row. */
+.inspection { display: grid; grid-template: "row" auto "lens" auto "beat" auto / minmax(0, 1fr); gap: 14px 24px; min-width: 0; }
+.sheet { grid-area: row; } .inspection > section { grid-area: beat; } .inspection > aside { grid-area: lens; }
+.sheet { display: flex; align-items: flex-end; gap: 10px; min-width: 0; margin: 0; padding: 18px 4px 4px; min-height: 121px; list-style: none; overflow: hidden; mask-image: linear-gradient(90deg, #000 80%, transparent); }
+.sheet li { --stage: var(--stage-confirm); flex: none; display: grid; justify-items: center; gap: 8px; width: 60px; animation: arrive 480ms var(--ease-out) both; transition: width 300ms ease 600ms, margin 300ms ease 600ms; }
+.sheet li[data-look="condition"] { --stage: var(--stage-condition); }
+.thumb { position: relative; display: block; width: 56px; height: 76px; border-radius: 7px; background: var(--surface-raised); box-shadow: 0 0 0 1px color-mix(in oklch, var(--focus) 45%, transparent);
+    transition: filter 400ms ease, transform 400ms var(--ease-out), box-shadow 300ms ease, padding 300ms ease; }
+.thumb img { display: block; width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
+.label { max-width: 100%; overflow: hidden; color: var(--quiet-action); font-size: var(--text-xs); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; text-overflow: ellipsis; }
+/* Active checks inherit their actual task color from data-look. */
+.sheet li[data-verdict="busy"] .thumb { box-shadow: 0 0 0 2px var(--stage); animation: ring 1.6s ease-in-out infinite; }
+.sheet li[data-verdict="busy"] .thumb::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+    background: linear-gradient(160deg, color-mix(in srgb, var(--stage) 10%, transparent), transparent 60%); animation: wash 1.6s ease-in-out infinite; }
+.sheet li[data-verdict="busy"] .label { color: var(--stage); }
+.sheet li[data-lensed] .thumb { z-index: 2; transform: translateY(-12px) scale(1.12); box-shadow: 0 0 0 2px var(--stage), 0 14px 32px color-mix(in oklch, var(--stage) 28%, transparent); animation: none; }
+/* Green means kept so far. Only the final winner gets a crown. */
+.sheet li[data-verdict="pass"] .thumb { padding: 2px; background: var(--stage-pick); box-shadow: 0 4px 12px color-mix(in oklch, var(--stage-pick) 14%, transparent); transform: translateY(-4px); }
+.sheet li[data-verdict="pass"] .thumb img { border-radius: 5px; }
+.sheet li[data-verdict="pass"] .label { color: var(--stage-pick); }
+.sheet li[data-verdict="pass"] .thumb::after {
+    content: "✓"; position: absolute; bottom: -4px; right: -3px; display: grid; place-items: center;
+    width: 17px; height: 17px; border-radius: 50%; font-size: var(--text-xs); font-weight: 800;
+    background: var(--stage-pick); color: var(--on-deal); box-shadow: 0 0 0 2px var(--layer-2);
+}
+.sheet li[data-verdict="pass"][data-unquoted] .label { color: var(--warning); }
+/* Still open: waiting for its next check, or its photos leave something out. Neutral and still in the row, never ruled out. */
+.sheet li[data-verdict="unchecked"] .label { color: var(--text-soft); }
+.sheet li[data-verdict="unchecked"] .thumb { opacity: .85; box-shadow: 0 0 0 1px var(--border); }
+/* Ruled out: the card greys with its reason under it, long enough to read, then the row closes over it. */
+.sheet li[data-verdict="fail"] { width: max-content; min-width: 60px; max-width: 160px; animation: leave 2600ms var(--ease-in-out) both; }
+.sheet li[data-verdict="fail"] .thumb { filter: grayscale(1) brightness(.55); box-shadow: 0 0 0 1px var(--border); }
+.sheet li[data-verdict="fail"] .label { color: var(--text-soft); }
+@keyframes arrive { from { opacity: 0; transform: translateX(-28px); } }
+@keyframes wash { 50% { opacity: .45; } }
+@keyframes ring { 50% { box-shadow: 0 0 0 2px var(--stage), 0 0 0 7px color-mix(in oklch, var(--stage) 18%, transparent); } }
+/* No answer came back: the card fades out with nothing said about it. The empty label line keeps it level with its neighbors. */
+.sheet li[data-verdict="left"] { padding-bottom: 26px; pointer-events: none; animation: fadeOut 220ms ease both, closeUp 280ms var(--ease-in-out) 220ms both; }
+.panel[data-has-picks] .sheet li[data-verdict="left"] { padding-bottom: 0; }
+@keyframes fadeOut { to { opacity: 0; } }
+@keyframes closeUp { to { width: 0; margin-right: -10px; } }
+@keyframes leave { 0%, 82% { max-width: 160px; margin-right: 0; opacity: 1; } 92% { max-width: 160px; margin-right: 0; opacity: 0; } to { min-width: 0; max-width: 0; margin-right: -10px; opacity: 0; } }
+
+.ruledOut { display: inline-flex; align-items: baseline; gap: 12px; }
+.sheet li:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; border-radius: 8px; }
+
+.stop { justify-self: start; min-height: var(--tap); padding: 0; border: 0; background: none; color: var(--quiet-action); font-size: var(--text-sm); cursor: pointer; }
+.stop:hover { color: var(--text); }
+
+@media (max-width: 40rem) { .panel { grid-template-columns: minmax(0, 1fr); padding: 16px; } .panel:not([data-has-picks]) .headline { min-height: 59px; align-content: flex-start; } .panel:not([data-has-picks]) .funnel { min-height: 60px; align-content: flex-start; align-items: center; } .stageLabel { display: none; }.track li[aria-current="step"] .stageLabel { display: block; overflow: visible; } }
+
+/* Phones: the row already says why a copy left it, so its count gives up the space. A graded search's two counts fit one line. */
+@media (max-width: 40rem) { .ruledOut { display: none; } .panel[data-graded]:not([data-has-picks]) .funnel { min-height: 0; } }
+
+@media (max-width: 26rem) { .panel:not([data-has-picks]) .headline { min-height: 84px; } }
+/* The counts keep two lines, two by two, however large they grow. */
+@media (max-width: 26rem) { .panel:not([data-has-picks]) .funnel { display: grid; grid-template-columns: auto auto; justify-content: space-between; gap: 6px 4px; white-space: nowrap; } .panel:not([data-has-picks]) .arrow { display: none; } }
+@media (max-width: 24rem) { .panel:not([data-has-picks]) .funnel { font-size: var(--text-xs); } }
+@media (max-width: 21rem) { .panel:not([data-has-picks]) .count { gap: 3px; letter-spacing: -0.02em; } .panel:not([data-has-picks]) .count strong { font-size: var(--text-sm); } }
+
+/* Hover or focus a photo for a larger look. */
+.sheet li { cursor: zoom-in; }
+.sheet li:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+.preview { position: absolute; z-index: 21; translate: 0 -100%; width: 190px; aspect-ratio: 3 / 4; margin-left: -95px; border-radius: 12px; overflow: hidden; pointer-events: none;
+    background: var(--surface-image); box-shadow: var(--lift-strong), 0 0 0 1px var(--sheen); animation: grow 200ms var(--ease-out) both; transform-origin: bottom center; }
+.preview img { width: 100%; height: 100%; object-fit: contain; }
+.previewNote { position: absolute; left: 0; right: 0; bottom: 0; padding: 6px 8px; background: color-mix(in oklch, var(--bg) 82%, transparent);
+    color: var(--text); font-size: var(--text-sm); font-weight: 600; text-align: center; }
+@keyframes grow { from { opacity: 0; transform: translateY(8px) scale(.6); } }
+
+/* Picks are already on screen below: the panel stays pinned and live, in a compact form that covers less of them. Photos keep sliding in from the left at every width. */
+.panel[data-has-picks] { grid-template-columns: minmax(0, 1fr) auto; gap: 8px 16px; padding: 12px 16px; }
+.panel[data-has-picks] .track, .panel[data-has-picks] .inspection { grid-column: 1 / -1; }
+.panel[data-has-picks] .headline h3 { font-size: var(--text-sm); }
+.panel[data-has-picks] .funnel { grid-column: 1; }
+.panel[data-has-picks] .stop { grid-column: 2; grid-row: 2 / span 2; align-self: center; justify-self: end; }
+.panel[data-has-picks] .sheet { min-height: 46px; padding: 4px 0; }
+.panel[data-has-picks] .sheet li { width: 30px; gap: 0; }
+.panel[data-has-picks] .thumb { width: 28px; height: 38px; border-radius: 4px; }
+.panel[data-has-picks] .label, .panel[data-has-picks] .thumb::after { display: none; }
+/* No line of labels here, so a ruled-out card carries its reason beside it. */
+.panel[data-has-picks] .sheet li[data-verdict="fail"] { grid-auto-flow: column; grid-auto-columns: max-content; align-items: center; gap: 6px; width: max-content; min-width: 30px; }
+.panel[data-has-picks] .sheet li[data-verdict="fail"] .label { display: block; max-width: none; }
+@media (max-width: 40rem) { .panel[data-has-picks] .arrow { display: none; } }
+.panel[data-has-picks] .preview { translate: none; transform-origin: top center; }
+
+/* Phones and tablets read top down: the lens, its row, then cards to beat. */
+@media (max-width: 52rem) { .inspection { grid-template: "lens" auto "row" auto "beat" auto / minmax(0, 1fr); } }
+/* Wider, the row and the lens share a line. The lens stays about as short as the row, so neither leaves a gap over cards to beat. */
+@media (min-width: 52.01rem) {
+    .panel { container: search / inline-size; }
+    .inspection { grid-template: "row lens" auto "beat beat" auto / minmax(0, 1fr) auto; align-items: center;
+        --lens-width: 360px; --lens-card: 74px; --lens-body: 101px; --lens-areas: 1fr 1fr; --lens-caption: none; }
+    .panel[data-has-picks] .inspection { grid-template: "row" auto / minmax(0, 1fr); }
+    .inspection[data-spots="1"] { grid-template: "row lens" auto "beat lens" 1fr / minmax(0, 1fr) auto; align-items: stretch;
+        --one-spot: 1fr;
+        --lens-width: 340px; --lens-card: 170px; --lens-body: 232px; --lens-areas: auto; --lens-caption: -webkit-box; }
+}
+/* With room for every spot at full size beside it, cards to beat moves up under the row and the lens runs the height of both. */
+@container search (min-width: 58rem) { .inspection[data-spots="2"] { grid-template: "row lens" auto "beat lens" 1fr / minmax(0, 1fr) auto; align-items: stretch;
+    --lens-width: 340px; --lens-card: 170px; --lens-body: 232px; --lens-areas: auto; --lens-caption: -webkit-box; } }
+@container search (min-width: 75rem) { .inspection[data-spots="3"] { grid-template: "row lens" auto "beat lens" 1fr / minmax(0, 1fr) auto; align-items: stretch;
+    --lens-width: 340px; --lens-card: 170px; --lens-body: 232px; --lens-areas: auto; --lens-caption: -webkit-box; } }
+@container search (min-width: 102rem) { .inspection[data-spots="4"] { grid-template: "row lens" auto "beat lens" 1fr / minmax(0, 1fr) auto; align-items: stretch;
+    --lens-width: 340px; --lens-card: 170px; --lens-body: 232px; --lens-areas: auto; --lens-caption: -webkit-box; } }
+@media (prefers-reduced-motion: reduce) { .sheet li, .thumb { transition: none; } .sheet li[data-verdict="busy"] .thumb, .sheet li[data-verdict="busy"] .thumb::after, .sheet li[data-verdict="fail"] { animation: none; } }

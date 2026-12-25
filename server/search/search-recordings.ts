@@ -11,11 +11,12 @@ import type { prepareCardSearch } from "./plan.ts";
 
 // Development recordings of finished searches, for replay without eBay.
 // A recording keeps what the server retrieved and every event it streamed.
-// Seller usernames are removed before anything is written, and recordings
-// expire after seven days like the eBay listing cache.
+// Seller usernames are removed before anything is written. Recordings replay
+// for seven days, like the eBay listing cache, and are never deleted here.
 
 const pack = promisify(gzip), unpack = promisify(gunzip);
-const KEEP_MS = 7 * 24 * 60 * 60_000;
+/** How long a recording can be replayed. Older ones stay on disk: they are collected data. */
+const REPLAY_MS = 7 * 24 * 60 * 60_000;
 
 export type RecordedJob = { kind: "new" } | { kind: "continue"; selected?: string };
 export interface RecordedSegment { job: RecordedJob; events: { t: number; event: SearchRunEvent }[] }
@@ -84,11 +85,7 @@ export function createSearchRecordings(directory = path.join(DATA_DIR, "dev-repl
         for (const name of names.filter(item => item.endsWith(".meta.json"))) {
             try {
                 const summary = JSON.parse(await fs.readFile(path.join(directory, name), "utf8")) as RecordingSummary;
-                if (now() - Date.parse(summary.recordedAt) > KEEP_MS) {
-                    await fs.rm(path.join(directory, summary.file), { force: true });
-                    await fs.rm(path.join(directory, name), { force: true });
-                    continue;
-                }
+                if (now() - Date.parse(summary.recordedAt) > REPLAY_MS) continue;
                 summaries.push(summary);
             } catch { /* a half-written recording is skipped */ }
         }

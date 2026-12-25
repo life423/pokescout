@@ -66,11 +66,18 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
         }
     });
 
-    await t.test("too few auctions draw no line, and mixed conditions ask for one", async () => {
+    await t.test("too few auctions for a line are labeled dots, and mixed conditions ask for one", async () => {
         const { page } = await open("few-auctions");
         await page.getByRole("button", { name: "Auction vs Buy It Now" }).click();
-        await page.getByText("Only 3 auction sales so far. A line needs 5.").waitFor();
+        await page.getByText("Each dot is one auction sale.").waitFor();
         assert.equal(await page.locator("polyline").count(), 1);
+        assert.equal(await page.locator("svg circle[data-kind=auction]").count(), 3);
+        assert.match(await page.locator("svg text[data-kind=auction]").first().innerHTML(), /^Auction \$\d+$/);
+        // Pointing beside a dot reads that dot.
+        const dot = await page.locator("svg circle[data-kind=auction]").first().boundingBox();
+        await page.mouse.move(dot.x - 3, dot.y + 40);
+        assert.match(await page.locator("[class*=tip]").first().innerText(), /Auction \$[\d.]+\s+one sale/);
+        await page.mouse.move(0, 0);
         await page.getByRole("button", { name: "Any condition", exact: true }).click();
         await page.getByText(/^Choose a condition or grade above to compare/).waitFor();
         assert.equal(await page.locator("polyline").count(), 0);
@@ -124,7 +131,7 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
     await t.test("our price leads and fits at every width, with the chart beside it once there is room", async () => {
         const { page } = await open("types");
         const ours = page.locator("[class*=ours]").first();
-        assert.match(await ours.innerText(), /^Pokescout price\s+Lightly Played\s+\$[\d.]+\s+Buy It Now, today\s+\$[\d.]+\s+At auction\s+From 27 Buy It Now sales · newest Dec 20$/);
+        assert.match(await ours.innerText(), /^Pokescout price\s+Lightly Played\s+\$[\d.]+\s+Buy It Now, today\s+\$[\d.]+\s+At auction\s+From 27 Buy It Now sales · newest Dec 20\s+In a store\?$/);
         for (const width of [360, 390, 820, 1440, 2560]) {
             await page.setViewportSize({ width, height: 900 });
             assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "width " + width);
@@ -138,10 +145,20 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
 
     await t.test("few sales say Estimated, and none at all leave the market price", async () => {
         const few = await open("sparse"), line = few.page.locator('polyline[class*="pokescoutLine"]');
-        assert.match(await few.page.locator("[class*=ours]").first().innerText(), /Estimated[^]*From 4 Buy It Now sales · newest Dec 16/);
+        assert.match(await few.page.locator("[class*=ours]").first().innerText(), /Estimated[^]*From 4 Buy It Now sales and TCGplayer's price · newest Dec 16/);
         assert.equal(await line.evaluate(element => element.points.numberOfItems), Number(await few.chart.getAttribute("aria-valuemax")) + 1);
         const { page } = await open("unsold");
         assert.match(await page.locator("[class*=ours]").first().innerText(), /Estimated[^]*Market price, today\s+TCGplayer market price, no sales yet/);
+    });
+
+    await t.test("a condition nothing can price offers the two that sell most", async () => {
+        const { page } = await open("other-conditions", undefined, "img");
+        const ours = page.locator("[class*=ours]").first();
+        await ours.getByText("Not enough Lightly Played sales to price it").waitFor();
+        assert.deepEqual(await ours.getByRole("button").allInnerTexts(), ["See Moderately Played · 12 sales", "See Damaged · 8 sales"]);
+        await ours.getByRole("button", { name: /Moderately Played/ }).click();
+        await ours.getByText(/^From 150 Buy It Now sales · newest Dec 20$/).waitFor();
+        await page.close();
     });
 
     await t.test("Mint shows no price and offers Near Mint; Any asks for a condition; a slab has its own price", async () => {
@@ -164,6 +181,54 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
         await page.close();
     });
 
+    await t.test("TCGplayer prices that agree with each other but not with eBay's sales are marked too", async () => {
+        const { page } = await open("over-sales");
+        await page.locator("div[data-source=tcgplayer]").getByText("This price looks wrong").waitFor();
+        await page.getByRole("tab", { name: "TCGplayer" }).click();
+        assert.equal(await page.getByRole("tabpanel").getByText("Looks wrong").count(), 5);
+        await page.close();
+    });
+
+    await t.test("a TCGplayer price that looks wrong is marked wherever it shows, and the chart says when it runs off the scale", async () => {
+        const { page } = await open("wrong-price");
+        const tile = page.locator("div[data-source=tcgplayer]"), choose = name => page.getByRole("button", { name, exact: true }).click();
+        const end = page.locator("text[data-line=tcgplayer]");
+        assert.match(await tile.innerText(), /This price looks wrong/);
+        assert.match(await end.textContent(), /^TCGplayer↑ \$/);
+        assert.doesNotMatch(await page.locator("text[data-line=pokescout]").textContent(), /[↑↓]/);
+        await page.getByRole("tab", { name: "TCGplayer" }).click();
+        assert.equal(await page.getByRole("tabpanel").getByText("Looks wrong").count(), 2);
+        await choose("Any condition");
+        await tile.getByText("One of TCGplayer's prices for this card looks wrong").waitFor();
+        await choose("Moderately Played");
+        await page.getByText("Price over time · Moderately Played").waitFor();
+        await end.waitFor();
+        assert.doesNotMatch(await tile.innerText(), /looks wrong/);
+        assert.doesNotMatch(await end.textContent(), /[↑↓]/);
+        await page.close();
+    });
+
+    await t.test("changing the condition never shrinks the page or scrolls it while the new prices load", async () => {
+        await Promise.all([390, 1440].map(async width => {
+            const { page } = await open("slow", { viewport: { width, height: 844 } });
+            await page.locator("polyline").first().waitFor();
+            const chip = page.getByRole("button", { name: "Near Mint", exact: true });
+            await chip.evaluate(element => element.scrollIntoView({ block: "center" }));
+            const place = () => page.evaluate(() => ({ height: document.documentElement.scrollHeight, scroll: Math.round(scrollY) }));
+            const before = await place();
+            await page.evaluate(() => {
+                window.seen = [];
+                const look = () => { window.seen.push({ height: document.documentElement.scrollHeight, scroll: Math.round(scrollY) }); requestAnimationFrame(look); };
+                look();
+            });
+            await chip.click();
+            await page.getByText("Loading the price history…").waitFor();
+            await page.locator('polyline[class*="pokescoutLine"]').waitFor();
+            for (const now of [...await page.evaluate(() => window.seen), await place()]) assert.deepEqual(now, before, "width " + width);
+            await page.close();
+        }));
+    });
+
     await t.test("our price waits for the market price that counts with it, so it never changes in view", async () => {
         const { page } = await open("stream");
         const ours = page.locator("[class*=ours]").first();
@@ -175,6 +240,26 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
         await ours.getByText(/^From 4 Buy It Now sales/).waitFor();
         await page.locator('polyline[class*="pokescoutLine"]').waitFor();
         assert.doesNotMatch(await ours.innerText(), /\$1\.23/);
+        await page.close();
+    });
+
+    await t.test("TCGplayer's price waits for the newer report, then the tile, the tab and the end of the line all show it", async () => {
+        const { page } = await open("stream");
+        const tile = page.locator("div[data-source=tcgplayer]"), row = page.getByRole("tabpanel").locator("li[data-current]");
+        await page.locator('polyline[class*="ebayLine"]').waitFor();
+        await page.getByRole("tab", { name: "TCGplayer" }).click();
+        await tile.getByRole("img", { name: "Loading TCGplayer's prices" }).waitFor();
+        for (const place of [tile, row]) assert.doesNotMatch(await place.innerText(), /\$/);
+        await page.evaluate(() => window.finish());
+        await tile.getByText("$").waitFor();
+        const [price] = (await tile.innerText()).match(/\$[\d.]+/);
+        assert.ok((await row.innerText()).includes(price), await row.innerText());
+        const chart = page.getByRole("slider", { name: /Lightly Played prices/ });
+        await chart.press("End");
+        assert.ok((await chart.getAttribute("aria-valuetext")).includes("TCGplayer Lightly Played " + price), await chart.getAttribute("aria-valuetext"));
+        // Another condition's prices came in the same answer, so its tile doesn't wait again.
+        await page.getByRole("button", { name: "Near Mint", exact: true }).click();
+        await tile.getByText("$").waitFor();
         await page.close();
     });
 

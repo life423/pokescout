@@ -26,7 +26,7 @@ const id = (index: number) => `v1|${120000000000 + index}|0`;
 function listing(index = 1, price = 100): ListingDetails {
     return { id: id(index), title: "1999 Mewtwo 10/102 Base Set Unlimited Holo", url: `https://www.ebay.com/itm/${120000000000 + index}`,
         images: ["https://i.ebayimg.com/images/g/front/s-l1600.jpg", "https://i.ebayimg.com/images/g/back/s-l1600.jpg"],
-        price, shipping: 0, shippingDestination: "76133", buyingOption: "FIXED_PRICE", bids: 0, endTime: null, availability: "ACTIVE",
+        price, shipping: 0, shippingDestination: "10001", buyingOption: "FIXED_PRICE", bids: 0, endTime: null, availability: "ACTIVE",
         seller: { username: "fixture", feedbackPercentage: 99.9, feedbackScore: 1000 }, condition: "Ungraded", cardCondition: "Near mint or better", conditionNotes: [],
         aspects: { "Card Name": "Mewtwo", "Card Number": "10/102", Set: "Base Set", "Year Manufactured": "1999", Language: "English", Finish: "Holo", Edition: "Unlimited", Graded: "No" } };
 }
@@ -38,7 +38,7 @@ function review(details: ListingDetails, grade = 8): ListingReview {
         photoCoverage: { attempted: 2, failed: 0, omitted: 0, duplicates: 0 }, reviewStage: "condition", identityStatus: "confirmed", conditionStatus: "complete", limitations: "Photographed condition only.",
         conditionAssessment: { condition: grade >= 8 ? "near-mint" : "lightly-played", grade, cgcGrade: grade, confidence: "high", coverage: { front: true, back: true, surface: true }, summary: "Clean surfaces",
             findings: [{ area: "edges", detail: grade >= 8 ? "Little visible edge whitening" : "Visible edge whitening", photoIndices: [2], severity: grade >= 8 ? "minor" : "moderate" }] },
-        refreshedTerms: { price: details.price, shipping: 0, total: details.price, shippingDestination: "76133", checkedAt: at, availability: "ACTIVE" } };
+        refreshedTerms: { price: details.price, shipping: 0, total: details.price, shippingDestination: "10001", checkedAt: at, availability: "ACTIVE" } };
 }
 const pick = (listingId: string, reasonCode = "quality-for-price", comparisonListingId: string | null = null, findingIndex: number | null = 0) => ({ listingId, reasonCode, comparisonListingId, findingIndex });
 const request = (listingIds = [id(1), id(2)]) => ({ searchId, criteria, listingIds });
@@ -55,7 +55,7 @@ test("five supported choices can be ranked without requiring each alternative to
 });
 function fixture(rows = [listing(1, 100), listing(2, 180)], grades = [6, 8], extra: any = {}) {
     const reviews = new Map(rows.map((row, i) => [row.id, review(row, grades[i] ?? 8)]));
-    const defaults = { ready: async () => {}, destination: () => "76133", now: () => new Date(at),
+    const defaults = { ready: async () => {}, destination: () => "10001", now: () => new Date(at),
         context: async (_search: string, listingId: string) => reviews.has(listingId) ? { criteria, review: reviews.get(listingId)! } : null,
         details: async (listingId: string) => rows.find(row => row.id === listingId)!, market: async () => [],
         // The second-opinion grade check confirms the saved grade unless a test says otherwise.
@@ -840,7 +840,7 @@ test("raw picks separate short buyer copy from detailed comparison evidence", as
         assert.ok(row.headline!.length <= 70 && row.points!.length <= 3 && row.points!.every(point => point.length <= 48));
         assert.doesNotMatch([row.headline, ...row.points!, row.difference].join(" "), /\b(?:AI|confidence|glare|reflections?|may|might|possibly|cheapest|another|checks)\b|999/i);
     }
-    assert.match(result.recommendations[0]!.reason, /^A higher estimated PSA grade \(5\/10 versus 4\/10\) for \$13\.65 less than another reviewed copy .*\$420\.63 delivered/);
+    assert.match(result.recommendations[0]!.reason, /^Our photo grade is higher \(PSA 5 versus PSA 4\) for \$13\.65 less than another reviewed copy .*\$420\.63 delivered/);
     assert.doesNotMatch(result.recommendations[0]!.reason, /worth|profit|resale|guarantee/i);
 });
 
@@ -890,8 +890,8 @@ test("opposite supported PSA and CGC ordering leaves the final choice to AI and 
         const result = await f.evaluate(request());
         assert.equal(decisions, 1); assert.equal(result.recommendations[0]!.listingId, id(winner));
         assert.match(result.recommendations[0]!.reason, winner === 1
-            ? /^A higher estimated CGC grade \(9\/10 versus 8\.5\/10\), with a lower estimated PSA grade \(8\/10 versus 9\/10\) for \$80\.00 more/
-            : /^A higher estimated PSA grade \(9\/10 versus 8\/10\), with a lower estimated CGC grade \(8\.5\/10 versus 9\/10\) for \$80\.00 less/);
+            ? /^Our photo grade is higher \(CGC 9 versus CGC 8\.5\), but lower for PSA \(8 versus 9\) for \$80\.00 more/
+            : /^Our photo grade is higher \(PSA 9 versus PSA 8\), but lower for CGC \(8\.5 versus 9\) for \$80\.00 less/);
     }
 });
 
@@ -905,7 +905,7 @@ test("a supported CGC improvement can be a distinct upgrade despite a lower PSA 
     const result = await f.evaluate(request());
     assert.deepEqual(result.recommendations.map(candidate => candidate.listingId), [id(1), id(2)]);
     assert.equal(result.omittedAlternativeCount, 0);
-    assert.match(result.recommendations[1]!.reason, /^A higher estimated CGC grade \(8\.5\/10 versus 8\/10\), with a lower estimated PSA grade \(8\/10 versus 9\/10\)/);
+    assert.match(result.recommendations[1]!.reason, /^Our photo grade is higher \(CGC 8\.5 versus CGC 8\), but lower for PSA \(8 versus 9\)/);
     f.reviews.get(id(2))!.conditionAssessment!.condition = "lightly-played";
     const worseCondition = await f.evaluate(request());
     assert.deepEqual(worseCondition.recommendations.map(candidate => candidate.listingId), [id(1), id(2)]);
@@ -928,7 +928,7 @@ test("legacy single-grade reasons retain the generic estimate label", async () =
     const f = fixture();
     for (const saved of f.reviews.values()) delete saved.conditionAssessment!.cgcGrade;
     const result = await f.evaluate(request());
-    assert.match(result.recommendations[0]!.reason, /^A higher estimated grade \(8\/10 versus 6\/10\)/);
+    assert.match(result.recommendations[0]!.reason, /^Our photo grade is higher \(8\/10 versus 6\/10\)/);
     assert.doesNotMatch(result.recommendations[0]!.reason, /PSA|CGC/);
 });
 

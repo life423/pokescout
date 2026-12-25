@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isPlausibleCertNumber, normalizeCertNumber, sentDespite, toGraderPhotos, validateCaptureBundle, type CaptureBundle } from "../../shared/scanner/capture-bundle.ts";
+import { isPlausibleCertNumber, normalizeCertNumber, validateCaptureBundle, type CaptureBundle } from "../../shared/scanner/capture-bundle.ts";
 import { capturePlan } from "../../shared/scanner/capture-plan.ts";
 import { shot } from "./fixtures.ts";
 
@@ -56,17 +56,6 @@ test("scanner bundle: cert numbers keep only digits", () => {
     assert.equal(isPlausibleCertNumber("48213907"), true);
     assert.equal(isPlausibleCertNumber("4821A907"), false);
     assert.equal(isPlausibleCertNumber("123"), false);
-});
-
-test("scanner bundle: maps to the existing grader's photo order", () => {
-    const value = bundle({ shots: [shot("corner-top-left"), shot("back"), shot("front")] });
-    assert.deepEqual(toGraderPhotos(value).map(photo => photo.role), ["front", "back", "close-up"]);
-    assert.equal(toGraderPhotos(value)[2]!.kind, "corner-top-left");
-});
-
-test("scanner bundle: lists photos sent despite a retake warning", () => {
-    const blurry = shot("back", { quality: { ...shot("back").quality, verdict: "retake", issues: ["blurry"] } });
-    assert.deepEqual(sentDespite(bundle({ shots: [shot("front"), blurry] })), [{ kind: "back", issues: ["blurry"] }]);
 });
 
 test("scanner bundle: owner notes are optional, non-empty and capped", () => {

@@ -4,6 +4,7 @@ import { cardFlips, isFlip, type FlipCard, type FlipMarket } from "../../shared/
 import { MAX_OFFER_DISCOUNT } from "../../shared/calculators/flip.ts";
 import type { ConditionCode } from "../../shared/photo-grade.ts";
 import { NEW_QUERY } from "../../shared/flips.ts";
+import { LISTINGS_SHOWN_MS } from "../../shared/history.ts";
 import { auctionStop } from "../auctions/stops.ts";
 import { EbayError } from "../ebay/api.ts";
 import { nextEbayReset } from "../ebay/daily-budget.ts";
@@ -22,7 +23,8 @@ import { readDataFile } from "../storage/data-file.ts";
 import { popularCandidates } from "./catalog.ts";
 import { flipWatchEnabled } from "./enabled.ts";
 import { matchListings, type FlipItem } from "./match.ts";
-import { ANY_FLIP, findFlips, FLIP_CREDIT_CAP, mostAtGuide, PRICED_CARDS } from "./run.ts";
+import { ANY_FLIP, findFlips, FLIP_CREDIT_CAP, mostAtGuide } from "./run.ts";
+import { PRICED_CARDS } from "../../shared/calculators/market.ts";
 import { askSeller, checkPhotos } from "./photos.ts";
 import { flipParameters, newestParameters, numberGroups, PHOTO_CHECKS, type FlipCandidate } from "./search.ts";
 
@@ -38,8 +40,7 @@ export const WATCH_DAILY_CALLS = 700;
 /** The watch waits unless this share of the day's eBay calls and price credits is left for everything else. */
 const KEEP_SHARE = 0.5;
 const DAILY_CREDITS = 20_000;
-/** eBay's data may not be shown once it's older than this. */
-const SHOW_FOR_MS = 6 * 60 * 60_000;
+const SHOW_FOR_MS = LISTINGS_SHOWN_MS;
 const KEEP_HANDLED = 1_000;
 /** A copy whose check keeps failing is given up after this many. */
 const MAX_TRIES = 6;
@@ -134,7 +135,7 @@ export async function checkNewListings(signal?: AbortSignal, dependencies: Parti
     const scanId = randomUUID(), fullId = randomUUID();
     let state: WatchState = { ...saved, calls };
     try {
-        const { cards, missed, newest } = await withShippingDestination(() => withProviderContext({ searchId: scanId, creditCap: FLIP_CREDIT_CAP }, async () => {
+        const { cards, missed, newest } = await withShippingDestination(() => withProviderContext({ searchId: scanId, creditCap: FLIP_CREDIT_CAP, feature: "flip-watch" }, async () => {
             const { cards, missed } = await candidates(signal), limit = createLimiter(3);
             const pages = await Promise.all(numberGroups(cards).map(group => limit(async () => {
                 signal?.throwIfAborted();
@@ -193,7 +194,7 @@ export async function checkNewListings(signal?: AbortSignal, dependencies: Parti
             throw error;
         };
         if (searched.length) {
-            const market = await find(NEW_QUERY, fullId, signal, { catalog: async () => ({ label: NEW_QUERY, target: { kind: "raw" }, cards: searched }), creditCap: SEARCH_CREDITS,
+            const market = await withProviderContext({ feature: "flip-watch" }, () => find(NEW_QUERY, fullId, signal, { catalog: async () => ({ label: NEW_QUERY, target: { kind: "raw" }, cards: searched }), creditCap: SEARCH_CREDITS,
                 // Copies already ruled out don't get their photos checked, or paid for, again.
                 browse: async (parameters, stop) => {
                     const page = await browse(parameters, stop);
@@ -214,7 +215,7 @@ export async function checkNewListings(signal?: AbortSignal, dependencies: Parti
                     const key = keyOf(id, prices.get(id)!), condition = await seller(id, stop).catch(error => settle(error, key));
                     if (!condition || condition === "DMG") { looked.add(key); failed.add(key); }
                     return condition;
-                } });
+                } }));
             finished = !market.partial;
             finds = market.cards.filter(card => cardFlips(card, ANY_FLIP).flips.some(isFlip)).map(card => ({ card, cardId: searched.find(({ printings }) => printings.some(({ printing }) => card.id.startsWith(`${printing.catalogId}-`)))!.cardId, seenAt: started.toISOString() }));
         }

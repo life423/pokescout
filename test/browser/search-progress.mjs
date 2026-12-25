@@ -27,8 +27,8 @@ test("Find keeps a collector's condition and lands only newly kept photos on the
         await page.evaluate(async () => {
             const { React, createRoot } = await import("/test/browser/raw-fixture.jsx");
             const { App } = await import("/client/src/App.tsx");
-            const { SearchProgress } = await import("/client/src/components/SearchProgress.tsx");
-            const { searchSpots } = await import("/client/src/cards-to-beat.ts");
+            const { SearchProgress } = await import("/client/src/components/find/SearchProgress.tsx");
+            const { searchSpots } = await import("/client/src/components/find/cards-to-beat.ts");
             const spots = searchSpots("any"), conditions = ["near-mint", "near-mint", "near-mint", "near-mint", "heavily-played", "near-mint", "near-mint"];
             const root = createRoot(document.getElementById("root"));
             root.render(React.createElement(App));
@@ -52,7 +52,7 @@ test("Find keeps a collector's condition and lands only newly kept photos on the
             const pick = group.getByRole("button", { name: label, exact: true });
             if (width < 1000) await pick.tap();
             else await pick.press("Enter");
-            assert.equal(await pick.getAttribute("aria-pressed"), "true");
+            await group.getByRole("button", { name: label, exact: true, pressed: true }).waitFor();
             assert.ok((await pick.boundingBox()).height >= 44);
         }
         const capture = async name => {
@@ -119,6 +119,11 @@ test("Find keeps a collector's condition and lands only newly kept photos on the
             await page.getByText("$12", { exact: true }).waitFor();
             assert.equal(await page.locator('[data-copy^="0:"]').count(), 5);
         }
+        // A ruled-out copy says why, then goes. One whose check gave no answer goes without a word.
+        await update(["pass", "busy", "fail", "left"]);
+        await page.locator('[data-photo-id="v1|2|0"]').getByText("Ruled out", { exact: true }).waitFor({ state: "attached" });
+        assert.equal((await page.locator('[data-photo-id="v1|3|0"]').allInnerTexts()).join("").trim(), "");
+        for (const id of [2, 3]) await page.locator(`[data-photo-id="v1|${id}|0"]`).waitFor({ state: "detached" });
         assert.deepEqual(errors, []);
         await page.close();
     }

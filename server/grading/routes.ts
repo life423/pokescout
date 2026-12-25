@@ -12,8 +12,9 @@ import { isAdmin, isUnlimited } from "../accounts/unlimited.ts";
 import { createVpnCheck } from "../accounts/vpn-check.ts";
 import { cookieValue, DEVICE_COOKIE } from "../accounts/cookies.ts";
 import type { Account } from "../accounts/users.ts";
-import { parseCorrection, type PhotoGradeAllowance, type PhotoGradeResult } from "../../shared/photo-grade.ts";
-import { createPhotoGrader, parsePhotos, photoGradeResult, PhotoGradeInputError, validPhotoGradeOutput, type CardPhotos } from "./photo-grade.ts";
+import { LAMP_CHOICES, parseCorrection, type LampChoice, type PhotoGradeAllowance, type PhotoGradeResult } from "../../shared/photo-grade.ts";
+import { createPhotoGrader, parsePhotos, photoGradeResult, PhotoGradeInputError, validPhotoGradeOutput, withLampRule, type CardPhotos } from "./photo-grade.ts";
+import { sha256 } from "../ai/grade-store.ts";
 import { createTrainingData, type TrainingData } from "./training-data.ts";
 
 // POST   /api/photo-grade                     grade one card from a front photo, a back and up to 10 close-ups
@@ -26,6 +27,9 @@ import { createTrainingData, type TrainingData } from "./training-data.ts";
 // Administrators and unlimited accounts grade without limits. Everyone else spends
 // one search from their allowance on a pack of photo grades (10 by default), and is
 // charged only for a delivered grade: a retake request or a repeat of the same photos is free.
+//
+// A 10 needs two photos lit by a lamp from the side. Without them the page is asked for them first, free;
+// the grade is charged once, when it is delivered with the lamp photos or without them (9 at most).
 
 interface Dependencies {
     grade: ReturnType<typeof createPhotoGrader>;
@@ -38,6 +42,7 @@ interface Dependencies {
     cost: (gradeId: string) => Promise<number>;
 }
 
+const MAX_WAITING = 1000;
 const NEXT_FREE = "Your next free search, worth a new pack of photo grades, is ready at midnight Central.";
 
 export function photoGradeRoutes(overrides: Partial<Dependencies> = {}) {
@@ -47,6 +52,9 @@ export function photoGradeRoutes(overrides: Partial<Dependencies> = {}) {
         cost: async gradeId => (await aiSpending.summary(gradeId)).committedUsd, ...overrides,
     };
     const router = Router();
+    // Grades waiting for the lamp photos. The answer is already stored, so finishing without them reads as a repeat:
+    // this is how that grade is still charged once and keeps its own id. Lost on a restart, when it is simply free.
+    const waiting = new Map<string, { id: string; savedForTraining: boolean }>();
     const who = (req: Request, res: Response) => {
         const account = res.locals.account as Account | undefined;
         const required = deps.required();
@@ -74,6 +82,7 @@ export function photoGradeRoutes(overrides: Partial<Dependencies> = {}) {
         let photos: CardPhotos;
         try { photos = parsePhotos(req.body?.photos); }
         catch (error) { res.status(400).json({ error: error instanceof PhotoGradeInputError ? error.message : "Add a photo of the front of the card." }); return; }
+        const lamp: LampChoice | null = LAMP_CHOICES.find(choice => choice === req.body?.lamp) ?? null;
         const abort = new AbortController();
         res.once("close", () => { if (!res.writableFinished) abort.abort(); });
         try {
@@ -96,25 +105,33 @@ export function photoGradeRoutes(overrides: Partial<Dependencies> = {}) {
                     freeAllowed = !vpnBlocked;
                 }
             }
-            const id = randomUUID();
-            const run = await withAiUsageContext({ searchId: id }, () => deps.grade(photos, abort.signal));
-            const shown = photoGradeResult(id, run.output, photos.roles);
-            if (shown.status === "graded" && !run.reused && !user.unlimited) {
+            const freshId = randomUUID();
+            const run = await withAiUsageContext({ searchId: freshId }, () => deps.grade(photos, abort.signal));
+            const waitingKey = sha256(JSON.stringify([user.id, photos])), held = run.reused ? waiting.get(waitingKey) : undefined;
+            const id = held?.id ?? freshId;
+            const full = photoGradeResult(id, run.output, photos.roles), shown = withLampRule(full, photos.capture, lamp);
+            const reused = run.reused && !held;
+            if (shown.status !== "lamp") waiting.delete(waitingKey);
+            if (shown.status === "graded" && !reused && !user.unlimited) {
                 try { await deps.balance.chargePhotoGrade(user.id, id, { ...user.origin, freeAllowed }); }
                 catch (error) { if (!(error instanceof NoSearchesLeftError)) throw error; /* Another tab spent the last one first; this grade stands. */ }
             }
             // Every answered grade is kept, retakes included (they teach the photo check). A repeat of the same photos is already kept.
-            let savedForTraining = false;
+            let savedForTraining = held?.savedForTraining ?? false;
             const validAnswer = validPhotoGradeOutput(run.output, photos.images.length);
             if (!run.reused && validAnswer) {
                 try {
                     await deps.training.save({ id, accountId: user.id, model: GRADE_MODEL, images: photos.images, roles: photos.roles, output: run.output,
-                        summary: { status: shown.status, psa: shown.psa, cgc: shown.cgc, condition: shown.condition, card: shown.card } });
+                        summary: { status: full.status, psa: full.psa, cgc: full.cgc, condition: full.condition, card: full.card } });
                     savedForTraining = true;
                 } catch { console.error("A photo grade could not be saved for training."); }
             }
-            const result: PhotoGradeResult = { ...shown, reused: run.reused, savedForTraining,
-                costUsd: user.admin ? (run.reused ? 0 : await deps.cost(id).catch(() => null)) : null,
+            if (shown.status === "lamp" && !run.reused) {
+                if (waiting.size >= MAX_WAITING) waiting.delete(waiting.keys().next().value!);
+                waiting.set(waitingKey, { id, savedForTraining });
+            }
+            const result: PhotoGradeResult = { ...shown, reused, savedForTraining,
+                costUsd: user.admin ? (reused ? 0 : await deps.cost(id).catch(() => null)) : null,
                 allowance: await allowance(req, res).catch(() => null) };
             result.noteAnswers = photos.notes ? cleanNoteAnswers((run.output as { noteAnswers?: unknown } | null)?.noteAnswers) : [];
             result.savedToGrades = false;
@@ -154,9 +171,9 @@ export function photoGradeRoutes(overrides: Partial<Dependencies> = {}) {
         const correction = parseCorrection(req.body);
         if (!correction) { res.status(400).json({ error: "Enter a PSA grade from 1 to 10, a CGC grade in half steps, a condition, or a note." }); return; }
         try {
-            if (!await deps.training.correct(req.params.id, user.id, correction)) { res.status(404).json({ error: "This grade wasn't saved for training." }); return; }
+            if (!await deps.training.correct(req.params.id, user.id, correction)) { res.status(404).json({ error: "This grade wasn't saved, so it can't be corrected." }); return; }
             res.json({ saved: true });
-        } catch { res.status(404).json({ error: "This grade wasn't saved for training." }); }
+        } catch { res.status(404).json({ error: "This grade wasn't saved, so it can't be corrected." }); }
     });
 
     return router;

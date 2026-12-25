@@ -63,10 +63,14 @@ test("grade page: the photo guide opens the camera at a step, notes go with the 
     assert.ok(await page.getByRole("button", { name: "Grade my card" }).first().isDisabled(), "grading waits for the front and back");
     await page.getByText("Add the front and back to grade").waitFor();
     await page.getByRole("button", { name: /^2\. Back, needed: take it/ }).waitFor();
-    // Notes: a chip adds its line once, typing adds more, and the count follows.
+    // Notes: a chip adds its line and a second tap takes it out, typing adds more, and the count follows.
     const notes = page.getByLabel("Anything the photos might miss?");
-    await page.getByRole("button", { name: "Damage or dirt?" }).click();
-    await page.getByRole("button", { name: "Damage or dirt?" }).click();
+    const chip = page.getByRole("button", { name: "Damage or dirt?" });
+    await chip.click();
+    await chip.click();
+    assert.equal(await notes.inputValue(), "");
+    await chip.click();
+    assert.equal(await chip.getAttribute("aria-pressed"), "true");
     assert.equal(await notes.inputValue(), "Is the mark I photographed damage or dirt?");
     await notes.press("End");
     await notes.pressSequentially("\nMore scratching on the holo than the photos show.");

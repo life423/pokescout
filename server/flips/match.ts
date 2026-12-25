@@ -1,12 +1,13 @@
 import { normalizeCardNumber } from "../../shared/card-number.ts";
 import { typedSlab } from "../../shared/card-search.ts";
 import type { FlipListing } from "../../shared/calculators/market.ts";
+import { FLIP_CONDITIONS } from "../../shared/flips.ts";
 import type { CardPrinting, SoldSale, ValueTarget } from "../../shared/market-value.ts";
 import type { ConditionCode } from "../../shared/photo-grade.ts";
 import { setKey, setSearchNames } from "../../shared/sets.ts";
 import { canonicalCatalogName } from "../identity/catalog-name.ts";
 import { excludedTitle, wrongForm } from "../search/card-search.ts";
-import { checkSales, namesNumber } from "../value/clean.ts";
+import { checkSales, namesNumber, namesReprint } from "../value/clean.ts";
 import { namesCard, titleEdition } from "../value/printing.ts";
 
 // Which exact card and condition each listing is, from its title alone. The rules that decide
@@ -21,7 +22,7 @@ export interface FlipItem {
     itemGroupType?: string;
     itemEndDate?: string;
     itemCreationDate?: string;
-    seller?: { feedbackPercentage?: string };
+    seller?: { username?: string; feedbackPercentage?: string };
     image?: { imageUrl?: string };
 }
 /** `onlyFoil`: the catalog has no other finish of this card, so "holo" and "reverse holo" both mean this one. */
@@ -33,15 +34,12 @@ export type FlipKind = { kind: "raw" } | Extract<ValueTarget, { kind: "graded" }
 /** `stated` is false when the title gives no condition: the copy is taken as Near Mint only until its listing and photos are checked. */
 export interface MatchedListing { printing: CardPrinting; condition: ConditionCode | null; stated: boolean; /** Its photos passed. */ checked?: boolean; image: string | null; listing: FlipListing }
 
-/** Damaged copies are never offered: titles say too little about how bad the damage is. */
-export const FLIP_CONDITIONS = ["NM", "LP", "MP", "HP"] as const satisfies readonly ConditionCode[];
 const MIN_FEEDBACK = 95;
 // Later prints that carry the original card's name and number.
 const REPRINT = /\b(?:celebrations?|ccc|classic collection|anniversary|25th|world championships?|championship deck)\b/i;
 
 /** The seller is pointing at a flaw the title won't name. */
 const WARNING = /\b(?:please read|must read|(?:see|read) (?:desc\w*|photos?|pics?|pictures?|notes?)|as[\s-]is|flaws?|flawed|scratch\w*|dent(?:s|ed)?|bends?|stain\w*|whitening)\b/i;
-const BASE_SET_2 = /\bbase\s*set\s*(?:2|ii|two)\b(?!\s*\/)/i;
 /** Novelty copies of famous cards, sold under the real card's number. */
 const NOVELTY = /\b(?:gold(?:en)?[\s-]*(?:foil|metal|plated|card)|24k|metal|novelty|fan[\s-]?made)\b/i;
 // Spellings the sale rules miss.
@@ -73,7 +71,7 @@ function editionFits(title: string, edition: CardPrinting["edition"]): boolean {
 function originalFits(title: string, set: string): boolean {
     if (REPRINT.test(title) && !REPRINT.test(set)) return false;
     if (setKey(set) !== "base set") return true;
-    return !BASE_SET_2.test(title) && /\b(?:base|1999|wotc|wizards|unlimited|shadowless|1st)\b/i.test(title);
+    return !namesReprint(title, set) && /\b(?:base|1999|wotc|wizards|unlimited|shadowless|1st)\b/i.test(title);
 }
 function finishFits(title: string, finish: CardPrinting["finish"]): boolean {
     const reverse = /\brev(?:erse)?\b/i.test(title), plain = /\bnon[\s-]?(?:holo|foil)/i.test(title);

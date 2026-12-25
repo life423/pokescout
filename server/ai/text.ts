@@ -27,6 +27,8 @@ export const VERIFY_MODEL = process.env.POKESCOUT_VERIFY_MODEL || TEXT_MODEL;
 export const GRADE_MODEL = process.env.POKESCOUT_GRADE_MODEL || "gpt-6.2-sol";
 export const GRADE_EFFORT = process.env.POKESCOUT_GRADE_EFFORT || "low";
 export const STRONGER_VERIFY = VERIFY_MODEL !== TEXT_MODEL;
+/** Reads the copyright years when the photos hint at Shadowless: in a test the cheaper model dropped the "99" that proves it. */
+export const YEARS_MODEL = process.env.POKESCOUT_YEARS_MODEL || "gpt-6.2-sol";
 const creditGate = createAiCreditGate();
 const shared = createSharedWork();
 const publicListingDispatch = createSqlAiDispatch({ scope: () => "public-listing-analysis:v1" });
@@ -133,7 +135,7 @@ export async function runVisualStructured(request: VisualRequest, signal?: Abort
 export function publicListingAnalysisBody(request: VisualRequest, includeSourceFingerprint = true): Record<string, unknown> {
     let prompt: any;
     try { prompt = JSON.parse(request.prompt); } catch { throw new Error("Invalid public listing evidence."); }
-    const keys = ["listingId", "sourceFingerprint", "listingTitle", "itemSpecifics", "sellerCondition", "conditionNotes", "photoOrder", "analysisMode", "analysisStage", "identityEvidence"];
+    const keys = ["listingId", "sourceFingerprint", "listingTitle", "itemSpecifics", "sellerCondition", "conditionNotes", "photoOrder", "analysisMode", "analysisStage", "identityEvidence", "closerLook", "sellerWords"];
     if (!prompt || typeof prompt !== "object" || Array.isArray(prompt) || Object.keys(prompt).some(key => !keys.includes(key)) ||
         !/^v1\|\d{9,15}\|0$/.test(prompt.listingId) || !/^[a-f0-9]{64}$/.test(prompt.sourceFingerprint) ||
         typeof prompt.listingTitle !== "string" || prompt.listingTitle.length > 500 ||
@@ -141,6 +143,8 @@ export function publicListingAnalysisBody(request: VisualRequest, includeSourceF
         // Stage 1 identity, the graded label read, and the stage 2 full assessment (also used for the finalist second look).
         !(prompt.analysisStage === "identity" ? ["listing_identity_reading_v2", ...(prompt.analysisMode === "deep" ? ["listing_slab_label_v3"] : [])]
             : prompt.analysisMode === "initial" ? [] : ["listing_full_assessment_v2"]).includes(request.schemaName) ||
+        prompt.closerLook !== undefined && !["answer", "printing", "years", "wear"].includes(prompt.closerLook) ||
+        prompt.sellerWords !== undefined && (!prompt.closerLook || typeof prompt.sellerWords !== "string" || prompt.sellerWords.length > 1500) ||
         !prompt.itemSpecifics || typeof prompt.itemSpecifics !== "object" || Array.isArray(prompt.itemSpecifics) ||
         Object.entries(prompt.itemSpecifics).length > 60 || Object.entries(prompt.itemSpecifics).some(([key, value]) => key.length > 100 || typeof value !== "string" || value.length > 300) ||
         typeof prompt.sellerCondition !== "string" || prompt.sellerCondition.length > 300 ||
@@ -165,9 +169,10 @@ export function publicListingAnalysisBody(request: VisualRequest, includeSourceF
         itemSpecifics: Object.fromEntries(Object.entries(prompt.itemSpecifics).sort(([a], [b]) => a.localeCompare(b))),
         sellerCondition: prompt.sellerCondition, conditionNotes: prompt.conditionNotes, photoOrder: prompt.photoOrder, analysisMode: prompt.analysisMode,
         analysisStage: prompt.analysisStage, ...(prompt.analysisStage === "condition" && { identityEvidence: Object.fromEntries(
-            ["name", "number", "set", "release", "edition"].map(key => [key, prompt.identityEvidence[key]])) }) };
+            ["name", "number", "set", "release", "edition"].map(key => [key, prompt.identityEvidence[key]])) }),
+        ...(prompt.closerLook && { closerLook: prompt.closerLook }), ...(prompt.sellerWords && { sellerWords: prompt.sellerWords }) };
     return {
-        model: prompt.analysisMode === "verify" ? VERIFY_MODEL : TEXT_MODEL, service_tier: "default", ...promptCache(publicListingStep(prompt.analysisStage)),
+        model: prompt.analysisMode === "verify" ? VERIFY_MODEL : prompt.closerLook === "years" ? YEARS_MODEL : TEXT_MODEL, service_tier: "default", ...promptCache(publicListingStep(prompt.analysisStage)),
         store: false, max_output_tokens: prompt.analysisStage === "identity" ? 3600 : 9000,
         // Phase 2 (full condition and grade) thinks before answering so its grades follow its findings.
         reasoning: { effort: prompt.analysisStage === "condition" ? "low" : "none" },
@@ -276,8 +281,8 @@ export function userPhotoGradeBody(request: VisualRequest): Record<string, unkno
 }
 export function runUserPhotoGrade(request: VisualRequest, signal?: AbortSignal, onSettled?: (receipt: GradeReceipt) => void,
     /** Whether a saved answer is worth reusing. An unreadable one would otherwise answer every retry of the same photos. */
-    usable?: (output: unknown) => boolean): Promise<unknown> {
-    return runStructured(userPhotoGradeBody(request), "user-photo-grade:v1", "Grade card photo", "Photo grade", "grade", signal, sqlAiDispatch, onSettled, usable);
+    usable?: (output: unknown) => boolean, stage: "grade" | "verify" = "grade"): Promise<unknown> {
+    return runStructured(userPhotoGradeBody(request), "user-photo-grade:v1", "Grade card photo", "Photo grade", stage, signal, sqlAiDispatch, onSettled, usable);
 }
 
 /** One private photo of the user's own card, read by the cheap model without reasoning. */

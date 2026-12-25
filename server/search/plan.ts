@@ -2,11 +2,11 @@ import type { CardSearchRequest } from "../../shared/card-search.ts";
 import type { CatalogChoice, SearchPlan } from "../../shared/search-plan.ts";
 import { catalogPhotosForEdition, isTwoEditionSet } from "../../shared/catalog-photo.ts";
 import { waitForRoute } from "./wait-for-route.ts";
-import { oneCard } from "./card-peek.ts";
+import { oneCard } from "./catalog/card-peek.ts";
 import { parseCardSearch, SearchInputError } from "./card-search.ts";
 import { mentionsFullArt, planSearch } from "./interpret.ts";
-import { resolveCatalog } from "./catalog.ts";
-import { withCatalogPhotoEditions } from "./catalog-photo-edition.ts";
+import { resolveCatalog } from "./catalog/catalog.ts";
+import { withCatalogPhotoEditions } from "./catalog/catalog-photo-edition.ts";
 import { referenceForChoice } from "../db/catalog-images.ts";
 
 // Slow preparation can precede any listing audit. Only log the phase and time.
@@ -66,8 +66,9 @@ export function createSearchPlanner({ interpret = planSearch, catalog = resolveC
             number: criteria.number || undefined, finish: criteria.finish, edition: criteria.edition }, { signal }));
         signal?.throwIfAborted();
         // With any edition wanted, one card filed apart by edition is no question. Its plain record covers them all.
-        const plain = criteria.edition === "any" && !listed.truncated && listed.candidates.length > 1 && oneCard(listed.candidates) && listed.candidates.find(card => !card.edition);
-        const found = plain ? { ...listed, status: "matched" as const, candidates: [plain] } : listed;
+        // A list cut short by reprints from other sets is no doubt either, once the set and number are both given.
+        const plain = criteria.edition === "any" && (!listed.truncated || criteria.set && criteria.number) && listed.candidates.length > 1 && oneCard(listed.candidates) && listed.candidates.find(card => !card.edition);
+        const found = plain ? { ...listed, status: "matched" as const, candidates: [plain], truncated: false } : listed;
         const notes = [...parsed.notes], graded = criteria.grader !== "raw";
         const chooseArtwork = mentionsFullArt(text) && !criteria.number;
         if (chooseArtwork) {

@@ -1,3 +1,4 @@
+import type { ShippingZip } from "../../shared/shipping-zip.ts";
 import type { ListedCard } from "../../shared/movers/types.ts";
 import type { CardPrices, CardValue, ValueTarget, DailyPrice, DailyVolume } from "../../shared/market-value.ts";
 import type { PhotoGradeResult, PhotoGradeAllowance, PhotoGradeCorrection } from "../../shared/photo-grade.ts";
@@ -23,7 +24,7 @@ export function signOut(): Promise<AccountState> {
 }
 
 export function fetchShippingDestination(signal?: AbortSignal) {
-    return request<{ zip: string | null }>("/api/shipping-destination", { signal, cache: "no-store" });
+    return request<ShippingZip>("/api/shipping-destination", { signal, cache: "no-store" });
 }
 export function saveShippingDestination(zip: string) {
     return request<{ zip: string }>("/api/shipping-destination", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ zip }) });
@@ -111,6 +112,33 @@ export async function request<T>(url: string, init?: RequestInit): Promise<T> {
     }) as T;
 }
 
+const LINES = "application/x-ndjson";
+const inLines = (response: Response) => Boolean(response.body && response.headers.get("content-type")?.includes(LINES));
+/** The JSON lines of a streamed answer, in the groups they arrive in. */
+async function* readGroups<T>(response: Response): AsyncGenerator<T[]> {
+    const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
+    let buffer = "";
+    try {
+        while (true) {
+            const chunk = await reader.read(), lines = (buffer += chunk.value ?? "").split("\n");
+            buffer = chunk.done ? "" : lines.pop()!;
+            yield lines.filter(line => line.trim()).map(line => JSON.parse(line) as T);
+            if (chunk.done) return;
+        }
+    } finally { reader.releaseLock(); }
+}
+async function* readLines<T>(response: Response): AsyncGenerator<T> {
+    for await (const group of readGroups<T>(response)) yield* group;
+}
+/** A request answered line by line. An answer that comes whole is one line. */
+export async function* requestLines<T>(url: string, init: RequestInit): AsyncGenerator<T> {
+    const headers = new Headers(init.headers);
+    headers.set("Accept", LINES);
+    const response = await reach(url, { ...init, headers });
+    if (!response.ok) throw await refusal(response, init.signal);
+    if (inLines(response)) yield* readLines<T>(response); else yield await response.json() as T;
+}
+
 /** A private image under /api, which needs the app's marker header. */
 export async function fetchImage(url: string, signal?: AbortSignal): Promise<Blob> {
     const response = await reach(url, { signal });
@@ -120,8 +148,8 @@ export async function fetchImage(url: string, signal?: AbortSignal): Promise<Blo
 
 /** Grade one card from the user's own photos: a front, an optional back and close-ups. The photos are kept as training data. */
 export function gradeCardPhotos(photos: { front: string; back: string; notes?: string | null; closeUps?: string[];
-    capture?: import("../../shared/scanner/capture-bundle.ts").CaptureHint[] }, signal?: AbortSignal): Promise<PhotoGradeResult> {
-    return request("/api/photo-grade", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ photos }), signal, cache: "no-store" });
+    capture?: import("../../shared/scanner/capture-bundle.ts").CaptureHint[] }, lamp: import("../../shared/photo-grade.ts").LampChoice, signal?: AbortSignal): Promise<PhotoGradeResult> {
+    return request("/api/photo-grade", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ photos, lamp }), signal, cache: "no-store" });
 }
 export function fetchPhotoGradeAllowance(signal?: AbortSignal): Promise<PhotoGradeAllowance> {
     return request("/api/photo-grade/allowance", { signal, cache: "no-store" });
@@ -131,49 +159,68 @@ export function savePhotoGradeCorrection(id: string, correction: PhotoGradeCorre
 }
 
 export type { CardPrices, CardValue, ValueTarget, DailyPrice, DailyVolume };
-export interface PrintingOption { catalogId: string; name: string; number: string; set: string; finish: "holo" | "reverse-holo" | "non-holo"; firstEdition: boolean; edition: "unlimited" | "first-edition" | "shadowless" | null; image: string | null }
-export function fetchCardValue(input: { catalogId: string; finish?: string; firstEdition?: boolean; target: ValueTarget }, signal?: AbortSignal, onPrimary?: (value: CardValue) => void): Promise<CardValue> {
+export interface PrintingOption { catalogId: string; name: string; number: string; set: string; finish: "holo" | "reverse-holo" | "non-holo"; firstEdition: boolean; edition: "unlimited" | "first-edition" | "shadowless" | null; image: string | null;
+    /** Set when the choice came before its picture: still on its way, or there turned out to be none. */
+    photo?: "waiting" | "none" }
+/** Printing choices. `onFound` gets them first, and again as each late picture comes in; the promise settles with every picture. */
+function findPrintings<T extends { options: PrintingOption[] }>(url: string, body: unknown, signal?: AbortSignal, onFound?: (found: T) => void): Promise<T> {
+    return throughUpdates(() => readPrintings<T>(url, body, signal, onFound), signal);
+}
+async function readPrintings<T extends { options: PrintingOption[] }>(url: string, body: unknown, signal?: AbortSignal, onFound?: (found: T) => void): Promise<T> {
+    const response = await reach(url, { method: "POST", headers: { "Content-Type": "application/json", ...onFound && { Accept: LINES } },
+        body: JSON.stringify(body), signal, cache: "no-store" });
+    if (!response.ok) throw await refusal(response, signal);
+    if (!inLines(response)) return response.json();
+    let found: T | undefined;
+    const place = (index: number, image: string | null) => { found = { ...found!, options: found!.options.map((option, at) => at === index ? { ...option, image, photo: image ? undefined : "none" } : option) }; };
+    try {
+        for await (const events of readGroups<{ found?: T; index: number; image: string | null }>(response)) {
+            for (const event of events) {
+                if (event.found) found = event.found;
+                else if (found) place(event.index, event.image);
+            }
+            if (found && !signal?.aborted) onFound?.(found);
+        }
+    } catch (error) {
+        if (signal?.aborted) throw error;
+    }
+    if (!found) throw new AppUnreachable("The answer was interrupted. Try again.");
+    // A picture that never came is not worth asking for the card again.
+    found.options.forEach((option, index) => { if (option.photo === "waiting") place(index, null); });
+    return found;
+}
+export function fetchCardValue(input: { catalogId: string; finish?: string; firstEdition?: boolean; target: ValueTarget; /** Adds it to the person's history. */ remember?: boolean }, signal?: AbortSignal, onPrimary?: (value: CardValue) => void): Promise<CardValue> {
     return throughUpdates(() => readCardValue(input, signal, onPrimary), signal);
 }
-async function readCardValue(input: { catalogId: string; finish?: string; firstEdition?: boolean; target: ValueTarget }, signal?: AbortSignal, onPrimary?: (value: CardValue) => void): Promise<CardValue> {
-    const response = await reach("/api/value", { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/x-ndjson" },
+async function readCardValue(input: { catalogId: string; finish?: string; firstEdition?: boolean; target: ValueTarget; /** Adds it to the person's history. */ remember?: boolean }, signal?: AbortSignal, onPrimary?: (value: CardValue) => void): Promise<CardValue> {
+    const response = await reach("/api/value", { method: "POST", headers: { "Content-Type": "application/json", Accept: LINES },
         body: JSON.stringify(input), signal, cache: "no-store" });
     if (!response.ok) throw await refusal(response, signal);
-    if (!response.body || !response.headers.get("content-type")?.includes("application/x-ndjson")) return response.json();
-    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
-    let buffer = "", primary: CardValue | undefined;
+    if (!inLines(response)) return response.json();
+    let primary: CardValue | undefined;
     try {
-        while (true) {
-            const chunk = await reader.read();
-            buffer += chunk.value ?? "";
-            const lines = buffer.split("\n");
-            buffer = chunk.done ? "" : lines.pop()!;
-            for (const line of lines) {
-                if (!line.trim()) continue;
-                const event = JSON.parse(line);
-                if (!primary && event.value) { primary = event.value as CardValue; onPrimary?.(primary); }
-                else if (primary && Array.isArray(event.sold)) return { ...primary, sold: event.sold, ...event.pokescout !== undefined && { pokescout: event.pokescout } };
-            }
-            if (chunk.done) break;
+        for await (const event of readLines<{ value?: CardValue; sold?: CardValue["sold"]; pokescout?: CardValue["pokescout"]; tcgplayer?: CardValue["tcgplayer"] }>(response)) {
+            if (!primary && event.value) { primary = event.value; onPrimary?.(primary); }
+            else if (primary && Array.isArray(event.sold)) return { ...primary, sold: event.sold, ...event.pokescout !== undefined && { pokescout: event.pokescout }, ...event.tcgplayer && { tcgplayer: event.tcgplayer } };
         }
     } catch (error) {
         if (signal?.aborted) throw error;
         if (!primary) throw new AppUnreachable("The value response was interrupted. Try again.");
-    } finally { reader.releaseLock(); }
+    }
     if (primary) return primary;
     throw new AppUnreachable("The value response was interrupted. Try again.");
 }
-export function fetchPrintingOptions(card: { name: string; number?: string | null; set?: string | null }, signal?: AbortSignal): Promise<{ options: PrintingOption[] }> {
-    return throughUpdates(() => request("/api/value/printings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(card), signal, cache: "no-store" }), signal);
+export function fetchPrintingOptions(card: { name: string; number?: string | null; set?: string | null }, signal?: AbortSignal, onFound?: (found: { options: PrintingOption[] }) => void): Promise<{ options: PrintingOption[] }> {
+    return findPrintings("/api/value/printings", card, signal, onFound);
 }
 /** Free text read the way Find a card reads it: the printings it could be, and a grade or condition if one was typed. */
 export interface CardFind { input: string; options: PrintingOption[]; target: ValueTarget | null; notes: string[]; truncated: boolean }
 /** `card`: the exact printing Movers listed, looked up by its id instead of reading the text. */
-export function findCardForValue(input: string, signal?: AbortSignal, card?: ListedCard): Promise<CardFind> {
-    return throughUpdates(() => request("/api/value/find", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ input, card }), signal, cache: "no-store" }), signal);
+export function findCardForValue(input: string, signal?: AbortSignal, card?: ListedCard, onFound?: (found: CardFind) => void): Promise<CardFind> {
+    return findPrintings("/api/value/find", { input, card }, signal, onFound);
 }
-export function fetchCardPrices(input: { catalogId: string; finish?: string; firstEdition?: boolean }, signal?: AbortSignal): Promise<CardPrices> {
-    return throughUpdates(() => request(`/api/value/prices?${new URLSearchParams({ catalogId: input.catalogId, ...input.finish && { finish: input.finish }, firstEdition: String(input.firstEdition ?? false) })}`, { signal, cache: "no-store" }), signal);
+export function fetchCardPrices(input: { catalogId: string; finish?: string; firstEdition?: boolean; photo?: boolean }, signal?: AbortSignal): Promise<CardPrices> {
+    return throughUpdates(() => request(`/api/value/prices?${new URLSearchParams({ catalogId: input.catalogId, ...input.finish && { finish: input.finish }, firstEdition: String(input.firstEdition ?? false), ...input.photo === false && { photo: "no" } })}`, { signal, cache: "no-store" }), signal);
 }
 export function fetchConditionHistory(catalogId: string, finish: string, condition: string, days: number, signal?: AbortSignal, firstEdition = false): Promise<{ days: DailyPrice[] }> {
     return request(`/api/value/history?${new URLSearchParams({ catalogId, finish, condition, days: String(days), firstEdition: String(firstEdition) })}`, { signal, cache: "no-store" });
@@ -191,6 +238,6 @@ export function saveScanChoice(id: string, index: number) {
     return request("/api/value/scan/choice", { method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id, index }), cache: "no-store" });
 }
-export function scanCardForValue(photo: string, signal?: AbortSignal): Promise<CardScanResult> {
-    return request("/api/value/scan", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ photo }), signal, cache: "no-store" });
+export function scanCardForValue(photo: string, signal?: AbortSignal, onFound?: (found: CardScanResult) => void): Promise<CardScanResult> {
+    return readPrintings("/api/value/scan", { photo }, signal, onFound);
 }

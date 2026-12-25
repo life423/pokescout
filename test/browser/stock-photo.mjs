@@ -26,7 +26,7 @@ test("stock photos report an exhausted printing once and recover when the card c
         await page.goto(origin);
         await page.evaluate(async () => {
             const { React, createRoot } = await import("/test/browser/raw-fixture.jsx");
-            const { StockPhoto } = await import("/client/src/components/StockPhoto.tsx");
+            const { StockPhoto } = await import("/client/src/components/common/StockPhoto.tsx");
             const root = createRoot(document.querySelector("#root"));
             window.showPrinting = (name, sources) => {
                 const printing = { catalogId: "pkmnprices-1", name, set: "Fossil", number: "20/62", edition: "unlimited", finish: "non-holo" };

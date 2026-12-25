@@ -27,7 +27,8 @@ export interface PhotoGradeResult {
     noteAnswers?: import("./scanner/grade-notes.ts").NoteAnswer[];
     savedToGrades?: boolean;
     id: string;
-    status: "graded" | "retake" | "ungradable";
+    /** "lamp": the card could be a 10, and the two lamp photos decide it. No grade is given yet and nothing is charged. */
+    status: "graded" | "retake" | "ungradable" | "lamp";
     /** Present when the photos cannot be graded: what was wrong, and which photo (numbered from 1 in the order sent) to retake. */
     retake: { problems: PhotoProblem[]; advice: string; photo: number; role: PhotoRole } | null;
     card: { name: string | null; number: string | null; set: string | null } | null;
@@ -45,6 +46,10 @@ export interface PhotoGradeResult {
     costUsd: number | null;
     allowance: PhotoGradeAllowance | null;
 }
+
+/** What to do when the photos earn a 10 without the lamp photos: ask for them, or grade without them (9 at most). */
+export const LAMP_CHOICES = ["ask", "skip"] as const;
+export type LampChoice = typeof LAMP_CHOICES[number];
 
 export interface PhotoGradeCorrection { psa: number | null; cgc: number | null; condition: ConditionCode | null; note: string }
 
@@ -67,6 +72,12 @@ export function valueConditionForFilter(filter?: RawConditionFilter): ConditionC
 }
 
 const SEVERITY_ORDER: AreaSeverity[] = ["unassessable", "none-visible", "trace", "minor", "moderate", "major"];
+/** The one area with the worst wear. Null when that wear is only a tiny flaw, or two areas share it, so no single area holds the grade back. */
+export function limitingArea(areas: readonly AreaNote[]): GradeArea | null {
+    const rank = (area: AreaNote) => area.severity ? SEVERITY_ORDER.indexOf(area.severity) : -1;
+    const worst = Math.max(...areas.map(rank)), lowest = areas.filter(area => rank(area) === worst);
+    return worst >= SEVERITY_ORDER.indexOf("minor") && lowest.length === 1 ? lowest[0]!.area : null;
+}
 /** Findings grouped into the four areas people check. Front and back findings describe the surface of that side. */
 export function areaNotes(findings: ConditionAssessment["findings"]): AreaNote[] {
     return GRADE_AREAS.map(area => {

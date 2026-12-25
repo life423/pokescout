@@ -66,3 +66,25 @@ for (const { name, number, first, normal, foil } of cards) {
         });
     }
 }
+
+test('Ancient Mew, which the catalog gives no release date, is found when its year or "promo" was typed', async () => {
+    const group = "Miscellaneous Cards & Products";
+    const option = (name: string, set: string) => ({ catalogId: "pkmnprices-35161", name, number: "1", set, finish: "holo" as const,
+        firstEdition: false, edition: null, image: null });
+    const find = async (input: string, results: ReturnType<typeof option>[], year: number | null = 2000) => {
+        const asked: string[] = [];
+        const plan: SearchPlan = { input, criteria: { name: "Ancient Mew", ...(!year && { set: "Promo" }) }, year, source: "ai", requiresReview: false,
+            catalogStatus: "not-found", choices: [], notes: [] };
+        const found = await findCardForValue(input, undefined, { plan: async () => plan, get: async () => null,
+            printings: async card => { asked.push([card.name, card.set].filter(Boolean).join(" | ")); return card.set ? [] : results; } });
+        return { sets: found.options.map(item => item.set), asked };
+    };
+    const mew = [option("Ancient Mew", group)];
+    for (const input of ["Ancient Mew 2000 Movie Promo holo", "Ancient Mew 2000", "Ancient Mew 2000 PSA 9"])
+        assert.deepEqual(await find(input, mew), { sets: [group], asked: ["Ancient Mew"] }, input);
+    assert.deepEqual((await find("Ancient Mew promo", mew, null)).sets, [group]);
+    assert.deepEqual((await find("Ancient Mew 2000", [...mew, option("Ancient Mew", "Another Set")])).sets, [group]);
+    // Any other card, a typed number or a 1st Edition never fans out to a looser paid lookup.
+    for (const input of ["Charizard 2009", "Dark Charizard 2009", "Ancient Mew 1/1 2000", "1st edition Ancient Mew 2000"])
+        assert.deepEqual(await find(input, mew), { sets: [], asked: [] }, input);
+});

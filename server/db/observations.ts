@@ -69,14 +69,14 @@ export function listingRows(details: ListingDetails, review: ListingReview, phot
     return rows;
 }
 
-export function decision(review: ListingReview | undefined, dropped: boolean, skip?: string) {
+export function decision(review: ListingReview | undefined, dropped: boolean, skip?: string, lookedUp?: boolean) {
     if (dropped) return "finalist-dropped";
     if (skip) return skip;
     if (!review) return "not-started";
     if (review.preflightExcluded) return "preflight";
     if (review.verdict === "conflicting-evidence" || review.identityTriage === "rejected") return "rejected";
     if (review.analysisOutcome === "invalid-response" || review.analysisOutcome === "no-usable-photos") return review.analysisOutcome;
-    if (review.refreshedTerms?.total === null) return "no-quote";
+    if (review.refreshedTerms?.total === null) return lookedUp === false ? "no-lookup" : "no-quote"; // never asked for, or asked for and not given
     return review.eligibleForComparison ? "not-picked" : review.reviewStage === "condition" ? "condition" : "identity";
 }
 
@@ -199,14 +199,17 @@ export function observe(project: () => Observation | Observation[]) {
     } catch { /* optional */ }
 }
 // Purges deliberately propagate failures to the durable deletion worker so it
-// retries instead of acknowledging an incomplete marketplace deletion.
+// retries instead of acknowledging an incomplete marketplace deletion. That
+// includes missing database settings: nobody can tell what is still saved there.
 export async function purgeObservations(keys: string[]) {
-    if (!keys.length || !dbSettings()) return;
+    if (!keys.length) return;
     const pool = await connection();
     await pool.request().input("keys", sql.NVarChar(sql.MAX), JSON.stringify(keys)).query(`${lock}
     INSERT dbo.seller_erasure(fingerprint) SELECT DISTINCT value FROM OPENJSON(@keys)
       WHERE NOT EXISTS(SELECT 1 FROM dbo.seller_erasure WHERE fingerprint=value);
     ${tables.map(t => "DELETE FROM dbo." + t + " WHERE seller_key IN (SELECT value FROM OPENJSON(@keys));").join("\n")}
+    DELETE FROM dbo.saved_search_copies WHERE seller_key IN (SELECT value FROM OPENJSON(@keys));
+    DELETE FROM dbo.saved_search_replaced_copies WHERE seller_key IN (SELECT value FROM OPENJSON(@keys));
     COMMIT;`);
     await purgeHistory(pool, keys);
 }

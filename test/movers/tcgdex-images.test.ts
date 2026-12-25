@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { resolveMoverImages, type ImageCache, type ImageCacheDocument } from "../../server/movers/images.ts";
 import { localIds, nameWords, setCandidates, tcgdexImageLookup } from "../../server/movers/tcgdex-images.ts";
 import { fossilLaprasUnlimitedPhoto, printingPhoto } from "../../shared/catalog-photo.ts";
-import { PHOTO_CHECK } from "../../server/search/catalog-photo-edition.ts";
+import { PHOTO_CHECK } from "../../server/search/catalog/catalog-photo-edition.ts";
 import { emptyLists, type MoverRow, type MoversSnapshot } from "../../shared/movers/types.ts";
 
 // No provider calls: TCGdex, PKMNPrices and the edition check are stubs.
@@ -134,7 +134,9 @@ test("a picture an older check called Unlimited is checked again, and hidden unt
 
 test("the early-set Unlimited cards Movers lists have an inspected picture, whatever the punctuation", async () => {
     const rows = [["Jolteon (4)", "Jungle", "04/64"], ["Gengar (20)", "Fossil", "20/62"], ["Light Jolteon", "Neo Destiny", "48/105"], ["Lt. Surge's Jolteon", "Gym Challenge", "028/132"],
-        ["Umbreon (32)", "Neo Discovery", "32/75"], ["Misty's Seadra", "Gym Heroes", "009/132"]]
+        ["Umbreon (32)", "Neo Discovery", "32/75"], ["Misty's Seadra", "Gym Heroes", "009/132"],
+        ["Dark Charizard (4)", "Team Rocket", "04/82"], ["Blaine's Charizard", "Gym Challenge", "002/132"], ["Espeon (1)", "Neo Discovery", "01/75"], ["Shining Gyarados", "Neo Revelation", "65/64"],
+        ["Rocket's Mewtwo", "Gym Challenge", "014/132"], ["Ampharos (1)", "Neo Genesis", "01/111"], ["Lt. Surge's Electabuzz (6)", "Gym Heroes", "006/132"]]
         .flatMap(([name, set, number], i) => ["Unlimited", "1st Edition"].map(printing => row(String(30 + i), { name, set, number, printing })));
     const m = memory({ version: 1, entries: Object.fromEntries(rows.map(r => [r.tcgplayerId, { url: null, checkedAt: now().toISOString(), backup: { url: null, checkedAt: now().toISOString() } }])) });
     const result = await resolveMoverImages(snap(rows), { cache: m.cache, lookup: async () => { throw new Error("cached"); }, backup: async () => { throw new Error("cached"); },
@@ -142,8 +144,8 @@ test("the early-set Unlimited cards Movers lists have an inspected picture, what
     const shown = pictures(result.snapshot);
     assert.ok(shown.every((url, i) => url?.startsWith(i % 2 ? "https://assets.tcgdex.net/en/" : "https://storage.googleapis.com/images.pricecharting.com/")), String(shown));
     assert.equal(shown[7], "https://assets.tcgdex.net/en/gym/gym2/28/high.webp");
-    // Holo Gengar 5/62 is another card.
-    assert.equal(printingPhoto({ name: "Gengar", set: "Fossil", number: "5/62" }, "unlimited"), null);
+    // Holo Gengar 5/62 is another card with its own picture.
+    assert.ok(![shown[2], null].includes(printingPhoto({ name: "Gengar", set: "Fossil", number: "5/62" }, "unlimited")));
 });
 
 test("a card TCGdex has no picture of gets its backup scan, and the saved copy is kept", async () => {
@@ -157,10 +159,15 @@ test("a card TCGdex has no picture of gets its backup scan, and the saved copy i
 });
 
 test("a 30th Celebration reprint is found by its printed number, and a lettered Mew by its letter", async () => {
-    const asked: string[] = [];
+    // TCGdex lists an address for this Mew that has no file behind it.
+    const asked: string[] = [], mew = "https://images.scrydex.com/pokemon/me55-R/large";
     const lookup = tcgdexImageLookup(async url => { asked.push(url); return url.endsWith("/sets") ? SETS : { id: "30th-R", name: "Mew", image: "https://assets.tcgdex.net/en/me/30th/R" }; });
     assert.equal(await lookup(row("1", { name: "Lugia", set: "ME: 30th Celebration Classic Collection", number: "149/147" })), "https://images.scrydex.com/pokemon/me55c-149/large");
     assert.deepEqual(asked, []);
-    assert.equal(await lookup(row("2", { name: "Mew", set: "ME: 30th Celebration", number: "R/RGB" })), dex("me/30th/R"));
+    assert.equal(await lookup(row("2", { name: "Mew", set: "ME: 30th Celebration", number: "R/RGB" })), mew);
     assert.deepEqual(asked.slice(1).map(url => url.split("/sets/")[1]), ["30th/R"]);
+    // A dead address saved before is replaced without asking again.
+    const checkedAt = now().toISOString(), store = memory({ version: 1, entries: { 717607: { url: null, checkedAt, backup: { url: dex("me/30th/R"), checkedAt } } } });
+    const saved = await resolveMoverImages(snap([row("717607", { name: "Mew", set: "ME: 30th Celebration", number: "R/RGB" })]), { cache: store.cache, lookup: async () => { throw new Error("cached"); }, backup: async () => { throw new Error("cached"); }, now });
+    assert.deepEqual(pictures(saved.snapshot), [mew]);
 });

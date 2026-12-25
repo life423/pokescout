@@ -5,7 +5,6 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 import fs from "node:fs/promises";
 import { createAiSpendingGuard, reserveRawRequestUsd, requestTier } from "../../server/ai/spending.ts";
-import { withSpendingIdentity } from "../../server/accounts/provider-budget.ts";
 
 const body = { model: "gpt-6-luna", service_tier: "default", max_output_tokens: 1000 };
 const receipt = { service_tier: "default", usage: { input_tokens: 1000, output_tokens: 100 } };
@@ -38,7 +37,29 @@ test("22 concurrent photo workers share durable writes while every hold survives
     assert.ok(writes < 22, `A burst of 22 checks took ${writes} separate durable replacements`);
 });
 
-test("[critical:sharedholds] owners and ordinary users compete for the same last daily hold", async t => {
+test("a hold is returned as soon as it is saved, while the next one still waits for the lock to clear", async t => {
+    const directory = path.join(isolatedDataDir, randomUUID());
+    const guard = createAiSpendingGuard({ directory, holdWaitMs: 0 }), ctx = context();
+    await guard.configure({ paused: false, perSearchCapUsd: 3 });
+    const file = path.join(directory, "ai-spending-v2.json"), unlink = fs.unlink;
+    let clear = () => {};
+    const cleared = new Promise<void>(resolve => { clear = resolve; });
+    t.mock.method(fs, "unlink", async (target: Parameters<typeof unlink>[0]) => {
+        if (target === `${file}.lock`) await cleared;
+        await unlink(target);
+    });
+    const first = await guard.reserve(body, ctx, "review", undefined, 1000);
+    assert.ok(JSON.parse(await fs.readFile(file, "utf8")).searches[ctx.searchId].open[first.attemptId] > 0);
+    let second = false;
+    const next = guard.reserve(body, ctx, "review", undefined, 1000).then(() => { second = true; });
+    await new Promise(resolve => setTimeout(resolve, 50));
+    assert.equal(second, false);
+    clear();
+    await next;
+    assert.equal((await guard.summary(ctx.searchId)).unsettledAttempts, 2);
+});
+
+test("[critical:sharedholds] two searches compete for the same last daily hold", async t => {
     const directory = path.join(isolatedDataDir, randomUUID());
     const guard = createAiSpendingGuard({ directory, holdWaitMs: 0 });
     const ctx = context(), other = context();
@@ -53,8 +74,7 @@ test("[critical:sharedholds] owners and ordinary users compete for the same last
     process.env.POKESCOUT_DAILY_AI_USD = String(amount);
     process.env.POKESCOUT_AI_TIER = "standard";
     await guard.configure({ paused: false, perSearchCapUsd: 3 });
-    const requests = Array.from({ length: 22 }, (_, i) => withSpendingIdentity(i % 2 ? "ordinary" : "owner",
-        () => guard.reserve(big, i % 2 ? other : ctx, "review", undefined, 1000)));
+    const requests = Array.from({ length: 22 }, (_, i) => guard.reserve(big, i % 2 ? other : ctx, "review", undefined, 1000));
     const results = await Promise.allSettled(requests);
     assert.equal(results.filter(r => r.status === "fulfilled").length, 1);
     assert.equal(results.filter(r => r.status === "rejected" && r.reason.code === "AI_BUDGET").length, 21);

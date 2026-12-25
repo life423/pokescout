@@ -1,0 +1,16 @@
+.links { display: flex; align-items: center; margin-left: auto; }
+.link { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); min-width: var(--tap); min-height: var(--tap); padding: 0; border: 0; border-radius: var(--radius-control);
+    background: none; color: var(--quiet-action); font-size: var(--text-sm); font-weight: 500; white-space: nowrap; cursor: pointer; }
+.words { padding-inline: 12px; }
+.link[aria-current] { background: var(--surface-selected); color: var(--link); }
+@media (hover: hover) { .link:not([aria-current]):hover { background: var(--surface-hover); color: var(--text); } .link:hover .icon { opacity: 1; } }
+.link[aria-current] .icon, .link:focus-visible .icon { opacity: 1; }
+.icon { opacity: .72; flex: none; width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+/* Laptops: the name waits under its icon. It stays in the page for screen readers. */
+@media (max-width: 118.7rem) {
+    .links { margin-right: -12px; }
+    .name { position: absolute; top: calc(100% + 6px); left: 50%; z-index: 20; translate: -50%; padding: 6px 10px; border-radius: 8px; background: var(--surface-raised); box-shadow: var(--elev-2); color: var(--text); font-size: var(--text-sm); opacity: 0; pointer-events: none; transition: opacity var(--dur-fast) var(--ease-out); }
+    .link:focus-visible .name { opacity: 1; }
+    @media (hover: hover) { .link:hover .name { opacity: 1; } }
+}
+@media (min-width: 118.75rem) { .link { padding-inline: 14px; } .links { margin-right: -14px; } }

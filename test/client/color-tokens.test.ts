@@ -45,14 +45,25 @@ const encode = (v: number) => v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4
 const decode = (v: number) => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
 const luminance = ([r, g, b]: Rgb) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
 
-function wcag(text: string, background: string) {
-    const [hi, lo] = [luminance(linear(lch(text))), luminance(linear(lch(background)))].sort((x, y) => y - x);
+/** A color as the page paints it: a token name, or a color already mixed. */
+type Paint = string | Rgb;
+const paint = (color: Paint): Rgb => typeof color === "string" ? linear(lch(color)) : color;
+/** CSS color-mix(in oklab, over percent%, under), for two tokens. */
+function mix(over: string, percent: number, under: string): Rgb {
+    const flat = ([l, c, h]: Lch) => [l, c * Math.cos(h * Math.PI / 180), c * Math.sin(h * Math.PI / 180)];
+    const a = flat(lch(over)), b = flat(lch(under));
+    const [l, x, y] = a.map((v, i) => v * percent / 100 + b[i] * (1 - percent / 100));
+    return linear([l, Math.hypot(x, y), Math.atan2(y, x) * 180 / Math.PI]);
+}
+
+function wcag(text: string, background: Paint) {
+    const [hi, lo] = [luminance(paint(text)), luminance(paint(background))].sort((x, y) => y - x);
     return (hi + 0.05) / (lo + 0.05);
 }
 /** APCA 0.0.98G lightness contrast, as an absolute Lc value. */
-function apca(text: string, background: string) {
-    const screen = (name: string) => {
-        const [r, g, b] = linear(lch(name)).map(encode);
+function apca(text: string, background: Paint) {
+    const screen = (color: Paint) => {
+        const [r, g, b] = paint(color).map(encode);
         const y = 0.2126729 * r ** 2.4 + 0.7151522 * g ** 2.4 + 0.0721750 * b ** 2.4;
         return y > 0.022 ? y : y + (0.022 - y) ** 1.414;
     };
@@ -96,17 +107,47 @@ test("every text color reads on every surface (WCAG 2 AA and APCA)", () => {
 });
 
 test("text placed on filled colors reads", () => {
-    for (const [text, fill] of [["on-deal", "deal"], ["on-primary", "primary"], ["grade-label-ink", "grade-label"], ["grade-label-muted", "grade-label"], ["on-primary", "primary-hover"], ["on-primary", "foil-lavender"], ["chosen", "chosen-fill"], ["text", "chosen-fill"], ["text-soft", "chosen-fill"], ["text-muted", "chosen-fill"], ["primary", "surface-selected-strong"], ["deal", "deal-fill"], ["text-soft", "deal-fill"]]) {
+    for (const [text, fill] of [["on-deal", "deal"], ["on-primary", "primary"], ["foil-lavender", "grade-label"], ["on-primary", "primary-hover"], ["on-primary", "foil-lavender"], ["chosen", "chosen-fill"], ["text", "chosen-fill"], ["text-soft", "chosen-fill"], ["text-muted", "chosen-fill"], ["primary", "surface-selected-strong"], ["deal", "deal-fill"], ["text-soft", "deal-fill"]]) {
         assert.ok(wcag(text, fill) >= 4.5, `--${text} on --${fill}: WCAG ${wcag(text, fill).toFixed(2)}`);
         assert.ok(apca(text, fill) >= 60, `--${text} on --${fill}: APCA Lc ${apca(text, fill).toFixed(1)}`);
     }
-    // The red label edge is a 3px stripe on white, never text on a dark surface.
-    assert.ok(wcag("grade-label-edge", "grade-label") >= 3, "label edge stands out on the label");
+});
+
+test("the grade result reads on its lavender panels, and the amber area on its tile and pill", () => {
+    const css = fs.readFileSync(path.join(root, "client/src/components/grade/PhotoGrader.module.css"), "utf8");
+    const tint = (selector: string) => {
+        const rule = css.slice(css.indexOf(`\n${selector} {`)).match(/background: color-mix\(in oklab, var\(--section-grade\) (\d+)%, var\(--surface\)\)/);
+        assert.ok(rule, `${selector} is tinted with the Grade color`);
+        return mix("section-grade", Number(rule[1]), "surface");
+    };
+    const panel = tint(".hero"), main = tint(".grade[data-main]");
+    for (const [text, background] of [["section-grade", panel], ["text", panel], ["section-grade", main], ["text", main], ["warning", "surface"], ["warning", "surface-raised"]] as [string, Paint][]) {
+        assert.ok(wcag(text, background) >= 4.5, `--${text}: WCAG ${wcag(text, background).toFixed(2)}`);
+        assert.ok(apca(text, background) >= 60, `--${text}: APCA Lc ${apca(text, background).toFixed(1)}`);
+    }
 });
 
 test("control outlines and signal colors reach 3:1 against the surfaces they sit on", () => {
     for (const background of surfaces) for (const signal of ["border-control", "error", "focus", "deal", "warning", "primary", "chosen", "deal-edge"]) {
         assert.ok(wcag(signal, background) >= 3, `--${signal} on --${background}: ${wcag(signal, background).toFixed(2)}`);
+    }
+});
+
+test("the phone's bars read over anything that scrolls behind them", () => {
+    const glass = (name: string): [Lch, number] => {
+        const match = resolve(name).match(/^oklch\(([\d.]+)%\s+([\d.]+)\s+([\d.]+)\s*\/\s*([\d.]+)\)$/);
+        assert.ok(match, `--${name} is a see-through oklch() color`);
+        return [[Number(match[1]) / 100, Number(match[2]), Number(match[3])], Number(match[4])];
+    };
+    // Browsers blend see-through layers in display values, not linear light.
+    const over = (name: string, under: Rgb): Rgb => {
+        const [color, alpha] = glass(name), top = linear(color).map(encode), base = under.map(encode);
+        return top.map((v, i) => decode(v * alpha + base[i] * (1 - alpha))) as Rgb;
+    };
+    // The worst case is a white card straight behind the bar, on a phone that can't blur it.
+    const icon = over("bar-fade-icon", [1, 1, 1]), label = over("bar-fade-label", [1, 1, 1]), button = over("bar-button", paint("bg"));
+    for (const [text, background, floor] of [["text-soft", icon, 3], ["primary", icon, 3], ["text-soft", label, 4.5], ["text", label, 4.5], ["text-soft", button, 4.5], ["primary", button, 4.5]] as [string, Paint, number][]) {
+        assert.ok(wcag(text, background) >= floor, `--${text}: WCAG ${wcag(text, background).toFixed(2)}`);
     }
 });
 
@@ -142,7 +183,7 @@ test("Movers up and down stay apart for color-blind viewers", () => {
         const gap = distance(simulate(up, matrix), simulate(down, matrix));
         assert.ok(gap >= 12, `${kind}: up and down are ΔE ${gap.toFixed(1)} apart`);
     }
-    const page = fs.readFileSync(path.join(root, "client/src/components/movers/MoversPage.tsx"), "utf8");
+    const page = fs.readFileSync(path.join(root, "client/src/components/movers/parts.tsx"), "utf8");
     assert.match(page, /<Arrow direction=\{direction\}/, "every move shows its ▲/▼ arrow");
     assert.ok(lch("move-up")[0] < lch("deal")[0], "rising green stays darker than the deal");
     assert.ok(lch("move-down")[0] > lch("error")[0] && lch("move-down")[1] < lch("error")[1], "falling coral stays lighter and softer than the error red");

@@ -4,9 +4,11 @@ import { catalogPhotosForEdition, isVerifiedCatalogPhoto, printingPhoto, fossilL
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { photoForPrinting, withCatalogPhotoEditions } from "../../server/search/catalog-photo-edition.ts";
-import { addWrongEdition, createWrongEditionLog, MAX_ROWS, type WrongEdition } from "../../server/search/wrong-edition-log.ts";
-import { cardPrices, printingsFromChoices, valueCard } from "../../server/value/service.ts";
+import { photoForPrinting, readPhoto, withCatalogPhotoEditions } from "../../server/search/catalog/catalog-photo-edition.ts";
+import { addWrongEdition, createWrongEditionLog, MAX_ROWS, type WrongEdition } from "../../server/search/catalog/wrong-edition-log.ts";
+import express from "express";
+import { cardPrices, printingOptions, printingsFromChoices, startPrintings, valueCard, waitingPhotos, withPhotos, type PrintingOption } from "../../server/value/service.ts";
+import { valueRoutes } from "../../server/value/routes.ts";
 import { createSalesStore } from "../../server/value/sales-store.ts";
 import { resolveMoverImages, type ImageCache, type ImageCacheDocument } from "../../server/movers/images.ts";
 import { emptyLists, type MoverRow, type MoversSnapshot } from "../../shared/movers/types.ts";
@@ -169,4 +171,56 @@ test("a card its catalog has no photo of asks the other one, only when it was pr
     assert.equal(await photoForPrinting(cherrim, null, { backup: async () => { throw new Error("down"); } }), null);
     assert.equal(await photoForPrinting({ name: "Parasect", number: "41/64", set: "Jungle", image: null }, "unlimited", { backup }), null, "its edition would be a guess");
     assert.deepEqual(asked, ["Cherrim"]);
+});
+
+test("one photo asked for by several lookups at once is looked at once", async t => {
+    const before = process.env.OPENAI_API_KEY;
+    process.env.OPENAI_API_KEY = "test";
+    t.after(() => { if (before === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = before; });
+    let downloads = 0;
+    t.mock.method(globalThis, "fetch", async () => { downloads++; return new Response("", { status: 500 }); });
+    const url = `https://images.pkmnprices.com/cards/${Date.now()}.webp`;
+    const answers = await Promise.allSettled([readPhoto(url), readPhoto(url), readPhoto(url, new AbortController().signal)]);
+    assert.deepEqual(answers.map(answer => answer.status), ["rejected", "rejected", "rejected"]);
+    assert.equal(downloads, 1);
+});
+
+// A Jungle record's choices, found with no picture, as the live lookup returns them.
+const foundChoices = () => printingOptions({ name: "Testmon", number: "5/64", set: "Jungle" }, undefined,
+    async () => ({ candidates: [{ catalogId: "pkmnprices-77", provider: "PKMNPrices", name: "Testmon", set: "Jungle", number: "5/64", year: null, finishes: ["holo"] }] }) as never, undefined, async () => record);
+
+test("choices come back before their pictures, and withPhotos waits for them", async () => {
+    const found = await foundChoices();
+    assert.deepEqual(waitingPhotos(found).map(item => item.index), [0, 1]);
+    assert.deepEqual(waitingPhotos(found.slice(1)).map(item => item.index), [0], "a filtered list keeps its own pictures");
+    const settled = await withPhotos(found);
+    assert.deepEqual(waitingPhotos(settled), []);
+    assert.deepEqual(settled, found, "no picture here, so nothing else changes");
+});
+
+test("the find route sends the choices, then each late picture; a page that can't read lines gets one full answer", async t => {
+    let finish: () => void = () => {};
+    const gate = new Promise<void>(resolve => { finish = resolve; });
+    const app = express().use(express.json()).use("/value", valueRoutes({ creditsLeft: async () => null, listed: async () => null, find: async () => {
+        // The photo check waits on the gate, as a first look would on the AI.
+        const options = await startPrintings([{ catalogId: "pkmnprices-77", provider: "PKMNPrices", name: "Testmon", set: "Jungle", number: "5/64", year: null, finishes: ["holo"], image: stock }],
+            async () => record, async () => { await gate; return "first-edition"; }, async () => {});
+        return { input: "testmon", options, target: null, notes: [], truncated: false };
+    } } as never));
+    const server = app.listen(0, "127.0.0.1"); t.after(() => { server.close(); server.closeAllConnections(); });
+    await new Promise(done => server.once("listening", done));
+    const post = (accept: string) => fetch(`http://127.0.0.1:${(server.address() as { port: number }).port}/value/find`,
+        { method: "POST", headers: { "Content-Type": "application/json", Accept: accept }, body: JSON.stringify({ input: "testmon" }) });
+    const reader = (await post("application/x-ndjson")).body!.pipeThrough(new TextDecoderStream()).getReader();
+    const first = JSON.parse((await reader.read()).value!) as { found: { options: PrintingOption[] } };
+    assert.deepEqual(first.found.options.map(option => [option.firstEdition, option.image, (option as { photo?: string }).photo]), [[false, null, "waiting"], [true, null, "waiting"]]);
+    finish();
+    let rest = "";
+    for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) rest += chunk.value;
+    assert.deepEqual(rest.trim().split("\n").map(line => JSON.parse(line)).sort((a, b) => a.index - b.index), [{ index: 0, image: null }, { index: 1, image: stock }]);
+    // Pictures that are ready come with the choices, whatever the page asked for.
+    for (const accept of ["application/json", "application/x-ndjson"]) {
+        const answer = await (await post(accept)).json() as { options: PrintingOption[] };
+        assert.deepEqual(answer.options.map(option => [option.image, "photo" in option]), [[null, false], [stock, false]]);
+    }
 });

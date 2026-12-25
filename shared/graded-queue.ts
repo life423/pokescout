@@ -22,7 +22,6 @@ export interface GradedOutcome {
     note: string;
     evaluation: DealEvaluation | null;
 }
-export type GradedStreamEvent = GradedEvent | { type: "complete"; outcome: GradedOutcome } | { type: "error"; message: string };
 
 /** Label reads and delivery quotes share four workers; photo checks use the rest of the eight AI dispatch slots. */
 export const GRADED_WORKERS = 4;

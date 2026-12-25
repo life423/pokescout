@@ -6,7 +6,9 @@ import path from "node:path";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
 import express from "express";
-import { createShippingDestination, shippingDestination, configuredShippingZip, shippingDestinationRoutes, withShippingDestination } from "../../server/ebay/shipping-destination.ts";
+import { createShippingDestination, requestDestination, shippingDestination, shippingDestinationFor, configuredShippingZip, shippingDestinationRoutes, withShippingDestination } from "../../server/ebay/shipping-destination.ts";
+import { zipPlace } from "../../server/ebay/zip-places.ts";
+import { DEFAULT_SHIPPING_PLACE, DEFAULT_SHIPPING_ZIP } from "../../shared/shipping-zip.ts";
 import { localApi } from "../../server/lib/local-api.ts";
 import { getListingDetails, listingCacheKey } from "../../server/ebay/listings.ts";
 import { writeCache } from "../../server/lib/cache.ts";
@@ -14,7 +16,7 @@ import { writeCache } from "../../server/lib/cache.ts";
 test("buyer saves destination locally, validation preserves prior preference, and restart retains it", async t => {
     const file = path.join(isolatedDataDir, "shipping-settings-fixture.json");
     const store = createShippingDestination(file);
-    const app = express().use("/api", localApi).use(express.json()).use("/api/shipping-destination", shippingDestinationRoutes(store));
+    const app = express().use("/api", localApi).use(express.json()).use("/api/shipping-destination", shippingDestinationRoutes(() => store));
     const server = app.listen(0, "127.0.0.1");
     await once(server, "listening");
     t.after(() => new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())));
@@ -57,4 +59,41 @@ test("legacy detail receipts retain the ZIP proven by their own cache scope", as
     t.mock.method(globalThis, "fetch", async () => assert.fail("A correctly scoped legacy receipt needs no new transport."));
     const details = await getListingDetails(id);
     assert.deepEqual([details.shipping, details.shippingDestination], [3.25, zip]);
+});
+
+test("everyone starts on a real, neutral ZIP until they choose one, and choosing that same ZIP counts", async () => {
+    const place = zipPlace(DEFAULT_SHIPPING_ZIP);
+    assert.equal(`${place?.city}, ${place?.state}`, DEFAULT_SHIPPING_PLACE);
+    const store = createShippingDestination(path.join(isolatedDataDir, "nobody-chose.json"));
+    assert.deepEqual(await store.read(), { zip: DEFAULT_SHIPPING_ZIP, isDefault: true });
+    assert.equal((await store.readSnapshot()).source, "default");
+    await store.save(DEFAULT_SHIPPING_ZIP);
+    assert.deepEqual(await store.read(), { zip: DEFAULT_SHIPPING_ZIP });
+});
+
+test("each account keeps its own ZIP, and nobody else ever sees or uses the owner's", async t => {
+    const saved = { email: process.env.POKESCOUT_OWNER_EMAIL, subject: process.env.POKESCOUT_OWNER_GOOGLE_SUB, zip: process.env.EBAY_SHIP_TO_ZIP };
+    const put = (name: string, value: string | undefined) => { if (value === undefined) delete process.env[name]; else process.env[name] = value; };
+    t.after(() => { put("POKESCOUT_OWNER_EMAIL", saved.email); put("POKESCOUT_OWNER_GOOGLE_SUB", saved.subject); put("EBAY_SHIP_TO_ZIP", saved.zip); });
+    put("POKESCOUT_OWNER_EMAIL", "owner@example.com"); put("POKESCOUT_OWNER_GOOGLE_SUB", "owner-sub"); put("EBAY_SHIP_TO_ZIP", "10001");
+    const owner = { id: "a", email: "owner@example.com", googleSubject: "owner-sub" }, buyer = { id: "b", email: "buyer@example.com", googleSubject: "buyer-sub" };
+    await shippingDestination.save("60601");
+    // The ZIP the owner saved before accounts had their own still applies, with no step to repeat.
+    assert.deepEqual(await shippingDestinationFor(owner).read(), { zip: "60601" });
+    assert.deepEqual(await shippingDestinationFor(buyer).read(), { zip: DEFAULT_SHIPPING_ZIP, isDefault: true });
+
+    let current = buyer;
+    const app = express().use(express.json()).use((_req, res, next) => { res.locals.account = current; next(); })
+        .use("/zip", shippingDestinationRoutes()).use((_req, res, next) => { void withShippingDestination(next, requestDestination(res)); })
+        .get("/used", (_req, res) => { res.json(configuredShippingZip()); });
+    const server = app.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    t.after(() => new Promise<void>(resolve => { server.close(() => resolve()); }));
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const used = async () => (await fetch(`${base}/used`)).json();
+    assert.equal(await used(), DEFAULT_SHIPPING_ZIP);
+    assert.equal((await fetch(`${base}/zip`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ zip: "90210" }) })).status, 200);
+    assert.equal(await used(), "90210");
+    current = owner;
+    assert.equal(await used(), "60601");
 });

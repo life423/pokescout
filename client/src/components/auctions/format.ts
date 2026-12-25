@@ -53,7 +53,7 @@ export function quoteStatus(auction: AuctionCard, now: number) {
 }
 
 /** The generic listing price can be Buy It Now. Only show a native bid
- * or a fresh, explicit minimum. Missing offer provenance stays unknown. */
+ * or an explicit minimum: fresh, or the starting price of an auction nobody had bid on. */
 export function displayBid(auction: AuctionCard, now: number) {
     const { evidence, currentBid, nextBid } = auction;
     const status = quoteStatus(auction, now);
@@ -62,6 +62,9 @@ export function displayBid(auction: AuctionCard, now: number) {
     const source = evidence?.nextSource;
     const next = !status && (source === "listing" || source === "calculated" && current !== null) &&
         Number.isFinite(nextBid) && nextBid > 0 && (current === null || nextBid > current) ? nextBid : null;
+    // Nobody had bid: the minimum is the seller's starting price, still worth showing once the read is old.
+    if (count === 0 && source === "listing" && Number.isFinite(nextBid) && nextBid > 0)
+        return { label: "Starting price", amount: nextBid, next: null, count, status };
     if (current === null) return { label: next ? "Minimum bid" : "Bid", amount: next, next: null, count, status };
     return { label: status ? "Last seen bid" : "Current bid", amount: current, next, count, status };
 }

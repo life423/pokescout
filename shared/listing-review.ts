@@ -64,6 +64,12 @@ export interface ListingReview {
     listingId: string;
     /** Visibility signal only. It cannot establish damage or lower a grade. */
     backBorderRisk?: "unresolved" | "interrupted";
+    /** The condition comes from the stronger AI's grade, not from the full check's own. */
+    strongGrade?: boolean;
+    /** The app's own photo grade, kept when the seller's "Heavily played" or "Damaged" lowered the one shown. */
+    photoAssessment?: ConditionAssessment;
+    /** Internal mark, never shown: what this copy's full check still leaves open, and which extra checks were tried. */
+    unsettled?: { question: "answer" | "printing" | "wear"; closerLook: boolean; sellerPage: boolean };
     /** Authoritative getItem snapshot, independent of the AI's inspected photos. */
     listingSnapshot?: SearchListing;
     /** Fresh seller/structure/condition/quote checks stopped this row before AI. */
@@ -159,9 +165,15 @@ export interface ListingOfferRefresh {
     reasons: string[];
 }
 
-/** A stamp added to the card, not the set code every copy has beside its number. */
+/** A note that only describes wear, such as "deep fold creases cross the card front", names no stamp. */
+const describesWear = (evidence: string) => /\b(?:creas\w*|fold\w*|crumpl\w*|bend\w*|bent|dent\w*|scratch\w*|scuff\w*|whitening|wear|tears?|torn|stains?)\b/i.test(evidence) &&
+    !/\b(?:stamp\w*|logo|emblem|staff|winner|prerelease|league|promo\w*|symbol|print\w*|text|letter\w*|foil)\b/i.test(evidence);
+/** A seller's price sticker, tag, handwriting or condition note, such as a turquoise "MP-" sticker on the holder. A note that also names an event keeps its stamp. */
+const describesSellerMark = (evidence: string) => (/\b(?:stickers?|price tags?|post-?its?|handwrit\w*|marker|(?:on|over) the (?:holder|sleeve|case|top ?loader))\b/i.test(evidence) || /(?:^|[^A-Za-z])(?:NM|LP|MP|HP|DMG)(?![A-Za-z])/.test(evidence)) &&
+    !/\b(?:logo|emblem|staff|winner|pre-?release|league|promo\w*|championships?|anniversary|celebrations?|edition|gold|foil)\b/i.test(evidence);
+/** A stamp added to the card, not wear, a seller's sticker or the set code every copy has beside its number. */
 export const isAddedStamp = ({ feature, value, evidence }: PrintingAssessment["observations"][number]) =>
-    feature === "variant-stamp" && value === "present" && !describesSetCode(evidence);
+    feature === "variant-stamp" && value === "present" && !describesSetCode(evidence) && !describesWear(evidence) && !describesSellerMark(evidence);
 /** One legible close-up can clear glare in another view. A positive stamp
  * always wins, including on a resumed or previously ranked review. */
 export function variantStampState(assessment: PrintingAssessment | undefined, photos: ListingReview["photos"]) {

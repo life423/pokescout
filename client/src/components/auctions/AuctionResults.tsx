@@ -115,7 +115,7 @@ function Forecast({ auction, bid }: { auction: AuctionCard; bid: ReturnType<type
     const forecast = supportedForecast(auction);
     const evidence = auction.evidence;
     const nextLabel = evidence?.nextSource === "calculated" ? "Estimated next bid" : "Next bid";
-    const reason = evidence?.forecast === "printing" ? "Exact printing unconfirmed"
+    const reason = evidence?.forecast === "printing" ? "Printing not stated"
         : evidence?.forecast === "unlinked" ? "No sales link for this printing"
         : evidence?.forecast === "lookup-failed" ? "Sales lookup failed"
         : evidence?.forecast === "insufficient" ? "Too few matching sales" : "Matching price data unavailable";
@@ -163,9 +163,9 @@ function AuctionTile({ auction, now, actions }: { auction: AuctionCard; now: num
         <div className={styles.quote}>
             <span>{bid.label}</span>
             <strong className={bid.amount === null ? undefined : styles.price}>{bid.amount === null ? "Unavailable" : money(bid.amount)}</strong>
-            <span>{bid.count !== null ? `${bid.count} ${bid.count === 1 ? "bid" : "bids"}` : "Bid count unknown"}</span>
+            {bid.count !== null && <span>{bid.count === 0 ? "No bids yet" : `${bid.count} ${bid.count === 1 ? "bid" : "bids"}`}</span>}
             {bid.next !== null && <span>{source === "listing" ? "Next bid" : "Est. next bid"} {money(bid.next)}</span>}
-            <span>Shipping <b>{auction.shipping === null ? "Unknown" : auction.shipping === 0 ? "Free" : money(auction.shipping)}</b></span>
+            <span>Shipping <b>{auction.shipping === null ? "Not listed" : auction.shipping === 0 ? "Free" : money(auction.shipping)}</b></span>
             {bid.status && <span className={styles.caution}>{bid.status}</span>}
         </div>
         <Forecast auction={auction} bid={bid} />

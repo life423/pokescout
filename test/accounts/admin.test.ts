@@ -14,8 +14,7 @@ import { adminRoutes } from "../../server/accounts/admin.ts";
 import { createBalanceStore } from "../../server/accounts/balance.ts";
 import { createAiSpendingGuard, estimateRequestUsd } from "../../server/ai/spending.ts";
 import { isAdmin, isUnlimited } from "../../server/accounts/unlimited.ts";
-import { exemptFromDailyBudget } from "../../server/accounts/provider-budget.ts";
-import { dailyAiLimit, withSpendingIdentity } from "../../server/accounts/provider-budget.ts";
+import { dailyAiLimit } from "../../server/accounts/provider-budget.ts";
 import { localApi } from "../../server/lib/local-api.ts";
 
 test("daily spending is shared across sessions and processes, survives restart, and resets at midnight Central", async t => {
@@ -29,23 +28,15 @@ test("daily spending is shared across sessions and processes, survives restart, 
         if (previous === undefined) delete process.env.POKESCOUT_DAILY_AI_USD;
         else process.env.POKESCOUT_DAILY_AI_USD = previous;
     });
-    const prior = process.env.POKESCOUT_SPENDING_EXEMPT_EMAILS;
-    process.env.POKESCOUT_SPENDING_EXEMPT_EMAILS = "first-owner,second-owner";
-    t.after(() => {
-        if (prior === undefined) delete process.env.POKESCOUT_SPENDING_EXEMPT_EMAILS;
-        else process.env.POKESCOUT_SPENDING_EXEMPT_EMAILS = prior;
-    });
     await a.configure({ paused: false, perSearchCapUsd: null });
     const body = { model: "gpt-5.4-mini", max_output_tokens: 400000 };
-    const reserve = (guard: typeof a, identity?: string) =>
-        withSpendingIdentity(identity, () => guard.reserve(body, { searchId: randomUUID() }));
-    const pair = await Promise.allSettled([reserve(a, "tester"), reserve(b, "other")]);
+    const reserve = (guard: typeof a) => guard.reserve(body, { searchId: randomUUID() });
+    const pair = await Promise.allSettled([reserve(a), reserve(b)]);
     const held = pair.find(result => result.status === "fulfilled");
     assert.ok(held?.status === "fulfilled");
     assert.equal(pair.filter(result => result.status === "rejected" && result.reason.code === "AI_BUDGET").length, 1);
     const reopened = open();
     await assert.rejects(reserve(reopened), { code: "AI_BUDGET" });
-    for (const owner of ["FIRST-OWNER", "second-owner"]) await assert.rejects(reserve(reopened, owner), { code: "AI_BUDGET" });
     assert.equal((await reopened.sharedDailyBudget()).committedUsd, estimateRequestUsd(body));
     await reopened.settle(held.value, { usage: { input_tokens: 0, output_tokens: 100000 } });
     assert.equal((await reopened.sharedDailyBudget()).committedUsd, 0.45);
@@ -152,7 +143,10 @@ test("admin session required; grant retry repairs audit without double credit", 
     assert.equal(await balance.charge(member.id, "one", "first"), "free");
     assert.equal(await balance.charge(member.id, "two", "second"), "paid");
     assert.equal((await (await route(target + "/revoke", ownerToken, { searches: 500 })).json()).paid, 0);
+    assert.equal(await balance.charge(owner.id, "three", "third", { unlimited: true }), "unlimited");
     assert.equal((await (await route("/summary", ownerToken)).json()).settledUsd.paid, 0.25);
+    const { freeSearches, paidSearches, unlimitedSearches } = await (await route("/summary", ownerToken)).json();
+    assert.deepEqual([freeSearches, paidSearches, unlimitedSearches], [1, 1, 1]);
     assert.equal((await (await route(target + "/searches", ownerToken)).json()).length, 2);
     for (const unlimited of [true, false]) {
         assert.equal((await route(target + "/unlimited", ownerToken, { unlimited })).status, 200);
@@ -189,9 +183,7 @@ test("administrators keep unlimited credits but share the AI budget", t => {
     for (const email of ["owner@example.com", "STAFF@example.com"]) {
         assert.equal(isAdmin(email), true);
         assert.equal(isUnlimited(email), true);
-        assert.equal(exemptFromDailyBudget(email), false);
     }
     assert.equal(isAdmin("collector@example.com"), false);
     assert.equal(isUnlimited("collector@example.com"), false, "everyone else keeps the normal limits");
-    assert.equal(exemptFromDailyBudget("collector@example.com"), false);
 });

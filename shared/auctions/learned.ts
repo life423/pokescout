@@ -1,4 +1,5 @@
 import { FEATURES, predictRange, quantileRegression, type RangeModel, type Vector } from "./model.ts";
+import { median } from "../median.ts";
 
 // The learned auction model, from our own data only (Andrew, Dec 21 2026: nothing that comes through our
 // eBay API key). Each logged prediction keeps the sales-history features of model.ts (auction gap, recent
@@ -16,11 +17,6 @@ export const MIN_HOLDOUT = 20;
 export const WIN_MARGIN = 0.005;
 const HOLDOUT_SHARE = 0.3;
 const LAMBDA = 3;
-
-const median = (values: number[]) => {
-    const sorted = [...values].sort((a, b) => a - b), middle = Math.floor(sorted.length / 2);
-    return sorted.length % 2 ? sorted[middle]! : (sorted[middle - 1]! + sorted[middle]!) / 2;
-};
 
 /** The likely end and the range about half land in, whole dollars. */
 export function predictLearned(model: RangeModel, features: Vector, usual: number) {

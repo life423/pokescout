@@ -1,0 +1,276 @@
+import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import test from "node:test";
+import { chromium } from "playwright-core";
+import { fixtureServer } from "./fixture-server.mjs";
+
+// Set POKESCOUT_SHOTS to a folder to keep a picture of each state, and POKESCOUT_ART to one with card pictures for them.
+const { POKESCOUT_SHOTS: shots, POKESCOUT_ART: art } = process.env;
+const uuid = n => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const picture = name => `https://art.example/${name}.webp`;
+const NOW = "2026-12-24T19:30:00-06:00";
+const criteria = { name: "Charizard", set: "Base Set", number: "4/102", finish: "holo", condition: "near-mint", grader: "raw", edition: "unlimited", minPrice: null, maxPrice: 450 };
+const entry = (id, kind, at, name, detail, result, image = null) => ({ id: uuid(id), kind, at, name, detail, imageUrl: image && picture(image), result });
+const entries = [
+    entry(1, "find", "2026-12-24T19:12:00-06:00", "Charizard", "Base Set · 4/102 · Unlimited · Holo · Near mint", { kind: "find", bestCents: 41_250, copies: 3 }, "base-base1-4"),
+    entry(2, "value", "2026-12-24T18:40:00-06:00", "Gengar", "Fossil · 5/62 · Near Mint", { kind: "value", pokescoutCents: 18_600, tcgplayerCents: 19_099, estimateCents: 18_250 }, "base-base3-5"),
+    entry(3, "flip", "2026-12-24T17:55:00-06:00", "151", "", { kind: "flip", flips: 1, bestProfitCents: 7_225 }, "sv-sv03.5-199"),
+    entry(9, "grade", "2026-12-23T21:20:00-06:00", "Umbreon VMAX", "Evolving Skies · 215/203", { kind: "grade", psa: 9, cgc: 9.5 }, "swsh-swsh7-215"),
+    entry(4, "find", "2026-12-23T20:03:00-06:00", "Charizard ex", "151 · 199/165 · PSA 10", { kind: "find", bestCents: 31_800, copies: 4 }, "sv-sv03.5-199"),
+    entry(5, "find", "2026-12-23T14:31:00-06:00", "Haunter", "Fossil · 6/62 · PSA 9", { kind: "auctions", auctions: 3, windowHours: 12 }),
+    entry(6, "flip", "2026-12-20T13:15:00-06:00", "McDonald's Collection 2026", "", { kind: "flip", flips: 0, bestProfitCents: null }),
+];
+const older = entry(7, "find", "2025-11-02T10:00:00-06:00", "Dragonite", "Fossil · 4/62", { kind: "find", bestCents: null, copies: 0 });
+const copy = (n, totalCents, psa) => ({ itemId: `v1|${n}|0`, title: `Copy ${n}`, url: `https://www.ebay.com/itm/${n}`, imageUrl: picture("base-base1-4"), condition: "near-mint", psa, cgc: psa, slab: null, totalCents });
+const printing = { catalogId: "pkmnprices-5", cardId: 5, name: "Gengar", number: "5/62", set: "Fossil", finish: "holo", edition: "unlimited", variant: "Unlimited Holofoil", image: picture("base-base3-5") };
+const flipCard = listings => ({ id: "c1", name: "Charizard ex", set: "151", number: "199/165", imageUrl: picture("sv-sv03.5-199"), condition: { kind: "raw", label: "Near Mint" }, resale: { cents: 30_000, source: "eBay", sales: 60, windowDays: 30 }, listings });
+const searches = {
+    1: { kind: "find", criteria, searched: 212, complete: true, copies: [copy(11, 41_250, 8), copy(12, 42_800, 7), copy(13, 43_999, 8)] },
+    2: { kind: "value", value: { printing, target: { kind: "raw", condition: "NM" }, estimate: { price: 182.5 }, pokescout: { price: 186 }, checkedAt: "", tcgplayer: [{ condition: "NM", price: 190.99 }, { condition: "LP", price: 150 }],
+        conditions: [{ condition: "any", price: 160 }, { condition: "NM", price: 182.5 }, { condition: "LP", price: 141 }, { condition: "MP", price: 98 }] } },
+    3: { kind: "flip", query: "151", market: { label: "151", cards: [flipCard([{ itemId: "v1|31|0", title: "x", url: "https://www.ebay.com/itm/31", itemCents: 16_500, shippingCents: 0, acceptsOffers: false }])] } },
+    4: { kind: "find", criteria: { name: "Charizard ex", set: "151", number: "199/165", grader: "PSA", grade: "10", maxPrice: null }, searched: 96, complete: false, copies: [] },
+    5: { kind: "auctions", criteria: { name: "Haunter", set: "Fossil", number: "6/62", grader: "PSA", grade: "9" }, catalogId: null, windowHours: 12, auctions: 3, complete: true },
+    6: { kind: "flip", query: "McDonald's Collection 2026", market: { label: "McDonald's Collection 2026", cards: [flipCard([])] } },
+};
+const grade = { id: uuid(9), status: "graded", retake: null, card: { name: "Umbreon VMAX", set: "Evolving Skies", number: "215/203" }, condition: "NM", psa: 9, cgc: 9.5, confidence: "high", summary: "Clean corners and surface, with one tiny white dot on the back edge.",
+    areas: [{ area: "corners", severity: "none-visible", notes: ["All four corners are sharp."] }, { area: "edges", severity: "trace", notes: ["One white dot on the back's lower edge."] }, { area: "surface", severity: "none-visible", notes: [] }, { area: "centering", severity: "none-visible", notes: [] }],
+    reused: false, savedForTraining: false, costUsd: null, allowance: null };
+
+// Like the server: the list gives a Find search an address that answers where its picture is.
+const served = item => item.kind === "find" ? { ...item, imageUrl: `/api/history/${item.id}/picture` } : item;
+
+async function open(t, { width, height = width < 700 ? 844 : 1300, query = "?view=history", scale = 1 }) {
+    const server = await fixtureServer(t);
+    const browser = await chromium.launch({ channel: "chrome" });
+    t.after(() => browser.close());
+    const origin = server.resolvedUrls.local[0];
+    const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: scale, reducedMotion: "reduce", timezoneId: "America/Chicago" });
+    page.setDefaultTimeout(8000);
+    await page.clock.setFixedTime(new Date(NOW));
+    const state = { calls: [], entries: [...entries], fail: false, bodies: {}, flips: true }, errors = [];
+    page.on("pageerror", error => errors.push(error.message));
+    const font = art && await fs.readFile(`${art}/font.woff2`).catch(() => null);
+    await page.route("**/*", async route => {
+        const request = route.request(), url = new URL(request.url());
+        if (url.hostname === "art.example") { const body = art && await fs.readFile(`${art}${url.pathname}`).catch(() => null); return body ? route.fulfill({ contentType: "image/webp", body }) : route.abort(); }
+        if (url.origin !== new URL(origin).origin) return route.abort();
+        if (url.pathname === "/font.woff2") return font ? route.fulfill({ body: font }) : route.abort();
+        if (url.pathname === "/") return route.fulfill({ contentType: "text/html", body: `<meta name="viewport" content="width=device-width,initial-scale=1"><style>@font-face{font-family:Archivo;src:url(/font.woff2);font-weight:100 900}</style><main id="root"></main>` });
+        if (!url.pathname.startsWith("/api/")) return route.continue();
+        // As on the server. An image tag can't send the app's marker.
+        if (!request.headers()["x-pokemon-flipper"]) return route.fulfill({ status: 403 });
+        state.calls.push(`${request.method()} ${url.pathname}`);
+        if (request.postData()) state.bodies[url.pathname] = request.postDataJSON();
+        if (url.pathname === "/api/account") return route.fulfill({ json: { signInRequired: true, isAdmin: true, flips: state.flips, available: true, searches: { unlimited: true, freeToday: false, paid: 0, nextFreeAt: "" }, account: { email: "tester@example.com", name: "Tester", picture: null } } });
+        if (url.pathname === "/api/shipping-destination") return route.fulfill({ json: { zip: "12345" } });
+        if (url.pathname === "/api/my-grades/" + uuid(9)) return route.fulfill({ json: grade });
+        if (url.pathname === "/api/history") {
+            if (state.fail) return route.fulfill({ status: 503, json: { error: "Down." } });
+            if (request.method() === "DELETE") { state.entries = state.entries.filter(({ id }) => !request.postDataJSON().ids.includes(id)); return route.fulfill({ json: { ok: true } }); }
+            if (url.searchParams.has("before")) return route.fulfill({ json: { entries: [served(older)], next: null } });
+            const kind = url.searchParams.get("kind"), q = url.searchParams.get("q")?.toLowerCase();
+            const found = state.entries.filter(item => (!kind || item.kind === kind) && (!q || `${item.name} ${item.detail}`.toLowerCase().includes(q)));
+            return route.fulfill({ json: { entries: found.map(served), next: kind || q || !found.length ? null : found.at(-1).at } });
+        }
+        const pictured = [...entries, older].find(({ id }) => url.pathname === `/api/history/${id}/picture`);
+        if (pictured) return route.fulfill({ json: { url: pictured.imageUrl } });
+        const n = Number(/^\/api\/history\/0+-0000-4000-8000-0*(\d+)$/.exec(url.pathname)?.[1]);
+        if (searches[n]) return route.fulfill({ json: { entry: served(entries.find(({ id }) => id === uuid(n))), search: searches[n], listingsExpired: n === 4 || n === 6 } });
+        return route.fulfill({ status: 503, json: { error: "Not in this test." } });
+    });
+    const load = async (to = query) => {
+        await page.goto(origin + to);
+        await mount();
+    };
+    const mount = () => page.evaluate(async () => {
+        const { React, createRoot } = await import("/test/browser/raw-fixture.jsx");
+        const { App } = await import("/client/src/App.tsx");
+        await import("/client/src/styles/tokens.css"); await import("/client/src/styles/base.css");
+        createRoot(document.getElementById("root")).render(React.createElement(App));
+    });
+    await load();
+    const shot = async name => {
+        if (!shots) return;
+        await fs.mkdir(shots, { recursive: true });
+        await page.mouse.move(1, 1); await page.waitForTimeout(400);
+        await page.screenshot({ path: `${shots}/${name}-${width}.png` });
+    };
+    const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+    return { page, state, errors, shot, overflow, mount, row: name => page.locator("[data-entry]").filter({ has: page.getByText(name, { exact: true }) }) };
+}
+// The bare minimum an open page asks for. Anything else would be a search, a price lookup or a photo check.
+const READS = /^GET \/api\/(account|shipping-destination|history|my-grades|ebay|replay|card-search\/[a-z-]*(status|config))/;
+const lookups = state => state.calls.filter(call => /POST \/api\/(card-search|value|flips|auctions|photo-grade)|run|continue/.test(call));
+
+test("A past Find search shows its card's picture in the list and when opened", async t => {
+    const { page, errors, row, mount } = await open(t, { width: 390 });
+    const image = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+    await page.route("https://art.example/**", route => route.fulfill({ contentType: "image/png", body: image }));
+    await page.goto(page.url());
+    await mount();
+    const shows = place => page.waitForFunction(({ src, place }) => [...document.querySelectorAll(`${place} img`)].some(img => img.src === src && img.naturalWidth > 0), { src: picture("base-base1-4"), place });
+    await row("Charizard").waitFor();
+    await shows("[data-entry]");
+    await row("Charizard").click();
+    await page.getByRole("heading", { level: 3, name: "Charizard", exact: true }).waitFor();
+    await shows("main");
+    // A search that knows no picture keeps an empty frame, and never a broken one.
+    assert.equal(await page.locator('img[src^="/api/"]').count(), 0);
+    assert.deepEqual(errors, []);
+});
+
+test("On a phone, every old search and grade opens as it was saved, and none of them starts anything", async t => {
+    const { page, state, errors, shot, overflow, row } = await open(t, { width: 390, scale: shots ? 2 : 1 });
+    const heading = name => page.getByRole("heading", { level: 3, name, exact: true });
+    await row("Charizard").waitFor();
+    assert.deepEqual(await page.locator("main main section > h3:visible").allTextContents(), ["Today", "Yesterday", "December 20"]);
+    // A phone has no button for it in the top bar: the menu opens it.
+    assert.equal(await page.getByRole("banner").getByRole("button", { name: "Recent cards", exact: true }).count(), 0);
+    await page.getByRole("button", { name: "Find", exact: true }).first().click();
+    await page.getByRole("button", { name: "Menu", exact: true }).click();
+    await page.getByRole("button", { name: "Recent cards", exact: true }).click();
+    await row("Charizard").waitFor();
+    await page.getByRole("button", { name: "Menu", exact: true }).click();
+    assert.equal(await page.getByRole("button", { name: "Recent cards", exact: true }).getAttribute("aria-current"), "page");
+    await page.keyboard.press("Escape");
+    const before = new Set(state.calls);
+    await shot("list");
+
+    for (const [name, says] of [["Charizard", "The 3 best copies then"], ["Gengar", "Each condition that day"], ["151", "The flip that meets your goals"], ["Umbreon VMAX", "Why this grade"],
+        ["Charizard ex", "eBay listings are only shown for 6 hours, so this is the summary."], ["Haunter", "Bids change by the minute, so the auctions aren't kept."], ["McDonald's Collection 2026", "What these cards resold for then"]]) {
+        await row(name).click();
+        await heading(name).waitFor();
+        await page.getByText(says, { exact: true }).waitFor();
+        assert.equal(await page.locator("[data-entry]:visible").count(), 0, `${name} opens on its own`);
+        assert.ok(await overflow() <= 0, `${name} scrolls sideways`);
+        await shot("open-" + name.toLowerCase().replace(/\W+/g, "-"));
+        // Android's Back, and the link at the top, both return to the list.
+        if (name === "Gengar") assert.equal(await page.evaluate(() => window.__pokescoutBack()), true); else await page.getByRole("button", { name: "Recent cards", exact: true }).last().click();
+        await row("Charizard").waitFor();
+        assert.equal(await row(name).evaluate(node => node === document.activeElement), true, `${name} keeps its place`);
+    }
+    assert.deepEqual(lookups(state), []);
+    assert.deepEqual([...new Set(state.calls)].filter(call => !before.has(call) && !READS.test(call)), []);
+
+    await row("Charizard").click();
+    await page.getByText("Checked today at 7:12 PM").waitFor();
+    assert.equal(await page.getByRole("link", { name: "View on eBay: copy 1, $412.50" }).getAttribute("href"), "https://www.ebay.com/itm/11");
+    assert.deepEqual(errors, []);
+});
+
+test("Search, filters, older entries and removing one", async t => {
+    const { page, state, errors, shot, row } = await open(t, { width: 390 });
+    const chip = name => page.getByRole("group", { name: "Show" }).getByRole("button", { name, exact: true });
+    await row("Charizard").waitFor();
+    await page.getByRole("button", { name: "Show older" }).click();
+    await page.getByRole("heading", { name: "November 2, 2025" }).waitFor();
+    await row("Dragonite").getByText("No match").waitFor();
+    await chip("Grade").click();
+    await page.waitForFunction(() => document.querySelectorAll("[data-entry]").length === 1);
+    await chip("All").click();
+    await page.getByLabel("Search your recent cards").fill("gengar");
+    await page.waitForFunction(() => document.querySelectorAll("[data-entry]").length === 1);
+    await page.getByLabel("Search your recent cards").fill("pikachu");
+    await page.getByText("Nothing matches “pikachu”").waitFor();
+    await shot("no-match");
+    await page.getByRole("button", { name: "Clear search" }).click();
+
+    await row("Haunter").click();
+    await page.getByRole("button", { name: "Remove from recent cards" }).click();
+    await page.getByRole("button", { name: "Keep it" }).click();
+    assert.ok(!state.calls.includes("DELETE /api/history"));
+    await page.getByRole("button", { name: "Remove from recent cards" }).click();
+    await page.getByRole("button", { name: "Remove", exact: true }).click();
+    await row("Charizard").waitFor();
+    assert.equal(await row("Haunter").count(), 0);
+    assert.deepEqual(state.bodies["/api/history"], { ids: [uuid(5)] });
+    // A grade is deleted in My grades, not here.
+    await row("Umbreon VMAX").click();
+    await page.getByText("Why this grade").waitFor();
+    assert.equal(await page.getByRole("button", { name: "Remove from recent cards" }).count(), 0);
+
+    state.fail = true;
+    await page.goBack();
+    await chip("Flip").click();
+    await page.getByText("Your recent cards didn't load").waitFor();
+    state.fail = false;
+    await page.getByRole("button", { name: "Try again" }).click();
+    await row("151").waitFor();
+    assert.deepEqual(errors, []);
+});
+
+test("Search again asks for exactly what was asked before, and only then", async t => {
+    const { page, state, errors, row } = await open(t, { width: 390 });
+    await row("Charizard").click();
+    await page.getByRole("button", { name: "Search again" }).click();
+    await page.waitForFunction(() => document.title.includes("Find a card"));
+    await page.waitForTimeout(500);
+    assert.deepEqual(state.bodies["/api/card-search/interpret"], { input: "Charizard", defaults: {},
+        overrides: { number: "4/102", set: "Base Set", finish: "holo", condition: "near-mint", edition: "unlimited", maxPrice: "450" } });
+    assert.equal(state.calls.filter(call => call === "POST /api/card-search/interpret").length, 1);
+    await page.goBack();
+    await page.getByText("Checked today at 7:12 PM").waitFor();
+    await page.goBack();
+
+    // An auction search goes back to auctions.
+    await page.clock.setFixedTime(new Date(Date.parse(NOW) + 60_000));
+    await row("Haunter").click();
+    await page.getByRole("button", { name: "Search again" }).click();
+    await page.waitForFunction(() => document.title.includes("Find a card"));
+    await page.waitForTimeout(500);
+    assert.deepEqual(state.bodies["/api/card-search/interpret"], { input: "Haunter", defaults: { grade: "9" }, overrides: { number: "6/62", set: "Fossil", grader: "PSA" } });
+    await page.goBack(); await page.goBack();
+
+    // Check value opens the very printing, with nothing to look up first.
+    await row("Gengar").click();
+    await page.getByRole("button", { name: "Check today's price" }).click();
+    await page.waitForFunction(() => document.title.includes("Check value"));
+    await page.waitForTimeout(500);
+    assert.ok(!state.calls.includes("POST /api/value/find"));
+    const { catalogId, finish, firstEdition, target, remember } = state.bodies["/api/value"];
+    assert.deepEqual({ catalogId, finish, firstEdition, target, remember }, { catalogId: "pkmnprices-5", finish: "holo", firstEdition: false, target: { kind: "raw", condition: "NM" }, remember: true });
+    await page.goBack(); await page.goBack();
+
+    await row("151").click();
+    await page.getByRole("button", { name: "Search again" }).click();
+    await page.waitForFunction(() => document.title.includes("Flip a card"));
+    assert.equal(new URL(page.url()).searchParams.get("q"), "151");
+    assert.deepEqual(errors, []);
+});
+
+test("Where there is room, what is open sits beside the list", async t => {
+    const { page, state, errors, shot, overflow, mount, row } = await open(t, { width: 2560 });
+    await page.getByText("The 3 best copies then").waitFor();
+    assert.equal(await row("Charizard").getAttribute("aria-current"), "true");
+    await shot("list");
+    await row("Gengar").click();
+    await page.getByText("Each condition that day").waitFor();
+    await shot("open-gengar");
+    // A refresh keeps it open.
+    await page.reload(); await mount();
+    await page.getByText("Each condition that day").waitFor();
+    for (const name of ["151", "Umbreon VMAX", "Charizard ex"]) { await row(name).click(); await page.getByRole("heading", { level: 3, name, exact: true }).waitFor(); await page.waitForTimeout(200); await shot("open-" + name.toLowerCase().replace(/\W+/g, "-")); }
+    await row("Charizard").click();
+    await page.getByText("The 3 best copies then").waitFor();
+    for (const width of [1920, 1440, 1280, 1279, 820, 641, 390, 360]) {
+        await page.setViewportSize({ width, height: 900 });
+        await page.waitForTimeout(150);
+        assert.ok(await overflow() <= 0, `sideways scroll at ${width}`);
+        if (shots) await page.screenshot({ path: `${shots}/resized-${width}.png` });
+    }
+    // Narrow, the open one fills the page and closing it shows the list.
+    await page.getByRole("button", { name: "Recent cards", exact: true }).last().click();
+    await row("Gengar").waitFor();
+    assert.deepEqual(lookups(state), []);
+    assert.deepEqual(errors, []);
+});
+
+test("A new account sees that nothing is here yet, and Flip only where it is switched on", async t => {
+    const { page, state, errors, shot, mount } = await open(t, { width: 390 });
+    state.entries = []; state.flips = false;
+    await page.reload(); await mount();
+    await page.getByText("Nothing here yet").waitFor();
+    await shot("empty");
+    assert.deepEqual(errors, []);
+});

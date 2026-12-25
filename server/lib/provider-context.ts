@@ -1,5 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 
+/** The part of the app PKMNPrices credits are spent for, saved with every charge (pricing/research-budget.ts). */
+export type CreditFeature = "find" | "check-value" | "check-value-chart" | "flip" | "flip-watch" | "auctions" | "movers-pictures" | "set-pictures" | "card-preview";
 export interface ProviderContext {
     searchId?: string; listingId?: string; watchBudgetId?: string;
     /** Server-owned HTTP card-search scope; never populated from request data.
@@ -17,12 +19,15 @@ export interface ProviderContext {
     heldCalls?: number;
     /** Most PKMNPrices credits this scope may spend (see pricing/research-budget.ts). */
     creditCap?: number;
+    /** What the credits are for. The outermost scope names it: a flip search that asks for a card's value is still a flip search. */
+    feature?: CreditFeature;
 }
 const context = new AsyncLocalStorage<ProviderContext>();
 
 // Nested listing work inherits its search without changing concurrent requests.
 export function withProviderContext<T>(value: ProviderContext, run: () => T): T {
-    return context.run({ ...context.getStore(), ...value }, run);
+    const outer = context.getStore(), feature = outer?.feature ?? value.feature;
+    return context.run({ ...outer, ...value, ...(feature && { feature }) }, run);
 }
 
 export function getProviderContext(): ProviderContext {
@@ -33,6 +38,6 @@ export function getProviderContext(): ProviderContext {
 // Watched searches keep separate discovery IDs but share the initiating
 // search's provider allowances, including nested per-listing work.
 export function getBudgetContext(): ProviderContext {
-    const { searchId, listingId, watchBudgetId, creditCap } = getProviderContext();
-    return { searchId: watchBudgetId ?? searchId, listingId, creditCap };
+    const { searchId, listingId, watchBudgetId, creditCap, feature } = getProviderContext();
+    return { searchId: watchBudgetId ?? searchId, listingId, creditCap, feature };
 }

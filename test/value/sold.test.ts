@@ -63,7 +63,7 @@ test("Value delivers the primary result before a delayed JustTCG patch on the sa
         value: async request => {
             request.onPrimary({ ...value, sold: [primary] });
             await pending;
-            return { ...value, sold: [primary, { source: "justtcg", periods: [{ days: 7, sales: 0, average: null, low: null, high: null }] }] };
+            return { ...value, sold: [primary, { source: "justtcg", periods: [{ days: 7, sales: 0, average: null, low: null, high: null }] }], tcgplayer: [{ condition: "NM", price: 58.03 }] };
         },
     });
     const server = express().use(express.json()).use("/value", router).listen(0, "127.0.0.1");
@@ -85,6 +85,7 @@ test("Value delivers the primary result before a delayed JustTCG patch on the sa
         buffer += part.value;
     }
     assert.equal(JSON.parse(buffer).sold[1].periods[0].sales, 0);
+    assert.deepEqual(JSON.parse(buffer).tcgplayer, [{ condition: "NM", price: 58.03 }], "the settled TCGplayer prices come with it");
 });
 
 test("our records keep every English condition and grade of the printing, with 90 days of sales, from the one request", async t => {

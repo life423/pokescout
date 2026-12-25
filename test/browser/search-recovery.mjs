@@ -74,3 +74,70 @@ test("a search cut off mid-reply resumes the same search and never offers to rep
         await page.close();
     }
 });
+
+test("stopping a raw search early after keeping copies does not claim no offer was verified", async t => {
+    const server = await fixtureServer(t), origin = server.resolvedUrls.local[0];
+    const browser = await chromium.launch({ channel: "chrome" });
+    t.after(() => browser.close());
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: "reduce", serviceWorkers: "block" });
+    const errors = [];
+    page.setDefaultTimeout(6000);
+    page.on("pageerror", error => errors.push(error.message));
+    const rawCriteria = { name: "Poliwrath", number: "13/102", set: "Base Set", year: 1999, edition: "unlimited", finish: "holo",
+        grader: "raw", grade: "", condition: "any", minPrice: null, maxPrice: 35 };
+    const rawListings = [1, 2, 3].map(n => ({ id: id(n), title: `Poliwrath 13/102 #${n}`, url: `https://www.ebay.com/itm/${190000000000 + n}`,
+        checkedAt, image: "/favorites/base1-4.png", images: ["/favorites/base1-4.png"], total: 8 + n, price: 8 + n, shipping: 0, condition: "Ungraded", match: "candidate", reasons: [] }));
+    const rawData = { searchId, checkedAt, shippingDestination: "12345", query: "Poliwrath Base Set 13/102", searched: 20,
+        detailChecks: 2, verified: [], candidates: rawListings, identityCandidateIds: rawListings.map(row => row.id) };
+    const kept = (listingId, condition) => ({ result: { listingId, checkedAt, analysisOutcome: "assessed", reviewStage: "condition",
+        verdict: "likely-match", identityTriage: "passed", printingStatus: "confirmed", eligibleForComparison: true,
+        conditionAssessment: { condition, grade: condition === "moderately-played" ? 5 : 2, cgcGrade: condition === "moderately-played" ? 5 : 2, confidence: "medium", summary: "Visible wear.", areas: {} },
+        photos: [{ index: 1, url: "/favorites/base1-4.png" }], observations: [], warnings: [] } });
+    const initialChunk = stream([
+        { type: "batch", data: rawData, criteria: rawCriteria },
+        reviewEvent(id(1), kept(id(1), "moderately-played")),
+        reviewEvent(id(2), kept(id(2), "heavily-played")),
+    ]);
+    await page.route("**/*", route => {
+        const url = new URL(route.request().url());
+        if (url.origin !== new URL(origin).origin) return route.abort();
+        if (url.pathname === "/") return route.fulfill({ contentType: "text/html", body: '<meta name="viewport" content="width=device-width,initial-scale=1"><main id="root"></main>' });
+        if (url.pathname.startsWith("/favorites/")) return route.fulfill({ path: "client/public/favorites/base1-4.png" });
+        if (url.pathname === "/card-back.webp") return route.fulfill({ path: "client/public/card-back.webp" });
+        if (url.pathname === "/api/card-search/interpret") {
+            const card = { catalogId: "pkmnprices-1", name: rawCriteria.name, number: rawCriteria.number, set: rawCriteria.set, year: 1999, finishes: ["holo"] };
+            return route.fulfill({ json: { input: "1999 Base Set Poliwrath", criteria: rawCriteria, year: 1999, source: "ai", notes: [], choices: [card], requiresReview: false, catalogStatus: "matched" } });
+        }
+        if (url.pathname === "/api/card-search/run/stop") return route.fulfill({ status: 204, body: "" });
+        if (url.pathname.startsWith("/api/")) return route.fulfill({ json: { mode: "off", zip: "12345", signInRequired: false, searches: null, account: null, available: true, costUsd: 0 } });
+        return route.continue();
+    });
+    await page.goto(origin);
+    await page.evaluate(async chunk => {
+        const realFetch = window.fetch.bind(window);
+        window.fetch = (input, init) => {
+            if (String(input).endsWith("/api/card-search/run")) {
+                const body = new ReadableStream({
+                    start(controller) {
+                        controller.enqueue(new TextEncoder().encode(chunk));
+                        init?.signal?.addEventListener("abort", () => { try { controller.close(); } catch {} });
+                    },
+                });
+                return Promise.resolve(new Response(body, { status: 200, headers: { "Content-Type": "application/x-ndjson" } }));
+            }
+            return realFetch(input, init);
+        };
+        const { React, createRoot } = await import("/test/browser/raw-fixture.jsx");
+        const { App } = await import("/client/src/App.tsx");
+        createRoot(document.getElementById("root")).render(React.createElement(App));
+    }, initialChunk);
+    const box = page.locator("#card-name");
+    await box.fill("1999 Base Set Poliwrath");
+    await box.press("Enter");
+    await page.getByRole("region", { name: "Cards to beat" }).getByText("$9").waitFor();
+    await page.getByRole("button", { name: "Stop" }).first().click();
+    await page.getByRole("heading", { name: "Search incomplete" }).waitFor();
+    await page.getByText("Checking stopped before the best deals were picked. The copies checked so far are above.").waitFor();
+    assert.equal(await page.getByText("No offer was verified before checking stopped.").count(), 0);
+    assert.deepEqual(errors, []);
+});

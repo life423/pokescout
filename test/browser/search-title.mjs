@@ -229,7 +229,7 @@ test("auctions belong to the search that found them, and a picked card survives 
     assert.equal(await auctions.count(), 0, "a changed edition");
     await run(() => box.press("Enter"));
     assert.deepEqual([runs[2].windowHours, runs[2].criteria.edition, runs[2].catalogId], [12, "unlimited", "pkmnprices-1"]);
-    await page.evaluate(async () => { const { SHIPPING_DESTINATION_SAVED } = await import("/client/src/components/ShippingDestination.tsx");
+    await page.evaluate(async () => { const { SHIPPING_DESTINATION_SAVED } = await import("/client/src/components/account/ShippingDestination.tsx");
         window.dispatchEvent(new CustomEvent(SHIPPING_DESTINATION_SAVED, { detail: { zip: "60601" } })); });
     await auctions.waitFor({ state: "detached" });
     await run(() => box.press("Enter"));

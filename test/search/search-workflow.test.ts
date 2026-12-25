@@ -1,7 +1,7 @@
 import { clearStampArea } from "./printing-fixture.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { listingChatReady, sellerFeedbackNote, selectedReference, interpretationText, cardTitle, splitTitle } from "../../client/src/search-workflow.ts";
+import { listingChatReady, sellerFeedbackNote, selectedReference, interpretationText, cardTitle, splitTitle } from "../../client/src/components/find/search-workflow.ts";
 import { createSearchInterpreter } from "../../server/search/interpret.ts";
 import { applyOfferRefresh, autoReviewListings, mergeListingSnapshot, rankOffers, reviewCandidates } from "../../shared/search-pipeline.ts";
 import type { CardSearchResponse, SearchListing } from "../../shared/card-search.ts";
@@ -31,12 +31,12 @@ test("chat opens on a verified graded pick while other offers are pending, but r
     assert.equal(listingChatReady({ ...card, sourceFingerprint: "changed" }, { result, offerChecked: true }, true), false);
     assert.ok(listingChatReady(card, { result: saved }, false));
 });
-const result = (rows = [row(1), row(2)]): CardSearchResponse => ({ searchId: "fixture", query: "Mewtwo", checkedAt: "2026-11-27T19:00:00Z", shippingDestination: "76133", totalFound: rows.length,
+const result = (rows = [row(1), row(2)]): CardSearchResponse => ({ searchId: "fixture", query: "Mewtwo", checkedAt: "2026-11-27T19:00:00Z", shippingDestination: "10001", totalFound: rows.length,
     identityCandidateIds: rows.map(row => row.id), searched: rows.length, detailChecks: rows.length, excluded: 0, verified: [], candidates: rows, best: null, notice: "Fixture" });
 const review = (id: string, total: number | null = 10): ListingReview => ({ listingId: id, checkedAt: "2026-11-27T19:00:00Z", verdict: "likely-match", summary: "Fixture", observations: [],
     photos: [{ index: 1, url: "https://i.ebayimg.com/fixture.jpg" }], reviewedPhotoCount: 1, availablePhotoCount: 1,
     photoCoverage: { attempted: 1, failed: 0, omitted: 0, duplicates: 0 }, reviewStage: "condition", identityStatus: "confirmed", conditionStatus: "complete", warnings: [], limitations: "Fixture",
-    eligibleForComparison: true, reviewStatus: "complete", analysisOutcome: "assessed", printingAssessment: clearStampArea(), printingStatus: "supported", mode: "deep", unresolvedFields: [], sourceFingerprint: "same-evidence", conditionAssessment: { condition: "near-mint", grade: 8, summary: "Clean surfaces", confidence: "high", coverage: { front: true, back: true, surface: true }, findings: [] }, refreshedTerms: { price: total, shipping: total === null ? null : 0, total, shippingDestination: "76133", checkedAt: "2026-11-27T19:00:00Z", availability: "ACTIVE" } });
+    eligibleForComparison: true, reviewStatus: "complete", analysisOutcome: "assessed", printingAssessment: clearStampArea(), printingStatus: "supported", mode: "deep", unresolvedFields: [], sourceFingerprint: "same-evidence", conditionAssessment: { condition: "near-mint", grade: 8, summary: "Clean surfaces", confidence: "high", coverage: { front: true, back: true, surface: true }, findings: [] }, refreshedTerms: { price: total, shipping: total === null ? null : 0, total, shippingDestination: "10001", checkedAt: "2026-11-27T19:00:00Z", availability: "ACTIVE" } });
 
 const referencePlan: SearchPlan = { input: "Mewtwo 10/102 Base Set", criteria: { name: "Mewtwo", number: "10/102", set: "Base Set" },
     year: null, source: "local", requiresReview: false, catalogStatus: "matched", notes: [], choices: [{ catalogId: "pkmnprices-123", name: "Mewtwo",
@@ -201,7 +201,7 @@ const checked = (id: string, total: number, grade = 8) => {
     return { result: value, offerChecked: true };
 };
 const decision = (reports: Record<string, { result: ListingReview }>, ids = Object.keys(reports), criteria: any = null): DealEvaluation => ({
-    status: "complete", searchId: "fixture", criteriaKey: dealCriteriaKey(criteria), shippingDestination: "76133", checkedAt: "2026-11-27T19:00:00Z",
+    status: "complete", searchId: "fixture", criteriaKey: dealCriteriaKey(criteria), shippingDestination: "10001", checkedAt: "2026-11-27T19:00:00Z",
     basis: "current-offer-comparison", recommendations: ids.map((id, index) => ({ listingId: id, label: index ? "good-deal" : "best-overall", reason: "A supported quality and price tradeoff.", sourceFingerprint: reports[id]!.result.sourceFingerprint!, total: reports[id]!.result.refreshedTerms!.total! })),
     evaluatedListingIds: Object.keys(reports), excludedListingIds: [], evidence: Object.entries(reports).map(([listingId, entry]) => ({ listingId, key: dealEvidenceKey(entry.result) })), marketComparisons: [], notice: "Relative current offers." });
 

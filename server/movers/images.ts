@@ -6,13 +6,14 @@ import { readDataFile } from "../storage/data-file.ts";
 import { withProviderContext } from "../lib/provider-context.ts";
 import { pkmnPricesGet } from "../pricing/pkmnprices.ts";
 import { priceResearchSummary } from "../pricing/research-budget.ts";
-import { pkmnCatalogImage } from "../search/pkmnprices-catalog.ts";
-import { labelCatalogPhoto, PHOTO_CHECK, type PhotoLabel } from "../search/catalog-photo-edition.ts";
-import { logWrongEdition, type LogWrongEdition } from "../search/wrong-edition-log.ts";
+import { pkmnCatalogImage } from "../search/catalog/pkmnprices-catalog.ts";
+import { labelCatalogPhoto, PHOTO_CHECK, type PhotoLabel } from "../search/catalog/catalog-photo-edition.ts";
+import { logWrongEdition, type LogWrongEdition } from "../search/catalog/wrong-edition-log.ts";
 import { printingPhoto, type PhotoEdition } from "../../shared/catalog-photo.ts";
 import { rowEdition } from "../../shared/movers/photo.ts";
 export { rowEdition };
 import { isBackupImage, nameWords, tcgdexImageLookup, type BackupLookup } from "./tcgdex-images.ts";
+import { deadPictureScan } from "../search/catalog/backup-scans.ts";
 import { MOVER_DIRECTIONS, MOVER_WINDOWS, listKey, type MoverRow, type MoversSnapshot } from "../../shared/movers/types.ts";
 
 // Card pictures for the Movers lists: PKMNPrices first, TCGdex as the backup
@@ -156,7 +157,7 @@ function forgetOldChecks(document: ImageCacheDocument) {
 function pictureFor(row: MoverRow, entry: ImageEntry | undefined): string | null {
     const edition = rowEdition(row);
     const fits = (url: string | null | undefined, shows: string | undefined) => url && (!edition || shows === edition) ? url : null;
-    return verifiedPhoto(row) ?? fits(entry?.url, entry?.edition) ?? fits(entry?.backup?.url, entry?.backup?.edition);
+    return verifiedPhoto(row) ?? fits(entry?.url, entry?.edition) ?? fits(deadPictureScan(entry?.backup?.url ?? undefined)?.large ?? entry?.backup?.url, entry?.backup?.edition);
 }
 
 export async function resolveMoverImages(snapshot: MoversSnapshot, options: {
@@ -239,7 +240,7 @@ export async function resolveMoverImages(snapshot: MoversSnapshot, options: {
         }
     };
     // One accounted PKMNPrices scope per run; each lookup's worst case is one credit.
-    if (batch.length) await withProviderContext({ searchId, creditCap: cap }, run);
+    if (batch.length) await withProviderContext({ searchId, creditCap: cap, feature: "movers-pictures" }, run);
     await saving;
     // Cards PKMNPrices already answered, but whose rows still have no picture: TCGdex only.
     const rest = backupBatch.filter(id => !inBatch.has(id));

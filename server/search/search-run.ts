@@ -25,9 +25,11 @@ import { searchRecordings, type RecordedJob, type SearchRecording, type SearchRe
 import { currentTerms, reviewListing, refreshListingOffer, ListingReviewError, CONDITION_PHOTO_LIMIT } from "./listing-review.ts";
 import { createRoom } from "../lib/concurrency.ts";
 import { evaluateCurrentDeals } from "./deal-evaluation.ts";
+import { gradeStrongly } from "./strong-grade.ts";
 import { saveAskingPrices } from "./asking-prices.ts";
 import { admitSearchReview, loadSearchInventory, saveSearchInventory, saveSearchWorkPlan } from "./search-work-plan.ts";
 import { selectGradedOffers } from "./graded/run.ts";
+import { recentSales } from "./recent-sales.ts";
 import { runDealWorkflow, SEARCH_REVIEW_WORKERS, type WorkflowServices } from "./deal-workflow.ts";
 
 // The server runs the whole search: eBay retrieval, every AI review, the
@@ -78,9 +80,11 @@ export interface SearchRunDependencies {
     admit: typeof admitSearchReview;
     refresh: typeof refreshListingOffer;
     compare: typeof evaluateCurrentDeals;
+    regrade: typeof gradeStrongly;
     graded: typeof selectGradedOffers;
     inventory: typeof loadSearchInventory;
     asks: typeof saveAskingPrices;
+    sales: typeof recentSales;
     workers?: number;
     /** Internal benchmark dependency only. Never accept a window from a request. */
     reviewTimeMs?: number;
@@ -89,9 +93,11 @@ export interface SearchRunDependencies {
     replay?: () => ReplayMode;
     record?: () => boolean;
     speed?: () => number;
+    /** Told once about each run that ended with an outcome. */
+    finished?: (searchId: string, data: CardSearchResponse, outcome: WorkflowOutcome) => void;
 }
 const defaults: SearchRunDependencies = { search: searchCards, review: reviewListing, admit: admitSearchReview, refresh: refreshListingOffer,
-    compare: evaluateCurrentDeals, graded: selectGradedOffers, inventory: loadSearchInventory, asks: saveAskingPrices, workers: SEARCH_REVIEW_WORKERS,
+    compare: evaluateCurrentDeals, regrade: gradeStrongly, graded: selectGradedOffers, inventory: loadSearchInventory, asks: saveAskingPrices, sales: recentSales, workers: SEARCH_REVIEW_WORKERS,
     recordings: searchRecordings, replay: () => replayMode(), record: () => recordingEnabled(), speed: () => replaySpeed() };
 
 /** Photos that full checks may hold in memory at once, over all searches. Each is about half a megabyte and is held
@@ -173,6 +179,9 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
             },
             refresh: (listing, criteria, signal) => deps.refresh({ listingId: listing.id, searchId, criteria }, signal)
                 .catch(error => { signal.throwIfAborted(); return rethrow(offerFailure)(error); }),
+            // Both full-size photos stay in memory while the grade runs.
+            regrade: (listing, signal) => photoRoom(2, () => deps.regrade(searchId, listing.id, signal))
+                .catch(error => { signal.throwIfAborted(); throw reviewFailure(error); }),
             compare: async (criteria, listingIds, signal) => {
                 if (!listingIds.length) return null;
                 const compare = () => deps.compare({ searchId, criteria, listingIds }, signal);
@@ -249,11 +258,25 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
             ? `Recorded searches: ${[...new Set(saved)].join("; ")}.` : "Run searches with replay off to record them."}`);
     }
 
+    /** Beside the search, never in its way: the usual price of a slab once a checked copy settles its exact printing. */
+    function lookUpSales(run: Run, listingId: string | undefined, signal: AbortSignal) {
+        const review = listingId ? run.reviews[listingId]?.result : undefined;
+        if (!review || !run.criteria) return false;
+        void deps.sales(run.criteria, review, signal).catch(error => {
+            if (!signal.aborted) console.warn("Recent sales not shown", { searchId: run.searchId, error: error instanceof Error ? error.message : "UnknownError" });
+            return null;
+        }).then(sales => {
+            // The outcome is always a run's last event.
+            if (!run.done && !signal.aborted && run.events.at(-1)?.type !== "outcome") emit(run, { type: "sales", sales });
+        });
+        return true;
+    }
+
     async function execute(run: Run, job: SearchRunJob) {
         const signal = run.controller.signal;
         let incoming: AsyncIterable<CardSearchResponse> | undefined, retrieval: Promise<void> | undefined;
         let selected: PrintingGroup | undefined;
-        let restored = false;
+        let restored = false, salesAsked = false;
         let decideBroadening: ((needed: boolean) => void) | undefined;
         const replay = deps.replay!();
         const version = process.env.POKESCOUT_VERSION;
@@ -329,11 +352,14 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
             resolved: (group: PrintingGroup) => emit(run, { type: "resolved", group: { ...group,
                 card: referenceForChoice(group.card, group.criteria.edition, group.criteria.finish) } }),
             received: (data: CardSearchResponse) => { if (data !== run.data) emit(run, { type: "batch", data, criteria: run.criteria! }); },
-            preview: (evaluation: DealEvaluation | null) => emit(run, { type: "preview", evaluation }),
+            preview: (evaluation: DealEvaluation | null) => {
+                emit(run, { type: "preview", evaluation });
+                if (!salesAsked && run.criteria?.grader !== "raw") salesAsked = lookUpSales(run, evaluation?.recommendations[0]?.listingId, signal);
+            },
         };
         const outcome: WorkflowOutcome = await runDealWorkflow(run.data!, run.criteria!, services(run.searchId, restored), events, signal,
-            { seed: run.reviews, restored, selected, incoming, decideBroadening, workers: deps.workers, reviewTimeMs: deps.reviewTimeMs, audit(slots, skipped, timedOut, limited) {
-                Object.assign(run.metrics, { slots, skipped, timedOut, limited });
+            { seed: run.reviews, restored, selected, incoming, decideBroadening, workers: deps.workers, reviewTimeMs: deps.reviewTimeMs, audit(slots, skipped, timedOut, limited, lookedUp) {
+                Object.assign(run.metrics, { slots, skipped, timedOut, limited, lookedUp });
                 run.benchmark?.record("review-limits", () => ({ slots, skipped, timedOut, limited }));
             } }).finally(() => decideBroadening?.(false));
         await retrieval;
@@ -394,7 +420,7 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
             const finishTiming = startSearchTiming(searchId);
             const work = () => withAiUsageContext(deps.reviewTimeMs === undefined ? { searchId, buyNow: true } :
                 { searchId, learning: true, rawSearch: true }, () => execute(run, job));
-            run.finished = withProviderContext({ browseMode: "interactive-card-search", searchId }, () => run.benchmark ? run.benchmark.run(work) : work()).then(
+            run.finished = withProviderContext({ browseMode: "interactive-card-search", searchId, feature: "find" }, () => run.benchmark ? run.benchmark.run(work) : work()).then(
                 () => {},
                 error => {
                     if (controller.signal.aborted) emit(run, { type: "stopped" });
@@ -408,6 +434,7 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
                 run.done = true; run.listeners.clear(); workingRuns--;
                 if (!run.replaySource) void auditSearch(run).catch(() => {});
                 const last = run.events.at(-1);
+                if (last?.type === "outcome" && run.data && !run.replaySource) deps.finished?.(searchId, run.data, last.outcome);
                 // However the search ended, its checked copies are real asking prices. A stopped one checked too few.
                 if (!run.replaySource && deps.replay!() === "off" && last?.type === "outcome" && run.data)
                     void deps.asks(searchId, last.outcome, run.data).catch(() => console.error("The day's asking prices weren't saved"));

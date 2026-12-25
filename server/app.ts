@@ -18,8 +18,8 @@ import { assertSqlStorageReady, closeDatabase } from "./storage/index.ts";
 import { startHistoryArchive } from "./db/history.ts";
 import { startDatabase, stopDatabase } from "./db/index.ts";
 import { catalogLibrary } from "./db/catalog-images.ts";
-import { reportPhotoGap } from "./search/catalog-photo-gap.ts";
-import { shippingDestinationRoutes, withShippingDestination } from "./ebay/shipping-destination.ts";
+import { reportPhotoGap } from "./search/catalog/catalog-photo-gap.ts";
+import { requestDestination, shippingDestinationRoutes, withShippingDestination } from "./ebay/shipping-destination.ts";
 import { zipPlaceRoutes } from "./ebay/zip-places.ts";
 import { readSandboxBidding, readSniperQuote, sandboxBuyerId, sniperCapabilities, submitSandboxBid } from "./ebay/sniper.ts";
 import { createSnipes } from "./snipes/index.ts";
@@ -37,6 +37,10 @@ import { aiSpending } from "./ai/spending.ts";
 import { createBalanceStore } from "./accounts/balance.ts";
 import { createFavorites } from "./favorites.ts";
 import { replayMode, replayStatus, withReplayProviders } from "./lib/dev-replay.ts";
+import { findRecord } from "./history/record.ts";
+import { searchPicture } from "./search/catalog/past-picture.ts";
+import { historyRoutes } from "./history/routes.ts";
+import { pastSearches, remember } from "./history/store.ts";
 import { replayPlanner, searchRecordings } from "./search/search-recordings.ts";
 import { prepareCardSearch } from "./search/plan.ts";
 import { gradeHistoryRoutes } from "./grading/saved-grades.ts";
@@ -128,7 +132,7 @@ app.get("/api/dev/replay", async (_req, res) => {
 app.use("/api/shipping-destination", shippingDestinationRoutes());
 app.use("/api/zip", zipPlaceRoutes());
 app.use("/api", async (_req, res, next) => {
-    try { await withShippingDestination(next); }
+    try { await withShippingDestination(next, requestDestination(res)); }
     catch {
         res.status(503).json({ error: "Your shipping destination could not be read. Save your ZIP code in Settings.",
             code: "STORAGE_UNAVAILABLE", retryable: false, scope: "search" });
@@ -150,14 +154,17 @@ app.use(["/api/photo-grade", "/api/value", "/api/auctions", "/api/card-search"],
 });
 app.use("/api/photo-grade", photoGradeRoutes({ balance }));
 app.use("/api/my-grades", gradeHistoryRoutes());
-app.use("/api/value", valueRoutes());
+const history = pastSearches();
+app.use("/api/history", historyRoutes({ picture: searchPicture, searches: history }));
+app.use("/api/value", valueRoutes(undefined, history));
 // Biggest movers: reads the saved daily snapshot only; the scan runs on its own schedule (MOVERS_ENABLED).
 app.use("/api/movers", createMoversRouter());
 let moversSchedule: MoversSchedule | null = null;
 // Flip a card: administrators only, and only with FLIPS_ENABLED=true.
-app.use("/api/flips", accounts.requireAdmin, flipsRouter({ shutdownSignal: shutdown.signal }));
-app.use("/api/auctions", auctionsRouter({ access: searchAccess, shutdownSignal: shutdown.signal }));
-app.use("/api/card-search", cardSearchRoutes({ shutdownSignal: shutdown.signal, access: searchAccess, ...(replaying && { prepare: replayPlanner(prepareCardSearch) }) }));
+app.use("/api/flips", accounts.requireAdmin, flipsRouter({ shutdownSignal: shutdown.signal, history }));
+app.use("/api/auctions", auctionsRouter({ access: searchAccess, shutdownSignal: shutdown.signal, ...(!replaying && { history }) }));
+app.use("/api/card-search", cardSearchRoutes({ shutdownSignal: shutdown.signal, access: searchAccess,
+    run: { finished: (searchId, data, outcome) => { void balance.owner(searchId).then(owner => remember(history, owner, () => findRecord(searchId, data, outcome, new Date()))).catch(() => {}); } }, ...(replaying && { prepare: replayPlanner(prepareCardSearch) }) }));
 // The local Sandbox buyer grant is shared by the installation. Only admins manage it.
 app.delete("/api/sniper/:id", async (req, res, next) => {
     if ((await auctionSniper.list()).some(job => job.id === req.params.id && job.mode === "sandbox"))

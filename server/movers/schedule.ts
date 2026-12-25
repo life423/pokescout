@@ -25,7 +25,7 @@ export function moversKey(env: NodeJS.ProcessEnv = process.env): string | undefi
 
 export interface RunResult { saved: boolean; stop: ScanStop; requestsUsed: number; cards: number; images?: ImageRunCounts }
 export interface ImageOptions { cache?: ImageCache; lookup?: ImageLookup; label?: PhotoLabel; backup?: BackupLookup | null }
-import type { PhotoLabel } from "../search/catalog-photo-edition.ts";
+import type { PhotoLabel } from "../search/catalog/catalog-photo-edition.ts";
 import type { BackupLookup } from "./tcgdex-images.ts";
 
 /** Adds card pictures; a failure keeps the snapshot as it is. */
@@ -42,7 +42,10 @@ export async function runMoversScan(options: Omit<ScanOptions, "key"> & { key?: 
     const pool = candidates(result.cards);
     const time = now();
     // The whole scan, before the lists and the 31-day price line drop most of it.
-    await archive.save(centralDay(time), result.cards).catch(() => {});
+    // A failure still saves the lists, but it's logged: that day's sales counts can't be had again.
+    const day = centralDay(time);
+    try { console.info("movers-archive", JSON.stringify({ day, ...await archive.save(day, result.cards) })); }
+    catch (error) { console.error("movers-archive failed", { day, error: error instanceof Error ? error.message : "unknown" }); }
     let ranked: MoversSnapshot = { version: 1, generatedAt: time.toISOString(), source: "justtcg", lists: rankMovers(result.cards, undefined, pool), requestsUsed: result.requestsUsed };
     // The price line for card details; a history failure still saves the lists.
     try {

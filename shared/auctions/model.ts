@@ -7,6 +7,7 @@
 //   • the features one auction is described by, all from sales that ended before it.
 // Every model predicts the log of (ending price ÷ the card's sold value), so a coefficient means the
 // same thing on a $20 card and a $2,000 one.
+import { median } from "../median.ts";
 
 export type Vector = number[];
 export type Matrix = number[][];
@@ -164,10 +165,6 @@ const DAY = 86_400_000;
 /** Sales further back than this say nothing about one auction. */
 export const FEATURE_WINDOW_DAYS = 90;
 const HALF_LIFE_DAYS = 45;
-const median = (values: number[]) => {
-    const sorted = [...values].sort((a, b) => a - b), middle = Math.floor(sorted.length / 2);
-    return sorted.length % 2 ? sorted[middle]! : (sorted[middle - 1]! + sorted[middle]!) / 2;
-};
 function weightedMedian(items: { value: number; weight: number }[]): number {
     const sorted = [...items].sort((a, b) => a.value - b.value), total = sorted.reduce((sum, item) => sum + item.weight, 0);
     let running = 0;

@@ -1,4 +1,4 @@
-import { useId, useState, type CSSProperties } from "react";
+import { useId, useState, type CSSProperties, type ReactNode } from "react";
 import type { Cents } from "../../../../shared/calculators/costs.ts";
 import { meetsTargets, planned, purchaseCost, saleProceeds, type Flip } from "../../../../shared/calculators/flip.ts";
 import { isFlip, kindOf, type CardFlips, type FlipSettings } from "../../../../shared/calculators/market.ts";
@@ -9,7 +9,7 @@ import styles from "./Flips.module.css";
 const STEP = 50;
 
 /** One card: the most to pay, what it resells for, a price to try, where the money goes, and the copies for sale. */
-export function FlipCardView({ entry, settings, backLabel, onBack, onGoals }: { entry: CardFlips; settings: FlipSettings; backLabel?: string; onBack: () => void; onGoals: () => void }) {
+export function FlipCardView({ entry, settings, backLabel, onBack, costs }: { entry: CardFlips; settings: FlipSettings; backLabel?: string; onBack: () => void; /** The way to change the costs. */ costs: ReactNode }) {
     const { card } = entry;
     return <div>
         {backLabel && <button type="button" className={styles.crumb} onClick={onBack}><Icon name="back" size={18} />{backLabel}</button>}
@@ -18,13 +18,13 @@ export function FlipCardView({ entry, settings, backLabel, onBack, onGoals }: { 
                 <Art card={card} />
                 <div><h1 tabIndex={-1}>{card.name}</h1><p className={styles.sub}>{card.set} · {card.number} <Condition card={card} /></p></div>
             </section>
-            {card.resale ? <Calculator entry={entry} settings={settings} onGoals={onGoals} />
+            {card.resale ? <Calculator entry={entry} settings={settings} change={costs} />
                 : <section className={styles.panel}><h3>No resale price yet</h3><p className={styles.note}>Either too few have sold lately in this condition, or no copy is cheap enough today to be a flip.</p></section>}
         </div>
     </div>;
 }
 
-function Calculator({ entry, settings, onGoals }: { entry: CardFlips; settings: FlipSettings; onGoals: () => void }) {
+function Calculator({ entry, settings, change }: { entry: CardFlips; settings: FlipSettings; change: ReactNode }) {
     const { card, flips, limitCents, breakEvenCents, room } = entry, resale = card.resale!, { costs, targets } = settings;
     const first = flips[0], start = first ? planned(first).payCents + first.purchase.shippingCents + first.purchase.importCents : limitCents ?? 0;
     const [payCents, setPayCents] = useState<Cents>(start);
@@ -46,6 +46,7 @@ function Calculator({ entry, settings, onGoals }: { entry: CardFlips; settings: 
 
     const cheaper = first?.cheaperCopies ?? 0, silent = card.unstatedCopies ?? 0;
     const worth = flips.filter(isFlip), over = flips.filter(f => !isFlip(f));
+    const cheapest = over.length ? Math.min(...over.map(({ purchase }) => purchase.itemCents + purchase.shippingCents + purchase.importCents)) : null;
     return <>
         <section className={styles.panel} data-area="answers">
             <dl className={styles.answers}>
@@ -71,7 +72,7 @@ function Calculator({ entry, settings, onGoals }: { entry: CardFlips; settings: 
             </div>
             {typedCents === null && <p id={help} className={styles.fieldError}>Enter a price like 57.50.</p>}
             <div className={styles.slider} data-bare={!marks.length || undefined} style={{ "--limit": at(limitCents), "--even": at(breakEvenCents) } as CSSProperties}>
-                <input type="range" aria-label="Price to try" min={low} max={high} step={STEP} value={Math.min(high, Math.max(low, payCents))} aria-valuetext={dollars(payCents)} onChange={event => pick(Number(event.target.value))} />
+                <input type="range" name="price-to-try" aria-label="Price to try" min={low} max={high} step={STEP} value={Math.min(high, Math.max(low, payCents))} aria-valuetext={dollars(payCents)} onChange={event => pick(Number(event.target.value))} />
                 {limitCents !== null && <button type="button" className={styles.tick} data-mark="limit" onClick={() => pick(limitCents)}>Pay up to<b>{dollars(limitCents)}</b></button>}
                 {breakEvenCents !== null && <button type="button" className={styles.tick} data-mark="even" onClick={() => pick(breakEvenCents)}>No profit<b>{dollars(breakEvenCents)}</b></button>}
             </div>
@@ -86,31 +87,34 @@ function Calculator({ entry, settings, onGoals }: { entry: CardFlips; settings: 
                 <div><dt><i data-part="post" />Postage and packing</dt><dd>{exact(sale.shipOutCents)}</dd></div>
                 <div data-total><dt>{profitCents >= 0 && <i data-part="keep" />}{profitCents < 0 ? "You lose" : "You make"}</dt><dd>{exact(Math.abs(profitCents))}</dd></div>
             </dl>
-            <button type="button" className={styles.link} onClick={onGoals}><Icon name="sliders" size={18} />Change your costs</button>
+            {change}
         </section>
         <section className={styles.panel} data-area="copies">
-            <h3>{worth.length ? "Buy one now" : flips.length ? "For sale now" : "None for sale right now"}</h3>
+            <h3>{worth.length ? worth[0]!.verdict === "offer" ? "Make an offer" : "Buy one now" : flips.length ? "No copy worth buying right now" : "None for sale right now"}</h3>
             {worth.length > 0 && <Copies entry={entry} flips={worth} />}
-            {!flips.length && limitCents !== null && <p className={styles.note}>Worth buying if one is listed at {dollars(limitCents)} or less.</p>}
-            {over.length > 0 && <>
-                <p className={styles.note}>{over[0].verdict === "too-slow" ? `${worth.length ? "The rest would" : "These would"} likely take longer than ${wait(targets.sellWithinDays)} to resell.`
-                    : limitCents === null ? `No price makes ${dollars(targets.minProfitCents)} and ${wholePercent(targets.minReturn)} on this card.` : `${worth.length ? "The rest are" : "These are"} priced over ${dollars(limitCents)}.`}</p>
-                <Copies entry={entry} flips={over} quiet />
-            </>}
+            {!worth.length && limitCents !== null && over[0]?.verdict !== "too-slow" && <p className={styles.note}>Worth buying if one is listed at {dollars(limitCents)} or less.{cheapest !== null && ` The cheapest is ${dollars(cheapest)}.`}</p>}
+            {over.length > 0 && (worth.length > 0 || limitCents === null || over[0]!.verdict === "too-slow") && <p className={styles.note}>{leftOut(over, worth.length > 0, limitCents, targets)}</p>}
         </section>
     </>;
 }
 
-function Copies({ entry, flips, quiet = false }: { entry: CardFlips; flips: Flip[]; quiet?: boolean }) {
+/** Why the other copies aren't listed: they'd lose money, miss the goals or sit too long, so they get no link. */
+function leftOut(over: readonly Flip[], some: boolean, limitCents: Cents | null, { minProfitCents, minReturn, sellWithinDays }: FlipSettings["targets"]): string {
+    if (limitCents === null) return `No price makes ${dollars(minProfitCents)} and ${wholePercent(minReturn)} on this card.`;
+    const which = some ? `${over.length} more ${over.length === 1 ? "copy" : "copies"}` : over.length === 1 ? "The one copy for sale" : `The ${over.length} copies for sale`;
+    return over[0]!.verdict === "too-slow" ? `${which} would likely take longer than ${wait(sellWithinDays)} to resell.` : `${which} ${over.length === 1 ? "isn't" : "aren't"} worth buying at today's prices.`;
+}
+
+function Copies({ entry, flips }: { entry: CardFlips; flips: Flip[] }) {
     const { card } = entry;
-    return <ol className={styles.copies} data-quiet={quiet || undefined}>{flips.map((f, index) => {
+    return <ol className={styles.copies}>{flips.map((f, index) => {
         const { profitCents } = planned(f), offer = f.verdict === "offer", price = dollars(f.purchase.itemCents + f.purchase.shippingCents + f.purchase.importCents);
         return <li key={f.copy.itemId}>
             <Art card={card} />
             <p className={styles.who}><b>{price}{offer && <em>Offer {dollars(f.offer!.openCents)}</em>}</b>
                 <span>{card.condition.kind === "graded" ? `${card.condition.grader} ${card.condition.grade}` : card.condition.label}, {f.shippingAssumed ? "shipping estimated" : f.purchase.shippingCents ? "shipping included" : "free shipping"}</span></p>
-            <p className={styles.cell} data-profit><b>{signed(profitCents)}</b><small>{offer ? "at your offer" : profitCents < 0 ? "a loss" : "you make"}</small></p>
-            <EbayLink url={card.listings.find(listing => listing.itemId === f.copy.itemId)!.url} quiet={quiet || index > 0} label={`View the ${price} copy on eBay`} />
+            <p className={styles.cell} data-profit><b>{signed(profitCents)}</b><small>{offer ? "if they accept" : "you make"}</small></p>
+            <EbayLink url={card.listings.find(listing => listing.itemId === f.copy.itemId)!.url} quiet={index > 0} label={`View the ${price} copy on eBay`} />
         </li>;
     })}</ol>;
 }

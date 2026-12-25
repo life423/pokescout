@@ -4,6 +4,12 @@ export const rawConditionFilters = ["any", "mint-or-near-mint", "exclude-damaged
     "mint", "near-mint", "lightly-played", "moderately-played", "heavily-played", "damaged",
     "lightly-played-or-better", "moderately-played-or-better"] as const;
 export type RawConditionFilter = typeof rawConditionFilters[number];
+export const conditionNames: Record<RawConditionFilter, string> = {
+    any: "Any condition", "exclude-damaged": "Any but damaged", mint: "Mint", "near-mint": "Near mint",
+    "mint-or-near-mint": "Mint or near mint", "lightly-played": "Lightly played",
+    "moderately-played": "Moderately played", "heavily-played": "Heavily played", damaged: "Damaged",
+    "lightly-played-or-better": "Lightly played or better", "moderately-played-or-better": "Moderately played or better",
+};
 
 /** Apply to the final, wear-capped assessment, including on restored searches. */
 export function matchesRawCondition(filter: RawConditionFilter = "any", assessment?: {
@@ -71,6 +77,10 @@ export interface SearchListing {
     price: number | null;
     shipping: number | null;
     total: number | null;
+    /** eBay's delivery estimate to the shipping destination, as dates. Only a listing's own page gives it. */
+    arrives?: { from: string | null; to: string };
+    /** Days to send it back; 0 when the seller takes no returns. */
+    returnDays?: number;
     condition: string | null;
     seller: Seller | null;
     checkedAt: string;

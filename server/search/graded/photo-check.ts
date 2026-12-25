@@ -53,9 +53,10 @@ const norm = (value: string) => value.trim().toUpperCase().replace(/\s+/g, " ");
  * label read decides. Judged at decision time, so a saved misreading never sticks. */
 export function judgePhotoCheck(reading: PhotoCheckReading | null, criteria: Required<CardSearchRequest>, title = ""): PhotoCheck {
     if (!reading) return { plausible: true };
-    if (reading.holder === "raw") return { plausible: false, reason: "The lead photo shows an ungraded card." };
-    if (reading.holder === "not-a-card") return { plausible: false, reason: "The lead photo does not show a single card." };
     const claimed = titleClaimsSlab(title, criteria);
+    // A holder photographed at an angle or under glare can pass for a bare card or a group, so the same rule covers it.
+    if (!claimed && reading.holder === "raw") return { plausible: false, reason: "The lead photo shows an ungraded card." };
+    if (!claimed && reading.holder === "not-a-card") return { plausible: false, reason: "The lead photo does not show a single card." };
     if (!claimed && !unread(reading.grader) && norm(reading.grader) !== norm(criteria.grader))
         return { plausible: false, reason: `The label shows ${reading.grader.trim()}. You asked for ${criteria.grader}.` };
     // A qualifier ("9 OC") is left to the full label read; grade words ("EX 5", "MINT 9") are not qualifiers.
@@ -66,7 +67,8 @@ export function judgePhotoCheck(reading: PhotoCheckReading | null, criteria: Req
         return { plausible: false, reason: "The card in the photo is not printed in English." };
     if (reading.anniversaryLogo === "present" && !isAnniversarySet(plainText(criteria.set)))
         return { plausible: false, reason: "The card shows the Pikachu anniversary logo of a Celebrations reprint." };
-    if (!unread(reading.collectorNumber) && criteria.number && compareCardNumbers(reading.collectorNumber, criteria.number) === false)
+    const numbered = claimed && [...title.matchAll(/\b\d{1,3}\s*\/\s*\d{2,3}\b/g)].some(match => compareCardNumbers(match[0], criteria.number) === true);
+    if (!numbered && !unread(reading.collectorNumber) && criteria.number && compareCardNumbers(reading.collectorNumber, criteria.number) === false)
         return { plausible: false, reason: `The card is numbered ${reading.collectorNumber.trim()}. You asked for ${criteria.number}.` };
     return { plausible: true };
 }

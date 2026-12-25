@@ -1,0 +1,10 @@
+.box { position: relative; isolation: isolate; overflow: clip; margin-top: 28px; padding: 18px 28px 24px; border-radius: 20px; background: var(--layer-2); box-shadow: var(--elev-2);
+    scroll-margin-top: calc(var(--status-inset, 0px) + var(--space-4)); animation: open var(--dur-base) var(--ease-out); }
+@keyframes open { from { opacity: .4; transform: translateY(-8px); } }
+@media (prefers-reduced-motion: reduce) { .box { animation: none; } }
+.head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); margin-bottom: var(--space-3); }
+.head p { color: var(--text-muted); font-size: var(--text-xs); font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+.close { display: inline-flex; align-items: center; gap: var(--space-2); min-height: var(--tap); padding: 0 18px; border: 1px solid var(--border-control); border-radius: var(--radius-pill);
+    background: var(--surface); color: var(--text); font: inherit; font-size: var(--text-sm); font-weight: 650; white-space: nowrap; cursor: pointer; }
+.close span { font-size: 1.3em; line-height: 1; }
+.close:hover { background: var(--surface-hover); }

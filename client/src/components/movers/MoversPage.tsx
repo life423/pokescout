@@ -2,21 +2,18 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { entryState, pushEntry } from "../../back.ts";
 import type { MoverDirection, MoverRow, MoversResponse, MoverWindow } from "../../../../shared/movers/types.ts";
 import { fetchMovers, type MoversQuery } from "./api.ts";
-import { CHANGE_LABELS, cardName, detailText, dollarMoves, dollars, listEndText, money, percent, ruleText, salesFor, sinceText, sparkPoints, updatedText, WINDOW_LABELS } from "./format.ts";
+import { CHANGE_LABELS, cardName, dollarMoves, dollars, listEndText, money, ruleText, sinceText, updatedText, WINDOW_LABELS } from "./format.ts";
 import { CardDetails } from "./CardDetails.tsx";
+import { DirectionTabs, MoverCells, rowLabel } from "./parts.tsx";
 import { Picker } from "./Picker.tsx";
 import { FLOORS, loadQuery, saveQuery } from "./settings.ts";
 import { Thumb } from "./Thumb.tsx";
 import styles from "./MoversPage.module.css";
 
 const WINDOWS: MoverWindow[] = ["24h", "7d", "30d"];
-const UP_ARROW = "M6 2l5 8H1z", DOWN_ARROW = "M6 10L1 2h10z";
 
 type Load = { state: "loading" } | { state: "error" } | { state: "ready"; data: MoversResponse };
 
-function Arrow({ direction, size = 12 }: { direction: MoverDirection; size?: number }) {
-    return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 12 12"><path d={direction === "up" ? UP_ARROW : DOWN_ARROW} fill="currentColor" /></svg>;
-}
 function Chevron() {
     return <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round"><path d="m6 9 6 6 6-6" /></svg>;
 }
@@ -28,7 +25,6 @@ function Mark({ direction }: { direction: MoverDirection }) {
         </svg>
     </span>;
 }
-const DIRECTIONS = [{ value: "up" as const, label: "Gainers" }, { value: "down" as const, label: "Losers" }];
 const WINDOW_OPTIONS = WINDOWS.map(value => ({ value, label: WINDOW_LABELS[value] }));
 const FLOOR_OPTIONS = FLOORS.map(value => ({ value, label: `$${value} and up` }));
 
@@ -40,14 +36,6 @@ function urlWith(card: string | null): string {
     if (card) { params.set("view", "movers"); params.set("card", card); } else params.delete("card");
     const query = params.toString();
     return window.location.pathname + (query ? "?" + query : "") + window.location.hash;
-}
-
-function Spark({ values, className }: { values?: number[]; className: string }) {
-    const points = sparkPoints(values);
-    if (!points) return <span className={className} aria-hidden="true" />;
-    return <svg className={className} viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true">
-        <polyline points={points} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
-    </svg>;
 }
 
 export function MoversPage({ onCheckValue, onFindCard, load = fetchMovers }: {
@@ -124,12 +112,7 @@ export function MoversPage({ onCheckValue, onFindCard, load = fetchMovers }: {
     const change = CHANGE_LABELS[period];
     const title = direction === "up" ? "Biggest gainers" : "Biggest losers";
     /** Gainers or losers: always in view, at every width. */
-    const directionTabs = <div className={styles.segment} role="group" aria-label="Direction">
-        {DIRECTIONS.map(({ value, label }) => <button key={value} type="button" data-direction={value} aria-pressed={direction === value} onClick={() => setDirection(value)}>
-            <Arrow direction={value} size={10} />{label}
-        </button>)}
-    </div>;
-    const label = (row: MoverRow) => `${cardName(row)}, ${detailText(row)}: ${percent(row.changePct)}, ${money(row.previousPrice)} to ${money(row.price)}`;
+    const directionTabs = <DirectionTabs value={direction} onChange={setDirection} />;
 
     return <div className={styles.page} data-direction={direction}>
         {/* Tablet and desktop: a slim toolbar beside the title. */}
@@ -193,7 +176,7 @@ export function MoversPage({ onCheckValue, onFindCard, load = fetchMovers }: {
         </section>}
 
         {data && rows.length > 0 && <div className={styles.layout}>
-            <main className={styles.main}>
+            <div className={styles.main}>
                 <section className={styles.ranked} aria-label="Ranked list" data-spark={rows.some(row => row.spark?.length)}>
                     <div className={styles.rowHead} aria-hidden="true">
                         <span className={styles.rank}>#</span><span /><span>Card</span><span className={styles.colSpark}>30 days</span>
@@ -204,18 +187,8 @@ export function MoversPage({ onCheckValue, onFindCard, load = fetchMovers }: {
                         {shown.map((row, index) => { const key = cardKey(row), isOpen = key === openKey; return <li key={row.tcgplayerId + row.printing} data-open={isOpen || undefined}
                             onKeyDown={event => { if (isOpen && event.key === "Escape") { event.preventDefault(); closeDetails(); } }}>
                             <button type="button" className={styles.row} data-top={index < 3 ? index + 1 : undefined} data-card={key} data-selected={isOpen || undefined}
-                                aria-expanded={isOpen} aria-controls={isOpen ? `mover-${key}` : undefined} onClick={() => toggle(row)} aria-label={`No. ${index + 1}. ${label(row)}`}>
-                                <span className={styles.rank}>{index + 1}</span>
-                                <Thumb className={styles.thumb} row={row} />
-                                <span className={styles.cardText}>
-                                    <strong title={cardName(row)}>{cardName(row)}</strong>
-                                    <span className={styles.muted} title={detailText(row)}>{detailText(row)}</span>
-                                </span>
-                                <Spark values={row.spark} className={styles.colSpark} />
-                                <span className={styles.colPrice}>{money(row.price)}<span className={styles.phoneUsd}> {dollars(row.changeUsd)}</span></span>
-                                <strong className={styles.colPct}><Arrow direction={direction} size={10} />{percent(row.changePct)}</strong>
-                                <span className={styles.colUsd}>{dollars(row.changeUsd)}</span>
-                                <span className={styles.colSales}>{salesFor(row, period)}</span>
+                                aria-expanded={isOpen} aria-controls={isOpen ? `mover-${key}` : undefined} onClick={() => toggle(row)} aria-label={rowLabel(row, index + 1)}>
+                                <MoverCells row={row} place={index + 1} direction={direction} window={period} />
                             </button>
                             {isOpen && <CardDetails key={key} id={`mover-${key}`} row={row} listWindow={period} generatedAt={data.generatedAt} onClose={() => closeDetails()}
                                 onCheckValue={onCheckValue} onBuy={onFindCard} />}
@@ -224,7 +197,7 @@ export function MoversPage({ onCheckValue, onFindCard, load = fetchMovers }: {
                     {!showAll && rows.length > 50 && <button type="button" className={styles.more} onClick={() => setShowAll(true)}>Show 51 to {Math.min(100, rows.length)}</button>}
                     {rows.length < 100 && rows.length === shown.length && <p className={styles.listEnd}>{listEndText(rows.length, direction, period, minPrice)}</p>}
                 </section>
-            </main>
+            </div>
 
             <aside className={styles.rail} aria-label="Biggest dollar moves">
                 <section className={styles.railPanel}>

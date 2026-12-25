@@ -5,9 +5,9 @@ import { ebayBudgetFailure } from "../ebay/daily-budget.ts";
 import { StorageUnavailableError } from "../storage/config.ts";
 import { searchCards, SearchInputError, getSearchListingDetails } from "./card-search.ts";
 import { prepareCardSearch } from "./plan.ts";
-import { cardPeek } from "./card-peek.ts";
-import { cardSets, setPictures } from "./card-sets.ts";
-import { setCards, suggestWords } from "./suggest.ts";
+import { cardPeek } from "./catalog/card-peek.ts";
+import { cardSets, setPictures } from "./catalog/card-sets.ts";
+import { setCards, suggestWords } from "./catalog/suggest.ts";
 import { rateLimit } from "../lib/hardening.ts";
 import { SearchInterpretationError } from "./interpret.ts";
 import { aiSpending, aiSpendingFailure, SearchCostLimitError } from "../ai/spending.ts";
@@ -63,7 +63,7 @@ export function cardSearchRoutes({ shutdownSignal, followMs = FOLLOW_MS, search 
             res.status(signal.aborted ? 504 : invalid ? 400 : (budget?.reason === "QUOTA" || ebayRateLimited(error)) ? 429 : 503).json({ error: signal.aborted
                 ? "This analysis took too long. Your saved listing review is retained."
                 : invalid ? error.message : ebayRateLimited(error) ? rateLimitMessage : guard ? "Analysis is paused by the app’s spending controls. Your saved results are retained."
-                : budget ? budget.message : "The card answer could not finish. Your review is unchanged. Try again shortly." });
+                : budget ? budget.message : "The answer didn't load. Try again in a moment." });
         } finally { req.off("aborted", abort); res.off("close", abort); }
     });
     router.post("/details", async (req, res) => {
@@ -131,7 +131,7 @@ export function cardSearchRoutes({ shutdownSignal, followMs = FOLLOW_MS, search 
             const permit = access ? await access.prepare(req, res, input) : randomUUID();
             if (typeof permit !== "string") { res.status(permit.status).json(permit.body); return; }
             signal.throwIfAborted();
-            const result = await waitForRoute(signal, () => withProviderContext({ searchId: permit },
+            const result = await waitForRoute(signal, () => withProviderContext({ searchId: permit, feature: "find" },
                 () => withAiUsageContext({ searchId: permit }, () => prepare(req.body, signal, photoDeadline))));
             if (!res.destroyed) res.json({ ...result, ...(access && { preparationId: permit }) });
         }

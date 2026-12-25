@@ -4,9 +4,9 @@ import type { AddressInfo } from "node:net";
 import test from "node:test";
 import express from "express";
 import type { CardPrinting } from "../../shared/card-sets.ts";
-import type { SetInfo } from "../../server/search/card-sets.ts";
+import type { SetInfo } from "../../server/search/catalog/card-sets.ts";
 import { cardSearchRoutes } from "../../server/search/routes.ts";
-import { createSetCards, createSetContents, createSuggestions } from "../../server/search/suggest.ts";
+import { createSetCards, createSetContents, createSuggestions } from "../../server/search/catalog/suggest.ts";
 
 const SETS: SetInfo[] = [{ id: "base1", name: "Base Set", year: 1999, cardCount: { official: 102, total: 102 } }, { id: "base4", name: "Base Set 2", year: 2000, cardCount: { official: 130, total: 130 } },
     { id: "ecard1", name: "Expedition Base Set", year: 2002, cardCount: { official: 165, total: 165 } }, { id: "ecard2", name: "Aquapolis", year: 2003, cardCount: { official: 147, total: 186 } }];

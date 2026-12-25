@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { analysisSize, assessShot, faceChange, headline, sidesOnGuide, toLuma, DEFAULT_INSET, ANALYSIS_LONG_SIDE } from "../../shared/scanner/quality.ts";
+import { analysisSize, assessShot, faceChange, headline, sidesOnGuide, toLuma, DEFAULT_INSET, ANALYSIS_LONG_SIDE, issueText } from "../../shared/scanner/quality.ts";
 import { frame, onGuide, WIDTH, HEIGHT } from "./fixtures.ts";
 import { likelySamePrint } from "../../shared/scanner/face-match.ts";
 
@@ -216,4 +216,15 @@ test("scanner quality: an uploaded photo skips the framing check", () => {
     const report = assessShot(frame({ card: { left: 45, top: 60, right: 95, bottom: 130 } }), { kind: "front", holder: "none", checkFraming: false });
     assert.equal(report.metrics.sidesFound, null);
     assert.ok(!report.issues.includes("off-frame"));
+});
+
+test("scanner quality: a side lamp may be dim and shine on the card, but not black or blurry", () => {
+    const shine = { left: 30, top: 40, right: 60, bottom: 90 };
+    assert.ok(assessShot(frame({ glare: shine }), { kind: "front", holder: "none" }).issues.includes("glare"));
+    assert.equal(assessShot(frame({ glare: shine }), { kind: "lamp-left", holder: "none" }).verdict, "good");
+    const dim = frame({ light: .2, background: 0 });
+    assert.ok(assessShot(dim, { kind: "front", holder: "none" }).issues.includes("too-dark"));
+    assert.ok(!assessShot(dim, { kind: "lamp-right", holder: "none" }).issues.includes("too-dark"));
+    assert.ok(assessShot(frame({ light: .05 }), { kind: "lamp-right", holder: "none" }).issues.includes("too-dark"));
+    assert.match(issueText("lamp-left", "too-dark"), /lamp/);
 });

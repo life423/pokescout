@@ -17,7 +17,7 @@ import { runDealSelectionStructured, STRONGER_VERIFY } from "../ai/text.ts";
 import { aiSpendingFailure, SearchCostLimitError } from "../ai/spending.ts";
 import { withAiUsageContext } from "../ai/usage-context.ts";
 import { ambiguousGalleryIds, getCurrentOfferDetails, getFinalistDetails, OFFER_QUOTE_MAX_AGE_MS, SUMMARY_MAX_AGE_MS, searchSummaryDetails, type ListingDetails } from "../ebay/listings.ts";
-import { unresolvedEdgeMark, sellerDisclosesSevereDamage, listedAsDamaged, sellerDisclosesDamagedCondition, sellerDisclosesCardCrease, sellerDisclosesCardPeel, sellerDisclosesCardTape, sellerDisclosesCardInk, sellerDisclosesMintConflict } from "../ebay/card-damage.ts";
+import { sellerWordsAllow } from "./strong-grade.ts";
 import { observedCrease, unresolvedPhotoFold } from "./listing-condition.ts";
 import { pickWording } from "./pick-wording.ts";
 import { replayIgnoresCacheAge, replaySavedAiOnly } from "../lib/dev-replay.ts";
@@ -35,8 +35,8 @@ import { photographedEdition } from "./listing-printing.ts";
 import { createListingReviewer, currentTerms } from "./listing-review.ts";
 import { inspectDetails, inspectDetailsForReview, parseCardSearch, SearchInputError } from "./card-search.ts";
 import { listingSourceFingerprint } from "./listing-source.ts";
-import { resolvePkmnPricesCatalog } from "./pkmnprices-catalog.ts";
-import { DEFAULT_VARIANT, pricedPrinting, type PricedPrinting } from "./priced-printing.ts";
+import { resolvePkmnPricesCatalog } from "./catalog/pkmnprices-catalog.ts";
+import { DEFAULT_VARIANT, pricedPrinting, type PricedPrinting } from "./catalog/priced-printing.ts";
 import { pkmnPricesGet } from "../pricing/pkmnprices.ts";
 import { PriceResearchBudgetError, withPriceResearchSignal } from "../pricing/research-budget.ts";
 
@@ -132,26 +132,10 @@ export function recommendable(review: ListingReview): boolean {
  * The auctions search (server/auctions) shows an auction only when it passes these too. */
 export function passesPhotoChecks(details: ListingDetails, review: ListingReview, criteria: Required<CardSearchRequest>, now: number): boolean {
     if (criteria.grader === "raw") {
-        if (!recommendable(review) || unresolvedEdgeMark(review, details.title, details.cardCondition)) return false;
-        // Check the held title before choosing, and repeat on the fresh
-        // finalist details. Seller wording never becomes a photo grade.
-        if ((listedAsDamaged(details.title, details.cardCondition) || sellerDisclosesDamagedCondition(details.conditionNotes))
-            && review.conditionAssessment?.condition !== "damaged") return false;
-        const notes = [details.title, ...details.conditionNotes];
-        // Check both the held title and the full seller disclosure on refresh.
-        // A seller statement can veto an optimistic reading, never set a grade.
         const assessment = review.conditionAssessment;
-        if (assessment?.condition === "near-mint" || assessment?.condition === "mint") {
-            if (sellerDisclosesMintConflict(notes)) return false;
-            // Two flat views cannot resolve a large discrepancy with a
-            // specific seller disclosure. Withhold the claim, never regrade.
-            if (review.photos.length <= 2 && /\b(?:MP|HP|(?:moderately|heavily)[ -]played)\s*$/i.test(details.title) &&
-                !/\b(?:no|not|or|to|NM|LP|lightly played)\b|\d\s*HP\s*$|\//i.test(details.title.replace(/\d+\s*\/\s*\d+/g, ""))) return false;
-        }
-        const crease = assessment?.findings.some(observedCrease);
-        if ((crease || sellerDisclosesCardCrease(notes)) &&
-            (!crease || (assessment?.grade ?? 10) > 3 || (assessment?.cgcGrade ?? 10) > 3)) return false;
-        if (sellerDisclosesSevereDamage(notes) || sellerDisclosesCardTape(notes) || sellerDisclosesCardPeel(notes) || sellerDisclosesCardInk(notes)) return false;
+        if (!recommendable(review) || assessment?.findings.some(observedCrease) && ((assessment.grade ?? 10) > 3 || (assessment.cgcGrade ?? 10) > 3)) return false;
+        // Check the held title before choosing, and the full seller disclosure on the fresh finalist details.
+        if (!sellerWordsAllow(details, review)) return false;
     }
     if (!supportedReview(review, criteria, true) || details.id !== review.listingId) return false;
     const checked = inspectDetailsForReview(details, criteria, now, review.resolvedIdentity, photosShowNoStamp(review.printingAssessment, review.photos));
@@ -175,9 +159,11 @@ export function current(candidate: Candidate, criteria: Required<CardSearchReque
 }
 const dollars = (value: number) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(value);
 function qualityLabel(candidate: Candidate): string {
-    return `${rawGradeLabel(candidate)} ${candidate.review.conditionAssessment!.grade}/10 · ${candidate.review.conditionAssessment!.condition!.replace(/-/g, " ")}`;
+    return `our photo grade ${rawGradeText(candidate)}, ${candidate.review.conditionAssessment!.condition!.replace(/-/g, " ")}`;
 }
-const rawGradeLabel = (candidate: Candidate) => Object.hasOwn(candidate.review.conditionAssessment ?? {}, "cgcGrade") ? "estimated PSA grade" : "estimated grade";
+const gradeAndPrice = (candidate: Candidate, total: number) => `Our photo grade is ${rawGradeText(candidate)}, ${candidate.review.conditionAssessment!.condition!.replace(/-/g, " ")}, at ${dollars(total)} delivered.`;
+/** "PSA 8". Older saved checks gave one grade out of 10 for no company. Always said with "our photo grade": PSA never saw the card. */
+const rawGradeText = (candidate: Candidate) => { const { grade } = candidate.review.conditionAssessment!; return Object.hasOwn(candidate.review.conditionAssessment!, "cgcGrade") ? `PSA ${grade}` : `${grade}/10`; };
 const cgcGradeOf = (candidate: Candidate): number | null => {
     const grade = candidate.review.conditionAssessment?.cgcGrade;
     return typeof grade === "number" && grade >= 1 && grade <= 10 && Number.isInteger(grade * 2) ? grade : null;
@@ -316,15 +302,15 @@ function buyingAdvantage(candidate: Candidate, comparison: Candidate, findingInd
     const lessWear = grade === otherGrade && sameCondition && finding && finding.severity !== "unassessable" &&
         comparison.review.conditionAssessment?.findings.some(other => other.area === finding.area && other.severity !== "unassessable" && severity[finding.severity] < severity[other.severity]);
     const reference = `another reviewed copy (${qualityLabel(comparison)}, ${dollars(otherTotal)} delivered)`;
-    const gradeLabel = rawGradeLabel(candidate);
+    const ours = rawGradeText(candidate), theirs = rawGradeText(comparison);
     const gradeTradeoff = cgc !== null && otherCgc !== null && cgc < otherCgc
-        ? `, with a lower estimated CGC grade (${cgc}/10 versus ${otherCgc}/10)` : "";
-    const cgcTradeoff = grade < otherGrade ? `, with a lower ${gradeLabel} (${grade}/10 versus ${otherGrade}/10)` : "";
-    const quality = grade > otherGrade ? `A higher ${gradeLabel} (${grade}/10 versus ${otherGrade}/10)${gradeTradeoff}`
-        : higherCgc ? `A higher estimated CGC grade (${cgc}/10 versus ${otherCgc}/10)${cgcTradeoff}` : higherCondition
+        ? `, but lower for CGC (${cgc} versus ${otherCgc})` : "";
+    const cgcTradeoff = grade < otherGrade ? `, but lower for PSA (${grade} versus ${otherGrade})` : "";
+    const quality = grade > otherGrade ? `Our photo grade is higher (${ours} versus ${theirs})${gradeTradeoff}`
+        : higherCgc ? `Our photo grade is higher (CGC ${cgc} versus CGC ${otherCgc})${cgcTradeoff}` : higherCondition
         ? `A better assessed condition (${condition.replace(/-/g, " ")} versus ${otherCondition!.replace(/-/g, " ")})`
-        : lessWear ? `${finding!.area === "centering" ? "Better supported centering" : `Less visible ${{ edges: "edge", corners: "corner", front: "front", back: "back", surface: "surface" }[finding!.area]} wear`} at the same ${gradeLabel} (${grade}/10)`
-        : grade === otherGrade && sameCondition ? `The same ${gradeLabel} (${grade}/10)` : null;
+        : lessWear ? `${finding!.area === "centering" ? "Better supported centering" : `Less visible ${{ edges: "edge", corners: "corner", front: "front", back: "back", surface: "surface" }[finding!.area]} wear`} at the same photo grade (${ours})`
+        : grade === otherGrade && sameCondition ? `The same photo grade (${ours})` : null;
     const improvement = grade > otherGrade || higherCgc || higherCondition || lessWear;
     if (total > otherTotal && !improvement || total === otherTotal && !improvement && !(grade === otherGrade && sameCondition))
         throw new DealEvaluationError("The saved comparison did not explain a supported buying advantage.");
@@ -359,7 +345,7 @@ function recommendations(value: unknown, candidates: Candidate[], criteria: Requ
             if (!candidate) throw new DealEvaluationError("The saved offer comparison named an unreviewed listing.");
             const total = candidate.review.refreshedTerms!.total!;
             const visible = citedCondition(candidate, pick.findingIndex);
-            let reason = `${visible.text}. ${qualityLabel(candidate)} at ${dollars(total)} delivered.`;
+            let reason = `${visible.text}. ${gradeAndPrice(candidate, total)}`;
             if (candidates.length === 1) reason += " The only fully reviewed option in this search.";
             const comparison = candidates.find(row => row.details.id === pick.comparisonListingId && row.details.id !== candidate.details.id);
             if (comparison && (!picks.length || pick.reasonCode !== "quality-for-price")) {
@@ -405,7 +391,7 @@ function recommendations(value: unknown, candidates: Candidate[], criteria: Requ
         placed.add(candidate.details.id);
         const total = candidate.review.refreshedTerms!.total!;
         ordered.push(selected.get(candidate.details.id) ?? { listingId: candidate.details.id, label: "good-deal",
-            reason: `${citedCondition(candidate, null).text}. ${qualityLabel(candidate)} at ${dollars(total)} delivered.`,
+            reason: `${citedCondition(candidate, null).text}. ${gradeAndPrice(candidate, total)}`,
             sourceFingerprint: candidate.review.sourceFingerprint!, total });
     };
     // Check the costliest replaceable alternative first, even if the model
@@ -458,7 +444,7 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
     return async (value: unknown, signal?: AbortSignal): Promise<DealEvaluation> => {
         const { searchId, criteria, listingIds } = input(value);
         signal?.throwIfAborted();
-        return withShippingDestination(() => withProviderContext({ searchId }, () => withAiUsageContext({ searchId, rawSearch: criteria.grader === "raw" }, async () => {
+        return withShippingDestination(() => withProviderContext({ searchId, feature: "find" }, () => withAiUsageContext({ searchId, rawSearch: criteria.grader === "raw" }, async () => {
             await deps.ready(); signal?.throwIfAborted();
             const destination = deps.destination(), now = deps.now();
             let cursor = 0, failure: unknown;
@@ -802,7 +788,7 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                     const candidate = pool.find(row => row.details.id === pick.listingId)!;
                     return { listingId: pick.listingId, sellerCondition: pick.sellerCondition, sourceFingerprint: pick.sourceFingerprint, total: pick.total,
                         label: index === 0 ? "best-overall" : "good-deal",
-                        reason: `${citedCondition(candidate, null).text}. ${qualityLabel(candidate)} at ${dollars(pick.total)} delivered.` };
+                        reason: `${citedCondition(candidate, null).text}. ${gradeAndPrice(candidate, pick.total)}` };
                 });
             // Compare against the actual winner, after withdrawals, verification and backfills.
             const winner = result.recommendations[0];

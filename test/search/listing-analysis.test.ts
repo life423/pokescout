@@ -1,3 +1,4 @@
+import { DEFAULT_SHIPPING_ZIP } from "../../shared/shipping-zip.ts";
 import { withAiUsageContext } from "../../server/ai/usage-context.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -26,7 +27,7 @@ const createListingReviewer: typeof createRealListingReviewer = (overrides = {})
     } }) });
 const createOfferRefresher: typeof createRealOfferRefresher = (overrides = {}) => createRealOfferRefresher({ readSaved: async () => null, save: async (_search, _criteria, review) => review, ...overrides });
 const details: ListingDetails = { id: "v1|120000000002|0", title: "1999 Mewtwo 10/102 Base Set Unlimited Holo", url: "https://www.ebay.com/itm/120000000002",
-    images: urls.slice(0, 3), price: 25, shipping: 4, shippingDestination: null, buyingOption: "FIXED_PRICE", bids: 0, endTime: null,
+    images: urls.slice(0, 3), price: 25, shipping: 4, shippingDestination: DEFAULT_SHIPPING_ZIP, buyingOption: "FIXED_PRICE", bids: 0, endTime: null,
     seller: { username: "fixture", feedbackPercentage: 99.9, feedbackScore: 100 }, condition: "Ungraded", cardCondition: null, conditionNotes: [], availability: "ACTIVE",
     aspects: { "Card Name": "Mewtwo", "Card Number": "10/102", Set: "Base Set", "Year Manufactured": "1999" } };
 const input = { listingId: details.id, searchId: "a23e726a-0323-442a-bd36-e57d5bed6015", criteria: { name: "Mewtwo", number: "10/102", set: "Base Set", year: 1999, finish: "holo", edition: "unlimited", condition: "near-mint" } };

@@ -148,6 +148,38 @@ export interface CardValue {
 /** TCGplayer's side alone, which comes back at once while the eBay sales are read. */
 export interface CardPrices { printing: CardPrinting; tcgplayer: ConditionPrice[] }
 
+/** Real cards stay inside these: a condition costs at most four times the next one down (half as much again for each condition
+ * between), and never two and a half times a better one. In a year of prices for 46 cards nothing real went past them. */
+const MOST_OVER_WORSE = 4, MORE_PER_STEP = 1.5, MOST_OVER_BETTER = 2.5;
+/** What each condition usually costs, as a share of Near Mint's price. */
+const USUAL_SHARE: Record<ConditionCode, number> = { NM: 1, LP: .68, MP: .52, HP: .38, DMG: .29 };
+/** eBay's own sales overrule a market price this many times theirs, once enough copies have sold to say so. */
+const MOST_OVER_SALES = 3, SALES_TO_JUDGE = 3, DOLLARS_TO_JUDGE = 20;
+
+/** The conditions whose market price looks wrong: a condition nobody lists can hold a price many times off. As few as possible
+ * are marked for the rest to agree with each other. When it could be either, three or more left keep the usual steps between
+ * conditions best; of two, the dearer is marked, since a stray listing is usually too high. `sold` is what copies in each condition sold for on eBay, which also catches a price with nothing to compare it to. */
+export function wrongPrices(prices: readonly { condition: ConditionCode; price: number }[], sold: readonly Pick<ConditionEstimate, "condition" | "price" | "salesUsed">[] = []): ConditionCode[] {
+    const overSales = prices.filter(({ condition, price }) => sold.some(row => row.condition === condition && row.price !== null && row.salesUsed >= SALES_TO_JUDGE
+        && price > MOST_OVER_SALES * row.price && price - row.price >= DOLLARS_TO_JUDGE)).map(row => row.condition);
+    const left = CONDITION_ORDER.flatMap((condition, step) => overSales.includes(condition) ? [] : prices.filter(row => row.condition === condition).map(row => ({ ...row, step })));
+    const agree = (rows: typeof left) => rows.every((better, index) => rows.slice(index + 1).every(worse =>
+        better.price <= worse.price * MOST_OVER_WORSE * MORE_PER_STEP ** (worse.step - better.step - 1) && worse.price <= better.price * MOST_OVER_BETTER));
+    /** Lower is better: how unevenly the prices follow the usual steps, or for one or two just what they add up to. */
+    const doubt = (rows: typeof left) => {
+        if (rows.length < 3) return rows.reduce((sum, row) => sum + row.price, 0);
+        const levels = rows.map(row => Math.log(row.price / USUAL_SHARE[row.condition]));
+        return Math.max(...levels) - Math.min(...levels);
+    };
+    let kept: typeof left = [];
+    // At most five conditions, so every way of keeping some of them is quick to try.
+    for (let choice = 1; choice < 2 ** left.length; choice++) {
+        const rows = left.filter((_, index) => choice & 1 << index);
+        if ((rows.length > kept.length || rows.length === kept.length && doubt(rows) < doubt(kept)) && agree(rows)) kept = rows;
+    }
+    return CONDITION_ORDER.filter(condition => prices.some(row => row.condition === condition) && !kept.some(row => row.condition === condition));
+}
+
 /** TCGplayer's prices weighted by a condition mix: "any condition" compared like for like. Null without the prices to do it. */
 export function mixedPrice(prices: readonly { condition: ConditionCode; price: number }[], mix: Partial<Record<ConditionCode, number>>): number | null {
     const entries = Object.entries(mix).filter(([, share]) => (share ?? 0) > 0) as [ConditionCode, number][];

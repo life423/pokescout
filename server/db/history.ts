@@ -34,13 +34,13 @@ DECLARE @status int;
 EXEC @status=sys.sp_getapplock @Resource='observation_writes', @LockMode='Exclusive', @LockOwner='Transaction', @LockTimeout=5000;
 IF @status < 0 THROW 51001, 'Observation writer busy', 1;`;
 
-/** Moves one page of one day. Returns how many rows moved; 0 means nothing is old enough. */
-export async function archivePage(pool: sql.ConnectionPool, files: PrivateFiles, table: HistoryTable, before: Date, page = PAGE): Promise<number> {
+/** Moves one page of one day, starting at `from`. Returns how many rows moved, 0 when nothing is old enough, and the time to go on from. */
+export async function archivePage(pool: sql.ConnectionPool, files: PrivateFiles, table: HistoryTable, before: Date, page = PAGE, from = "2000-01-01"): Promise<{ moved: number; until: string }> {
     if (!tables.includes(table)) throw Error("Unknown history table.");
-    const { recordset } = await pool.request().input("before", sql.DateTime2(3), before).input("page", sql.Int, page).query<HistoryRow>(`
-        SELECT TOP (@page) row_key, CONVERT(varchar(33),recorded_at,126) recorded_at, search_id, item_id, seller_key, payload
-        FROM dbo.${table} WHERE recorded_at < @before ORDER BY recorded_at, row_key`);
-    if (!recordset.length) return 0;
+    const { recordset } = await pool.request().input("before", sql.DateTime2(3), before).input("from", sql.VarChar(33), from).input("page", sql.Int, page).query<HistoryRow>(`
+        SELECT TOP (@page) WITH TIES row_key, CONVERT(varchar(33),recorded_at,126) recorded_at, search_id, item_id, seller_key, payload
+        FROM dbo.${table} t WHERE t.recorded_at >= CONVERT(datetime2(3),@from) AND t.recorded_at < @before ORDER BY t.recorded_at`); // Not the text copy: that would sort the whole table for each page.
+    if (!recordset.length) return { moved: 0, until: from };
     const day = recordset[0]!.recorded_at.slice(0, 10);
     const rows = recordset.filter(row => row.recorded_at.startsWith(day));
     const bytes = await encodeHistory(rows), hash = sha(bytes);
@@ -69,7 +69,7 @@ export async function archivePage(pool: sql.ConnectionPool, files: PrivateFiles,
         UPDATE dbo.history_files SET ready=1 WHERE path=@path AND sha=@sha;
         IF @@ROWCOUNT <> 1 THROW 51003, 'History file changed while being saved', 1;
         COMMIT;`);
-    return rows.length;
+    return { moved: rows.length, until: rows.at(-1)!.recorded_at };
 }
 
 /** Removes sellers from saved files. Throws when a file can't be cleaned, so the deletion request is retried. */
@@ -112,9 +112,10 @@ export async function archiveHistory(pool: sql.ConnectionPool, files: PrivateFil
     const moved: Partial<Record<HistoryTable, number>> = {};
     for (const table of tables) {
         const before = new Date(now - HISTORY_DAYS[table] * keep * DAY_MS);
-        for (let count = 1; count && !signal?.aborted;) {
-            count = await archivePage(pool, files, table, before, page);
-            if (count) { moved[table] = (moved[table] ?? 0) + count; await new Promise(resolve => setTimeout(resolve, pauseMs)); }
+        // Going on from the last page skips the rows just deleted, which SQL Server clears away a little later.
+        for (let last = { moved: 1, until: "2000-01-01" }; last.moved && !signal?.aborted;) {
+            last = await archivePage(pool, files, table, before, page, last.until);
+            if (last.moved) { moved[table] = (moved[table] ?? 0) + last.moved; await new Promise(resolve => setTimeout(resolve, pauseMs)); }
         }
     }
     return moved;

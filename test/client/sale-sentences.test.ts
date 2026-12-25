@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { paceSentence, saleSample, typeSentence } from "../../client/src/components/sale-sentences.ts";
+import { dotSentence, paceSentence, saleSample, typeSentence } from "../../client/src/components/value/sale-sentences.ts";
 import { centralDay } from "../../client/src/central-day.ts";
 import type { CheckedSale, SaleType } from "../../shared/market-value.ts";
 
@@ -14,9 +14,15 @@ test("auctions and Buy It Now are compared only with five of each; an accepted o
     assert.equal(typeSentence([...sales("auction", 40, 5), ...sales("fixed_price", 50, 3), ...sales("best_offer_accepted", 50, 2)], TODAY), "Auctions sell for about $10 less than Buy It Now.");
     assert.equal(typeSentence([...sales("auction", 60, 5), ...sales("fixed_price", 55.5, 5)], TODAY), "Auctions sell for about $4.50 more than Buy It Now.");
     assert.equal(typeSentence([...sales("auction", 50, 5), ...sales("fixed_price", 51, 5)], TODAY), "Auctions and Buy It Now sell for about the same.");
-    assert.equal(typeSentence([...sales("auction", 40, 1), ...sales("fixed_price", 50, 9), ...sales(null, 50, 9)], TODAY), "Only 1 auction sale so far. A line needs 5.");
-    assert.equal(typeSentence([...sales("auction", 40, 2), ...sales("fixed_price", 50, 4)], TODAY), "Only 2 auction sales and 4 Buy It Now sales so far. A line needs 5.");
-    assert.equal(typeSentence(sales("fixed_price", 50, 4), TODAY), "No auction sales and only 4 Buy It Now sales so far. A line needs 5.");
+    assert.equal(typeSentence([...sales("auction", 40, 4), ...sales("fixed_price", 50, 9), ...sales(null, 50, 9)], TODAY), "");
+});
+
+test("the dots are named by how the sales were made, and a kind with none in the range says so", () => {
+    assert.equal(dotSentence({ auction: 4, fixed: null }, "90 days"), "Each dot is one auction sale.");
+    assert.equal(dotSentence({ auction: 1, fixed: 3 }, "90 days"), "Each dot is one auction or Buy It Now sale.");
+    assert.equal(dotSentence({ auction: 0, fixed: null }, "30 days"), "No auction sales in the last 30 days.");
+    assert.equal(dotSentence({ auction: 2, fixed: 0 }, "year"), "Each dot is one auction sale. No Buy It Now sales in the last year.");
+    assert.equal(dotSentence({ auction: 0, fixed: 0 }, "90 days"), "No auction or Buy It Now sales in the last 90 days.");
 });
 
 test("how often a card sells reads as plain words at every pace", () => {
@@ -25,6 +31,13 @@ test("how often a card sells reads as plain words at every pace", () => {
     assert.equal(pace(on(["2026-12-10", 6])), "Sells about twice a month. Last sold 2026-12-10.");
     assert.equal(pace(on(["2026-12-10", 1])), "Sold once in 90 days. Last sold 2026-12-10.");
     assert.equal(pace(on(["2026-08-01", 9], ["2026-12-24", 9])), "", "sales outside the stretch say nothing");
+});
+
+test("a new card's pace is counted from its first sale", () => {
+    const kyogre: [string, number][] = [["2026-12-08", 1], ["2026-12-12", 1], ["2026-12-14", 1], ["2026-12-18", 4], ["2026-12-19", 1], ["2026-12-20", 2], ["2026-12-22", 4]];
+    assert.equal(pace(on(...kyogre), "2026-06-26"), "Sells about 7 times a week. Last sold yesterday.");
+    assert.equal(pace(on(["2026-12-20", 4], ["2026-12-21", 3], ["2026-12-22", 3])), "Sells about 3 times a month. Last sold yesterday.", "a few busy days don't make a pace");
+    assert.equal(pace(on(["2026-10-01", 1], ["2026-10-20", 1], ["2026-11-10", 1], ["2026-12-01", 1], ["2026-12-20", 1])), "Sells about twice a month. Last sold 2026-12-20.", "sales across the stretch use all of it");
 });
 
 test("an eBay price whose newest sale is over a month old gives that sale's date", () => {

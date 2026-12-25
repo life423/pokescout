@@ -9,7 +9,7 @@ import { createCatalogLibrary, referenceForChoice } from "../../server/db/catalo
 import { catalogPhotosForEdition, isLibraryImage } from "../../shared/catalog-photo.ts";
 import { moverPhotoPrinting } from "../../shared/movers/photo.ts";
 import { prepareFront } from "../../scripts/catalog-images.ts";
-import { withCatalogPhotoEditions, photoForPrinting } from "../../server/search/catalog-photo-edition.ts";
+import { withCatalogPhotoEditions, photoForPrinting } from "../../server/search/catalog/catalog-photo-edition.ts";
 
 const hash = (s: Buffer) => createHash("sha256").update(s).digest("hex");
 const blank = await sharp({create:{ width:365,height:500,channels:3,background:"#346" }}).withMetadata().jpeg().toBuffer();
@@ -95,7 +95,7 @@ test("read-only API projects approved fields, checks image digest, coalesces loa
     const result=await open(path);
     assert.equal(result.status,200);
     const metadata=await result.json();
-    assert.deepEqual(metadata,{...jpg,width:365,height:500,url});
+    assert.deepEqual(metadata,{...jpg,width:365,height:500,origin:"scan",url});
     assert.equal((await open(path.replace("first-edition","unlimited"))).status,404);
     assert.equal((await open(url.replace(digest,"0".repeat(64)))).status,404);
     assert.equal(reads,0);
@@ -105,9 +105,10 @@ test("read-only API projects approved fields, checks image digest, coalesces loa
     assert.deepEqual(Buffer.from(await one.arrayBuffer()),asset);
     assert.equal(two.status,200); assert.equal(reads,1);
     now+=300_000;bad=true;
-    // The first Find after idle still knows the URL, but bytes require fresh approval.
+    // The first Find after idle still knows the URL. The list is approved afresh, but a picture still on it isn't read from SQL again.
     assert.equal(referenceForChoice(choice,"first-edition","non-holo",lib).referenceImage?.url,url);
-    assert.equal((await open(url)).status,404);
+    assert.equal((await open(url)).status,200);
+    assert.deepEqual([loads,reads],[2,1]);
     now+=300_000;active=false;
     assert.equal((await open(path)).status,404);
     assert.equal((await open(url)).status,404);
@@ -128,8 +129,55 @@ test("Movers resolves a reviewed library image only for one unambiguous complete
     for (const change of [{ number: "50" }, { number: "50/100" }, { edition: "shadowless" }, { name: "Other" }, { finish: null }])
         assert.equal(lib.lookupPrinting({ ...printing, ...change }), undefined);
     assert.equal(moverPhotoPrinting({ ...moving, printing: "Cosmos Holofoil" }).finish, null);
+    for (const [printing, finish] of [["Unlimited", "non-holo"], ["1st Edition", "non-holo"], ["Unlimited Holofoil", "holo"], ["1st Edition Holofoil", "holo"]] as const) assert.equal(moverPhotoPrinting({ ...moving, printing }).finish, finish, printing);
     rows = [row, { ...row, catalogId: "pkmnprices-248" }];
     now += 300_000;
     await lib.refresh();
     assert.equal(lib.lookupPrinting(printing), undefined);
+});
+
+test("a picture whose bytes don't match its digest is refused, and read again next time", async t => {
+    let reads = 0;
+    const lib = createCatalogLibrary(async () => [row], async () => ++reads === 1 ? blank : asset);
+    const server = express().get("/catalog/images/:digest.webp", lib.image).listen(0, "127.0.0.1");
+    t.after(() => server.close());
+    await once(server, "listening");
+    const open = () => fetch("http://127.0.0.1:" + server.address().port + url);
+    assert.deepEqual([(await open()).status, (await open()).status], [404, 200]);
+});
+
+test("a picture we made serves its printing under any catalog's id, and says it was made", async () => {
+    const made = { ...row, catalogId: "tcgdex-neo2-14", name: "Unown [A]", set: "Neo Discovery", number: "14/75", edition: "unlimited", finish: "holo", origin: "made" };
+    const lib = createCatalogLibrary(async () => [made], async () => asset);
+    await lib.refresh();
+    const unown = { ...choice, catalogId: "pkmnprices-9", name: "Unown (A)", set: "Neo Discovery", number: "014/075", finishes: ["holo"], imageEdition: "first-edition" };
+    for (const edition of ["unlimited", "any"]) {
+        const decorated = referenceForChoice(unown, edition, "any", lib);
+        assert.deepEqual(decorated.referenceImage, { url, edition: "unlimited", finish: "holo", made: true });
+        assert.equal(catalogPhotosForEdition(decorated, edition, "any")[0], url);
+    }
+    assert.equal(await photoForPrinting({ ...unown, finish: "holo" }, "unlimited", { library: lib, label: async () => { throw Error("not needed"); } }), url);
+    for (const [change, edition] of [[{}, "first-edition"], [{ name: "Unown (B)" }, "unlimited"], [{ number: "14/111" }, "unlimited"], [{ finishes: ["non-holo"] }, "unlimited"]] as const)
+        assert.equal(referenceForChoice({ ...unown, ...change }, edition, "any", lib).referenceImage, undefined);
+});
+
+test("a replaced picture's old address leads to the one now used for the same printing, and nowhere else", async t => {
+    const [old, moved, gone] = ["a", "b", "c"].map(c => c.repeat(64));
+    const lib = createCatalogLibrary(async () => [
+        { ...row, digest: old, retired: true }, { ...row, digest: moved, catalogId: "tcgdex-base1-50", retired: true },
+        { ...row, digest: gone, edition: "unlimited", retired: true }, { ...row, retired: false },
+    ], async () => asset);
+    const server = express().get("/catalog/images/:digest.webp", lib.image).listen(0, "127.0.0.1");
+    t.after(() => server.close());
+    await once(server, "listening");
+    const open = (hash: string, redirect: RequestRedirect = "follow") =>
+        fetch("http://127.0.0.1:" + server.address().port + "/catalog/images/" + hash + ".webp", { redirect });
+    for (const hash of [old, moved]) {
+        const sent = await open(hash, "manual");
+        assert.deepEqual([sent.status, sent.headers.get("location"), sent.headers.get("cache-control")], [302, url, "no-store"]);
+        assert.deepEqual(Buffer.from(await (await open(hash)).arrayBuffer()), asset);
+    }
+    // Hidden with nothing in its place: another edition's picture never stands in.
+    assert.equal((await open(gone)).status, 404);
+    assert.equal(referenceForChoice(choice, "first-edition", "non-holo", lib).referenceImage?.url, url);
 });

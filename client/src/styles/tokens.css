@@ -62,11 +62,9 @@
     /* Grading is neutral silver: a grade must never look like a sales pitch. */
     --grade: oklch(80% 0.022 255);
     --grade-text: oklch(91% 0.015 255);
-    /* The printed slab label: black on white, with a thin red top edge that only ever sits on white. */
-    --grade-label: oklch(96.7% 0.003 106);
-    --grade-label-ink: oklch(18% 0.005 270);
-    --grade-label-muted: oklch(42% 0.008 270);
-    --grade-label-edge: oklch(53.5% 0.203 28);
+    /* The label for a slab's grade, under lavender text. */
+    --grade-label: oklch(32% 0.045 290);
+    --grade-label-edge: oklch(56% 0.075 292);
 
     /* Foil: the only place a full-spectrum arc is allowed, because iridescence is every hue. */
     --foil-cyan: oklch(86.5% 0.115 207);
@@ -96,6 +94,8 @@
     --lift-side: -16px 0 40px oklch(0% 0 0 / 0.45);
     --lift-up: 0 -16px 32px oklch(0% 0 0 / 0.35);
     --scrim: oklch(0% 0 0 / 0.55);
+    /* The shade inside a groove that something slides in, such as the top bar's tabs. */
+    --recess: inset 0 2px 5px oklch(0% 0 0 / 0.4);
 
     /* Depth: three surface layers, each a step lighter with a stronger edge and shadow.
        Layer 1 holds quiet support (rails, details), layer 2 the working panels (search, progress, rows),
@@ -126,16 +126,21 @@
         radial-gradient(60% 600px at 96% -40px, oklch(80.5% 0.09 293 / 0.18), transparent 70%),
         radial-gradient(50% 500px at 50% 110%, oklch(78% 0.15 84 / 0.08), transparent 70%);
 
-    /* Each section owns one foil color, shown on its active nav item and its page's own accents. Pink is kept for the shop. */
+    /* Each section owns one foil color, shown on its nav item (hovered or active) and its page's own accents. */
     --section-find: var(--foil-cyan);
     --section-value: var(--foil-gold);
     /* Gold as light, around the page's search box. */
     --value-glow: oklch(80% 0.15 88 / 0.4);
     --section-grade: var(--foil-lavender);
-    --section-shop: var(--foil-pink);
+    --section-sniper: var(--foil-pink);
     --section-flip: var(--verified);
     /* Movers: ember is the section's own color (its nav pill). The data colors are separate. */
     --section-movers: oklch(80% 0.13 50);
+    /* The phone's bars are see-through: the page darkens on its way under the tabs (behind the icons, then the names),
+       and the header's menu button is a breath of light. The open tab's icon is the one bright thing on either. */
+    --bar-fade-icon: oklch(16.3% 0.019 279 / 0.6);
+    --bar-fade-label: oklch(16.3% 0.019 279 / 0.78);
+    --bar-button: oklch(100% 0 0 / 0.08);
     /* Movers data: market green up, coral down. Both below the deal in chroma and lightness; the coral
        is lighter and softer than --error so a falling price never reads as a failure. Both pass APCA Lc 60
        as text, which leaves no room for a lightness gap: deuteranopes see them alike, so every move

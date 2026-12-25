@@ -15,7 +15,7 @@ import type { SearchRunEvent, ReviewEntry } from "../../shared/search-pipeline.t
 
 export const droppedFinalists = new WeakMap<DealEvaluation, string[]>();
 export interface RunMetrics {
-    timing?: SearchTiming; spend?: SearchSpend; slots?: Record<string, number>; skipped?: string[]; timedOut?: boolean; limited?: boolean;
+    timing?: SearchTiming; spend?: SearchSpend; slots?: Record<string, number>; skipped?: string[]; lookedUp?: string[]; timedOut?: boolean; limited?: boolean;
 }
 // Request at admission, never at completion. SQL assigns the same ordering
 // across hosts even when their clocks differ. Do not block search or spending.
@@ -129,7 +129,7 @@ function projectRun(run: AuditRun, elapsedMs: number, revision: number, counts: 
         const rank = picks.findIndex(p => p.listingId === item) + 1;
         const skip = skipped.has(item) ? "ceiling" : reviews[item]?.screened ? "screened" : reviews[item]?.error ? "review-error" :
             !report && metrics.timedOut ? "timeout" : !report && metrics.limited ? "budget" : undefined;
-        const reason = rank ? "pick" : decision(report, dropped?.includes(item) ?? false, skip);
+        const reason = rank ? "pick" : decision(report, dropped?.includes(item) ?? false, skip, metrics.lookedUp?.includes(item));
         const usd = metrics.spend?.byListing.get(item);
         if (usd !== undefined) {
             const entry = spentOn[reason] ??= { copies: 0, usd: 0 };

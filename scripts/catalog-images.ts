@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { setTimeout } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import sql from "mssql";
 import sharp from "sharp";
@@ -12,6 +14,7 @@ import { detectItems, warpQuad, type Quad } from "../server/training/detect.ts";
 
 // Operator-only, outside the web app. A reviewed local front, never a URL.
 // queue lists metadata-only candidates. For reviewed SQL fronts use "stored" instead of a path.
+// made <folder> lists pictures we made from another edition's scan (pictures.json beside them); add --publish to save them, slowly.
 // preview <review.json> <front.jpg|stored> [output.webp] | publish <review.json> <front.jpg|stored> <preview SHA-256>
 type Review = Omit<CatalogFront,"digest"|"width"|"height"> & {
     sourceHash: string; frontVerified: boolean; permission: "owner-approved" | "licensed";
@@ -63,22 +66,43 @@ export async function prepareFront(original: Buffer, review: Review) {
 export async function publishFront(pool:sql.ConnectionPool, review:Review, original:Buffer, approvedDigest:string) {
     const { photo,bytes } = await prepareFront(original,review);
     if (photo.digest !== approvedDigest) throw Error("Preview has changed. Review the prepared image.");
+    return save(pool, photo, bytes, review);
+}
+
+export async function save(pool:sql.ConnectionPool, photo:CatalogFront, bytes:Buffer, review:Pick<Review, "sourceHash" | "permission">) {
     const result = await pool.request().input("hash",sql.Char(64),photo.digest)
         .input("catalog",sql.VarChar(40),photo.catalogId).input("name",sql.NVarChar(120),photo.name)
         .input("set",sql.NVarChar(120),photo.set).input("number",sql.VarChar(24),photo.number)
         .input("edition",sql.VarChar(20),photo.edition).input("finish",sql.VarChar(16),photo.finish)
         .input("w",sql.Int,photo.width).input("h",sql.Int,photo.height)
         .input("webp",sql.VarBinary(sql.MAX),bytes).input("original",sql.Char(64),review.sourceHash)
-        .input("permission",sql.VarChar(32),review.permission)
+        .input("permission",sql.VarChar(32),review.permission).input("origin",sql.VarChar(8),photo.origin ?? "scan")
         .query(`INSERT INTO catalog.reference_images
             (image_sha, catalog_id, lang, card_name, set_name, collector_number, edition, finish,
-             width, height, webp, original_sha, permission)
-            SELECT @hash, @catalog, 'en', @name, @set, @number, @edition, @finish, @w, @h, @webp, @original, @permission
+             width, height, webp, original_sha, permission, origin)
+            SELECT @hash, @catalog, 'en', @name, @set, @number, @edition, @finish, @w, @h, @webp, @original, @permission, @origin
             WHERE NOT EXISTS (SELECT 1 FROM catalog.reference_images WITH (UPDLOCK,HOLDLOCK)
                 WHERE image_sha=@hash AND revoked_at IS NULL AND catalog_id=@catalog AND lang='en'
                 AND edition=@edition AND finish=@finish AND card_name=@name AND set_name=@set
                 AND collector_number=@number AND original_sha=@original AND permission=@permission)`);
     return { photo, inserted:result.rowsAffected[0] };
+}
+
+export interface MadePicture { file: string; sourceHash: string; catalogId: string; name: string; set: string; number: string; edition: CatalogFront["edition"]; finish: CatalogFront["finish"] }
+/** Checks every picture we made before any is saved: its printing, size and file, and that no printing or picture is listed twice. */
+export async function readMade(folder: string) {
+    const list = JSON.parse(await readFile(path.join(folder, "pictures.json"), "utf8")) as MadePicture[];
+    const digests = new Set<string>(), printings = new Set<string>(), ready: { photo: CatalogFront; file: string; sourceHash: string }[] = [];
+    for (const { file, sourceHash, catalogId, name, set, number, edition, finish } of list) {
+        const at = path.join(folder, path.basename(file)), bytes = await readFile(at), { format, width, height } = await sharp(bytes).metadata();
+        const photo: CatalogFront = { catalogId, language: "en", name, set, number, edition, finish, digest: sha(bytes), width: width!, height: height!, origin: "made" };
+        const printing = [catalogId, edition, finish].join("/");
+        if (format !== "webp" || bytes.length > 2_097_152 || !validFront(photo) || !/^[a-f0-9]{64}$/.test(sourceHash) || digests.has(photo.digest) || printings.has(printing))
+            throw Error(`Check ${file}.`);
+        digests.add(photo.digest); printings.add(printing);
+        ready.push({ photo, file: at, sourceHash });
+    }
+    return ready;
 }
 
 async function main([mode, manifest, input, digest]:string[]) {
@@ -92,6 +116,19 @@ async function main([mode, manifest, input, digest]:string[]) {
         const result = await pool.request().input("hash",sql.Char(64),manifest)
             .query("UPDATE catalog.reference_images SET revoked_at=SYSUTCDATETIME() WHERE image_sha=@hash AND revoked_at IS NULL");
         console.log({revoked:result.rowsAffected[0]});
+        return;
+    }
+    if (mode === "made" && manifest) {
+        const ready = await readMade(manifest);
+        if (input !== "--publish" || !settings) { console.log({ ready: ready.length, saved: 0 }); return; }
+        const pool = await getPool(settings);
+        let saved = 0;
+        for (const [i, { photo, file, sourceHash }] of ready.entries()) {
+            saved += (await save(pool, photo, await readFile(file), { sourceHash, permission: "owner-approved" })).inserted ?? 0;
+            // The database is small and shared with the live site.
+            if (i % 10 === 9) { console.log({ done: i + 1, saved }); await setTimeout(2_000); }
+        }
+        console.log({ ready: ready.length, saved });
         return;
     }
     if (!manifest || !input || !["preview","publish"].includes(mode)) throw Error("Supply preview or publish, review file and photo.");

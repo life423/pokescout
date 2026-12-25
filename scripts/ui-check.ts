@@ -12,7 +12,7 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { createReplay, spends } from "./ui-replay.ts";
 import path from "node:path";
 import { chromium, type Page, type Route } from "playwright-core";
-import { valueCard, printingOptions, cardVolume, conditionHistory, findCardForValue, cardPrices } from "../server/value/service.ts";
+import { valueCard, printingOptions, cardVolume, conditionHistory, findCardForValue, cardPrices, withPhotos } from "../server/value/service.ts";
 import { parseTarget } from "../server/value/routes.ts";
 import { scanForValue } from "../server/value/scan.ts";
 
@@ -47,12 +47,12 @@ async function answer(url: URL, body: Record<string, unknown> | null): Promise<u
     const q = (name: string) => url.searchParams.get(name);
     const finish = q("finish") as "holo", firstEdition = q("firstEdition") === "true";
     switch (url.pathname) {
-        case "/api/value/find": return findCardForValue(body!.input as string);
+        case "/api/value/find": { const found = await findCardForValue(body!.input as string); return { ...found, options: await withPhotos(found.options) }; }
         case "/api/value/history": return { days: await conditionHistory(q("catalogId")!, finish, q("condition") as "NM", Number(q("days")), undefined, undefined, firstEdition) };
         case "/api/value/volume": return { days: await cardVolume(q("catalogId")!, finish, q("graded") === "true", Number(q("days")), undefined, undefined, firstEdition) };
-        case "/api/value/printings": return { options: await printingOptions(body as never) };
-        case "/api/value/scan": return scanForValue(scanPhoto ?? body!.photo as string);
-        case "/api/value/prices": return cardPrices({ catalogId: q("catalogId")!, finish: q("finish") ?? undefined, firstEdition } as never);
+        case "/api/value/printings": return { options: await withPhotos(await printingOptions(body as never)) };
+        case "/api/value/scan": { const scan = await scanForValue(scanPhoto ?? body!.photo as string); return { ...scan, options: await withPhotos(scan.options) }; }
+        case "/api/value/prices": return cardPrices({ catalogId: q("catalogId")!, finish: q("finish") ?? undefined, firstEdition, ...(q("photo") === "no" && { photo: false }) } as never);
         case "/api/value": {
             const target = parseTarget(body!.target);
             if (!target) throw new Error("Choose a condition or grade.");
@@ -105,7 +105,7 @@ const page = await openPage(false);
 
 const steps = (process.env.UI_STEPS ?? "home,scan,value-search,conditions,graded,thin,error,printing,ranges,sources,menu,signedout").split(",");
 
-// Andrew's rules for Check value, checked on the page as it is (see client/src/components/CardValue.tsx).
+// Andrew's rules for Check value, checked on the page as it is (see client/src/components/value/CardValue.tsx).
 // Every state (each raw condition, Any, each grader at several grades) at every width, with UI_STEPS=value-search,rules.
 async function checkRules(page: Page, state: string) {
     await page.waitForFunction(() => !document.body.innerText.includes("Loading the price history"), undefined, { timeout: 60_000 }).catch(() => {});

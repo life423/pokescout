@@ -7,14 +7,14 @@ import { conditionCode } from "../../shared/photo-grade.ts";
 import { observe } from "../db/observations.ts";
 import { ambiguousGalleryIds, searchSummaryDetails } from "../ebay/listings.ts";
 import { configuredShippingZip, withShippingDestination } from "../ebay/shipping-destination.ts";
-import { withProviderContext } from "../lib/provider-context.ts";
+import { getProviderContext, withProviderContext } from "../lib/provider-context.ts";
 import { withPriceResearchSignal } from "../pricing/research-budget.ts";
 import { askDayObservation, summarizeAsks, type AskSummary } from "../value/ask-day.ts";
 import type { ObservedAsk } from "../value/ask-evidence.ts";
 import { parseCardSearch } from "./card-search.ts";
 import { current, finalOffers, marketPrinting, type Candidate } from "./deal-evaluation.ts";
-import { resolvePkmnPricesCatalog } from "./pkmnprices-catalog.ts";
-import { pricedPrinting } from "./priced-printing.ts";
+import { resolvePkmnPricesCatalog } from "./catalog/pkmnprices-catalog.ts";
+import { pricedPrinting } from "./catalog/priced-printing.ts";
 
 const CATALOG_BUDGET_MS = 30_000;
 const defaults = { destination: configuredShippingZip, now: () => new Date(), summary: searchSummaryDetails, ambiguous: ambiguousGalleryIds,
@@ -99,7 +99,11 @@ export function createAskSaver(overrides: Partial<typeof defaults> = {}) {
             const { card, variant } = priced;
             return { catalogId: card.catalogId, cardId: Number(card.catalogId.slice("pkmnprices-".length)), name: card.name, set: card.set, number: card.number,
                 edition: exact.edition, finish: exact.finish, variant, image: null };
-        } catch { return null; }
+        } catch (error) {
+            // A missing price key or a stopped price service would otherwise look like a card nobody is selling.
+            console.warn("Asking prices not saved: the card's price record couldn't be looked up", { searchId: getProviderContext().searchId, error: error instanceof Error ? error.message : "UnknownError" });
+            return null;
+        }
     }
 }
 export const saveAskingPrices = createAskSaver();

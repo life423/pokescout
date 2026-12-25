@@ -38,16 +38,17 @@ export function GradeSetup({ photos, camera, notes, onNotes, onStep, onStart, on
         <div className={styles.head}>
             <div>
                 <h1 className={styles.title}><span>Grade</span> a card</h1>
-                <p className={styles.lead}>Photograph your card for estimated PSA and CGC grades, its condition, what's holding it back, and what it's worth.</p>
+                <p className={styles.lead}>Photograph your card for its PSA and CGC grades, its condition, what's holding it back, and what it's worth.</p>
             </div>
             {myGrades}
         </div>
         <PhotoGuide photos={photos} generic={generic} camera={camera} onStep={onStep} onStart={onStart} onUpload={onUpload} onFiles={onFiles} onRemove={busy ? undefined : onRemove}
-            onGrade={ready && !grading && !busy ? onGrade : undefined} gradeNote={allowance} />
+            ready={ready} onGrade={ready && !grading && !busy ? onGrade : undefined} gradeNote={allowance} />
         <div className={styles.side}>
             <GradeNotes value={notes} onChange={onNotes} />
             <section className={`${styles.card} ${styles.go}`}>
-                <button type="button" className={styles.primary} onClick={onGrade} disabled={!ready || grading || busy}>{busy ? "Reading photos…" : grading ? "Grading…" : "Grade my card"}</button>
+                {/* Filled once it is the next thing to do; until then the guide's own button is. */}
+                <button type="button" className={ready ? styles.primary : styles.secondary} onClick={onGrade} disabled={!ready || grading || busy}>{busy ? "Reading photos…" : grading ? "Grading…" : "Grade my card"}</button>
                 <p>{[status, allowance].filter(Boolean).join(" · ")}</p>
                 {unresolved && <p role="status">{unresolved}</p>}
                 {message}

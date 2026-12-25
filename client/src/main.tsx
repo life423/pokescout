@@ -1,7 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
-import { PageBoundary } from "./components/PageBoundary";
+import { PageBoundary } from "./components/common/PageBoundary";
 import "./styles/tokens.css";
 import "./styles/base.css";
 

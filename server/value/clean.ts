@@ -1,4 +1,5 @@
-import { compareCardNumbers } from "../../shared/card-number.ts";
+import { compareCardNumbers, normalizeCardNumber } from "../../shared/card-number.ts";
+import { setKey } from "../../shared/sets.ts";
 import type { CardPrinting, CheckedSale, DropReason, SoldSale, ValueTarget } from "../../shared/market-value.ts";
 import { titleCondition, type TitleRead } from "./condition.ts";
 import { decidePrintings } from "./printing.ts";
@@ -16,13 +17,30 @@ import { decidePrintings } from "./printing.ts";
 export const US_SALES_ENOUGH = 20;
 
 // A grader's name with a grade, words between allowed ("PSA EX 5", "BGS Gem Mint 9.5"): "ACE SPEC" and "TAG TEAM" cards are not slabs.
-const GRADERS = /\b(?:psa|cgc|bgs|beckett|sgc|ace|tag|ags|gma|mnt|hga|pca)\s*(?:(?:gem\s*mint|mint|nm[\s-]?mt|ex[\s-]?mt|vg[\s-]?ex|ex|vg|good|fair|poor|authentic|grade[d]?)\s*)?\d{1,2}(?:\.5)?\b/i;
+const GRADERS = /\b(?:psa|spa|cgc|bgs|beckett|sgc|ace|tag|ags|gma|mnt|hga|pca|dcm)\s*(?:(?:gem\s*(?:mint|mt)|blue|mint|nm[\s-]?mt|ex[\s-]?mt|vg[\s-]?ex|ex|vg|good|fair|poor|authentic|grade[d]?)\s*)?\d{1,2}(?:\.5)?\b/i;
+// PSA's own label wording with the grader left out ("BLASTOISE-HOLO #2 NM 7") or one we don't know ("GEM MINT MEW 10"): each grade word goes with one number. Not a fraction or a count.
+const PSA_LABEL = /\b(?:gem\s*(?:mt|mint)(?:\s+[a-z]+){0,2}\s*(?:9(?:\.5)?|10)|mint\s*9|(?:nm|near[\s-]?mint)\s*7|vg\s*3)\b(?!\.\d|\s*(?:[/%-]|of\b|x\b))/i;
 const LOT = /\b(?:lot|bundle|playset|binder|set of|\d+\s?x|x\s?\d+|\d+\s?cards)\b/i;
 const ALTERED = /\b(?:proxy|replica|custom|fan[\s-]?art|orica|fake|altered|trimmed|signed|auto(?:graph(?:ed)?)?|sketch|remarque|reprint|metal|gold[\s-]?(?:plated|foil card)|jumbo|oversized?)\b/i;
+// PSA's flaw letters after a grade ("8(OC)", "PSA 8 MK"): such a slab sells well under the plain grade. "ST" and "OF" need their brackets, being words too.
+const QUALIFIER = /\b(?:10|[1-9])\s*(?:\(\s*(?:OC|MC|MK|PD|ST|OF)\s*\)|(?:OC|MC|MK|PD)\b)/i;
 // A graded or sealed pack, box or wrapper that names the card on its art, not the card itself.
 const SEALED = /\b(?:booster|blister|long|foil|sealed|art)\s+pack\b|\bpack\s+(?:art|sealed)\b|\b(?:booster|display)\s+box\b|\bwrappers?\b|\bpsa\s+pack\b/i;
 const SPECIAL = /\b(?:error|misprint|miscut|mis[\s-]?cut|black dot|4th print|fourth print|1999[\s-]2000|uk print|stamped|stamp|prerelease|pre[\s-]release|staff|test print|no symbol|crystal)\b/i;
 const LANGUAGE = /\b(?:japanese|japan|jpn|jp|korean|kor|chinese|german|deutsch|french|fran[cç]ais|italian|italiano|spanish|espa[nñ]ol|portuguese|thai|indonesian)\b/i;
+
+/** "Base Set 2", "Base 2" and "BASE II" name the 2000 reprint of the first set, whose cards share names and sometimes numbers with it.
+ * "Base 2/102" is a card number. */
+const BASE_SET_2 = /\bbase\s*(?:set\s*)?(?:2|ii|two)\b(?!\s*\/)/i;
+/** A title that names the reprint, when the card is from the first set. */
+export const namesReprint = (title: string, set: string) => /^base set(?! ?2)\b/.test(setKey(set)) && BASE_SET_2.test(title);
+
+/** Aquapolis and Skyridge number their crystal cards past the set's total (149/147), and the 30th Celebration reprints keep that number.
+ * On any other card, "crystal" is a misprint. */
+function isCrystalCard({ number }: CardPrinting): boolean {
+    const own = normalizeCardNumber(number);
+    return own !== null && own.numberPrefix === "" && (own.total === 147 || own.total === 144) && (own.number ?? 0) > own.total;
+}
 
 function nameWords(printing: CardPrinting) { return `${printing.name} ${printing.set}`.toLowerCase(); }
 
@@ -33,23 +51,31 @@ export function identityProblem(sale: SoldSale, printing: CardPrinting, target: 
     const numbers = title.match(/\b[a-z]*\d+[a-z]*\s*\/\s*[a-z]*\d+[a-z]*\b/ig) ?? [];
     if (numbers.some(number => compareCardNumbers(number, printing.number) === false)) return "wrong-card";
     if (printing.finish !== "reverse-holo" && /\breverse\b/i.test(title)) return "wrong-card";
+    if (namesReprint(title, printing.set)) return "wrong-card";
+    // The reprint and the original share a name and number, and the original is worth far more.
+    if (isCrystalCard(printing) && (/\b30th\b/i.test(printing.set) ? /\b(?:aquapolis|skyridge|2003)\b/i : /\b(?:30th|2026)\b/i).test(title)) return "wrong-card";
     if (LANGUAGE.test(title)) return "other-language";
     if (LOT.test(title) || read?.lot) return "lot";
     if (ALTERED.test(title) || read?.altered) return "altered";
     if (SEALED.test(title)) return "lot";
     const special = title.match(SPECIAL)?.[0];
-    if (special && !own.includes(special.toLowerCase())) return "special-printing";
+    if (special && !own.includes(special.toLowerCase()) && !(/^crystal$/i.test(special) && isCrystalCard(printing))) return "special-printing";
     if (target.kind === "raw") {
         if (sale.grader || sale.grade) return "other-grade";
         // A numbered grading label such as "NM/MT 6" is not evidence that a
         // raw card is Near Mint, even when the company name is absent.
         if (/\b(?:nm\s*[/\-]\s*mt|ex\s*[/\-]\s*mt|vg\s*[/\-]\s*ex)\s*(?:10|[1-9](?:\.5)?)\b/i.test(title)) return "graded-as-raw";
         if ((GRADERS.test(title) || /\b(?:graded|slab(?:bed)?|gem mint 10)\b/i.test(title)) && !/\bungraded\b/i.test(title)) return "graded-as-raw";
+        // The number may be the card's own ("Blastoise NM 7" for a card numbered 7), so that one proves nothing.
+        const label = title.match(PSA_LABEL)?.[0].match(/[\d.]+$/)?.[0];
+        if (label && !/\bungraded\b/i.test(title) && label !== printing.number.split("/")[0]!.replace(/^0+/, "")) return "graded-as-raw";
         if (read?.graded) return "graded-as-raw";
         return null;
     }
     if (sale.grader !== target.grader || sale.grade === null || Number(sale.grade) !== Number(target.grade)) return "other-grade";
     if ((sale.qualifier ?? null)?.toLowerCase() !== (target.qualifier ?? null)?.toLowerCase()) return "other-grade";
+    // PKMNPrices can miss the letters, so the title is read for them too.
+    if (QUALIFIER.test(title)) return "other-grade";
     const named = [...title.matchAll(/\b(PSA|CGC|BGS|SGC|TAG|ACE)\s*(?:gem\s*mint\s*|mint\s*|nm[\s-]?mt\s*|grade\s*)?(\d{1,2}(?:\.5)?)\b/ig)];
     if (named.some(match => match[1]!.toUpperCase() !== target.grader || Number(match[2]) !== Number(target.grade))) return "other-grade";
     if (target.grade === "10" && !target.qualifier && /\b(?:pristine|black label)\b/i.test(title)) return "other-grade";

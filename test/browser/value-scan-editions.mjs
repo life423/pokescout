@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { chromium } from "playwright-core";
 import { fixtureServer } from "./fixture-server.mjs";
@@ -42,7 +43,7 @@ test("Value scan shows no condition and lets the edition be switched", async t =
     await page.goto(origin);
     await page.evaluate(async () => {
         const { React, createRoot } = await import("/test/browser/raw-fixture.jsx");
-        const { ValueLookup } = await import("/client/src/components/ValueLookup.tsx");
+        const { ValueLookup } = await import("/client/src/components/value/ValueLookup.tsx");
         createRoot(document.querySelector("main")).render(React.createElement(ValueLookup));
     });
     await page.locator('input[type="file"]').first().setInputFiles({ name: "card.jpg", mimeType: "image/jpeg", buffer: card() });
@@ -86,6 +87,82 @@ test("Value scan shows no condition and lets the edition be switched", async t =
     assert.equal(await page.getByText(/You typed|From your scan/).count(), 0);
     await audit("typed");
     assert.deepEqual(errors, []);
+});
+
+// The choices show before their pictures: each picture's space is held, and nothing moves when it arrives or when there is none.
+test("Check value shows printing choices first and fills in their pictures without moving anything", async t => {
+    const server = await fixtureServer(t);
+    const browser = await chromium.launch({ channel: "chrome" });
+    t.after(() => browser.close());
+    const origin = server.resolvedUrls.local[0], art = "https://images.pkmnprices.com/cards/a.webp";
+    const photo = process.env.POKESCOUT_UI_ART ? await readFile(process.env.POKESCOUT_UI_ART) : '<svg xmlns="http://www.w3.org/2000/svg" width="63" height="88"><rect width="63" height="88" fill="teal"/></svg>';
+    const option = (id, set, finish = "holo") => ({ catalogId: id, name: "Charizard", number: "4/102", set, finish, firstEdition: false, edition: null, image: null, photo: "waiting" });
+    for (const width of [360, 390, 820, 1440, 2560]) {
+        const page = await browser.newPage({ viewport: { width, height: 900 }, deviceScaleFactor: process.env.POKESCOUT_UI_AUDIT === "1" ? 2 : 1, reducedMotion: "reduce" });
+        const gaps = [], prices = [];
+        page.setDefaultTimeout(7000);
+        await page.route("**/*", route => {
+            const url = new URL(route.request().url());
+            if (url.href === art) return route.fulfill({ contentType: process.env.POKESCOUT_UI_ART ? "image/webp" : "image/svg+xml", body: photo });
+            if (url.origin !== new URL(origin).origin) return route.abort();
+            if (url.pathname === "/") return route.fulfill({ contentType: "text/html", body: '<meta name="viewport" content="width=device-width,initial-scale=1"><main style="max-width:1080px;margin:auto;padding:16px"></main>' });
+            if (url.pathname === "/api/catalog/photo-gaps") { gaps.push(route.request().postData()); return route.fulfill({ json: {} }); }
+            if (url.pathname === "/api/value/prices") { prices.push(url.searchParams.get("photo")); return route.fulfill({ json: { printing: { catalogId: "pkmnprices-1", name: "Charizard", set: "Base Set", number: "4/102", finish: "holo", image: null }, tcgplayer: [{ condition: "NM", price: 410 }] } }); }
+            if (url.pathname === "/api/value") return new Promise(() => {});
+            return url.pathname.startsWith("/api/") ? route.fulfill({ json: { days: [] } }) : route.continue();
+        });
+        await page.goto(origin);
+        await page.evaluate(async () => {
+            // Playwright can't answer a request in parts, so the page's own fetch plays the lines.
+            const real = window.fetch;
+            window.fetch = (input, init) => String(input).endsWith("/api/value/find") ? Promise.resolve(new Response(new ReadableStream({ start(controller) {
+                window.line = value => value ? controller.enqueue(new TextEncoder().encode(JSON.stringify(value) + "\n")) : controller.close();
+            } }), { headers: { "Content-Type": "application/x-ndjson" } })) : real(input, init);
+            const { React, createRoot } = await import("/test/browser/raw-fixture.jsx");
+            const { ValueLookup } = await import("/client/src/components/value/ValueLookup.tsx");
+            createRoot(document.querySelector("main")).render(React.createElement(ValueLookup));
+        });
+        const shot = async name => { if (process.env.POKESCOUT_UI_AUDIT === "1") await page.screenshot({ path: `output/late-photos-${name}-${width}.png` }); };
+        const search = async (text, options) => {
+            await page.evaluate(() => { window.line = undefined; });
+            await page.getByRole("combobox", { name: "Card" }).fill(text);
+            await page.getByRole("combobox", { name: "Card" }).press("Enter");
+            await page.waitForFunction(() => window.line);
+            await page.evaluate(value => window.line(value), { found: { input: text, options, target: null, notes: [], truncated: false } });
+        };
+        const boxes = selector => page.locator(selector).evaluateAll(items => items.map(item => { const { x, y, width, height } = item.getBoundingClientRect(); return [x, y, width, height].map(Math.round); }));
+
+        await search("charizard", [option("pkmnprices-1", "Base Set"), option("pkmnprices-2", "Base Set 2"), option("pkmnprices-3", "Legendary Collection")]);
+        const choices = page.getByRole("group", { name: "Printings" });
+        await choices.waitFor();
+        assert.equal(await choices.locator("[data-waiting]").count(), 3);
+        assert.deepEqual(gaps, [], "a picture on its way is not a missing one");
+        const parts = '[aria-label="Printings"] button, [aria-label="Printings"] button > :first-child, [aria-label="Printings"] strong', before = await boxes(parts);
+        await shot("choices-waiting");
+        await page.evaluate(url => { window.line({ index: 0, image: url }); window.line({ index: 1, image: null }); window.line({ index: 2, image: url }); window.line(null); }, art);
+        await page.waitForFunction(() => { const images = [...document.querySelectorAll('[aria-label="Printings"] img')]; return images.length === 2 && images.every(image => image.complete && image.naturalWidth); });
+        assert.deepEqual(await boxes(parts), before, "choices " + width);
+        await shot("choices-ready");
+
+        // One card opens straight away, and its picture fills in beside the prices still being read.
+        for (const image of [art, null]) {
+            await search("charizard base set", [option("pkmnprices-1", "Base Set")]);
+            await page.getByRole("heading", { name: "Charizard" }).waitFor();
+            await page.getByRole("img", { name: "Loading TCGplayer's prices" }).waitFor();
+            const hero = '[aria-label="Card value"] h3, [aria-label="Card value"] h3 + p', held = await boxes(hero);
+            await shot("card-waiting");
+            await page.evaluate(url => { window.line({ index: 0, image: url }); window.line(null); }, image);
+            if (image) await page.waitForFunction(() => document.querySelector('[aria-label="Card value"] img')?.naturalWidth);
+            else await page.getByText("No picture yet").waitFor();
+            assert.deepEqual(await boxes(hero), held, "card " + width);
+            await shot(image ? "card-ready" : "card-none");
+        }
+        for (let tries = 0; gaps.length < 2 && tries < 40; tries++) await page.waitForTimeout(50);
+        assert.match(gaps.join(), /pkmnprices-2.*pkmnprices-1/s, "a card that turns out to have no picture is logged as missing one");
+        assert.deepEqual([...new Set(prices)], ["no"], "the prices don't wait for a second look at the picture");
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), String(width));
+        await page.close();
+    }
 });
 
 /** A small plain JPEG: the photo only has to open. */

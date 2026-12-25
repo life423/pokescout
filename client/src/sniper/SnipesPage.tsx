@@ -4,8 +4,8 @@ import { dollars } from "../../../shared/format.ts";
 import type { SniperJob, SniperMode } from "../../../shared/sniper.ts";
 import { groupProgress, snipeChip, sortSnipes, timeLeft, type SnipeOutcome } from "../../../shared/snipes/view.ts";
 import { ApiRequestError, cancelSnipe, fetchAuctionJobs } from "../api";
-import { EbayBuyerAccount } from "../components/EbayBuyerAccount";
-import { StatusIcon } from "../components/StatusIcon";
+import { EbayBuyerAccount } from "../components/account/EbayBuyerAccount";
+import { StatusIcon } from "../components/common/StatusIcon";
 import { useNow } from "../useNow";
 import { addToGroup, createGroup, deleteGroup, fetchSnipes, removeFromGroup, type SnipesState } from "./api";
 import { SnipeSheet } from "./SnipeSheet";
@@ -30,6 +30,8 @@ export function SnipesPage({ allowSandbox, returnNotice }: { allowSandbox: boole
     const [error, setError] = useState("");
     const [notice, setNotice] = useState("");
     const [busy, setBusy] = useState("");
+    // Unknown until eBay's connection has been checked, so no button lights up and then goes dark.
+    const [signInNeeded, setSignInNeeded] = useState<boolean | null>(null);
     const [dismissed, setDismissed] = useState<string[]>([]);
     const [newGroup, setNewGroup] = useState({ name: "", winLimit: "1" });
     const inFlight = useRef<AbortController | null>(null);
@@ -81,6 +83,9 @@ export function SnipesPage({ allowSandbox, returnNotice }: { allowSandbox: boole
         try { await work(); setNotice(done); inFlight.current?.abort(); inFlight.current = null; await refresh(); return true; }
         catch (cause) { setError(failure(cause, fallback)); return false; }
         finally { setBusy(""); }
+    }
+    function chooseMode(next: SniperMode) {
+        if (next !== mode) { setMode(next); setSignInNeeded(null); }
     }
     function saved(job: SniperJob) {
         setNotice(job.status === "CANCELLED" ? "" : `Scheduled · ${job.quote.title}`);
@@ -156,11 +161,11 @@ export function SnipesPage({ allowSandbox, returnNotice }: { allowSandbox: boole
                 <section className={styles.panel} aria-labelledby="quick-add">
                     <header className={styles.panelHead}><h3 id="quick-add">Quick add</h3>
                         {allowSandbox && <div className={styles.segment} role="group" aria-label="Snipe type">
-                            <button type="button" aria-pressed={mode === "sandbox"} onClick={() => setMode("sandbox")}>Test snipe</button>
-                            <button type="button" aria-pressed={mode === "reminder"} onClick={() => setMode("reminder")}>Reminder</button>
+                            <button type="button" aria-pressed={mode === "sandbox"} onClick={() => chooseMode("sandbox")}>Test snipe</button>
+                            <button type="button" aria-pressed={mode === "reminder"} onClick={() => chooseMode("reminder")}>Reminder</button>
                         </div>}
                     </header>
-                    <SnipeSheet key={mode} mode={mode} groups={groups} onSaved={saved} />
+                    <SnipeSheet key={mode} mode={mode} quiet={mode === "sandbox" && signInNeeded !== false} groups={groups} onSaved={saved} />
                 </section>
                 {allowSandbox && <section className={styles.panel} aria-labelledby="groups-heading">
                     <header className={styles.panelHead}><h3 id="groups-heading">Groups</h3><span className={styles.sub}>Win some, skip the rest</span></header>
@@ -181,7 +186,8 @@ export function SnipesPage({ allowSandbox, returnNotice }: { allowSandbox: boole
                     </form>
                     <p className={styles.note}>Once a group wins its number, Pokescout cancels the rest. Each snipe in a group fires at least a minute after the one before it ends.</p>
                 </section>}
-                <EbayBuyerAccount key={mode} environment={mode === "sandbox" ? "sandbox" : "production"} returnNotice={returnNotice} />
+                <EbayBuyerAccount key={mode} environment={mode === "sandbox" ? "sandbox" : "production"} returnNotice={returnNotice}
+                    signInFirst={mode === "sandbox"} onSignInNeeded={setSignInNeeded} />
                 {waking && <p className={styles.awake}>Pokescout stays awake until your last snipe fires.</p>}
             </aside>
         </div>

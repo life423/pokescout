@@ -192,7 +192,7 @@ export function validateInterpretation(value: unknown, input: string): SearchInt
     const unsupported = r.unsupported.some(item => !contains(input, item) ||
         !/^(?:english|any edition)$/i.test(item.trim()) && !(fullArt && norm(item) === "full art"));
     if (unsupported || /\b(?:japanese|korean|chinese|german|french|italian|spanish|portuguese|SGC|TAG)\b/i.test(input) ||
-        /\b(?:signed|autographed)\b/i.test(input) || /\b(?:graded|slab)\b/i.test(input) && !r.grader)
+        /\b(?:signed|autographed)\b/i.test(input) || /\b(?:graded|slab)\b/i.test(input) && !/\b(?:PSA|CGC|BGS)\b/i.test(input))
         return fail("This search supports one English card and ungraded, PSA, CGC or BGS copies. Please enter supported card details.");
     // Field evidence is checked locally; model memory cannot become a card identity.
     if (r.set && !contains(input, r.set)) return fail("The interpretation added a set that you did not request.");
@@ -205,7 +205,7 @@ export function validateInterpretation(value: unknown, input: string): SearchInt
         return fail("The interpretation changed or invented a collector number.");
     const finish = requestedFinish(input);
     const edition = /\b(?:1st|first)[ -]edition\b/i.test(input) ? "first-edition" : /\bshadowless\b/i.test(input) ? "shadowless" : /\bunlimited\b/i.test(input) ? "unlimited" : null;
-    const grader = slab ? slab[1].toUpperCase() : /\b(?:raw|ungraded)\b/i.test(input) ? "raw" : null;
+    const grader = slab ? slab[1].toUpperCase() as "PSA" | "CGC" | "BGS" : /\b(?:raw|ungraded)\b/i.test(input) ? "raw" : null;
     // Strip collector fractions first so “4/102 HP” keeps HP but “120 HP” is a health stat.
     const wearText = input.replace(/\b[a-z]*\d+[a-z]*\s*\/\s*[a-z]*\d+[a-z]*\b/gi, " ")
         .replace(/\b\d{2,3}\s*hp\b|\bhp\s*\d{2,3}\b/gi, " ");
@@ -215,7 +215,14 @@ export function validateInterpretation(value: unknown, input: string): SearchInt
         : /\b(?:moderately[ -]played|mp)\b/i.test(input) ? "moderately-played"
         : /\b(?:(?:heavily|highly)[ -]played|hp)\b/i.test(wearText) ? "heavily-played"
         : /\b(?:damaged|dmg)\b/i.test(input) ? "damaged" : null;
-    if (r.finish !== finish || r.edition !== edition || r.grader !== grader || r.grade !== (slab?.[2] ?? null) || r.condition !== condition)
+    // These words are read here, so the AI's version of them is only a check. A wish that only the AI saw still
+    // stops the search. A grader and a grade need a company's name, so the AI can't have found one of its own.
+    // "Not near mint" needs both readings to agree, because the words alone can say the opposite.
+    const read = { finish, edition, condition, grader, grade: slab?.[2] ?? null };
+    const differs = (Object.keys(read) as (keyof typeof read)[]).filter(field => r[field] !== read[field]);
+    if (differs.length) console.warn("card-request-reading", { differs, answered: differs.map(field => String(r[field]).slice(0, 20)) });
+    const negated = /\b(?:not|no|non(?![-\s]?(?:holo|foil))|without|exclud\w*|except|rather than|instead of)\b/i.test(input);
+    if (differs.some(field => negated || field !== "grader" && field !== "grade" && read[field] === null))
         return fail("The interpretation changed a requested finish, edition, condition or grade.");
     const form = input.match(/\b(?:dark|light|radiant|shining|alolan|galarian|hisuian|paldean|mega)\s+[a-z][a-z'-]*|\b[a-z][a-z'-]*['’]s\s+[a-z][a-z'-]*|\b[a-z][a-z'-]*\s+(?:ex|gx|v|vmax|vstar|break|legend|lv\.?\s*x)\b/gi) ?? [];
     const dashedForms = input.match(new RegExp(String.raw`(?:[\p{L}\p{N}'’-]+\s*&\s*)*[\p{L}\p{N}'’-]+` + DASHED_CARD_FORM.source, "giu")) ?? [];
@@ -229,8 +236,8 @@ export function validateInterpretation(value: unknown, input: string): SearchInt
     if ([...form, ...dashedForms].some(span => !(collection && norm(span) === "mcdonalds collection") && !contains(joined(r.name), joined(span))))
         return fail("The interpretation omitted part of the card's printed name.");
     const criteria: CardSearchRequest = { name: r.name.trim(), ...(r.set && { set: r.set.trim() }), ...(r.number && { number: r.number.trim().replace(/^#/, "") }),
-        ...(r.finish && { finish: r.finish }), ...(r.edition ? { edition: r.edition } : contains(input, "any edition") && { edition: "any" }), ...(r.grader && { grader: r.grader }),
-        ...(r.grade && { grade: r.grade }), ...(r.condition && { condition: r.condition }) };
+        ...(finish && { finish }), ...(edition ? { edition } : contains(input, "any edition") && { edition: "any" as const }), ...(grader && { grader }),
+        ...(read.grade && { grade: read.grade }), ...(condition && { condition }) };
     return describe(input, criteria, r.year, "ai");
 }
 

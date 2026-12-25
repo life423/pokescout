@@ -3,7 +3,7 @@ import { useBack } from "../../back.ts";
 import { canScanCards, liveCameraAvailable } from "../../photo-capture.ts";
 import { captureReducer, initialCapture, resumeCapture, buildBundle, type CaptureState } from "../../../../shared/scanner/capture-session.ts";
 import type { CaptureBundle, CapturedShot } from "../../../../shared/scanner/capture-bundle.ts";
-import type { Holder, ShotKind } from "../../../../shared/scanner/capture-plan.ts";
+import type { CaptureStep, Holder, ShotKind } from "../../../../shared/scanner/capture-plan.ts";
 import { bundleId, capturePlatform, referenceFor } from "./frames.ts";
 import { SetupScreen } from "./SetupScreen.tsx";
 import { Viewfinder } from "./Viewfinder.tsx";
@@ -39,20 +39,26 @@ function useCamera(wanted: boolean): CameraState {
  * what there is. Checks run on the phone and only ever advise. Hands back a CaptureBundle and
  * makes no network calls.
  */
-export function GuidedCapture({ holder = "none", holo = false, startAt, shots, grade, onSend, onCancel }: {
+export function GuidedCapture({ holder = "none", holo = false, startAt, shots, grade, steps, onSend, onCancel }: {
     holder?: Holder; holo?: boolean;
     /** Open the camera at this step instead of the holder question (the Grade page's photo guide). */
     startAt?: ShotKind;
     /** Photos already taken, kept when opening at a step. */
     shots?: readonly CapturedShot[];
     grade?: GradeReview;
+    /** Walk only these steps and hand the photos straight back: the page shows them, so there is no review here. */
+    steps?: readonly CaptureStep[];
     onSend: (bundle: CaptureBundle) => void; onCancel: (shots: CaptureState["shots"]) => void;
 }) {
     const [state, dispatch] = useReducer(captureReducer, undefined, () => startAt
-        ? resumeCapture({ holder, holo, startAt, shots, at: new Date().toISOString(), reviewAfterFaces: !!grade, replace: grade?.replace }) : initialCapture(holder, holo));
+        ? resumeCapture({ holder, holo, startAt, shots, at: new Date().toISOString(), reviewAfterFaces: !!grade, replace: grade?.replace, steps }) : initialCapture(holder, holo));
     const camera = useCamera(state.screen === "shoot");
     const reference = referenceFor(state.shots[state.current === "front" ? "back" : "front"]?.image);
     const dialog = useRef<HTMLDivElement>(null);
+    const finished = !!steps && state.screen === "review";
+    const handBack = useRef(onCancel);
+    handBack.current = onCancel;
+    useEffect(() => { if (finished) handBack.current(state.shots); }, [finished, state.shots]);
 
     // Escape and the close button: from a step, back (keeping every photo); from setup or review, close.
     // Opened at a step with nothing taken yet, back closes too (there is no holder question to return to).
@@ -92,6 +98,6 @@ export function GuidedCapture({ holder = "none", holo = false, startAt, shots, g
         {state.screen === "setup" && <SetupScreen state={state} dispatch={dispatch} onClose={back} />}
         {state.screen === "shoot" && <Viewfinder key={state.current} state={state} dispatch={dispatch} camera={camera} reference={reference}
             rejected={grade?.replace} onBack={back} />}
-        {state.screen === "review" && <ReviewScreen state={state} dispatch={dispatch} grade={grade} onClose={back} onSend={() => send(state)} />}
+        {state.screen === "review" && !steps && <ReviewScreen state={state} dispatch={dispatch} grade={grade} onClose={back} onSend={() => send(state)} />}
     </div>;
 }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { gapObservation } from "../../server/search/catalog-photo-gap.ts";
+import { gapObservation } from "../../server/search/catalog/catalog-photo-gap.ts";
 import { matchingFronts, reviewedSource } from "../../scripts/catalog-candidates.ts";
 import { createHash } from "node:crypto";
 

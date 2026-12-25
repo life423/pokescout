@@ -63,7 +63,7 @@ test("Flip and Check value finish words, open a set's cards and search only when
         await page.close();
     }
     for (const width of [360, 1440]) {
-        const { page, box, list, panel } = await start("ValueLookup", "/client/src/components/ValueLookup.tsx", width);
+        const { page, box, list, panel } = await start("ValueLookup", "/client/src/components/value/ValueLookup.tsx", width);
         await box.pressSequentially("blas");
         await list.getByRole("option", { name: /In 14 sets/ }).click();
         assert.equal(await box.inputValue(), "Blastoise");

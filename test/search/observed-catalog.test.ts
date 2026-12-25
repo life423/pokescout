@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
 import type { PrintingAssessment } from "../../shared/listing-review.ts";
-import type { CatalogResolution, CatalogQuery } from "../../server/search/catalog.ts";
-import { normalizeObservedEdition, resolveObservedIdentity } from "../../server/search/observed-catalog.ts";
+import type { CatalogResolution, CatalogQuery } from "../../server/search/catalog/catalog.ts";
+import { normalizeObservedEdition, resolveObservedIdentity } from "../../server/search/catalog/observed-catalog.ts";
 import { originalPrinting } from "./printing-fixture.ts";
 
 const card = (changes: Partial<CatalogChoice> = {}): CatalogChoice => ({ catalogId: "pkmnprices-1", name: "Shining Magikarp", number: "66/64",

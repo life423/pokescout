@@ -1,4 +1,5 @@
 import { purgeObservations } from "../db/observations.ts";
+import { pastSearches } from "../history/store.ts";
 import { identifiers, notice, validNotice, type Notice } from "./deletion-notice.ts";
 import type { Stats } from "node:fs";
 import fs from "node:fs/promises";
@@ -58,7 +59,14 @@ function scrub(entry: Entry, blocked: Set<string>, now: number, parents = seller
 }
 const blockedKeys = (rows: Receipt[]) => new Set(rows.flatMap(row => row.identifiers));
 
-export function sellerPrivacy(directory: string, now = Date.now, saveEvery = 5_000) {
+/** Everything saved outside the cache. A failure in one never skips the other. */
+async function purgeElsewhere(sellers: string[]) {
+    const results = await Promise.allSettled([purgeObservations(sellers), pastSearches().purgeSellers(sellers)]);
+    const failed = results.find(result => result.status === "rejected");
+    if (failed) throw failed.reason;
+}
+
+export function sellerPrivacy(directory: string, now = Date.now, saveEvery = 5_000, purge: (sellers: string[]) => Promise<void> = purgeElsewhere) {
     const journal = path.join(directory, ".ebay-deletions");
     const lease = <T>(work: () => Promise<T>) => locked(journal, () => withFileLease(journal, work, {
         timeoutError: () => new StorageUnavailableError("Seller privacy storage is busy."),
@@ -87,6 +95,9 @@ export function sellerPrivacy(directory: string, now = Date.now, saveEvery = 5_0
     // covered every file.
     const checkedFile = path.join(directory, ".seller-scan");
     const began = now();
+    // Notices whose cache files are all clean, so a retry for the database alone
+    // doesn't read every file again. Later saves are cleared as they are written.
+    const filesDone = new Set<string>();
     let checked: Promise<Map<string, Checked>> | undefined, listedAt = -Infinity, completeAt = -Infinity;
     async function loadChecked() {
         try {
@@ -173,7 +184,9 @@ export function sellerPrivacy(directory: string, now = Date.now, saveEvery = 5_0
             signal?.throwIfAborted();
             const rows = await receipts(), blocked = blockedKeys(rows), start = now();
             const pending = new Set(rows.filter(row => row.pending).map(row => row.id));
-            if (pending.size) await purgeObservations([...blocked]);
+            const urgent = [...pending].some(id => !filesDone.has(id));
+            // The files are cleaned even while the database is down, but the notices stay pending until both are done.
+            const purged = pending.size ? purge([...blocked]).then(() => true, () => false) : Promise.resolve(true);
             // A routine pass may share the network directory with hundreds of
             // foreground writes. Never wait under a lock or defer a pending notice.
             await fs.mkdir(directory, { recursive: true });
@@ -183,13 +196,13 @@ export function sellerPrivacy(directory: string, now = Date.now, saveEvery = 5_0
             // for a search once the record covers every file. During a handover the replaced version's last saves are
             // missing from it, so waiting ends an hour after it was last complete, however often updates restart this.
             const pauseUntil = soleWriter && settled() ? Infinity : soleWriter && completeAt > -Infinity ? completeAt + hour : start + 120_000;
-            const pause = pending.size || !yieldIfBusy ? undefined : () => yieldIfBusy(pauseUntil - now());
+            const pause = urgent || !yieldIfBusy ? undefined : () => yieldIfBusy(pauseUntil - now());
             // Large network directories must yield between batches. A single readdir
             // can occupy a filesystem worker for minutes, even after shutdown.
             // Finish enumerating before modifying entries in the directory.
             const cleaned = new Set<string>();
             const files: string[] = [], unread: { name: string; stat?: Stats; last?: Checked }[] = [];
-            const listing = !soleWriter || pending.size > 0 || start >= nextListing();
+            const listing = !soleWriter || urgent || start >= nextListing();
             // Look at each file just after it is listed, while a network
             // directory still has its details to hand.
             async function look(names: string[]) {
@@ -198,15 +211,15 @@ export function sellerPrivacy(directory: string, now = Date.now, saveEvery = 5_0
                     const stat = await fs.stat(path.join(directory, name)).catch(() => undefined);
                     const last = known.get(name);
                     // A new deletion notice can name any seller, so it reads everything.
-                    if (!pending.size && stat && last?.[0] === stat.mtimeMs && last[1] === stat.size &&
+                    if (!urgent && stat && last?.[0] === stat.mtimeMs && last[1] === stat.size &&
                         (last[2] === null || cutoff < last[2])) return;
                     unread.push({ name, stat, last });
                 }));
             }
             let removed = 0, failures = 0, read = 0, learned = 0;
             const corrupt = new Set<string>();
-            // An unreadable cache entry cannot be served or cleaned, and must not
-            // stall every other file. Skip it and name it in the log (never its contents).
+            // An unreadable cache entry cannot be served or cleaned, and must not stall
+            // the other files. Skip it and name it in the log (never its contents).
             function parsed(raw: string, name: string): Entry | null {
                 try {
                     const entry: Entry = JSON.parse(raw);
@@ -259,7 +272,7 @@ export function sellerPrivacy(directory: string, now = Date.now, saveEvery = 5_0
             }
             // Routine expiry leaves filesystem capacity for live searches.
             // Explicit deletion requests still use the full cleanup pool.
-            const readers = signal && !pending.size ? 2 : 8;
+            const readers = signal && !urgent ? 2 : 8;
             async function cleanUnread(recorded: boolean) {
                 const entries = unread.splice(0).values();
                 await Promise.all(Array.from({ length: readers }, async () => {
@@ -275,7 +288,7 @@ export function sellerPrivacy(directory: string, now = Date.now, saveEvery = 5_0
                 }));
             }
             // A deletion notice reads every file, so it needs no separate round for these.
-            const due = pending.size ? [] : [...known].filter(([, [, , due]]) => due !== null && cutoff >= due).map(([name]) => name);
+            const due = urgent ? [] : [...known].filter(([, [, , due]]) => due !== null && cutoff >= due).map(([name]) => name);
             for (let i = 0; i < due.length; i += 16) await look(due.slice(i, i + 16));
             await cleanUnread(true);
             if (listing) {
@@ -306,16 +319,22 @@ export function sellerPrivacy(directory: string, now = Date.now, saveEvery = 5_0
             const complete = finished && (listing || settled());
             if (complete) completeAt = start;
             if (learned || removed || complete) await save();
+            const elsewhere = await purged;
             // Let in-flight atomic writes settle before shutdown. An interrupted
             // scan must never clear receipts. The successor scans on startup.
             signal?.throwIfAborted();
             if (corrupt.size) console.error(`Seller cleanup skipped ${corrupt.size} unreadable cache file(s): ${[...corrupt].slice(0, 5).join(", ")}${corrupt.size > 5 ? ", ..." : ""}`);
-            if (failures) throw new StorageUnavailableError("Seller cleanup incomplete. Pending notifications retained for retry.");
+            // An unreadable file may still name the seller, so it keeps a notice open too.
+            const filesClean = !failures && !(urgent && corrupt.size);
+            if (filesClean) for (const id of pending) filesDone.add(id);
+            if (!elsewhere) console.error("Seller cleanup could not clear the database or saved searches.");
+            if (!filesClean || !elsewhere) throw new StorageUnavailableError("Seller cleanup incomplete. Pending notifications retained for retry.");
             if (rows.some(row => row.pending || row.received + week <= start)) {
                 await exclusive(async () => {
                     const current = await receipts();
                     for (const row of current) if (pending.has(row.id)) row.pending = false;
                     await writeJsonAtomic(journal, current.filter(row => row.pending || row.received + week > start));
+                    for (const id of pending) filesDone.delete(id);
                 });
             }
             return { files: listing ? files.length : known.size, listing, read, removed, processed: pending.size, skipped: corrupt.size };

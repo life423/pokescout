@@ -186,5 +186,4 @@ export function createBuyerConnection(options: {
     return { status, start, complete, disconnect, connectionId, accessToken, invalidate };
 }
 
-export type BuyerConnection = ReturnType<typeof createBuyerConnection>;
 export const buyerConnection = createBuyerConnection();
