@@ -14,7 +14,7 @@ import { sellerKey } from "../db/observations.ts";
 
 /** `card` is the flip card the copy belongs to. */
 export interface SavedCopy { seller: string; /** When eBay was read. */ readAt: string; copy: PastCopy | { card: string; listing: FlipListing } }
-export interface SavedSearch { entry: HistoryEntry; search: PastSearch; copies: SavedCopy[] }
+export interface SavedSearch { entry: HistoryEntry; search: PastSearch; copies: SavedCopy[]; /** Copies from earlier saves of this search: kept as collected data, never shown. */ replaced?: SavedCopy[] }
 
 const cents = (dollars: number | null | undefined) => dollars == null ? null : Math.round(dollars * 100);
 const line = (...parts: (string | null | undefined | false)[]) => parts.filter(Boolean).join(" · ");

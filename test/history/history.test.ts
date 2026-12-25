@@ -84,11 +84,29 @@ test("no saved eBay copy is ever deleted for its age, only by its owner or the s
     await at(500).list("me"); await at(500).get("me", uuid(1));
     const { search } = (await at(1).get("me", uuid(1)))!;
     assert.equal(search.kind === "flip" && search.market.cards[0]!.listings.length, 2);
-    const allowed = "DELETE FROM dbo.saved_search_copies WHERE seller_key IN", root = new URL("../../server/", import.meta.url);
+    const allowed = /^DELETE FROM dbo\.saved_search_(?:replaced_)?copies WHERE (?:seller_key|owner_id=@owner AND search_id) IN/, root = new URL("../../server/", import.meta.url);
     for (const name of await fs.readdir(root, { recursive: true })) if (name.endsWith(".ts")) {
         const source = await fs.readFile(new URL(name.replaceAll("\\", "/"), root), "utf8");
-        for (const [found] of source.matchAll(/DELETE[^;`"]*saved_search_copies[^;`"]*/g)) assert.ok(found.startsWith(allowed), `${name}: ${found}`);
+        for (const [found] of source.matchAll(/DELETE[^;`"]*saved_search_(?:replaced_)?copies[^;`"]*/g)) assert.match(found, allowed, name);
     }
+});
+
+test("saving a search again keeps the copies it replaces, which only a seller's deletion or Remove clears", async () => {
+    const directory = await temp(), store = pastSearches(directory, undefined, undefined, soon), first = flip(1);
+    const [stays, goes] = first.copies as [SavedSearch["copies"][number], SavedSearch["copies"][number]];
+    await store.save("me", first);
+    await store.save("me", first);
+    const saved = async () => JSON.parse(await fs.readFile(path.join(directory, (await fs.readdir(directory)).find(name => name.endsWith(".json"))!), "utf8"))[0] as SavedSearch;
+    assert.equal((await saved()).replaced, undefined, "the same copies again are not a second version");
+    await store.save("me", { ...first, copies: [stays] });
+    await store.save("me", { ...first, copies: [{ ...stays, readAt: "2026-12-23T18:05:00.000Z" }] });
+    assert.deepEqual((await saved()).replaced, [goes, stays]);
+    const { search } = (await store.get("me", uuid(1)))!;
+    assert.equal(search.kind === "flip" && search.market.cards[0]!.listings.length, 1, "only the newest version is shown");
+    await store.purgeSellers([goes.seller]);
+    assert.deepEqual((await saved()).replaced, [stays]);
+    await store.remove("me", [uuid(1)]);
+    assert.equal(await saved(), undefined);
 });
 
 test("an auction search keeps what was asked and how many there were, never the auctions", async () => {
