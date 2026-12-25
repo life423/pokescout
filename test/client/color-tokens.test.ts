@@ -127,17 +127,6 @@ test("the grade result reads on its lavender panels, and the amber area on its t
     }
 });
 
-test("the words on Find's best deal read where its panel is greenest", () => {
-    const css = fs.readFileSync(path.join(root, "client/src/components/find/CardsToBeat.module.css"), "utf8");
-    const share = css.match(/\.spot\[data-won\] \{[^}]*color-mix\(in oklab, var\(--deal-fill\) (\d+)%, var\(--surface\)\)/);
-    assert.ok(share, "the crowned spot is tinted with the deal color");
-    const greenest = mix("deal-fill", Number(share[1]), "surface");
-    for (const text of ["text", "text-soft", "quiet-action", "link", "deal"]) {
-        assert.ok(wcag(text, greenest) >= 4.5, `--${text}: WCAG ${wcag(text, greenest).toFixed(2)}`);
-        assert.ok(apca(text, greenest) >= 60, `--${text}: APCA Lc ${apca(text, greenest).toFixed(1)}`);
-    }
-});
-
 test("control outlines and signal colors reach 3:1 against the surfaces they sit on", () => {
     for (const background of surfaces) for (const signal of ["border-control", "error", "focus", "deal", "warning", "primary", "chosen", "deal-edge"]) {
         assert.ok(wcag(signal, background) >= 3, `--${signal} on --${background}: ${wcag(signal, background).toFixed(2)}`);
@@ -166,6 +155,17 @@ test("the verified deal is the most chromatic color in the interface", () => {
     const deal = lch("deal")[1];
     for (const name of ["warning", "error", "error-text", "focus", "link", "grade", "foil-cyan", "foil-lavender", "foil-pink", "foil-gold", "foil-mint", "move-up", "move-down"]) {
         assert.ok(lch(name)[1] < deal, `--${name} chroma ${lch(name)[1]} must stay below the deal's ${deal}`);
+    }
+});
+
+test("the words on Find's best deal read where its panel is greenest", () => {
+    const css = fs.readFileSync(path.join(root, "client/src/components/find/CardsToBeat.module.css"), "utf8");
+    const share = css.match(/\.spot\[data-won\] \{[^}]*color-mix\(in oklab, var\(--deal-fill\) (\d+)%, var\(--surface\)\)/);
+    assert.ok(share, "the crowned spot is tinted with the deal color");
+    const greenest = mix("deal-fill", Number(share[1]), "surface");
+    for (const text of ["text", "text-soft", "quiet-action", "link", "deal"]) {
+        assert.ok(wcag(text, greenest) >= 4.5, `--${text}: WCAG ${wcag(text, greenest).toFixed(2)}`);
+        assert.ok(apca(text, greenest) >= 60, `--${text}: APCA Lc ${apca(text, greenest).toFixed(1)}`);
     }
 });
 
