@@ -697,33 +697,53 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
             // Most copies are graded from their front and back, and a crease often shows only in another photo. So the best deal is
             // graded from all of them before it is shown. When that costs it the lead, the next one gets the same look.
             const lostLeaders = new Set<string>(), looked = new Set<string>();
-            while (criteria.grader === "raw" && !deterministic && !replaySavedAiOnly() && lostLeaders.size < BEST_DEAL_READS) {
-                const lead = selected.picks[0], best = pool.find(row => row.details.id === lead?.listingId);
-                if (!lead || !best) break;
-                if (!await verifyPick(lead)) {
-                    liveReads.set(lead.listingId, null);
-                    if (finalReadsBlocked) break;
-                    lostLeaders.add(lead.listingId);
-                    if (pool.length === 1) break;
-                    pool = pool.filter(row => row !== best);
-                    selected = await choose(pool);
-                    continue;
-                }
-                attemptedFinalists.delete(lead.listingId); checkedOffers.delete(lead.listingId);
-                if (looked.size >= BEST_DEAL_LOOKS || !best.review.strongGrade || sawEveryPhoto(best.review) || looked.has(best.details.id)) break;
-                looked.add(best.details.id);
-                const seen = await deps.everyPhoto(searchId, best.details.id, signal ?? new AbortController().signal).catch(error => {
+            const looksAgain = criteria.grader === "raw" && !deterministic && !replaySavedAiOnly();
+            /** Whether the copy can still be bought as compared. A copy that can isn't a finalist yet. */
+            const stillThere = async (pick: DealRecommendation) => {
+                if (await verifyPick(pick)) { attemptedFinalists.delete(pick.listingId); checkedOffers.delete(pick.listingId); return true; }
+                if (!finalReadsBlocked) liveReads.set(pick.listingId, null);
+                return false;
+            };
+            const unseenPhotos = (row: Candidate) => Boolean(row.review.strongGrade) && !sawEveryPhoto(row.review) && !looked.has(row.details.id);
+            /** Grades a pick from all its photos. True when that changed its grade, and the copies were compared again. */
+            const lookAgain = async (row: Candidate) => {
+                looked.add(row.details.id);
+                const seen = await deps.everyPhoto(searchId, row.details.id, signal ?? new AbortController().signal).catch(error => {
                     signal?.throwIfAborted();
                     if (!(aiSpendingFailure(error) instanceof SearchCostLimitError)) throw error;
                     return null;
                 });
                 signal?.throwIfAborted();
-                console.info("best-deal-photos", { searchId, listingId: best.details.id, before: gradeOf(best), after: seen?.conditionAssessment?.grade ?? null, photos: seen?.strongGradePhotos?.length });
-                if (!seen || dealEvidenceKey(seen) === dealEvidenceKey(best.review)) break;
+                console.info("best-deal-photos", { searchId, listingId: row.details.id, best: row.details.id === selected!.picks[0]?.listingId,
+                    before: gradeOf(row), after: seen?.conditionAssessment?.grade ?? null, photos: seen?.strongGradePhotos?.length });
+                if (!seen || dealEvidenceKey(seen) === dealEvidenceKey(row.review)) return false;
                 verifiedReviews.push(seen);
-                pool = pool.map(row => row === best ? { ...row, review: seen } : row).filter(row => current(row, criteria, destination, now.getTime(), true));
+                pool = pool.map(other => other === row ? { ...row, review: seen } : other).filter(other => current(other, criteria, destination, now.getTime(), true));
                 selected = pool.length ? await choose(pool) : { picks: [], omittedAlternatives: 0, comparisons: {} };
-            }
+                return true;
+            };
+            const settleBestDeal = async () => {
+                while (looksAgain && lostLeaders.size < BEST_DEAL_READS) {
+                    const lead = selected!.picks[0], best = pool.find(row => row.details.id === lead?.listingId);
+                    if (!lead || !best) return;
+                    if (await stillThere(lead)) {
+                        if (looked.size >= BEST_DEAL_LOOKS || !unseenPhotos(best) || !await lookAgain(best)) return;
+                    } else {
+                        if (finalReadsBlocked) return;
+                        lostLeaders.add(lead.listingId);
+                        if (pool.length === 1) return;
+                        pool = pool.filter(row => row !== best);
+                        selected = await choose(pool);
+                    }
+                }
+            };
+            await settleBestDeal();
+            // One more copy gets the look: the cheapest pick below the best deal, which a buyer is most likely to take instead.
+            // Below a 4 a crease would change nothing.
+            const leadTotal = selected.picks[0]?.total ?? 0;
+            const cheaper = !looksAgain || finalReadsBlocked ? [] : selected.picks.slice(1).filter(pick => pick.total < leadTotal).sort((a, b) => a.total - b.total)
+                .flatMap(pick => { const row = pool.find(other => other.details.id === pick.listingId); return row && unseenPhotos(row) && gradeOf(row) >= 4 ? [{ pick, row }] : []; });
+            if (cheaper[0] && await stillThere(cheaper[0].pick) && await lookAgain(cheaper[0].row)) await settleBestDeal();
             if (verifiedReviews.length || lostLeaders.size) {
                 result.verifiedReviews = verifiedReviews;
                 result.evaluatedListingIds = pool.map(row => row.details.id);
@@ -831,7 +851,7 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
             }
             result.recommendations = verified
                 .map((pick, index) => {
-                    const comparedId = selected.comparisons[pick.listingId];
+                    const comparedId = selected!.comparisons[pick.listingId];
                     if (!lostFinalist && (!comparedId || confirmedIds.has(comparedId))) return { ...pick, label: index === 0 ? "best-overall" : "good-deal" };
                     // A reason comparing against a removed finalist no longer
                     // establishes a current tradeoff. Keep only this copy's

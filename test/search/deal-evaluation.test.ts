@@ -1773,10 +1773,10 @@ test("the seller's condition words never change the order of the picks", async (
 
 test("the best deal is graded from all its photos before it is shown, and the next one takes over when a crease turns up", async () => {
     // Dark Alakazam 147462429396, December 24: the best deal had a crease that shows in its second photo, but was graded from two others.
-    const run = async (creased: number[], { photos = 3, seen = [1, 2], fail = false, gone = [] as number[] } = {}) => {
+    const run = async (creased: number[], { photos = 3, seen = [1, 2], fail = false, gone = [] as number[], best = 0, worn = 0 } = {}) => {
         const rows = [1, 2, 3, 4, 5].map(index => ({ ...listing(index, 100 + index), images: Array.from({ length: photos }, (_, n) => `https://i.ebayimg.com/images/g/c${index}p${n}/s-l1600.jpg`) }));
         const looks: string[] = [], live: string[] = [];
-        const f = fixture(rows, rows.map(() => 6), {
+        const f = fixture(rows, rows.map((_, index) => index + 1 === best ? 7 : index + 1 === worn ? 3 : 6), {
             select: async ({ prompt }: { prompt: string }) => ({ picks: (JSON.parse(prompt).candidates as { listingId: string; condition: { grade: number } }[])
                 .sort((a, b) => b.condition.grade - a.condition.grade || a.listingId.localeCompare(b.listingId)).slice(0, 5).map(row => pick(row.listingId, "quality-for-price", null, null)) }),
             finalist: async (listingId: string) => { live.push(listingId); return { ...rows.find(row => row.id === listingId)!, ...(gone.some(index => id(index) === listingId) && { availability: "OUT_OF_STOCK" as const }) }; },
@@ -1801,6 +1801,11 @@ test("the best deal is graded from all its photos before it is shown, and the ne
     assert.deepEqual((await run([1], { seen: [1, 2, 3] })).looks, [], "already graded from all of them");
     const failed = await run([1], { fail: true });
     assert.deepEqual([failed.looks, failed.picks[0]], [[id(1)], id(1)], "no new grade leaves the old one");
+    // One pick that costs less than the best deal gets the look too, the cheapest with photos nobody graded from.
+    const below = await run([1], { best: 4 });
+    assert.deepEqual([below.looks, below.picks[0], below.picks.includes(id(1))], [[id(4), id(1)], id(4), false], "the creased cheaper one is no longer a pick");
+    assert.deepEqual((await run([], { best: 4 })).looks, [id(4), id(1)], "only one more");
+    assert.deepEqual((await run([], { best: 4, worn: 1 })).looks, [id(4), id(2)], "a damaged one has nothing left to lose");
     // The same search an hour later: the best deal was lost at its live read, and the next pick was shown without the look.
     const lost = await run([2], { gone: [1] });
     assert.deepEqual([lost.looks, lost.picks[0]], [[id(2), id(3)], id(3)], "the new best deal gets the look too");
