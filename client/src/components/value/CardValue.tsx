@@ -311,6 +311,7 @@ function Estimates({ edition, target, current, rawAnswer, tcgplayer, error, onRe
             <p className={styles.from}><SourceIcon source="tcgplayer" />TCGplayer {!small && <span className={styles.what}>{[edition, label].filter(Boolean).join(" · ")}</span>}</p>
             {tcg}
         </div>
+        <p className={styles.credit}>Sales and prices from PKMNPrices, a card price service.</p>
     </div>;
 }
 

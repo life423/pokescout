@@ -8,6 +8,7 @@
 .ways { display: grid; gap: var(--space-3); }
 
 .form { display: flex; gap: var(--space-2); }
+:global(:root[data-glide]) .form { view-transition-name: scan-search; }
 .field { position: relative; flex: 1; min-width: 0; }
 .searchIcon { position: absolute; left: var(--space-4); top: 50%; translate: 0 -50%; width: 22px; height: 22px; fill: none; stroke: var(--section-value); stroke-width: 2; stroke-linecap: round; pointer-events: none; }
 .field input { width: 100%; min-height: 60px; padding: 0 var(--space-4) 0 calc(var(--space-4) + 32px); border: 1px solid color-mix(in oklab, var(--section-value) 60%, var(--border-control)); border-radius: var(--radius-card);
@@ -17,9 +18,9 @@
 .submit { flex: none; min-height: 60px; padding: 0 var(--space-6); border: 0; border-radius: var(--radius-card);
     background: var(--primary); color: var(--on-primary); font: inherit; font-size: var(--text-md); font-weight: 750; cursor: pointer; }
 .submit:hover:not(:disabled) { background: var(--primary-hover); }
-/* Beside the scan button, which leads on phones, this one steps back to an outline. */
-.scan + .form .submit:not([aria-busy="true"]) { background: transparent; color: var(--text); box-shadow: inset 0 0 0 1px var(--border-control); }
-.scan + .form .submit:hover:not(:disabled) { background: var(--surface-hover); }
+/* One filled button at a time: under the big scan box this one steps back to an outline. */
+.ways[data-scan="big"] .submit:not([aria-busy="true"]) { background: transparent; color: var(--text); box-shadow: inset 0 0 0 1px var(--border-control); }
+.ways[data-scan="big"] .submit:hover:not(:disabled) { background: var(--surface-hover); }
 .submit:disabled { opacity: .5; cursor: default; }
 /* While a card is being found the button fills with gold instead of greying out. */
 .submit[aria-busy="true"] { position: relative; isolation: isolate; overflow: hidden; opacity: 1; background: color-mix(in oklch, var(--section-value) 22%, var(--surface)); color: var(--section-value); }
@@ -49,15 +50,6 @@
 .problem { color: var(--error-text); font-size: var(--text-md); }
 .srOnly { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
-/* Phones and tablets only: the scan button leads, big, in thumb reach. It is the page's one filled button. */
-.scan { display: flex; align-items: center; gap: var(--space-4); width: 100%; min-height: 76px; padding: var(--space-3) var(--space-5); border: 0;
-    border-radius: var(--radius-card); background: var(--primary); color: var(--on-primary); font: inherit; text-align: left; cursor: pointer; }
-.scan:hover { background: var(--primary-hover); }
-.scan:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.scan svg { flex: none; width: 34px; height: 34px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-.scan span { display: grid; gap: 2px; }
-.scan strong { font-size: var(--text-lg); font-weight: 750; letter-spacing: -.01em; }
-.scan small { font-size: var(--text-sm); }
 .scanned { display: flex; gap: var(--space-3); align-items: center; padding: var(--space-3); border-radius: var(--radius-control); background: var(--surface-panel); }
 .scanned img { flex: none; width: 56px; aspect-ratio: 63 / 88; object-fit: cover; border-radius: 4px; }
 .reading { font-weight: 700; }
@@ -71,3 +63,16 @@
 }
 /* Phones keep the button beside the field, so the suggestions never cover it. */
 @media (max-width: 30rem) { .submit { padding: 0 var(--space-3); font-size: var(--text-sm); } .field input { padding-right: var(--space-2); } }
+
+/* With a small scan button the field has the whole row to type in, and one button sits inside its right end. */
+.ways[data-scan="small"] { position: relative; }
+.ways[data-scan="small"] .searchIcon, .ways[data-scan="small"] .more { display: none; }
+.ways[data-scan="small"] .field input { min-height: 60px; padding: 0 78px 0 var(--space-4); }
+.ways[data-scan="small"] > :first-child { position: absolute; z-index: 1; top: 6px; right: 6px; }
+.ways[data-scan="small"] .submit { position: absolute; top: 6px; right: 6px; width: 64px; min-height: 48px; padding: 0; border-radius: var(--radius-control); font-size: var(--text-sm); }
+.ways[data-scan="small"]:not([data-typing]) .submit, .ways[data-scan="small"][data-typing] > :first-child { display: none; }
+/* The narrowest phones trim the edges, so a name like "Dark Charizard 4/82 Team Rocket" still shows whole. */
+@media (max-width: 24rem) {
+    .ways[data-scan="small"] .field input { padding: 0 67px 0 12px; letter-spacing: -.015em; }
+    .ways[data-scan="small"] > :first-child, .ways[data-scan="small"] .submit { width: 58px; }
+}
