@@ -37,15 +37,15 @@ export function scaleDown(cents: Cents, points: number): Cents {
 }
 
 /**
- * Round an offer down to a number people say out loud: whole dollars under $50,
- * $5 steps under $500 and $10 steps above. An offer that would round to $0
- * keeps 5¢ steps instead, so a 90¢ card still gets a real opening number.
+ * Round an offer down to a number people say out loud. The steps grow with the
+ * price, so rounding never takes off much more than the bargaining itself: 5¢
+ * under $1, a quarter under $5, 50¢ under $20, whole dollars under $50, $5
+ * under $500 and $10 above.
  */
 export function roundDownClean(cents: Cents): Cents {
     assertCents("amount", cents);
-    const step = cents < 5_000 ? 100 : cents < 50_000 ? 500 : 1_000;
-    const clean = cents - (cents % step);
-    return clean > 0 ? clean : cents - (cents % 5);
+    const step = cents < 100 ? 5 : cents < 500 ? 25 : cents < 2_000 ? 50 : cents < 5_000 ? 100 : cents < 50_000 ? 500 : 1_000;
+    return cents - (cents % step);
 }
 
 const grouped = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
