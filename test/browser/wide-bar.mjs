@@ -71,7 +71,7 @@ test("Large screens show every page in the bar with no menu; smaller ones keep t
     await page.evaluate(() => document.activeElement.blur());
 
     // The bar stays on one line and inside the window at every width, and the menu takes over below it.
-    for (const width of [2560, 1920, 1900, 1899, 1440, 1366, 1280, 1279, 1180, 1024, 820, 641, 390, 360]) {
+    for (const width of [2560, 1920, 1900, 1899, 1440, 1366, 1280, 1279, 1180, 1153, 1152, 1024, 961, 960, 820, 810, 800, 799, 768, 641, 390, 360]) {
         await page.setViewportSize({ width, height: 900 });
         const wide = width >= 1280;
         await (wide ? tools : menu).waitFor();
@@ -79,6 +79,10 @@ test("Large screens show every page in the bar with no menu; smaller ones keep t
         assert.equal(await pages.getByRole("button", { name: "Sniper" }).count(), wide ? 1 : 0, `Sniper at ${width}`);
         const { overflow, height } = await page.evaluate(() => ({ overflow: document.documentElement.scrollWidth - innerWidth, height: document.querySelector("header").offsetHeight }));
         assert.ok(overflow <= 0, `sideways scroll at ${width}`);
+        // The words are in the bar wherever they fit; narrower, the menu has them.
+        const recent = page.locator("header").getByRole("button", { name: "Recent cards", exact: true });
+        assert.equal(await recent.count(), width >= 800 ? 1 : 0, `Recent cards at ${width}`);
+        if (width < 800) { await menu.click(); assert.equal(await recent.count(), 1, `Recent cards in the menu at ${width}`); await page.keyboard.press("Escape"); }
         assert.ok(height <= 100, `the header wraps at ${width} (${height}px)`);
         if (wide) {
             await page.waitForFunction(shown => [...document.querySelectorAll('nav[aria-label="Tools and account"] span')].every(span => getComputedStyle(span).opacity === shown), width >= 1900 ? "1" : "0");
@@ -174,7 +178,7 @@ test("On a phone both bars are see-through, taps between the tabs reach the page
     assert.ok(await page.getByRole("button", { name: "Settings", exact: true }).evaluate(item => { const box = item.getBoundingClientRect(); return item.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)); }), "the menu is on top");
     // On a short screen the open menu covers the tabs, and once closed the corner drops back under drawers and prompts.
     const above = over => page.waitForFunction(over => {
-        const layer = at => +getComputedStyle(at).zIndex, corner = document.querySelector("header [aria-label=History]").parentElement;
+        const layer = at => +getComputedStyle(at).zIndex, corner = document.querySelector("header [aria-label=Menu]").parentElement.parentElement;
         return layer(corner) > layer(document.querySelector("nav[aria-label=Workspace]")) === over;
     }, over, { timeout: 5_000 });
     await above(true);

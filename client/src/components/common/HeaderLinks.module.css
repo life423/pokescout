@@ -1,6 +1,7 @@
 .links { display: flex; align-items: center; margin-left: auto; }
 .link { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); min-width: var(--tap); min-height: var(--tap); padding: 0; border: 0; border-radius: var(--radius-control);
     background: none; color: var(--quiet-action); font-size: var(--text-sm); font-weight: 500; white-space: nowrap; cursor: pointer; }
+.words { padding-inline: 12px; }
 .link[aria-current] { background: var(--surface-selected); color: var(--link); }
 @media (hover: hover) { .link:not([aria-current]):hover { background: var(--surface-hover); color: var(--text); } .link:hover .icon { opacity: 1; } }
 .link[aria-current] .icon, .link:focus-visible .icon { opacity: 1; }

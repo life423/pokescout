@@ -20,8 +20,8 @@
 .navIcon { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .navShort { display: none; }
 .navButton { white-space: nowrap; }
-/* Tablets: four long labels don't fit beside the brand, so the nav uses the short ones. */
-@media (min-width: 40.0625rem) and (max-width: 60rem) { .navLong { display: none; } .navShort { display: inline; } .navButton { padding-inline: 12px; } }
+/* Tablets: the long labels don't fit beside the brand and Recent cards, so the nav uses the short ones. */
+@media (min-width: 40.0625rem) and (max-width: 72rem) { .navLong { display: none; } .navShort { display: inline; } .navButton { padding-inline: 12px; } }
 /* Just wider than a phone, the names alone keep the bar on one line. */
 @media (min-width: 40.0625rem) and (max-width: 46rem) { .navPill { display: none; } }
 /* A finger leaves its last tap "hovered", which kept a page's button bright after Back. */
@@ -62,11 +62,12 @@
 /* Find a card widens once there is room for its summary rail; the other pages keep their own width. */
 @media (min-width: 73.75rem) { .shell:is([data-page="search"], [data-page="value"], [data-page="flip"], [data-page="movers"], [data-page="auctions"], [data-page="history"]) .main { max-width: 82.5rem; } }
 @media (min-width: 118.75rem) { .shell:is([data-page="search"], [data-page="value"], [data-page="flip"], [data-page="movers"], [data-page="auctions"], [data-page="history"]) .main { max-width: 117.5rem; padding-inline: 64px; } }
-/* History sits beside the menu button where the bar has no room for its name. */
+/* Tablets: Recent cards, in words, beside the menu button. */
 .corner { display: flex; align-items: center; gap: var(--space-1); }
-.historyButton { display: grid; place-items: center; width: var(--tap); height: var(--tap); padding: 0; border: 0; border-radius: 12px; background: none; color: var(--quiet-action); cursor: pointer; }
-.historyButton[aria-current] { background: var(--surface-selected); color: var(--link); }
-@media (hover: hover) { .historyButton:not([aria-current]):hover { background: var(--surface-hover); color: var(--text); } }
+.recent { min-height: var(--tap); padding: 0 10px; border: 0; border-radius: var(--radius-control); background: none; color: var(--quiet-action); font-size: var(--text-sm); font-weight: 500; white-space: nowrap; cursor: pointer; }
+.recent[aria-current] { background: var(--surface-selected); color: var(--link); }
+@media (hover: hover) { .recent:not([aria-current]):hover { background: var(--surface-hover); color: var(--text); } }
+@media (min-width: 50rem) and (max-width: 60rem) { .navButton { padding-inline: 9px; } .header { column-gap: var(--space-3); } }
 .drawerSection { display: grid; gap: var(--space-3); }
 .drawerSection h3 { font-size: var(--text-sm); color: var(--quiet-action); }
 .drawerSection + .drawerSection { margin-top: var(--space-5); padding-top: var(--space-5); border-top: 1px solid var(--border-soft); }

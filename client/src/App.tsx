@@ -23,7 +23,7 @@ import type { MoverRow } from "../../shared/movers/types.ts";
 import { TrainingReview } from "./components/grade/TrainingReview";
 import { entryState, pushEntry, type EntryState } from "./back.ts";
 import { watchKeyboard } from "./keyboard.ts";
-import { usePhone, useWide } from "./phone.ts";
+import { usePhone, useRecentInBar, useWide } from "./phone.ts";
 import { fetchAccount, signOut, type AccountState } from "./api";
 import styles from "./App.module.css";
 
@@ -106,7 +106,7 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
     // A page this visitor can't open (a ?view= link while signed out, Admin for others) shows Find a card instead of a blank page.
     // Real flip searches are switched on per account by the server; development shows the page on sample prices without it.
     const canFlip = import.meta.env.DEV || Boolean(account?.flips);
-    const wide = useWide(), phone = usePhone();
+    const wide = useWide(), phone = usePhone(), recentInBar = useRecentInBar();
     const pages = PAGES.filter(item => item.view === "flip" ? canFlip : item.view === "auctions" ? wide : true);
     // A phone's bar has room for four: Movers opens from Check value's start screen there, so that tab stays lit on it.
     const tabs = phone ? pages.filter(item => item.view !== "movers") : pages;
@@ -183,9 +183,9 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
             </nav>
             {account.account && (wide ? <HeaderLinks items={[history, ...tools, { label: "Sign out", onSelect: leave }]} />
                 : <div className={styles.corner}>
-                    {!phone && <button type="button" className={styles.historyButton} aria-label={HISTORY_NAME} aria-current={history.current ? "page" : undefined} onClick={history.onSelect}><svg className={styles.navIcon} viewBox="0 0 24 24" aria-hidden="true">{PAGE_ICONS.history}</svg></button>}
+                    {recentInBar && <button type="button" className={styles.recent} aria-current={history.current ? "page" : undefined} onClick={history.onSelect}>{HISTORY_NAME}</button>}
                     <AccountMenu account={account.account} balanceLine={balance} onSignOut={leave}
-                    items={[...phone ? [history, { label: "Movers", current: page === "movers", onSelect: () => openPage("movers") }] : [], { label: "Sniper", current: page === "auctions", onSelect: () => openPage("auctions") }, ...tools]} /></div>)}
+                    items={[...recentInBar ? [] : [history], ...phone ? [{ label: "Movers", current: page === "movers", onSelect: () => openPage("movers") }] : [], { label: "Sniper", current: page === "auctions", onSelect: () => openPage("auctions") }, ...tools]} /></div>)}
         </>}</header>
         <main className={styles.main}>
             {/* Signed out, the only thing on the page is sign-in: every API call needs the owner's session. */}
