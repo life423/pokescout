@@ -271,6 +271,11 @@ test("saved raw assessments are rechecked against their findings and selected co
     assert.equal(original.grade, 7, "the retained receipt is not rewritten");
 });
 
+test("worse centering never allows a higher grade on a clean card", () => {
+    const limit = (severity: string) => findingsCeiling(assessment().findings.map(item => item.area === "centering"
+        ? { ...item, severity } : { ...item, severity: "none-visible" }) as ConditionAssessment["findings"]);
+    assert.deepEqual(["none-visible", "trace", "minor", "moderate", "major"].map(limit), [10, 9, 9, 7, 5]);
+});
 test("worse centering never raises the grade of a worn card", () => {
     const grades = (["none-visible", "minor", "moderate", "major"] as const).map(severity => {
         const findings = assessment().findings.map(item => item.area === "centering" ? { ...item, severity }
