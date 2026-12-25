@@ -274,3 +274,42 @@ test("a hidden number is settled by the photographed name on a proven Base Set p
     assert.equal(reconcileListingReading(value, listing(ROWS[0]!.title), criteria, photos, at).verdict, "likely-match");
     assert.notEqual(reconcileListingReading(value, listing("Chansey Base Set Holo"), criteria, photos, at).verdict, "likely-match");
 });
+
+const stamped = (evidence: string) => {
+    const value = full(ROWS[0]!), marks = value.identityReading.printingAssessment.observations;
+    marks[marks.length - 1] = { feature: "variant-stamp", value: "present", photoIndices: [1], evidence };
+    return value;
+};
+test("a stamp that alone rules a copy out is looked at again, and only a confirmed one counts", async () => {
+    const badge = await check([stamped("STAFF lettering near the portrait badge."), full(ROWS[0]!)]);
+    assert.equal((await badge.run("deep")).eligibleForComparison, true);
+    assert.deepEqual(badge.asked, ["full", "stamp"]);
+    assert.deepEqual(badge.pages, [], "no eBay call");
+    const real = await check([stamped("STAFF stamp over the artwork."), stamped("The foil word STAFF is printed over the artwork.")]);
+    const result = await real.run("deep");
+    assert.deepEqual([result.identityTriage, result.verdict], ["rejected", "conflicting-evidence"]);
+    const silent = await check([stamped("STAFF stamp over the artwork."), new Error("no answer")]);
+    assert.equal((await silent.run("deep")).identityTriage, "rejected");
+});
+test("a stamp the seller names, or one on another card, buys no second look", async () => {
+    const named = await check([stamped("PRERELEASE stamp over the artwork.")], undefined, { details: { title: "Chansey 3/102 Base Set Holo Prerelease" } });
+    assert.equal((await named.run("deep")).identityTriage, "rejected");
+    assert.deepEqual(named.asked, ["full"]);
+    const other = stamped("STAFF stamp over the artwork.");
+    other.identityReading.observations.find(item => item.field === "number")!.value = "9/130";
+    const another = await check([other]);
+    assert.equal((await another.run("deep")).identityTriage, "rejected");
+    assert.deepEqual(another.asked, ["full"]);
+});
+test("a full check's warning about the seller's title doesn't rule out the photographed card", async () => {
+    const mistake = { ...full(ROWS[0]!), identityConcerns: [{ kind: "different-release", photoIndices: [1], evidence: "The title names another expansion than the card in the photo." }] };
+    assert.equal((await (await check([mistake])).run("deep")).eligibleForComparison, true);
+    const logo = { ...mistake, identityConcerns: [{ ...mistake.identityConcerns[0]!, evidence: "The card shows a symbol from another expansion." }] };
+    assert.equal((await (await check([logo])).run("deep")).identityTriage, "rejected");
+});
+test("a card numbered out of 165 is never the original Base Set print", () => {
+    const target = parseCardSearch({ name: "Chansey", number: "3/165", set: "Expedition Base Set", finish: "holo", edition: "any", condition: "any" });
+    const seen = (number: string) => reconcileListingReading(reading({ ...ROWS[6]!, number }), listing(`Chansey ${number} Expedition Holo`), target, photos, at);
+    assert.notEqual(seen("3/165").printingStatus, "conflicting");
+    assert.equal(seen("3").printingStatus, "conflicting");
+});

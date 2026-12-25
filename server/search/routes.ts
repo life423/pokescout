@@ -15,6 +15,7 @@ import { withAiUsageContext } from "../ai/usage-context.ts";
 import { askListingQuestion } from "./listing-chat.ts";
 import { withProviderContext } from "../lib/provider-context.ts";
 import { browseSearchAllowance } from "../ebay/search-budget.ts";
+import { withSearchFinish } from "./finish-choice.ts";
 import { createSearchRuns, type SearchRunDependencies } from "./search-run.ts";
 import type { RunPosition, SearchRunEvent, StreamHandover } from "../../shared/search-pipeline.ts";
 import type { SearchAccess } from "../accounts/search-access.ts";
@@ -24,13 +25,13 @@ import { createKeyedLock } from "../lib/keyed-lock.ts";
 /** How long one connection follows a search. Azure ends a request after about four minutes. */
 const FOLLOW_MS = 180_000;
 
-export function cardSearchRoutes({ shutdownSignal, followMs = FOLLOW_MS, search = searchCards, prepare = prepareCardSearch, details = getSearchListingDetails, chat = askListingQuestion, peek = cardPeek, sets = cardSets, pictures = setPictures, suggest = suggestWords, cardsOf = setCards,
+export function cardSearchRoutes({ shutdownSignal, followMs = FOLLOW_MS, search = searchCards, prepare = prepareCardSearch, details = getSearchListingDetails, chat = askListingQuestion, peek = cardPeek, sets = cardSets, pictures = setPictures, suggest = suggestWords, cardsOf = setCards, withFinish = withSearchFinish,
     spending = id => aiSpending.summary(id), ebayCalls = id => withProviderContext({ searchId: id }, async () => (await browseSearchAllowance())?.used ?? 0), run, access }: {
     spending?: (searchId: string) => Promise<{ settledUsd: number; heldUsd: number }>;
     /** eBay Browse calls this search has used against the 5,000-a-day limit. */
     ebayCalls?: (searchId: string) => Promise<number>;
     shutdownSignal?: AbortSignal; followMs?: number; search?: typeof searchCards; prepare?: typeof prepareCardSearch;
-    details?: typeof getSearchListingDetails; peek?: typeof cardPeek; sets?: typeof cardSets; pictures?: typeof setPictures; suggest?: typeof suggestWords; cardsOf?: typeof setCards; chat?: typeof askListingQuestion;
+    details?: typeof getSearchListingDetails; peek?: typeof cardPeek; sets?: typeof cardSets; pictures?: typeof setPictures; suggest?: typeof suggestWords; cardsOf?: typeof setCards; chat?: typeof askListingQuestion; withFinish?: typeof withSearchFinish;
     run?: Partial<SearchRunDependencies>; access?: SearchAccess } = {}) {
     const router = Router();
     const runs = createSearchRuns({ search, ...run }, shutdownSignal);
@@ -196,6 +197,12 @@ export function cardSearchRoutes({ shutdownSignal, followMs = FOLLOW_MS, search 
     router.post("/run", async (req, res) => {
         res.set("Cache-Control", "no-store");
         const permit = req.body?.preparationId;
+        try { req.body = await withFinish(req.body, shutdownSignal); }
+        catch (error) {
+            const asks = error instanceof SearchInputError;
+            res.status(asks ? 400 : 503).json({ error: asks ? error.message : "The search could not start. Try again." });
+            return;
+        }
         const start = async () => {
             const ticket = await admitSearch(req, res, true);
             if (ticket && !ticket.duplicate) await runs.start(ticket.searchId, {

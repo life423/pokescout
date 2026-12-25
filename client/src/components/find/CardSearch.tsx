@@ -519,7 +519,14 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start }: { st
                 return;
             }
             const started = await executeRun("run", { ...body, preparationId }, body as unknown as CardSearchRequest, request, current,
-                () => { setResultCriteria({ ...body }); setCandidatesOpen(false); }, () => gate?.onSearchSent());
+                (_batch, { finish = body.finish }) => {
+                    // The server fills in the finish of a card that was printed in only one.
+                    if (finish !== body.finish) {
+                        setForm(previous => ({ ...previous, finish }));
+                        setSubmitted(previous => JSON.stringify({ ...JSON.parse(previous), finish }));
+                    }
+                    setResultCriteria({ ...body, finish }); setCandidatesOpen(false);
+                }, () => gate?.onSearchSent());
             // Out of searches for today is a calm note, not an error.
             if (started.kind === "refused") { if (current === seq.current) setLimitNote(started.message); return; }
             // Move focus when the completed results render. A later frame can

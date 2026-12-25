@@ -143,7 +143,7 @@ export function publicListingAnalysisBody(request: VisualRequest, includeSourceF
         // Stage 1 identity, the graded label read, and the stage 2 full assessment (also used for the finalist second look).
         !(prompt.analysisStage === "identity" ? ["listing_identity_reading_v2", ...(prompt.analysisMode === "deep" ? ["listing_slab_label_v3"] : [])]
             : prompt.analysisMode === "initial" ? [] : ["listing_full_assessment_v2"]).includes(request.schemaName) ||
-        prompt.closerLook !== undefined && !["answer", "printing", "years", "wear"].includes(prompt.closerLook) ||
+        prompt.closerLook !== undefined && !["answer", "printing", "years", "stamp", "wear"].includes(prompt.closerLook) ||
         prompt.sellerWords !== undefined && (!prompt.closerLook || typeof prompt.sellerWords !== "string" || prompt.sellerWords.length > 1500) ||
         !prompt.itemSpecifics || typeof prompt.itemSpecifics !== "object" || Array.isArray(prompt.itemSpecifics) ||
         Object.entries(prompt.itemSpecifics).length > 60 || Object.entries(prompt.itemSpecifics).some(([key, value]) => key.length > 100 || typeof value !== "string" || value.length > 300) ||

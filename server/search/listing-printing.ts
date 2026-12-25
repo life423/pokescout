@@ -1,4 +1,5 @@
 import { plainText } from "../../shared/text.ts";
+import { normalizeCardNumber } from "../../shared/card-number.ts";
 import type { CardSearchRequest } from "../../shared/card-search.ts";
 import type { ListingReview, PrintingAssessment } from "../../shared/listing-review.ts";
 
@@ -195,9 +196,11 @@ export function baseSetPrintingGate(reading: PrintingAssessment | undefined, req
     return { supported: true, conflict: false, reasons: [] };
 }
 
+/** The set total each lookalike release prints after its card numbers. Celebrations keeps the originals' numbers. */
+const RELEASE_TOTALS: Partial<Record<PrintingAssessment["release"], number>> = { "original-base-set": 102, "base-set-2": 130, evolutions: 108 };
 /** Known lookalike releases must be checked in both directions. Their shared
  * name/artwork/collector number cannot let an original pass a reprint request. */
-export function printingGateForSet(reading: PrintingAssessment | undefined, requestedSet: string, requestedEdition: string, slabEvidence: SlabPrintingEvidence = false, catalogFront = false, numberedFront = false): ReturnType<typeof baseSetPrintingGate> | null {
+export function printingGateForSet(reading: PrintingAssessment | undefined, requestedSet: string, requestedEdition: string, slabEvidence: SlabPrintingEvidence = false, catalogFront = false, numberedFront = false, printedTotal: number | null = null): ReturnType<typeof baseSetPrintingGate> | null {
     const normalized = plainText(requestedSet);
     if (!normalized) return null;
     // The 25th (Celebrations, 2021) and 30th (30th Celebration, 2026) Classic Collections
@@ -227,11 +230,24 @@ export function printingGateForSet(reading: PrintingAssessment | undefined, requ
         if (value.release === "celebrations" && featureState(value, "anniversary-mark") === "present") observed = "celebrations";
         else if (["base-set-2", "evolutions"].includes(value.release) && featureState(value, "expansion-symbol") === "present") observed = value.release;
     }
+    // "Expedition Base Set" and "Base Set" get mixed up, but a card numbered out of 165 is in neither lookalike.
+    if (observed && observed !== expected && printedTotal !== null && RELEASE_TOTALS[observed] !== undefined && RELEASE_TOTALS[observed] !== printedTotal) observed = null;
     if (observed && observed !== expected) return { supported: false, conflict: true,
         reasons: ["The seller photos show a different release from the selected card."] };
     if (!expected) return null;
     return observed === expected ? { supported: true, conflict: false, reasons: [] }
         : { supported: false, conflict: false, reasons: ["The photos do not yet establish the selected reprint release."] };
+}
+
+/** Arcanine H2/H32 and Houndoom H11/H32 are in both Aquapolis and Skyridge, with other artwork. Only the small print tells the
+ * two sets apart: its last year is 2002 on Aquapolis cards and 2003 on Skyridge ones. The seller's word for the set proves nothing. */
+export function twinHoloGate(reading: PrintingAssessment | undefined, name: string, number: string, requestedSet: string): ReturnType<typeof printingGateForSet> {
+    const set = plainText(requestedSet), printed = normalizeCardNumber(number);
+    if (!["aquapolis", "skyridge"].includes(set) || printed?.numberPrefix !== "H" || !["arcanine 2", "houndoom 11"].includes(`${plainText(name)} ${printed.number}`)) return null;
+    const lines = reading?.observations.filter(item => item.feature === "copyright-line" && item.value === "present").map(item => item.evidence) ?? [];
+    const seen = lines.some(line => /\b2003\b/.test(line)) ? "skyridge" : lines.some(line => /\b2002\b/.test(line)) ? "aquapolis" : null;
+    if (seen === null) return { supported: false, conflict: false, reasons: ["The same card number is in Aquapolis and Skyridge, and the photos do not show the copyright year that tells them apart."] };
+    return seen === set ? { supported: true, conflict: false, reasons: [] } : { supported: false, conflict: true, reasons: ["The copyright year in the photos belongs to the other set with this card number."] };
 }
 
 /** Keep opposing stamp readings separate so a conflict cannot become a pick. */

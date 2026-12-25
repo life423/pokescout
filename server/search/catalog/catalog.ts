@@ -213,17 +213,17 @@ export function createFinishLookup({ resolve = resolveCatalog, now = Date.now, w
 } = {}) {
     const share = createSharedWork();
     let pausedUntil = 0;
-    return async (name: string, number: string, signal?: AbortSignal): Promise<CatalogCard | undefined> => {
+    return async (name: string, number: string, signal?: AbortSignal, set?: string): Promise<CatalogCard | undefined> => {
         signal?.throwIfAborted();
-        const query = { name, number };
+        const query = { name, number, ...(set && { set }) };
         return share(cacheKey(query), async active => {
             const paused = now() < pausedUntil, late = AbortSignal.timeout(wait);
             // Older search records store true finish flags only. They cannot
             // distinguish an absent flag from an explicit false. Read a complete
             // variant record once without expiring the search or pricing caches.
             const answer = resolve(query, { preferred: null, signal: AbortSignal.any([active, late]),
-                read: (key, hours) => read(key + ":variants:v1", hours),
-                write: (key, value) => write(key + ":variants:v1", value),
+                read: (key, hours) => read(key + ":variants:v2", hours),
+                write: (key, value) => write(key + ":variants:v2", value),
                 ...(paused && { fetch: async () => { throw new ProviderError("The card catalog is paused after an outage."); } }),
             }).then(result => {
                 if (result.status === "unavailable" && !paused && !active.aborted) pausedUntil = now() + FINISH_LOOKUP_PAUSE;
@@ -370,7 +370,7 @@ async function resolveTcgDexCatalog(query: CatalogQuery, options: Partial<Catalo
             if (setIds) filters["set.id"] = `eq:${setIds.join("|")}`;
             if (query.number) {
                 const local = query.number.replace(/^#/, "").split("/")[0]!.replace(/\s/g, "").replace(/^0+(?=\d)/, "");
-                filters.localId = local;
+                filters.localId = /^H\d$/i.test(local) ? `H0${local[1]}` : local;
             }
             const briefs = list(await dependencies.fetch(page("cards", filters, CARD_PAGE), signal));
             truncated ||= briefs.length >= CARD_PAGE;
@@ -399,7 +399,9 @@ async function resolveTcgDexCatalog(query: CatalogQuery, options: Partial<Catalo
                     // TCG Pocket cards are digital and must not become eBay targets.
                     if (set.serie?.id === "tcgp" || /\/tcgp\//.test(String(card.image)) ||
                         query.year && query.year !== year || query.set && setKey(query.set) !== setKey(set.name)) return null;
-                    const number = cardNumber(card, set);
+                    // The e-Card holos H1 to H32 print their own total. The catalog writes H9 as H09 and leaves the total out.
+                    const holo = /^ecard[23]-H0?(\d{1,2})$/.exec(card.id);
+                    const number = holo ? `H${holo[1]}/H32` : cardNumber(card, set);
                     const finishes = finishesOf(card.variants);
                     if (!matchesRequestedNumber(query.number, number) || query.finish && query.finish !== "any" && !finishes.includes(query.finish)) return null;
                     const image = catalogImage(card.image, false), exclusiveFinish = exclusiveFinishOf(card, finishes);
