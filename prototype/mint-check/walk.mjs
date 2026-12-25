@@ -56,7 +56,7 @@ for (const [width, height] of SIZES) {
     await button(phone ? "Take it again" : "Choose another photo").click(); if (phone) { await page.waitForTimeout(300); await add(); }
     await see("Anything else you've noticed?"); await shot("19-anything-else"); await nothingElse();
     await see("Taking the final look…"); await shot("10-final-look", { settle: 500 });
-    await see("Near mint, not mint"); await shot("11-result-not-mint", { full: true });
+    await see("Not mint"); await shot("11-result-not-mint", { full: true });
 
     // Nothing typed and nothing seen: no photo is ever asked for.
     await open("raichu"); await button("Check if it's mint").click();
@@ -79,7 +79,7 @@ for (const [width, height] of SIZES) {
     await see("Your note didn't send"); await shot("24-note-error"); await button("Try again").click();
     await page.getByText("Take one in bright sun").waitFor(); await shot("25-sun-from-note", { settle: 1400 }); await add();
     await page.getByText("Now one zoomed in").waitFor(); await page.waitForTimeout(500); await add();
-    await see("Near mint, not mint"); await shot("26-result-after-notes", { full: true });
+    await see("Not mint"); await shot("26-result-after-notes", { full: true });
 
     await open("raichu"); await page.getByLabel("Drop the connection once").check(); await button("Check if it's mint").click();
     await see("The questions didn't load"); await shot("13-questions-error"); await button("Try again").click();
@@ -88,7 +88,7 @@ for (const [width, height] of SIZES) {
     await button("Keep checking").click(); await pick("Yes"); await add();
     await see("Is there a scratch by the tail?"); await pick("No"); await see("Anything else you've noticed?");
     await page.getByLabel("Drop the connection once").evaluate(box => box.click()); await nothingElse();
-    await see("The final look didn't finish"); await shot("18-final-look-error"); await button("Try again").click(); await see("Near mint, not mint");
+    await see("The final look didn't finish"); await shot("18-final-look-error"); await button("Try again").click(); await see("Not mint");
 
     await open("blastoise"); await button("Check if it's mint").click(); await pick("No");
     await see("Do you see a thin line in the holo?"); await pick("No");

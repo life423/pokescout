@@ -42,8 +42,8 @@ const noted = (progress: MintProgress, shown = (_: MintLook) => true): MintFindi
     ? [{ photo: progress.photos[look.id]!, place: NOTED[look.id.split("-").at(-1)!]![0], found: NOTED[look.id.split("-").at(-1)!]![1], wear: false }] : []);
 const area = (name: GradeArea, severity: Areas[number]["severity"], note: string): Areas[number] => ({ area: name, severity, notes: [note] });
 
-const raichuFirst: Grade = { psa: 8, cgc: 8.5, condition: "NM", conditionName: "Near Mint", summary: "Sharp for its age, with a tiny flaw at one corner.", areas: [
-    area("corners", "trace", "One back corner looks a little light in the photo."), area("edges", "none-visible", "Clean on both sides."),
+const raichuFirst: Grade = { psa: 8, cgc: 8.5, condition: "NM", conditionName: "Near Mint", summary: "The front is clean. The back looks a little light around the rim.", areas: [
+    area("corners", "trace", "The back corners look a little light."), area("edges", "trace", "A thin light line around the back."),
     area("surface", "none-visible", "No marks on the holo."), area("centering", "trace", "Slightly wider on the right.")] };
 const blastoiseFirst: Grade = { psa: 9, cgc: 9.5, condition: "NM", conditionName: "Near Mint", summary: "Clean corners, edges and holo. A 10 needs the two lamp photos.", areas: [
     area("corners", "none-visible", "All four look sharp."), area("edges", "none-visible", "No white along the borders."),
@@ -68,11 +68,11 @@ export const SAMPLES: Sample[] = [{
         const worn = !!(low || high);
         const findings: MintFinding[] = [
             ...low ? [{ photo: low, place: "Back, bottom right corner", found: "White around the corner", wear: true, focus: "50% 78%" }] : [],
-            ...high ? [{ photo: high, place: "Back, top right corner", found: "Light wear on the rim", wear: true, focus: "50% 12%" }] : [],
+            ...high ? [{ photo: high, place: "Back, top right corner", found: "White around the corner and rim", wear: true, focus: "50% 12%" }] : [],
             ...photos.holo ? [{ photo: photos.holo, place: "Holo, by Raichu's tail", found: "Clean, no scratch", wear: false }] : [], ...noted(progress, look => look.side === "front")];
-        return worn ? { title: "Near mint, not mint", summary: "The close-ups show wear the first photos hid. Better to know before you pay to have it graded.", findings,
-            grade: { ...raichuFirst, psa: 7, cgc: 7.5, summary: "Light wear on the back corners holds it at a 7.", areas: [area("corners", "minor", "White on two back corners."), ...raichuFirst.areas.slice(1)] } }
-            : { title: "Your grade stays the same", summary: "The close-up looks clean. The light corner on the back still holds it at an 8.", findings, grade: raichuFirst };
+        return worn ? { title: "Not mint", summary: "Up close, the back has more white than the first photos showed. Better to know before you pay to have it graded.", findings,
+            grade: { ...raichuFirst, psa: 6, cgc: 6.5, condition: "LP", conditionName: "Lightly Played", summary: "White around the back holds it at a 6.", areas: [area("corners", "minor", "White on the back corners."), area("edges", "minor", "Thin white along the back edges."), ...raichuFirst.areas.slice(2)] } }
+            : { title: "Your grade stays the same", summary: "The close-up looks clean. The light rim on the back still holds it at an 8.", findings, grade: raichuFirst };
     },
 }, {
     id: "blastoise", label: "Blastoise", name: "Blastoise · 2/102 · Base Set", card: photo("blastoise-card"), front: photo("blastoise-front"), back: photo("blastoise-front"),
