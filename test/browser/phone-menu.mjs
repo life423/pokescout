@@ -56,7 +56,7 @@ test("the phone menu opens over everything, and closed leaves nothing to see, ta
     ];
     for (const [way, close] of closings) {
         await show();
-        assert.deepEqual(await panel.getByRole("button").evaluateAll(all => all.map(link => link.lastElementChild.textContent)), LINKS);
+        assert.deepEqual(await panel.getByRole("button").evaluateAll(all => all.map(link => link.firstElementChild.textContent)), LINKS);
         assert.equal(await reachable(), 0, "the page behind waits");
         await panel.getByText("tester@example.com").waitFor();
         await close();
@@ -66,19 +66,19 @@ test("the phone menu opens over everything, and closed leaves nothing to see, ta
     }
     // A keyboard lands on the first link and gets its place back.
     await button.focus(); await page.keyboard.press("Enter"); await panel.waitFor();
-    assert.equal(await page.evaluate(() => document.activeElement.textContent), "01Recent cards");
+    assert.equal(await page.evaluate(() => document.activeElement.firstElementChild.textContent), "Recent cards");
     await page.keyboard.press("Tab"); await page.keyboard.press("Enter");
     await closed();
     assert.equal(await page.title(), "Pokescout · Movers");
     await button.tap(); await panel.waitFor();
-    assert.equal(await panel.locator('[aria-current="page"]').innerText().then(text => text.replace(/\s/g, "").toLowerCase()), "02movers");
+    assert.equal(await panel.locator('[aria-current="page"]').evaluate(link => link.firstElementChild.textContent), "Movers");
     assert.deepEqual(errors, []);
 });
 
 test("a finger lights the link under it, picks where it lets go, and can slide away to pick nothing", async t => {
     const { page, errors, panel, finger, place, show, closed } = await openApp(t);
     const lit = async name => {
-        await page.waitForFunction(name => (document.querySelector("[data-lit]")?.lastElementChild.textContent ?? null) === name, name);
+        await page.waitForFunction(name => (document.querySelector("[data-lit]")?.firstElementChild.textContent ?? null) === name, name);
         assert.ok(await panel.locator("[data-lit]").count() <= 1);
     };
     await show();
@@ -128,16 +128,37 @@ test("every link fits small phones and large text, clear of the button", async t
         await page.evaluate(size => { document.documentElement.style.fontSize = `${size}px`; }, text);
         await show();
         const name = `${width}x${height} at ${text}px`, corner = await button.boundingBox(), at = `${name}: `;
-        const boxes = await panel.locator("li > button").evaluateAll(all => all.map(link => { const box = link.getBoundingClientRect(); return { left: box.left, right: box.right, top: box.top, bottom: box.bottom, height: box.height }; }));
+        const boxes = await panel.locator("li > button").evaluateAll(all => all.map(link => { const box = link.getBoundingClientRect(), words = link.querySelector("svg text").getBoundingClientRect(); return { words: { left: words.left, right: words.right + 6 }, left: box.left, right: box.right, top: box.top, bottom: box.bottom, height: box.height }; }));
         assert.equal(boxes.length, LINKS.length);
         for (const box of boxes) {
             assert.ok(box.left >= 0 && box.right <= width && box.top >= 0 && box.bottom <= height, `${at}a link runs off the screen`);
             assert.ok(box.height >= 36 && (height < 400 || box.height >= 44), `${at}a link is too small to tap (${box.height})`);
-            assert.ok(box.right < corner.x || box.top >= corner.y + corner.height || box.bottom <= corner.y, `${at}a link touches the button`);
+            assert.ok(box.words.left >= 12 && box.words.right <= width - 12, `${at}the words run into the screen's edge`);
+            assert.ok(box.words.right < corner.x || box.top >= corner.y + corner.height || box.bottom <= corner.y, `${at}a link touches the button`);
         }
         const [last, email] = [boxes.at(-1), await panel.getByText("tester@example.com").boundingBox()];
         assert.ok(email.y >= last.bottom && email.y + email.height <= height, `${at}the account fits beneath the links`);
         await button.tap();
         await panel.waitFor({ state: "hidden" });
     }
+});
+
+test("the band's letters are holes: the menu shows through them, exactly where the light letters were", async t => {
+    const { page, button, panel, settled } = await openApp(t);
+    const color = (x, y) => page.screenshot({ clip: { x, y, width: 1, height: 1 } }).then(png => page.evaluate(async data => {
+        const picture = await createImageBitmap(await (await fetch(`data:image/png;base64,${data}`)).blob()), canvas = new OffscreenCanvas(1, 1).getContext("2d");
+        canvas.drawImage(picture, 0, 0); return [...canvas.getImageData(0, 0, 1, 1).data].slice(0, 3);
+    }, png.toString("base64")));
+    const near = (a, b) => a.every((value, i) => Math.abs(value - b[i]) <= 12);
+    await button.tap(); await panel.waitFor(); await settled();
+    // The upright of the D in "Admin", and the same height just outside the word.
+    const row = panel.getByRole("button", { name: "Admin", exact: true });
+    const stem = await row.locator("svg").first().locator("text").evaluate(text => { const at = text.getStartPositionOfChar(1), box = text.getBoundingClientRect(), origin = text.ownerSVGElement.getBoundingClientRect(); return { x: Math.round(origin.x + at.x + 5), y: Math.round(box.y + box.height / 2), outside: Math.round(box.x - 14) }; });
+    const [letter, behind] = [await color(stem.x, stem.y), await color(stem.outside, stem.y)];
+    assert.ok(letter[0] > 200 && behind[0] < 70, `light letters on the dark menu (${letter} on ${behind})`);
+    await row.evaluate(link => link.setAttribute("data-lit", "true"));
+    await settled();
+    const [hole, band] = [await color(stem.x, stem.y), await color(stem.outside, stem.y)];
+    assert.ok(near(hole, behind), `the letter shows the menu (${hole}, not ${behind})`);
+    assert.ok(Math.min(...band) > 230, `the band is there (${band})`);
 });

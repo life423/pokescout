@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type PointerEvent } from "react";
+import { useEffect, useId, useRef, useState, type PointerEvent } from "react";
 import { createPortal } from "react-dom";
 import { useBack } from "../../back.ts";
 import type { AccountState } from "../../api";
@@ -21,13 +21,17 @@ function setAside(keep: HTMLElement, alsoKeep: HTMLElement) {
     return () => { for (const element of aside) element.inert = false; };
 }
 
+// The title's foil (--foil), as stops an SVG can use.
+const FOIL = [["cyan", 0], ["mint", .22], ["gold", .42], ["pink", .62], ["lavender", .8], ["cyan", 1]] as const;
+
 /** The phone's three-line menu. A circle behind the button spreads until it fills the screen and the links swing in from the left;
- * closing plays both backwards. A finger does what a mouse's hover does: the highlight follows it, and letting go on a link picks it. */
+ * closing plays both backwards. A finger does what a mouse's hover does: the band follows it, and letting go on a link picks it. */
 export function PhoneMenu({ account, balanceLine, items, onSignOut }: { account: NonNullable<AccountState["account"]>; balanceLine: string | null; items: MenuItem[]; onSignOut: () => void }) {
     const [open, setOpen] = useState(false), [picked, setPicked] = useState(false), [lit, setLit] = useState<number | null>(null);
     const [spot, setSpot] = useState({ left: 0, top: 0 });
     const button = useRef<HTMLButtonElement>(null), screen = useRef<HTMLDivElement>(null);
     const finger = useRef<{ id: number; onLink: boolean } | null>(null), picking = useRef(0), byKeyboard = useRef(false);
+    const id = useId();
     const links: MenuItem[] = [...items, { label: "Sign out", onSelect: onSignOut }];
 
     const close = () => { clearTimeout(picking.current); setOpen(false); };
@@ -62,7 +66,12 @@ export function PhoneMenu({ account, balanceLine, items, onSignOut }: { account:
 
     return <>
         {/* `detail` is 0 when a keyboard or a screen reader presses it; only they get the focus moved. */}
-        <button ref={button} type="button" className={styles.button} aria-label="Menu" aria-expanded={open} data-picked={picked || undefined} onClick={event => toggle(event.detail === 0)}><span className={styles.bars} /></button>
+        <button ref={button} type="button" className={styles.button} aria-label="Menu" aria-expanded={open} data-picked={picked || undefined} onClick={event => toggle(event.detail === 0)}>
+            <svg className={styles.icon} viewBox="0 0 24 24" aria-hidden="true">
+                <linearGradient id={`${id}title`} gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="24" y2="4.2" spreadMethod="repeat">{FOIL.map(([color, offset]) => <stop key={offset} offset={offset} style={{ stopColor: `var(--foil-${color})` }} />)}</linearGradient>
+                <mask id={`${id}lines`} maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24"><path d="M3 12h18" /><path d="M3 12h18" /><path d="M3 12h18" /></mask>
+                <g mask={`url(#${id}lines)`}><rect x="-24" y="-2" width="60" height="28" fill={`url(#${id}title)`} /></g>
+            </svg></button>
         {createPortal(<div ref={screen} className={styles.screen} data-open={open || undefined}>
             <div className={styles.circle} style={spot} />
             <nav className={styles.panel} aria-label="Menu" style={{ "--links": links.length } as React.CSSProperties}
@@ -81,7 +90,12 @@ export function PhoneMenu({ account, balanceLine, items, onSignOut }: { account:
                 onClick={event => { if (!(event.target as Element).closest("[data-link]")) close(); }}>
                 <ul className={styles.links}>{links.map((item, index) => <li key={item.label}>
                     <button type="button" className={styles.link} data-link={index} data-lit={lit === index || undefined} aria-current={item.current ? "page" : undefined} onClick={() => pick(index)}>
-                        <span className={styles.number} aria-hidden="true">{String(index + 1).padStart(2, "0")}</span><span>{item.label}</span></button></li>)}</ul>
+                        <span className={styles.name}>{item.label}</span>
+                        <svg className={styles.plain} aria-hidden="true"><text x="50%" y="50%" dy=".35em">{item.label}</text></svg>
+                        <svg className={styles.band} aria-hidden="true">
+                            <mask id={`${id}cut${index}`} maskUnits="userSpaceOnUse" x="0" y="0" width="100%" height="100%"><rect width="100%" height="100%" fill="white" /><text x="50%" y="50%" dy=".35em" fill="black">{item.label}</text></mask>
+                            <rect width="100%" height="100%" mask={`url(#${id}cut${index})`} />
+                        </svg></button></li>)}</ul>
                 <div className={styles.account}><p>{account.email}</p>{balanceLine && <p>{balanceLine}</p>}</div>
             </nav>
         </div>, document.body)}
