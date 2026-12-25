@@ -244,7 +244,8 @@ export function findingsCeiling(findings: ConditionAssessment["findings"]): numb
     // wear: PSA allows a 9 one minor flaw and an 8 the slightest fraying at a corner or two.
     const traces = [...wear, ...sides].filter(level => level === 0.5).length;
     // PSA allows a 10 about 55/45, but lifting this limit doubled the 8s shown as a 10 (5 to 10 of 38 on December 24).
-    if (traces || centering === 0.5) ceiling = 9;
+    // Any centering flaw counts: borders further off than a trace cannot leave a 10 open.
+    if (traces || centering > 0) ceiling = 9;
     if (wear.filter(level => level === 0.5).length >= 2) ceiling = 8;
     if (wear.some(level => level === 1)) ceiling = 8;
     if (wear.filter(level => level >= 1).length >= 2) ceiling = 7;
