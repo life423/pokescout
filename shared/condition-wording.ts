@@ -96,14 +96,18 @@ const CLASS_NAME = "near[ -]?mint|mint|(?:lightly|moderately|heavily)[ -]played|
 const VERDICT = new RegExp(`\\b((?:supports?|suggests?|indicates?|fits?|matches|is|are|appears?|looks?|makes?|places?|keeps?|puts?|consistent with|overall)\\b[^.!?;]*?)(["“”']?)\\b(${CLASS_NAME})(?:(?:\\s*(?:/|–|-)\\s*|\\s+(?:to|or)\\s+)(${CLASS_NAME}))?\\b(?=["“”']?\\s*(?:$|[.!?;,)]|and\\b|with\\b|but\\b|based\\b|rather\\b|because\\b|due\\b|overall\\b|for\\b|card\\b|copy\\b|condition\\b|assessment\\b|estimate\\b|grade\\b|range\\b|level\\b|territory\\b))`, "gi");
 const SHORT_CLASS: Record<string, ConditionClass> = { nm: "near-mint", lp: "lightly-played", mp: "moderately-played" };
 const className = (word: string) => SHORT_CLASS[word.toLowerCase()] ?? word.toLowerCase().replace(/^near ?mint$/, "near-mint").replace(" ", "-");
-const DENIED = /\b(?:not|no|never|below|under|than|short of|without|isn[’']t)\s+(?:an?\s+|quite\s+)*$/i;
+const DENIED = /\b(?:not|no|never|below|under|than|short of|out of|from|without|isn[’']t)\s+(?:an?\s+|quite\s+)*$/i;
+/** "Whitening keeps it out of near mint", below a near mint grade: the next condition up is what it is kept out of. */
+const KEPT_OUT = new RegExp(`\\b((?:keeps?|kept|holds?|held)\\b[^.!?;,]{0,30}?\\b(?:out of|below|short of|from)\\s+(?:an?\\s+)?)(${CLASS_NAME})\\b`, "i");
+const NEXT_UP: Record<string, string> = { "near-mint": "mint", "lightly-played": "near mint", "moderately-played": "lightly played", "heavily-played": "moderately played" };
 /** The grade settles the condition, so the notes that explain it can't sum the card up as another one.
  * Only that name changes: the wear the notes describe stays as it was read. */
 export function agreeingNotes<T extends Graded & { findings: { detail: string }[] }>(assessment: T): T {
     const condition = assessment.grade === null ? null : assessment.condition;
     if (!condition) return assessment;
     const agree = (text: string) => text.split(/(?<=[.!?;])(?=\s)/).map(clause => /^\s*The seller calls it /.test(clause) ? clause
-        : clause.replace(VERDICT, (phrase, before: string, quote: string, first: string, second?: string) => {
+        : clause.replace(KEPT_OUT, (phrase, before: string, name: string) => className(name) !== condition || !NEXT_UP[condition] ? phrase
+            : before + (/^[A-Z]/.test(name) ? NEXT_UP[condition]!.replace(/\b[a-z]/g, letter => letter.toUpperCase()) : NEXT_UP[condition]!)).replace(VERDICT, (phrase, before: string, quote: string, first: string, second?: string) => {
             if (DENIED.test(before) || [first, second].some(name => name && className(name) === condition)) return phrase;
             const name = condition.replace("-", " "), titled = /^[A-Z]/.test(first);
             return before + quote + (titled ? name.replace(/\b[a-z]/g, letter => letter.toUpperCase()) : name);

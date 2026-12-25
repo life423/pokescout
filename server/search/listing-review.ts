@@ -316,7 +316,11 @@ export function validateListingReading(value: unknown, details: ListingDetails, 
     observations.push(...frontReadings);
     if (Object.hasOwn(value, "photoIdentity")) for (const field of ["name", "number"] as const)
         if (!frontReadings.some(item => item.field === field)) ignoredFields.add(field);
-    const declaredUnreadable = (value.unreadableFields as IdentityField[]).filter(field => !frontReadings.some(item => item.field === field));
+    // English cards since 2023 print their set code with the language, "PFL EN", beside the number.
+    const marked = observations.some(item => item.field === "language" && item.source === "photo") ? undefined
+        : observations.find(item => item.source === "photo" && ENGLISH_SET_CODE.test(`${item.value} ${item.evidence}`));
+    if (marked) observations.push({ field: "language", value: "English", source: "photo", photoIndex: marked.photoIndex, evidence: marked.evidence });
+    const declaredUnreadable = (value.unreadableFields as IdentityField[]).filter(field => !frontReadings.some(item => item.field === field) && !(marked && field === "language"));
     // A photo reader can copy the collector fraction into an explicitly
     // unreadable grade while explaining that it isn't a grade. Only discard
     // the duplicate if that same photo independently identifies a raw card.
@@ -563,6 +567,7 @@ function readerLogoRead(reading: Extraction, { grader, set }: Pick<Required<Card
 const withoutStamp = (reading: Extraction): Extraction => ({ ...reading, issues: reading.issues.filter(issue => issue !== "special-printing"),
     printingAssessment: reading.printingAssessment && { ...reading.printingAssessment, observations: reading.printingAssessment.observations.map(item =>
         item.feature === "variant-stamp" ? { ...item, value: "absent" as const } : item) } });
+const ENGLISH_SET_CODE = /\b[A-Z0-9]{3} ?EN\b/;
 /** Team Rocket's symbol is a letter R, and photo notes often describe it without the set's name. */
 const ROCKET_SYMBOL = /\b(?:rocket r|(?:rocket|r) (?:expansion |set )?symbol)\b/;
 function catalogFrontViews(reading: Extraction, photos: ListingReview["photos"], card: CatalogChoice | undefined, apart = false): number[] {
@@ -581,6 +586,13 @@ function catalogFrontViews(reading: Extraction, photos: ListingReview["photos"],
 export function reconcileListingReading(reading: Extraction, details: ListingDetails, criteria: Required<CardSearchRequest>, photos: ListingReview["photos"], at: string, destination: string | null = null, catalogCard?: CatalogChoice, views: LabelView[] = [], finishCard: CatalogChoice | null | undefined = catalogCard): ListingReview {
     const requiresBaseSet = normalizedValue("set", criteria.set) === "base set";
     reading = readerLogoRead(reading, criteria);
+    // The Pokédex number ("LV. 28 #141") in place of the collector number. Jungle to Neo Destiny have no card that far past their
+    // printed total, so it says nothing about which card this is.
+    const wantedNumber = normalizeCardNumber(criteria.number), plainOnly = twoPrintings(criteria.set) && finishCard?.exclusiveFinish === "non-holo";
+    if (twoPrintings(criteria.set) && wantedNumber?.total) reading = { ...reading, observations: reading.observations.filter(item => {
+        const seen = item.field === "number" && item.source === "photo" ? normalizeCardNumber(item.value) : null;
+        return !seen || seen.total !== null || seen.numberPrefix !== "" || (seen.number ?? 0) <= wantedNumber.total! + 1;
+    }) };
     // "Non-holo" beside a note that the illustration shows foil means an ordinary holo, whose card face has none.
     reading = { ...reading, observations: reading.observations.map(item => item.field === "finish" && item.source === "photo" && normalizeObservedFinish(item.value) === "non-holo" &&
         item.evidence.split(/[.;,]|\bbut\b/i).some(clause => /\b(?:holo)?foil\b.*\b(?:illustration|artwork|art)\b/i.test(clause) && !/\b(?:no|non|not|without|absent|lacks?)\b/i.test(clause)) ? { ...item, value: "holo" } : item) };
@@ -730,7 +742,8 @@ export function reconcileListingReading(reading: Extraction, details: ListingDet
     // A symbol read on any other photo has to name the same set. Otherwise the
     // listing may show two cards, and this front cannot speak for both. An
     // unnamed one on this front is enough for a holo: flat photos often hide
-    // foil, but foil that was seen needs better proof to be called a mistake.
+    // foil, but foil that was seen needs better proof to be called a mistake. In
+    // Jungle to Neo Destiny the full number is that proof: a holo has its own.
     const photographedSet = finishCard && symbols.every(namesSet) && (front("set", finishCard.set) ||
         catalogBaseFront && marks?.release === "original-base-set" || symbols.some(item => item.photoIndices.some(index => holoViews.includes(index))));
     if (finishCard && catalogFinish && marks && marks.confidence !== "low" && anniversaryMarkState(marks) === "absent" &&
@@ -740,7 +753,7 @@ export function reconcileListingReading(reading: Extraction, details: ListingDet
         !stated.some(item => item.field === "set" && conflicts("set", item.value, finishCard.set)) &&
         !otherSet && !printing?.conflict && stamp === "absent" && reading.issues.every(issue => issue === "special-printing") &&
         !stated.some(item => item.field === "finish" && item.source !== "photo" && conflicts("finish", item.value, catalogFinish)) &&
-        (!stated.some(item => item.field === "finish" && item.source === "photo") || photographedFinish && (photographedSet || (catalogFinish === "holo" || !symbols.length) && symbols.every(item => item.photoIndices.every(index => holoViews.includes(index)) && !/\b(?:no|not|without)\b/i.test(item.evidence))))) {
+        (!stated.some(item => item.field === "finish" && item.source === "photo") || photographedFinish && (photographedSet || (catalogFinish === "holo" || plainOnly || !symbols.length) && symbols.every(item => item.photoIndices.every(index => holoViews.includes(index)) && !/\b(?:no|not|without)\b/i.test(item.evidence))))) {
         const prior = resolvedIdentity.findIndex(item => item.field === "finish");
         if (prior === -1 || conflicts("finish", resolvedIdentity[prior]!.value, catalogFinish)) {
             if (prior !== -1) resolvedIdentity.splice(prior, 1);
