@@ -16,7 +16,8 @@ export function rowEdition(row: Pick<MoverRow, "set" | "printing">): PhotoEditio
 
 export function moverPhotoPrinting(row: Pick<MoverRow, "tcgplayerId" | "name" | "set" | "number" | "printing">): PhotoPrinting {
     const label = row.printing.replace(/^(?:(?:1st|first)[ -]+edition|unlimited|shadowless)\s*/i, "").trim();
-    const finish = /^reverse[ -]holo(?:foil)?$/i.test(label) ? "reverse-holo"
+    // An edition with nothing after it, such as "Unlimited", is the card without foil: foil ones say "Unlimited Holofoil".
+    const finish = !label && row.printing.trim() ? "non-holo" : /^reverse[ -]holo(?:foil)?$/i.test(label) ? "reverse-holo"
         : /^(?:non[ -]?holo(?:foil)?|normal)$/i.test(label) ? "non-holo"
         : /^holo(?:foil)?$/i.test(label) ? "holo" : null;
     return { tcgplayerId: row.tcgplayerId, name: moverCardName(row), set: row.set, number: row.number,
