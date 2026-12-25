@@ -19,8 +19,10 @@
 
 .menu { min-height: 0; overflow: hidden auto; overscroll-behavior: contain; padding: 10px 10px 8px; opacity: 0; transform: translateY(10px); transition: opacity 120ms, transform 220ms; }
 .shell[data-open] .menu { opacity: 1; transform: none; transition: opacity 200ms 50ms, transform 240ms 50ms var(--ease-out); }
-.account { display: flex; flex-wrap: wrap; gap: 0 var(--space-2); margin: 0 0 8px; padding: 6px 12px 10px; border-bottom: 1px solid var(--dock-line); color: var(--text-muted); font-size: .8125rem; overflow-wrap: anywhere; }
-.account span + span::before { content: "·"; margin-right: var(--space-2); }
+.account { display: flex; flex-wrap: wrap; gap: 0 1.25rem; overflow: clip; overflow-clip-margin: content-box; margin: 0 0 8px; padding: 6px 12px 10px; border-bottom: 1px solid var(--dock-line); color: var(--text-muted); font-size: .8125rem; overflow-wrap: anywhere; }
+/* The dot sits in the gap, so it is clipped away when the second part wraps to its own line. */
+.account span + span { position: relative; }
+.account span + span::before { content: "·"; position: absolute; left: -1.25rem; width: 1.25rem; text-align: center; }
 .rows { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); width: 100%; min-height: 54px; padding: 6px 8px 6px 12px; border: 1px solid transparent; border-radius: 14px; background: none; color: var(--text); font-size: 1.1875rem; font-weight: 600; text-align: left; cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .tile { --tint: var(--text-soft); flex: none; display: grid; place-items: center; width: 40px; height: 40px; border: 1px solid color-mix(in oklch, var(--tint) 14%, transparent); border-radius: 12px; background: color-mix(in oklch, var(--tint) 8%, transparent); color: var(--tint); }
