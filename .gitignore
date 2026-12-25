@@ -40,3 +40,6 @@ output/restart-log.txt
 infra/main.json
 # Generated local reports, screenshots and bundles. Tracked files stay tracked.
 /output/
+
+# Sample photos for the closer look prototype
+prototype/mint-check/photos/
