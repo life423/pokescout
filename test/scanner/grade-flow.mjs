@@ -132,6 +132,25 @@ test("a generic bulk view stays generic through re-upload and a targeted mobile 
     assert.deepEqual(errors, []);
 });
 
+test("nobody is told to open a graded card's case, whatever the AI writes", async t => {
+    const held = (problems, advice) => ({ ...retake, retake: { photo: 2, role: "back", problems, advice } });
+    const { page, errors } = await openGrade(t, true, [held(["in-thick-holder"], "Retake both sides outside it."), held(["glare"], "If the holder opens safely, retake both sides outside it."), held(["glare"], "Reduce glare.")]);
+    const [front, , back, next] = await prints(page);
+    const picker = page.locator("input[type=file]");
+    await picker.setInputFiles([front, back]);
+    await button(page, "Grade my card").first().tap();
+    await page.getByText(/leave it in its case/).waitFor();
+    assert.equal(await page.getByText(/outside it/).count(), 0);
+    for (const [photo, words] of [[next, /leave it in its case/], [back, "Reduce glare."]]) {
+        await button(page, "Retake back").tap();
+        await picker.setInputFiles(photo);
+        await button(page, "Grade my card").first().tap();
+        await page.getByText(words).waitFor();
+        assert.equal(await page.getByText(/opens safely/).count(), 0);
+    }
+    assert.deepEqual(errors, []);
+});
+
 test("a bulk view in slot seven keeps the entire visible frame and an unknown target prompts review", async t => {
     const request = { ...retake, retake: { photo: 7, role: "close-up", problems: ["glare"], advice: "Reduce glare." } };
     const unclear = { ...graded, status: "ungradable", psa: null, cgc: null, retake: null, summary: "Show the surface clearly." };
