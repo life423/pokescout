@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import express from "express";
-import { catalogQueries, findCardForValue, findListedCard, finishesOf, hasFirstEdition, printingFrom, printingOptions, valueCard, ValueInputError, variantFor } from "../../server/value/service.ts";
+import { DEEPER, catalogQueries, findCardForValue, findListedCard, finishesOf, hasFirstEdition, printingFrom, printingOptions, valueCard, ValueInputError, variantFor } from "../../server/value/service.ts";
 import { resolvePkmnPricesCatalog } from "../../server/search/catalog/pkmnprices-catalog.ts";
 import { valueCatalog } from "../../server/value/dated-catalog.ts";
 import { resolveCatalog, type CatalogQuery } from "../../server/search/catalog/catalog.ts";
@@ -826,4 +826,47 @@ test("a set's own EX is not taken for the card's, and a real ex is never looked 
     assert.deepEqual(await search(typed, plain), { asked: [typed, plain], found: 1, shown: typed });
     assert.deepEqual(await search(typed, typed), { asked: [typed], found: 1, shown: typed });
     assert.deepEqual(await search("Jirachi EX Unknown Set", ""), { asked: ["Jirachi EX Unknown Set"], found: 0, shown: "Jirachi EX Unknown Set" });
+});
+
+test("Check value reads older sales only while the chosen condition is short, within its cap and the day's credits", async () => {
+    const detail = fixture("charizard-base-detail.json"), now = () => Date.parse("2026-12-18T12:00:00Z");
+    // Ten sales a day, one in ten of them Near Mint: the newest 120 rows hold 12.
+    const lookup = async ({ nearMint = 10, credits = 15_000 as number | null, deeper = true, condition = "NM" as "NM" | "any" } = {}) => {
+        const source = fakeListings(10, "2026-12-18"), saved = memory();
+        const get = async (path: string) => {
+            if (!path.includes("/listings/ebay?")) return detail;
+            const page = await source.get(path);
+            return { ...page, data: page.data.map((row: Json) => ({ ...row, title: `Charizard 4/102 ${row.id % nearMint === 0 ? "Near Mint" : "Lightly Played"}` })) };
+        };
+        const deps = { get, sales: createSalesStore({ get, store: saved, now, keep: async () => true }), read: async () => ({ reads: new Map(), failed: false }),
+            label: async () => null, log: async () => {}, creditsLeft: async () => credits };
+        const request = { catalogId: "pkmnprices-12927", target: { kind: "raw", condition } as const, today: "2026-12-18", deeper };
+        const value = await valueCard(request, undefined, deps), first = source.paths.length;
+        await valueCard(request, undefined, deps);
+        assert.equal(source.paths.length, first, "a repeat buys nothing");
+        assert.equal(new Set(source.paths).size, first, "no page is bought twice");
+        return { rows: value.sales.length, used: value.estimate.salesUsed };
+    };
+    assert.deepEqual(await lookup({ deeper: false }), { rows: MAX_ROWS, used: 12 });
+    assert.deepEqual(await lookup(), { rows: 200, used: DEEPER.enough });
+    assert.deepEqual(await lookup({ nearMint: 2 }), { rows: MAX_ROWS, used: 60 }, "enough already");
+    assert.equal((await lookup({ nearMint: 7000 })).rows, DEEPER.most, "a condition that hardly sells stops at the cap");
+    assert.equal((await lookup({ condition: "any" })).rows, MAX_ROWS);
+    assert.equal((await lookup({ credits: DEEPER.reserve - 1 })).rows, MAX_ROWS, "the day's credits are low");
+    assert.equal((await lookup({ credits: null })).rows, MAX_ROWS, "or unknown");
+});
+
+test("when older sales can't be read, the ones in hand still price the card", async () => {
+    const detail = fixture("charizard-base-detail.json"), source = fakeListings(10, "2026-12-18");
+    let pages = 0;
+    const get = async (path: string) => {
+        if (!path.includes("/listings/ebay?")) return detail;
+        if (++pages > 7) throw new Error("service down");
+        const page = await source.get(path);
+        return { ...page, data: page.data.map((row: Json) => ({ ...row, title: `Charizard 4/102 ${row.id % 1000 === 0 ? "Near Mint" : "Lightly Played"}` })) };
+    };
+    const value = await valueCard({ catalogId: "pkmnprices-12927", target: { kind: "raw", condition: "NM" }, today: "2026-12-18", deeper: true }, undefined,
+        { get, sales: createSalesStore({ get, store: memory(), now: () => Date.parse("2026-12-18T12:00:00Z"), keep: async () => true }),
+            read: async () => ({ reads: new Map(), failed: false }), label: async () => null, log: async () => {}, creditsLeft: async () => 15_000 });
+    assert.equal(value.estimate.salesUsed, 12);
 });

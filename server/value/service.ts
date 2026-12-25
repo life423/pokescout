@@ -9,6 +9,7 @@ import { requireSpendingLease } from "../lib/spending-lease.ts";
 import { randomUUID } from "node:crypto";
 import { pkmnPricesGet } from "../pricing/pkmnprices.ts";
 import { withPriceResearchSignal } from "../pricing/research-budget.ts";
+import { pkmnPricesCreditsLeft } from "../lib/provider-usage.ts";
 import { getProviderContext, withProviderContext, type CreditFeature } from "../lib/provider-context.ts";
 import { withAiUsageContext } from "../ai/usage-context.ts";
 import { catalogEdition, pkmnCatalogImage, printedCatalogName, resolvePkmnPricesCatalog } from "../search/catalog/pkmnprices-catalog.ts";
@@ -63,11 +64,15 @@ export function printingFrom(detail: unknown, finish: Finish, firstEdition = fal
 // Each lookup is its own accounting scope: its PKMNPrices reads and AI checks are recorded under a fresh
 // id, and its credits are hard-capped (pricing/research-budget.ts refuses a request that could pass the cap).
 // The caps are the fewest credits each lookup needs, plus a little:
-//  - a value: the card record (1) and up to six pages of 20 sales;
+//  - a value: the card record (1) and up to six pages of 20 sales, more when Check value reads further (DEEPER);
 //  - a card's prices: the card record;
 //  - finding a card: a few catalog searches of 8 rows and their card records;
 //  - a graph series: the card record and that range's rows.
 export const CREDIT_CAPS = { value: 121, prices: 2, find: 100 } as const;
+/** On a busy card the newest 120 sales can be a week's, with hardly any in the chosen condition. A Check value lookup then reads
+ * older ones, `step` rows at a time, until the condition has `enough` sales or `most` rows are held. Each row costs a credit
+ * once, so it stops while today's credits are still above `reserve`. */
+export const DEEPER = { enough: 20, step: 40, most: 360, reserve: 5_000 } as const;
 export const seriesCap = (days: number, rowsPerDay: number) => 1 + seriesRows(days, rowsPerDay) + 10;
 /** A chart's sale counts: the first read, and the longer one a quiet card may need after it. */
 export const volumeCap = (period: Parameters<typeof volumeReads>[0]) => { const { first, most } = volumeReads(period), rows = volumeRowsPerDay(true); return seriesCap(first, rows) + (most > first ? seriesRows(most, rows) : 0); };
@@ -83,17 +88,18 @@ const cardId = (catalogId: string) => {
     return Number(match[1]);
 };
 
-export interface ValueRequest { onPrimary?: (value: CardValue) => void; catalogId: string; finish?: Finish; firstEdition?: boolean; target: ValueTarget; today?: string }
+export interface ValueRequest { onPrimary?: (value: CardValue) => void; catalogId: string; finish?: Finish; firstEdition?: boolean; target: ValueTarget; today?: string;
+    /** Reads further back when the chosen condition has few sales (DEEPER). */ deeper?: boolean }
 
-export interface ValueDeps { get: typeof pkmnPricesGet; sales: ReturnType<typeof createSalesStore>; read: typeof readTitles; label: PhotoLabel; log: LogWrongEdition }
-const LIVE: ValueDeps = { get: pkmnPricesGet, sales: salesStore, read: readTitles, label: labelCatalogPhoto, log: logWrongEdition };
+export interface ValueDeps { get: typeof pkmnPricesGet; sales: ReturnType<typeof createSalesStore>; read: typeof readTitles; label: PhotoLabel; log: LogWrongEdition; creditsLeft: typeof pkmnPricesCreditsLeft }
+const LIVE: ValueDeps = { get: pkmnPricesGet, sales: salesStore, read: readTitles, label: labelCatalogPhoto, log: logWrongEdition, creditsLeft: pkmnPricesCreditsLeft };
 
 export async function valueCard(request: ValueRequest, signal?: AbortSignal, deps: Partial<ValueDeps> = {}): Promise<CardValue> {
-    const { get, sales: store, read, label, log } = { ...LIVE, ...deps };
+    const { get, sales: store, read, label, log, creditsLeft } = { ...LIVE, ...deps };
     // A nested lookup (e.g. auctions) never reads or records the public graph.
     const standalone = getProviderContext().creditCap === undefined;
     const id = cardId(request.catalogId);
-    return scoped(signal, "check-value", CREDIT_CAPS.value, async () => {
+    return scoped(signal, "check-value", request.deeper ? 1 + DEEPER.most : CREDIT_CAPS.value, async () => {
         const start = performance.now();
         const detail = await get(`/cards/${id}?currency=usd`, 24);
         const detailDone = performance.now();
@@ -123,7 +129,8 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
         // A new card's sales arrive a page at a time: each full batch of titles is read while the next pages load.
         // The batches stay the size they'd be with every sale in hand, so there are no extra calls.
         const waiting: SoldSale[] = [], early = new Set<number>(), started: ReturnType<typeof read>[] = [];
-        const { sales, complete, first } = await store.load({ cardId: id, variant: unfiltered ? null : printing.variant, target: request.target }, page => {
+        const query = { cardId: id, variant: unfiltered ? null : printing.variant, target: request.target };
+        let { sales, complete, first, rows } = await store.load(query, page => {
             for (const sale of needsRead(page, printing, request.target)) if (!early.has(sale.id)) { early.add(sale.id); waiting.push(sale); }
             while (waiting.length >= READ_BATCH) {
                 const batch = read(waiting.splice(0, READ_BATCH), signal, { cardId: id, fresh: true });
@@ -133,17 +140,38 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
         });
         signal?.throwIfAborted();
         const salesDone = performance.now();
-        const asked = needsRead(sales, printing, request.target);
+        let asked = needsRead(sales, printing, request.target);
         const begun = new Set([...early].filter(saleId => !waiting.some(sale => sale.id === saleId)));
         const answers = await Promise.all([...started, read(asked.filter(sale => !begun.has(sale.id)), signal, { cardId: id, fresh: first })]);
         const reads = new Map(answers.flatMap(answer => [...answer.reads]));
         signal?.throwIfAborted();
+        const today = request.today ?? new Date().toISOString().slice(0, 10);
+        const judged = () => {
+            const unread = new Set(asked.filter(sale => !reads.has(sale.id)).map(sale => sale.id));
+            const usable = sales.filter(sale => !unread.has(sale.id));
+            return { unread, usable, checked: checkSales(usable, printing, request.target, reads) };
+        };
+        if (request.deeper && band) while (rows !== undefined && rows < DEEPER.most && estimateValue(judged().checked, request.target, today, reads).salesUsed < DEEPER.enough) {
+            const left = await creditsLeft().catch(() => null);
+            if (left === null || left < DEEPER.reserve) break;
+            const before = rows;
+            // The sales in hand still price the card when older ones can't be read.
+            const older = await store.load(query, undefined, Math.min(rows + DEEPER.step, DEEPER.most)).catch(error => {
+                signal?.throwIfAborted();
+                console.error("Older sales could not be read:", error instanceof Error ? error.message : error);
+                return null;
+            });
+            if (!older) break;
+            ({ sales, complete, rows } = older);
+            asked = needsRead(sales, printing, request.target);
+            const answer = await read(asked.filter(sale => !reads.has(sale.id)), signal, { cardId: id, fresh: true });
+            for (const [saleId, value] of answer.reads) reads.set(saleId, value);
+            signal?.throwIfAborted();
+            if (rows === before) break;
+        }
         const titlesDone = performance.now();
         printing.image = await photo;
-        const unread = new Set(asked.filter(sale => !reads.has(sale.id)).map(sale => sale.id));
-        const usable = sales.filter(sale => !unread.has(sale.id));
-        const checked = checkSales(usable, printing, request.target, reads);
-        const today = request.today ?? new Date().toISOString().slice(0, 10);
+        const { unread, usable, checked } = judged();
         const raw = request.target.kind === "raw";
         // Every condition from the same sales, each worked out on its own copy (an estimate marks the sales it used).
         let anySales: CheckedSale[] = [];

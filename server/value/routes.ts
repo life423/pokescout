@@ -114,7 +114,7 @@ export function valueRoutes(deps = { value: valueCard, prices: cardPrices, find:
         };
         try {
             const value = await deps.value({ catalogId, finish: finishOf(req.body?.finish), firstEdition: req.body?.firstEdition === true,
-                target, ...(stream && { onPrimary }) }, signal);
+                target, deeper: true, ...(stream && { onPrimary }) }, signal);
             if (signal.aborted) return;
             if (history && req.body?.remember === true) void remember(history, res.locals.account?.id, () => valueRecord(value, new Date()));
             if (res.headersSent) res.end(JSON.stringify({ sold: value.sold, pokescout: value.pokescout, tcgplayer: value.tcgplayer }) + "\n");
