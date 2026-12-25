@@ -34,6 +34,9 @@ export interface Prospect {
     lastResort: boolean;
     /** Nothing but its photos could make it fit a search for one condition. */
     longShot: boolean;
+    /** Its title promises nothing, but its full check found it lightly played or better. Counting a first grade of 5 too cost
+     * five cents more a search in replays, for no better best deals. */
+    promising?: boolean;
     /** How many graded copies at least as good, for no more money, settle this one. */
     rivals: number;
 }
@@ -60,7 +63,7 @@ export function prospect(listing: Pick<SearchListing, "title" | "condition">, ce
         const worn = first <= WORN_GRADE;
         return { cents, best: worn ? 0 : 1, claimed, lastResort: lastResort || worn, longShot: false, rivals: 1 };
     }
-    return { cents, best: claimed || (first ?? 0) >= 7 ? 3 : 2, claimed, lastResort, longShot: false, rivals: 1 };
+    return { cents, best: claimed || (first ?? 0) >= 7 ? 3 : 2, claimed, lastResort, longShot: false, promising: !claimed && gradeLevel(first ?? 0) >= 2, rivals: 1 };
 }
 
 /** Whether a graded copy counts toward the dry streak: true for a miss, false for a find, null when its title already said what to expect. */
@@ -82,7 +85,13 @@ export function expected(copy: Prospect, weight: number): Rival {
 
 /** No grade this copy could get would change the picks, going by the copies graded so far.
  * Without `fill`, a copy that could only make up the number of picks counts as settled too. */
-export function settled(copy: Prospect, rivals: Iterable<Rival>, dry = 0, fill = true): boolean {
+export function settled(copy: Prospect, graded: Iterable<Rival>, dry = 0, fill = true): boolean {
+    const rivals = [...graded];
+    // A $232 played Lugia settled a promising one at $390, and the best deal became a $487 copy no better than that one might be.
+    if (copy.promising && !copy.lastResort) {
+        const asGood = rivals.filter(other => other.level !== null && other.level >= copy.best);
+        if (asGood.length && asGood.every(other => other.cents > copy.cents)) return false;
+    }
     let shown = 0, fair = 0, better = 0, usual = 0, cheaper = 0;
     /** The least a miss usually comes to: a copy that might have been clean often turns out played, not only lightly played. */
     const miss = Math.min(copy.best - 1, 1);
