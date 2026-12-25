@@ -174,7 +174,8 @@ const live = { ...look, number: printedNumber, read: readReviewContext, save: sa
 const NUMBER_PHOTOS = 3;
 /** Whether the number printed on a copy is the searched card's. The full check reads the photos together with the seller's title
  * and can repeat a wrong number from it: an ordinary Jolteon 20/64 sold as the holo 4/64 became the best deal. The strong grader
- * never sees the title. When it read another number, or none, the enlarged front decides. `printed` is the last number read. */
+ * never sees the title. When it read another number, or none, the enlarged front decides. A number nobody could read says nothing
+ * against the copy. `printed` is the last number read. */
 async function numberAgrees(review: ListingReview, wanted: string, numbers: readonly string[], photos: readonly number[], read: (url: string) => Promise<string | null>) {
     const agrees = (printed: string) => compareCardNumbers(printed, wanted) === true;
     if (numbers.length && numbers.every(agrees)) return { agrees: true };
@@ -184,12 +185,13 @@ async function numberAgrees(review: ListingReview, wanted: string, numbers: read
         const url = review.photos.find(photo => photo.index === index)?.url, printed = url && await read(url);
         if (printed) return { agrees: agrees(printed), printed };
     }
-    return { agrees: false, printed: numbers.find(number => !agrees(number)) };
+    const other = numbers.find(number => !agrees(number));
+    return { agrees: !other, printed: other };
 }
 /** The same check of a copy that turned out to be another card. */
-function anotherNumber(review: ListingReview, printed: string | undefined): ListingReview {
-    const note = printed ? `The number printed on this card is ${printed}.` : "The number printed on this card doesn't show in the photos.";
-    const observations = review.observations.map(item => printed && item.source === "photo" && item.field === "number"
+function anotherNumber(review: ListingReview, printed: string): ListingReview {
+    const note = `The number printed on this card is ${printed}.`;
+    const observations = review.observations.map(item => item.source === "photo" && item.field === "number"
         ? { ...item, value: printed, evidence: note, relation: "conflicts" as const } : item);
     return { ...review, observations, verdict: "conflicting-evidence", identityStatus: "conflicting", identityTriage: "rejected", eligibleForComparison: false, summary: note, warnings: [note], remainingQuestions: [] };
 }
@@ -211,8 +213,8 @@ export function createStrongGrader(overrides: Partial<typeof live> = {}) {
             const wanted = saved.criteria.number ?? saved.review.resolvedCriteria?.number;
             if (wanted && normalizeCardNumber(wanted)?.number != null) {
                 const { agrees, printed } = await numberAgrees(saved.review, wanted, numbers, photos, url => charged(searchId, listingId, () => deps.number(url, signal)));
-                if (printed || !agrees) console.info("strong-grade-number", { searchId, listingId, wanted, numbers, printed, agrees });
-                if (!agrees) return await deps.save(searchId, saved.criteria, anotherNumber(saved.review, printed));
+                if (printed || !numbers.length) console.info("strong-grade-number", { searchId, listingId, wanted, numbers, printed, agrees });
+                if (!agrees && printed) return await deps.save(searchId, saved.criteria, anotherNumber(saved.review, printed));
             }
             const review = withStrongGrade(saved.review, saved.criteria, assessment, photos);
             // A grade and condition that contradict each other are no grade.

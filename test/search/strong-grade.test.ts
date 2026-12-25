@@ -218,8 +218,8 @@ test("a copy whose printed number isn't the searched one is another card, whatev
     const other = await run("60/64", { "corner.jpg": "60/64" });
     assert.deepEqual([other.looked, other.right, other.graded, other.triage, other.number], [["front.jpg", "corner.jpg"], false, false, "rejected", "60/64"], "the next photo of the front is tried");
     assert.match(other.summary, /60\/64/);
-    // Another number that no enlarged photo takes back can't be a pick, nor can a number nobody could read.
-    assert.equal((await run("60/64")).right, false);
-    assert.equal((await run(null)).right, false);
+    assert.equal((await run("60/64")).right, false, "no enlarged photo takes the other number back");
+    assert.equal((await run(null, { "corner.jpg": "60/64" })).right, false);
+    assert.equal((await run(null)).right, true, "a number too small to read says nothing against the copy");
     assert.equal((await run(null, { "front.jpg": "58/102" })).right, true);
 });
