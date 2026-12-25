@@ -39,7 +39,7 @@ test("Back closes what's open, then goes back a page, and photos taken for a gra
     // Movers has no tab on a phone: Value's stays lit, so its own headline says it is showing.
     const moversTitle = page.getByRole("heading", { level: 1, name: /^Biggest (gainers|losers)/ });
     const on = async name => { await tabs.locator('[aria-current="page"]', { hasText: name === "Movers" ? "Value" : name }).waitFor(); await moversTitle.waitFor({ state: name === "Movers" ? "visible" : "detached" }); };
-    const openMovers = async () => { await page.getByRole("button", { name: "Menu", exact: true }).click(); await page.getByRole("button", { name: "Movers", exact: true }).click(); await on("Movers"); };
+    const openMovers = async () => { await page.getByRole("button", { name: /^(open |close )?menu$/i }).click(); await page.getByRole("button", { name: "Movers", exact: true }).click(); await on("Movers"); };
     // What MainActivity.java asks on the phone's Back button.
     const back = async () => { const answer = await page.evaluate(() => window.__pokescoutBack()); await page.waitForTimeout(150); return answer; };
 
@@ -76,10 +76,10 @@ test("Back closes what's open, then goes back a page, and photos taken for a gra
     assert.equal(await back(), true); await on("Value");
 
     // A drawer closes first and the page behind it stays.
-    await page.getByRole("button", { name: "Menu", exact: true }).click();
+    await page.getByRole("button", { name: /^(open |close )?menu$/i }).click();
     assert.equal(await back(), true);
-    assert.equal(await page.getByRole("button", { name: "Menu", exact: true }).getAttribute("aria-expanded"), "false");
-    await page.getByRole("button", { name: "Menu", exact: true }).click();
+    assert.equal(await page.getByRole("button", { name: /^(open |close )?menu$/i }).getAttribute("aria-expanded"), "false");
+    await page.getByRole("button", { name: /^(open |close )?menu$/i }).click();
     await page.getByText("Settings", { exact: true }).first().click();
     const drawer = page.getByRole("dialog", { name: "Settings" });
     await drawer.waitFor();

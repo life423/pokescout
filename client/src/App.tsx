@@ -10,8 +10,9 @@ import { AccountMenu, type MenuItem } from "./components/account/AccountMenu";
 import { HistoryPage } from "./components/history/HistoryPage.tsx";
 import { RecentPreview } from "./components/history/RecentPreview.tsx";
 import { HISTORY_NAME } from "./components/history/words.ts";
-import { OPEN_ICONS, PAGE_ICONS } from "./page-icons.tsx";
+import { PAGE_ICONS } from "./page-icons.tsx";
 import { HeaderLinks } from "./components/common/HeaderLinks";
+import { PhoneDock } from "./components/common/PhoneDock.tsx";
 import { ReplayBanner } from "./components/find/ReplayBanner";
 import { PhotoGrader } from "./components/grade/PhotoGrader";
 import { ValueLookup } from "./components/value/ValueLookup";
@@ -175,6 +176,7 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
     const balance = account ? balanceText(account.searches) : null;
     const leave = () => { void signOut().then(setAccount); };
     const history: MenuItem = { label: HISTORY_NAME, current: page === "history", onSelect: () => openPage("history") };
+    const sniper: MenuItem[] = SNIPER_SHOWN ? [{ label: "Sniper", current: page === "auctions", onSelect: () => openPage("auctions") }] : [];
     const tools: MenuItem[] = [
         ...account?.isAdmin ? [{ label: "Admin", current: page === "admin", onSelect: () => openPage("admin") }] : [],
         { label: "Settings", onSelect: () => setSettingsOpen(true) }];
@@ -185,19 +187,21 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
             <h1 className={styles.title}>Pokescout</h1>
         </a>
         {account && !signedOut && <>
-            {/* The everyday pages: a top nav on wide screens, a bottom tab bar on phones. */}
-            <nav ref={navRef} className={styles.nav} aria-label="Workspace" data-section={tabs.some(item => item.view === tab) ? tab : undefined}>
+            {/* The everyday pages: a top nav, or on phones a dock at the bottom that holds the menu too. */}
+            {phone ? <PhoneDock tabs={tabs} tab={tab} onTab={openPage} account={account.account?.email ?? null} balanceLine={balance} onSignOut={leave}
+                items={[history, { label: "Movers", current: page === "movers", onSelect: () => openPage("movers") }, ...sniper, ...[...tools].reverse()]} />
+            : <nav ref={navRef} className={styles.nav} aria-label="Workspace" data-section={tabs.some(item => item.view === tab) ? tab : undefined}>
                 <span className={styles.navIndicator} aria-hidden="true" />
                 {tabs.map(item => <button key={item.view} type="button" className={styles.navButton} data-section={item.view} aria-current={tab === item.view ? "page" : undefined}
                     onClick={() => openPage(item.view)}>
-                    <span className={styles.navPill}><svg className={styles.navIcon} viewBox="0 0 24 24" aria-hidden="true">{phone && tab === item.view && OPEN_ICONS[item.view] || item.icon}</svg></span><span className={styles.navLong}>{item.label}</span><span className={styles.navShort}>{item.short}</span>
+                    <span className={styles.navPill}><svg className={styles.navIcon} viewBox="0 0 24 24" aria-hidden="true">{item.icon}</svg></span><span className={styles.navLong}>{item.label}</span><span className={styles.navShort}>{item.short}</span>
                 </button>)}
-            </nav>
-            {account.account && (wide ? <HeaderLinks items={[history, ...tools, { label: "Sign out", onSelect: leave }]} />
+            </nav>}
+            {account.account && !phone && (wide ? <HeaderLinks items={[history, ...tools, { label: "Sign out", onSelect: leave }]} />
                 : <div className={styles.corner}>
                     {recentInBar && <button type="button" className={styles.recent} aria-current={history.current ? "page" : undefined} onClick={history.onSelect}>{HISTORY_NAME}</button>}
                     <AccountMenu account={account.account} balanceLine={balance} onSignOut={leave}
-                    items={[...recentInBar ? [] : [history], ...phone ? [{ label: "Movers", current: page === "movers", onSelect: () => openPage("movers") }] : [], ...SNIPER_SHOWN ? [{ label: "Sniper", current: page === "auctions", onSelect: () => openPage("auctions") }] : [], ...tools]} /></div>)}
+                    items={[...recentInBar ? [] : [history], ...sniper, ...tools]} /></div>)}
         </>}</header>
         <main className={styles.main}>
             {/* Signed out, the only thing on the page is sign-in: every API call needs the owner's session. */}
