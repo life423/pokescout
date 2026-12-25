@@ -1,0 +1,13 @@
+/* Only the prototype's own bar and page frame. */
+.proto { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-5); padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--border-soft); background: var(--surface-panel); color: var(--text-muted); font-size: var(--text-sm); }
+.proto p { margin: 0; }
+.proto strong { color: var(--text); }
+.proto-cards { display: flex; gap: var(--space-1); }
+.proto-cards button { min-height: var(--tap); padding: 0 var(--space-3); border: 1px solid var(--border-control); border-radius: var(--radius-control); background: transparent; color: var(--text-soft); font-weight: 650; cursor: pointer; }
+.proto-cards button[aria-pressed="true"] { border-color: var(--chosen); background: var(--chosen-fill); color: var(--chosen); }
+.proto label { display: flex; align-items: center; gap: var(--space-2); min-height: var(--tap); cursor: pointer; }
+.proto input { width: 20px; height: 20px; accent-color: var(--chosen); }
+main { padding: var(--space-5) var(--space-4) var(--space-7); }
+body { background-image: var(--bg-ambient-grade); background-repeat: no-repeat; }
+body:has(.shot-only) .proto { display: none; }
+@media (min-width: 760px) { .proto { padding-inline: var(--space-6); } main { padding: var(--space-6) var(--space-6) var(--space-7); } }

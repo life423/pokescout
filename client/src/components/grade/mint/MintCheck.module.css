@@ -1,0 +1,103 @@
+/* The closer look at a card that could be mint. Lavender is the Grade page's color; one cyan button at most
+   per screen, and none beside Yes and No, so neither answer is favored. */
+.primary, .secondary { min-height: 56px; padding: 0 var(--space-5); border-radius: 12px; font-size: 1.0625rem; font-weight: 700; cursor: pointer;
+    transition: background-color var(--dur-base) ease, border-color var(--dur-base) ease, transform var(--dur-fast) var(--ease-out); }
+.primary { border: 0; background: var(--primary); color: var(--on-primary); }
+.secondary { border: 1px solid var(--border-control); background: var(--surface); color: var(--text); }
+.primary:active, .secondary:active { transform: scale(.985); }
+.secondary[aria-pressed="true"] { border-color: var(--chosen); background: var(--chosen-fill); color: var(--chosen); }
+
+/* Only for a mouse: after a tap, a phone would leave the next question's button looking chosen. */
+@media (hover: hover) {
+    .primary:hover { background: var(--primary-hover); }
+    .secondary:hover:not([aria-pressed="true"]), button.back:hover { background: var(--surface-hover); }
+    .stop:hover { color: var(--text); }
+}
+
+/* On the result, attached to the grade above it. */
+.offer { display: grid; gap: var(--space-4); padding: var(--space-4); border-radius: var(--radius-card); background: var(--surface); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--section-grade) 35%, transparent); }
+.offer h3 { margin: 0; font-size: var(--text-lg); font-weight: 750; letter-spacing: -.01em; }
+.offer p { margin: var(--space-1) 0 0; color: var(--text-soft); font-size: var(--text-md); }
+
+.overlay { position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; background: var(--bg); color: var(--text);
+    padding-top: var(--status-inset, env(safe-area-inset-top, 0px)); animation: open var(--dur-slow) var(--ease-out) both; }
+@keyframes open { from { opacity: 0; } }
+.top { flex: none; display: flex; align-items: center; gap: var(--space-3); min-height: 64px; padding: var(--space-2) var(--space-4); }
+.back { width: var(--tap); height: var(--tap); flex: none; display: grid; place-items: center; padding: 0; border: 0; border-radius: var(--radius-pill); background: transparent; color: var(--text); }
+button.back { cursor: pointer; }
+.back svg { fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.rail { flex: 1; display: flex; gap: 4px; max-width: 360px; }
+.rail i { flex: 1; height: 4px; border-radius: var(--radius-pill); background: color-mix(in oklab, var(--border-control) 55%, var(--surface)); transition: background-color var(--dur-slow) ease; }
+.rail i[data-state="done"] { background: var(--section-grade); }
+.rail i[data-state="now"] { background: var(--text); }
+.stop { min-height: var(--tap); margin-left: auto; padding: 0 var(--space-2); border: 0; border-radius: var(--radius-control); background: transparent; color: var(--quiet-action); font-size: var(--text-sm); font-weight: 650; white-space: nowrap; cursor: pointer; }
+
+.stage { flex: 1; min-height: 0; display: grid; grid-template-rows: minmax(0, 1fr) auto; overflow-y: auto; }
+.photo { position: relative; display: block; width: 100%; min-height: 200px; overflow: hidden; padding: 0; border: 0; background: var(--surface-image); cursor: zoom-in; }
+.photo[data-still] { cursor: default; }
+.photo img { position: absolute; left: 0; top: 0; max-width: none; transform-origin: 0 0; transition: transform 900ms var(--ease-in-out); }
+.photo .still { width: 100%; height: 100%; object-fit: cover; }
+.ring { position: absolute; left: 0; top: 0; transition: transform 900ms var(--ease-in-out); }
+.ring i { position: absolute; width: 56px; height: 56px; margin: -28px; border: 3px solid var(--section-grade); border-radius: 50%; box-shadow: 0 0 0 2px var(--scrim), inset 0 0 0 2px var(--scrim); transition: width 900ms var(--ease-in-out), height 900ms var(--ease-in-out), margin 900ms var(--ease-in-out); }
+.ring[data-close] i { width: 168px; height: 168px; margin: -84px; }
+.zoomHint { position: absolute; right: var(--space-3); bottom: var(--space-3); padding: 6px 12px; border-radius: var(--radius-pill); background: var(--scrim-strong); color: var(--text); font-size: var(--text-sm); font-weight: 650; }
+
+.words { display: grid; align-content: start; gap: var(--space-3); padding: var(--space-5) var(--space-4) calc(var(--space-5) + env(safe-area-inset-bottom, 0px)); animation: enter var(--dur-slow) var(--ease-out) both; }
+.words[data-over] { box-shadow: inset 0 0 0 2px var(--focus); border-radius: var(--radius-card); }
+@keyframes enter { from { opacity: 0; transform: translateY(8px); } }
+.place { margin: 0; color: var(--section-grade); font-size: var(--text-sm); font-weight: 700; }
+.words h2, .wait h2 { margin: 0; font-size: var(--text-xl); font-weight: 780; line-height: 1.15; letter-spacing: -.02em; text-wrap: balance; outline: none; }
+.words p:not(.place), .wait p { margin: 0; max-width: 46ch; color: var(--text-soft); font-size: var(--text-md); line-height: 1.5; text-wrap: pretty; }
+.words .drop { color: var(--text-muted); font-size: var(--text-sm); }
+.answers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-2); margin-top: var(--space-2); }
+.answers .secondary { padding: 0 var(--space-2); }
+.actions { display: grid; gap: var(--space-2); margin-top: var(--space-2); }
+
+.wait { flex: 1; display: grid; place-content: center; justify-items: center; gap: var(--space-3); padding: var(--space-5); text-align: center; animation: enter var(--dur-slow) var(--ease-out) both; }
+.wait .actions { width: min(100%, 320px); }
+.scan { position: relative; width: min(15rem, 56vw); aspect-ratio: 63 / 88; margin-bottom: var(--space-4); overflow: hidden; border-radius: var(--radius-card); box-shadow: var(--lift-strong); }
+.scan img { width: 100%; height: 100%; object-fit: cover; }
+.scan span { position: absolute; inset: -20% 0 auto; height: 22%; mix-blend-mode: screen; background: linear-gradient(180deg, transparent, color-mix(in oklch, var(--foil-lavender) 60%, transparent) 40%, var(--sheen-strong) 50%, transparent); animation: sweep 2.2s var(--ease-in-out) infinite; }
+@keyframes sweep { to { transform: translateY(560%); } }
+
+.findings { display: grid; gap: var(--space-3); }
+.findings h3 { margin: 0; font-size: var(--text-lg); font-weight: 720; }
+.findings p { margin: calc(-1 * var(--space-2)) 0 0; color: var(--text-soft); }
+.findings ul { display: grid; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
+.findings li { display: grid; grid-template-columns: 72px minmax(0, 1fr); align-items: center; gap: var(--space-4); overflow: hidden; border-radius: var(--radius-card); background: var(--surface); box-shadow: inset 0 0 0 1px var(--border-soft); }
+.findings img { display: block; width: 72px; height: 72px; object-fit: cover; }
+.findings strong { display: block; font-weight: 680; }
+.findings span { display: block; margin-top: 2px; color: var(--text-soft); font-size: var(--text-sm); }
+/* Wear is shown large enough to see for yourself. */
+.findings li[data-wear] { grid-template-columns: minmax(0, 1fr); gap: 0; box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--warning) 60%, transparent); }
+.findings li[data-wear] img { width: calc(100% - 2px); height: auto; margin: 1px 1px 0; aspect-ratio: 16 / 9; border-radius: 13px 13px 0 0; }
+.findings li[data-wear] div { padding: var(--space-3) var(--space-4); }
+.findings li[data-wear] span { color: var(--warning); }
+
+:where(.offer, .overlay) button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.photo:focus-visible { outline-offset: -3px; }
+
+@media (min-width: 760px) {
+    .offer { grid-template-columns: minmax(0, 1fr) auto; align-items: center; padding: var(--space-4) var(--space-5); }
+    .words { padding: var(--space-6); }
+    .words h2, .wait h2 { font-size: var(--text-hero); }
+    .words p:not(.place, .drop) { font-size: 1.125rem; }
+    .actions { grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: 30rem; }
+    .answers { max-width: 30rem; }
+    .wait .actions { grid-template-columns: 1fr; }
+}
+/* Room for the photo and the words side by side. An upright tablet keeps the phone's order. */
+@media (min-width: 760px) and (min-aspect-ratio: 1 / 1) {
+    .top { width: min(100%, 100rem); margin-inline: auto; padding: var(--space-4) var(--space-6); }
+    .stage { grid-template: minmax(0, 1fr) / minmax(0, 1.15fr) minmax(0, 1fr); align-items: center; gap: var(--space-6); width: min(100%, 100rem); margin-inline: auto; padding: 0 var(--space-6) var(--space-6); overflow: visible; }
+    .photo { height: min(100%, 68rem); border-radius: var(--radius-card); box-shadow: var(--lift); }
+    .words { padding: var(--space-5); }
+}
+@media (min-width: 1100px) { .stage { gap: var(--space-7); } .words { gap: var(--space-4); } .answers, .actions { margin-top: var(--space-4); } }
+/* A phone on its side. */
+@media (max-height: 480px) and (max-width: 1000px) { .top { min-height: 48px; padding-block: 0; } .stage { padding-bottom: var(--space-2); } .words { padding-block: 0; gap: var(--space-2); } .words h2 { font-size: var(--text-lg); } }
+@media (prefers-reduced-motion: reduce) {
+    .overlay, .words, .wait, .scan span { animation: none; }
+    .photo img, .ring, .ring i, .rail i, .primary, .secondary { transition: none; }
+}
+@media (forced-colors: active) { .ring i { border-color: Highlight; } .rail i[data-state] { background: Highlight; } }
