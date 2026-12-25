@@ -101,7 +101,15 @@ test("On a phone, every old search and grade opens as it was saved, and none of 
     const heading = name => page.getByRole("heading", { level: 3, name, exact: true });
     await row("Charizard").waitFor();
     assert.deepEqual(await page.locator("main main section > h3:visible").allTextContents(), ["Today", "Yesterday", "December 20"]);
-    assert.equal(await page.getByRole("button", { name: "History", exact: true }).getAttribute("aria-current"), "page");
+    // A phone has no button for it in the top bar: the menu opens it.
+    assert.equal(await page.getByRole("banner").getByRole("button", { name: "Recent cards", exact: true }).count(), 0);
+    await page.getByRole("button", { name: "Find", exact: true }).first().click();
+    await page.getByRole("button", { name: "Menu", exact: true }).click();
+    await page.getByRole("button", { name: "Recent cards", exact: true }).click();
+    await row("Charizard").waitFor();
+    await page.getByRole("button", { name: "Menu", exact: true }).click();
+    assert.equal(await page.getByRole("button", { name: "Recent cards", exact: true }).getAttribute("aria-current"), "page");
+    await page.keyboard.press("Escape");
     const before = new Set(state.calls);
     await shot("list");
 
@@ -114,7 +122,7 @@ test("On a phone, every old search and grade opens as it was saved, and none of 
         assert.ok(await overflow() <= 0, `${name} scrolls sideways`);
         await shot("open-" + name.toLowerCase().replace(/\W+/g, "-"));
         // Android's Back, and the link at the top, both return to the list.
-        if (name === "Gengar") assert.equal(await page.evaluate(() => window.__pokescoutBack()), true); else await page.getByRole("button", { name: "History", exact: true }).last().click();
+        if (name === "Gengar") assert.equal(await page.evaluate(() => window.__pokescoutBack()), true); else await page.getByRole("button", { name: "Recent cards", exact: true }).last().click();
         await row("Charizard").waitFor();
         assert.equal(await row(name).evaluate(node => node === document.activeElement), true, `${name} keeps its place`);
     }
@@ -228,7 +236,7 @@ test("Where there is room, what is open sits beside the list", async t => {
         if (shots) await page.screenshot({ path: `${shots}/resized-${width}.png` });
     }
     // Narrow, the open one fills the page and closing it shows the list.
-    await page.getByRole("button", { name: "History", exact: true }).last().click();
+    await page.getByRole("button", { name: "Recent cards", exact: true }).last().click();
     await row("Gengar").waitFor();
     assert.deepEqual(lookups(state), []);
     assert.deepEqual(errors, []);

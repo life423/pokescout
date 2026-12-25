@@ -6,7 +6,7 @@ import { useWide } from "../../phone.ts";
 import { loadHistory, type HistoryPlace } from "./load.ts";
 import { OpenedEntry, type HistoryActions } from "./OpenedEntry.tsx";
 import { EntryPhoto, KindTag } from "./parts.tsx";
-import { dayText, KINDS, rowText, timeText } from "./words.ts";
+import { dayText, HISTORY_NAME, KINDS, rowText, timeText } from "./words.ts";
 import styles from "./History.module.css";
 
 type List = { state: "loading" } | { state: "error" } | { state: "ready"; entries: HistoryEntry[]; next: string | null; more?: "loading" | "error" };
@@ -89,7 +89,7 @@ export function HistoryPage({ flips, actions }: { flips: boolean; actions: Histo
     return <div className={styles.page}>
         <div hidden={alone}>
             <header className={styles.intro}>
-                <h2>History</h2>
+                <h2>{HISTORY_NAME}</h2>
                 <p>Every search and grade you've done. Opening one is free.</p>
             </header>
             <div className={styles.tools}>
@@ -115,7 +115,7 @@ export function HistoryPage({ flips, actions }: { flips: boolean; actions: Histo
                     <button type="button" disabled={list.more === "loading"} onClick={() => void more()}>{list.more === "loading" ? "Loading…" : "Show older"}</button></div>}
             </div>
             {open && <div className={styles.opened}>
-                {alone && <button type="button" className={styles.back} onClick={close}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14.5 5.5-6.5 6.5 6.5 6.5" /></svg>History</button>}
+                {alone && <button type="button" className={styles.back} onClick={close}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14.5 5.5-6.5 6.5 6.5 6.5" /></svg>{HISTORY_NAME}</button>}
                 <OpenedEntry key={open.id} entry={open} focus={alone} actions={actions} onRemoved={() => removed(open.id)} />
             </div>}
         </div>

@@ -1,9 +1,10 @@
 import type { MenuItem } from "./AccountMenu";
 import { PAGE_ICONS } from "../page-icons.tsx";
+import { HISTORY_NAME } from "./history/words.ts";
 import styles from "./HeaderLinks.module.css";
 
 const ICONS: Record<string, React.ReactNode> = {
-    History: PAGE_ICONS.history,
+    [HISTORY_NAME]: PAGE_ICONS.history,
     Admin: <><path d="M12 3 5 6v5.5c0 4.4 2.9 7.8 7 9.5 4.1-1.7 7-5.1 7-9.5V6z" /><path d="m9 12 2.2 2.2 4-4.2" /></>,
     Settings: <><path d="M4 7h9M19 7h1M4 17h1M11 17h9" /><circle cx="16" cy="7" r="2.6" /><circle cx="8" cy="17" r="2.6" /></>,
     "Sign out": <><path d="M14 4H6.5A1.5 1.5 0 0 0 5 5.5v13A1.5 1.5 0 0 0 6.5 20H14" /><path d="M10 12h10.5M17 8.5l3.5 3.5-3.5 3.5" /></>,

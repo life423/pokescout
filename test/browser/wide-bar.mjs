@@ -43,7 +43,7 @@ test("Large screens show every page in the bar with no menu; smaller ones keep t
     const place = () => page.locator("header nav").evaluateAll(navs => navs.map(nav => Math.round(nav.getBoundingClientRect().x)));
     const before = await place();
     assert.equal(await menu.count(), 0);
-    for (const [bar, name] of [[pages, "Check value"], [pages, "Flip a card"], [pages, "Movers"], [pages, "Grade a card"], [pages, "Sniper"], [tools, "History"], [tools, "Admin"], [pages, "Find a card"]]) {
+    for (const [bar, name] of [[pages, "Check value"], [pages, "Flip a card"], [pages, "Movers"], [pages, "Grade a card"], [pages, "Sniper"], [tools, "Recent cards"], [tools, "Admin"], [pages, "Find a card"]]) {
         await bar.getByRole("button", { name, exact: true }).click();
         await bar.locator('[aria-current="page"]', { hasText: name }).waitFor();
         assert.equal(await page.locator('header [aria-current="page"]').count(), 1, name);
@@ -107,7 +107,7 @@ test("Large screens show every page in the bar with no menu; smaller ones keep t
     await admin.hover();
     await page.waitForFunction(span => getComputedStyle(span).opacity === "1", await name.elementHandle());
     await page.mouse.move(400, 600);
-    await tools.getByRole("button", { name: "History" }).focus();
+    await tools.getByRole("button", { name: "Recent cards" }).focus();
     await page.keyboard.press("Tab");
     await page.waitForFunction(span => getComputedStyle(span).opacity === "1", await name.elementHandle());
 
@@ -118,7 +118,7 @@ test("Large screens show every page in the bar with no menu; smaller ones keep t
     // Someone who isn't the owner never sees the owner's tools.
     isAdmin = false; signedOut = false;
     await start();
-    assert.deepEqual(await tools.getByRole("button").allTextContents(), ["History", "Settings", "Sign out"]);
+    assert.deepEqual(await tools.getByRole("button").allTextContents(), ["Recent cards", "Settings", "Sign out"]);
     assert.deepEqual(errors, []);
 });
 
@@ -155,19 +155,19 @@ test("On a phone both bars are see-through, taps between the tabs reach the page
             const paint = color => { const probe = document.createElement("i"); probe.style.color = `var(${color})`; nav.append(probe); const value = getComputedStyle(probe).color; probe.remove(); return value; };
             const open = nav.querySelector("[aria-current]"), bar = nav.getBoundingClientRect();
             const icons = [...nav.querySelectorAll("button svg")].map(svg => getComputedStyle(svg).color === paint("--primary"));
-            const corner = [...document.querySelector("header [aria-label=History]").parentElement.querySelectorAll("button")];
+            const corner = [...document.querySelector("header [aria-label=Menu]").parentElement.parentElement.querySelectorAll("button")];
             return { edges: [bar.left, innerWidth - bar.right, innerHeight - bar.bottom].map(Math.round), solid: getComputedStyle(nav).backgroundColor,
                 fadeTaps: nav.contains(document.elementFromPoint(innerWidth / 2, bar.top + 10)),
                 lit: icons.filter(Boolean).length, openLit: getComputedStyle(open.querySelector("svg")).color === paint("--primary"),
                 small: Math.min(...[...nav.querySelectorAll("button"), ...corner].map(button => Math.min(button.offsetWidth, button.offsetHeight))),
-                corner: corner.every(button => getComputedStyle(button).backgroundColor === paint("--bar-button")) };
+                corner: corner.length === 1 && corner.every(button => getComputedStyle(button).backgroundColor === paint("--bar-button")) };
         });
         assert.deepEqual(look.edges, [0, 0, 0], `${name}: the bar fades into the bottom of the screen`);
         assert.equal(look.solid, "rgba(0, 0, 0, 0)", `${name}: the bar has no box`);
         assert.ok(!look.fadeTaps, `${name}: the fade above the tabs doesn't swallow taps`);
         assert.ok(look.lit === 1 && look.openLit, `${name}: only the open tab's icon is lit`);
         assert.ok(look.small >= 44, `${name}: every button is big enough to tap (${look.small})`);
-        assert.ok(look.corner, `${name}: the header's buttons are see-through too`);
+        assert.ok(look.corner, `${name}: the header's one button is see-through too`);
     }
     // The header's menu opens over the page, not under it.
     await page.getByRole("button", { name: "Menu", exact: true }).click();

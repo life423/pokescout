@@ -7,6 +7,7 @@ import { CardSearch, type SearchGate, type SearchStart } from "./components/Card
 import { SignIn } from "./components/SignIn";
 import { AccountMenu, type MenuItem } from "./components/AccountMenu";
 import { HistoryPage } from "./components/history/HistoryPage.tsx";
+import { HISTORY_NAME } from "./components/history/words.ts";
 import { OPEN_ICONS, PAGE_ICONS } from "./page-icons.tsx";
 import { HeaderLinks } from "./components/HeaderLinks";
 import { ReplayBanner } from "./components/ReplayBanner";
@@ -114,7 +115,7 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
     const tab = phone && page === "movers" ? "value" : page;
     const showValue = (row: MoverRow) => openPage("value", { value: valueQuery(row), card: { tcgplayerId: row.tcgplayerId, printing: row.printing } });
     // The tab, history and bookmarks name the page they're on.
-    const title = signedOut ? "Sign in" : page === "history" ? "History" : page === "admin" ? "Admin" : page === "training" ? "Training photos" : PAGES.find(item => item.view === page)!.label;
+    const title = signedOut ? "Sign in" : page === "history" ? HISTORY_NAME : page === "admin" ? "Admin" : page === "training" ? "Training photos" : PAGES.find(item => item.view === page)!.label;
     useEffect(() => { document.title = `Pokescout · ${title}`; }, [title]);
     // Once opened, the grader stays, so switching pages never loses the photos taken for a grade.
     const [graderOpened, setGraderOpened] = useState(false);
@@ -161,7 +162,7 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
 
     const balance = account ? balanceText(account.searches) : null;
     const leave = () => { void signOut().then(setAccount); };
-    const history: MenuItem = { label: "History", current: page === "history", onSelect: () => openPage("history") };
+    const history: MenuItem = { label: HISTORY_NAME, current: page === "history", onSelect: () => openPage("history") };
     const tools: MenuItem[] = [
         ...account?.isAdmin ? [{ label: "Admin", current: page === "admin", onSelect: () => openPage("admin") }] : [],
         { label: "Settings", onSelect: () => setSettingsOpen(true) }];
@@ -182,9 +183,9 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
             </nav>
             {account.account && (wide ? <HeaderLinks items={[history, ...tools, { label: "Sign out", onSelect: leave }]} />
                 : <div className={styles.corner}>
-                    <button type="button" className={styles.historyButton} aria-label="History" aria-current={history.current ? "page" : undefined} onClick={history.onSelect}><svg className={styles.navIcon} viewBox="0 0 24 24" aria-hidden="true">{PAGE_ICONS.history}</svg></button>
+                    {!phone && <button type="button" className={styles.historyButton} aria-label={HISTORY_NAME} aria-current={history.current ? "page" : undefined} onClick={history.onSelect}><svg className={styles.navIcon} viewBox="0 0 24 24" aria-hidden="true">{PAGE_ICONS.history}</svg></button>}
                     <AccountMenu account={account.account} balanceLine={balance} onSignOut={leave}
-                    items={[...phone ? [{ label: "Movers", current: page === "movers", onSelect: () => openPage("movers") }] : [], { label: "Sniper", current: page === "auctions", onSelect: () => openPage("auctions") }, ...tools]} /></div>)}
+                    items={[...phone ? [history, { label: "Movers", current: page === "movers", onSelect: () => openPage("movers") }] : [], { label: "Sniper", current: page === "auctions", onSelect: () => openPage("auctions") }, ...tools]} /></div>)}
         </>}</header>
         <main className={styles.main}>
             {/* Signed out, the only thing on the page is sign-in: every API call needs the owner's session. */}

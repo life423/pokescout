@@ -137,7 +137,7 @@
     /* Movers: ember is the section's own color (its nav pill). The data colors are separate. */
     --section-movers: oklch(80% 0.13 50);
     /* The phone's bars are see-through: the page darkens on its way under the tabs (behind the icons, then the names),
-       and the header's buttons are a breath of light. The open tab's icon is the one bright thing on either. */
+       and the header's menu button is a breath of light. The open tab's icon is the one bright thing on either. */
     --bar-fade-icon: oklch(16.3% 0.019 279 / 0.6);
     --bar-fade-label: oklch(16.3% 0.019 279 / 0.78);
     --bar-button: oklch(100% 0 0 / 0.08);

@@ -1,5 +1,7 @@
 import type { HistoryEntry, HistoryKind } from "../../../../shared/history.ts";
 
+/** What the page is called everywhere: its title, the menu, the top bar and the way back from an opened one. */
+export const HISTORY_NAME = "Recent cards";
 export const KINDS: Record<HistoryKind, { short: string; long: string; icon: "search" | "value" | "flip" | "grade" }> = {
     find: { short: "Find", long: "Find a card", icon: "search" }, value: { short: "Value", long: "Check value", icon: "value" },
     flip: { short: "Flip", long: "Flip a card", icon: "flip" }, grade: { short: "Grade", long: "Grade a card", icon: "grade" },

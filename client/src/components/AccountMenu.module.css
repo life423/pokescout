@@ -11,5 +11,5 @@
 .item { min-height: var(--tap); padding: 0 var(--space-2); border: 0; border-radius: 6px; background: none; color: var(--text-soft); font: inherit; font-size: var(--text-sm); text-align: left; cursor: pointer; }
 .item:hover { background: var(--surface-hover); color: var(--text); }
 .item[aria-current] { color: var(--link); }
-/* On a phone it's a see-through circle, like History beside it. */
+/* On a phone it's a see-through circle, and History is inside it. */
 @media (max-width: 40rem) { .menuButton { width: var(--tap); height: var(--tap); margin: 0; border: 0; border-radius: 50%; background: var(--bar-button); } }
