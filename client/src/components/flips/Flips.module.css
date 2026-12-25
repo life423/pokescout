@@ -63,6 +63,7 @@
 .fresh .note { margin: 4px 0 14px; }
 .who > .listed { color: var(--section-flip); }
 .sets { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: clamp(12px, 1.6vw, 24px); }
+.sets b { overflow-wrap: anywhere; hyphens: auto; }
 .page .sets { margin-top: var(--space-4); }
 .sets button { width: 100%; height: 100%; padding: clamp(16px, 2vw, 28px) clamp(12px, 1.6vw, 24px) clamp(14px, 1.6vw, 22px); border: 0; border-radius: 20px; background: var(--layer-1); box-shadow: var(--elev-1); text-align: left; cursor: pointer; }
 .sets button:hover { background: var(--layer-2); box-shadow: var(--elev-2); }
