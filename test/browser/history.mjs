@@ -97,7 +97,7 @@ async function open(t, { width, height = width < 700 ? 844 : 1300, query = "?vie
         await page.screenshot({ path: `${shots}/${name}-${width}.png` });
     };
     const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
-    return { page, state, errors, shot, overflow, mount, row: name => page.locator("[data-entry]").filter({ has: page.getByText(name, { exact: true }) }) };
+    return { page, state, errors, shot, overflow, mount, row: name => page.locator("[data-entry]:visible").filter({ has: page.getByText(name, { exact: true }) }) };
 }
 // The bare minimum an open page asks for. Anything else would be a search, a price lookup or a photo check.
 const READS = /^GET \/api\/(account|shipping-destination|history|my-grades|ebay|replay|card-search\/[a-z-]*(status|config))/;
@@ -273,4 +273,56 @@ test("A new account sees that nothing is here yet, and Flip only where it is swi
     await page.getByText("Nothing here yet").waitFor();
     await shot("empty");
     assert.deepEqual(errors, []);
+});
+
+test("Find's start screen on a phone shows the last three cards, and Back from one returns there", async t => {
+    const { page, state, errors, shot, overflow } = await open(t, { width: 390, query: "" });
+    const recent = page.getByRole("region", { name: "Recent cards", exact: true }), rows = recent.locator("[data-entry]"), favorites = page.getByRole("heading", { name: "Start with a favorite" });
+    await rows.nth(2).waitFor();
+    assert.deepEqual(await rows.locator("strong:first-of-type").allInnerTexts().then(texts => texts.filter((_, n) => n % 2 === 0)), ["Charizard", "Gengar", "151"]);
+    assert.equal(await favorites.count(), 0);
+    for (const width of [320, 360, 390]) { await page.setViewportSize({ width, height: 844 }); assert.ok(await overflow() <= 0, "width " + width); }
+    await shot("find-recent");
+
+    // One opens as it was, one step from Find.
+    await rows.first().click();
+    await page.getByText("Checked today at 7:12 PM").waitFor();
+    assert.equal(await page.evaluate(() => window.__pokescoutBack()), true);
+    await rows.first().waitFor();
+    assert.equal(await rows.first().evaluate(node => node === document.activeElement), true, "Back lands on the card it was opened from");
+    await rows.nth(1).click();
+    await page.getByRole("button", { name: "Find a card", exact: true }).click();
+    await rows.first().waitFor();
+    assert.deepEqual(lookups(state), [], "nothing was searched or looked up again");
+
+    // One opened from the full list still goes back to that list.
+    await recent.getByRole("button", { name: "See all recent cards" }).click();
+    await page.getByRole("heading", { level: 2, name: "Recent cards" }).waitFor();
+    await page.locator("main div:not([hidden]) > section [data-entry]").filter({ hasText: "Haunter" }).click();
+    await page.locator("[data-kind] > button", { hasText: "Recent cards" }).click();
+    await page.getByRole("heading", { level: 2, name: "Recent cards" }).waitFor();
+
+    // The list is read again on the way back, the same card twice shows once, and with none there are favorites.
+    const again = { ...entries[0], id: uuid(20), at: "2026-12-24T19:20:00-06:00" };
+    state.entries = [again, ...entries];
+    await page.goBack();
+    await recent.locator(`[data-entry="${uuid(20)}"]`).waitFor();
+    assert.deepEqual(await rows.evaluateAll(items => items.map(item => item.dataset.entry)), [uuid(20), uuid(2), uuid(3)]);
+    state.entries = [];
+    await page.getByRole("button", { name: "Value", exact: true }).first().click();
+    await page.getByRole("button", { name: "Find", exact: true }).first().click();
+    await favorites.waitFor();
+    assert.equal(await recent.count(), 0);
+    assert.deepEqual(errors, []);
+});
+
+test("Find keeps its favorites on larger screens and when recent cards don't load", async t => {
+    const large = await open(t, { width: 1440, query: "" });
+    await large.page.getByRole("heading", { name: "Start with a favorite" }).waitFor();
+    assert.equal(await large.page.getByRole("region", { name: "Recent cards", exact: true }).count(), 0);
+    const phone = await open(t, { width: 390, query: "?view=value" });
+    phone.state.fail = true;
+    await phone.page.getByRole("button", { name: "Find", exact: true }).first().click();
+    await phone.page.getByRole("heading", { name: "Start with a favorite" }).waitFor();
+    assert.deepEqual([...large.errors, ...phone.errors], []);
 });
