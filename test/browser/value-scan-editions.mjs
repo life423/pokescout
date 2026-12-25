@@ -86,6 +86,16 @@ test("Value scan shows no condition and lets the edition be switched", async t =
     assert.deepEqual(valued.at(-1).target, { kind: "raw", condition: "NM" });
     assert.equal(await page.getByText(/You typed|From your scan/).count(), 0);
     await audit("typed");
+    // The box stops asking what the page below already chose, and a phone gives the title's room to the price.
+    const ask = page.getByRole("button", { name: "any edition", exact: true }), title = page.getByRole("heading", { name: /^Check a card's value/ });
+    assert.equal(await ask.count(), 0);
+    const height = async width => { await page.setViewportSize({ width, height: 900 }); return (await title.boundingBox()).height; };
+    assert.ok(await height(1440) > 20);
+    assert.equal(await page.locator("header", { has: title }).evaluate(element => { const { width, height } = element.getBoundingClientRect(); return width > 1 && height > 1; }), true);
+    await height(390);
+    assert.equal(await page.locator("header", { has: title }).evaluate(element => element.getBoundingClientRect().height), 1);
+    await page.getByRole("textbox", { name: "Card", exact: true }).fill("charizard base set lp");
+    await ask.waitFor();
     assert.deepEqual(errors, []);
 });
 

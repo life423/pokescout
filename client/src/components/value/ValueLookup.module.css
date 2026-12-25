@@ -38,6 +38,8 @@
 
 @media (max-width: 40rem) {
     .lookup { gap: var(--space-4); padding-top: var(--space-3); }
+    /* Once a card is looked up, a phone gives the title's room to its price. The title is still read aloud. */
+    .intro[data-answered] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
     .submit { min-height: 52px; padding: 0 var(--space-4); }
 }
 .wide { white-space: pre; } @media (max-width: 40rem) { .wide { display: none; } }
