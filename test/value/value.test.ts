@@ -385,6 +385,10 @@ test("words that only look like a lot, a slab or a special printing don't leave 
     assert.equal(problem("Machamp 8/102 1st Edition Stamp", { name: "Machamp", number: "8/102" }), null);
     // The real ones still do.
     for (const title of ["4x Charizard 4/102", "Charizard 4/102 x4", "Charizard 4/102 x 10", "11x Charizard"]) assert.equal(problem(title), "lot", title);
+    for (const title of ["3 x Garchomp C LV.X 145/147", "Garchomp C LV.X x2"]) assert.equal(problem(title, garchomp), "lot", title);
+    assert.equal(problem("4 x Mega Charizard X ex 13/94", { name: "Mega Charizard X ex", number: "13/94", set: "ME02: Phantasmal Flames" }), "lot");
+    assert.equal(problem("Garchomp C LV.X 145/147 AGS Mint+ 9.5", garchomp), "graded-as-raw");
+    assert.equal(problem("Charizard 4/102 PSA 9 candidate for crossover"), "graded-as-raw");
     assert.equal(problem("Charizard 4/102 PSA 10"), "graded-as-raw");
     assert.equal(problem("Charizard 4/102 Gold Metal Card"), "altered");
     assert.equal(problem("Charizard 4/102 1999-2000 UK"), "special-printing");
@@ -395,7 +399,7 @@ test("foreign copies, numbered CGC labels and cosmos foils are told from the car
     const problem = (title: string, card: Partial<CardPrinting> = {}) => identityProblem(sale(5, TODAY, { title }), { ...printing, ...card }, raw("any"));
     for (const title of ["Umbreon 13/75 Neo Discovery DE MP", "Umbreon 13/75 ITA", "Snorlax Dutch 27/64", "Umbreon ex ブラッキー"]) assert.equal(problem(title, { name: "Umbreon", number: title.match(/\d+\/\d+/)?.[0] ?? "1/1" }), "other-language", title);
     assert.equal(problem("DARK CHARIZARD COUP DE GRACE 4/102"), null);
-    assert.equal(problem("CGC NM 8 Charizard 4/102"), "graded-as-raw");
+    for (const title of ["CGC NM 8 Charizard 4/102", "Charizard 4/102 CGC NM/M 8", "Charizard 4/102 CGC EX/NM 6"]) assert.equal(problem(title), "graded-as-raw", title);
     assert.equal(problem("Charizard 4/102 CGC NM/Mint+ 8.5"), "graded-as-raw");
     assert.equal(problem("Charmander 4/102 Cosmos Holo", { finish: "reverse-holo" }), "special-printing");
     assert.equal(problem("Charizard 4/102 Cosmos Holo"), null);
