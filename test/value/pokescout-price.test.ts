@@ -70,12 +70,18 @@ test("the two nearest conditions with enough recent sales say what a condition s
     // Too few sales, or none in 60 days, and a condition is passed over.
     assert.deepEqual(beside({ LP: many(2, 68), MP: Array.from({ length: 6 }, () => sale(52, "fixed_price", "2026-10-01")), HP: many(3, 38) })!.from, [{ condition: "HP", sales: 3 }]);
     assert.equal(beside({ LP: many(2, 68) }), null);
+    // With nothing recent beside it, older sales speak (Dragonite 9/165 Expedition), but never over a market price.
+    const old = (count: number, price: number) => Array.from({ length: count }, () => sale(price, "fixed_price", "2026-09-06"));
+    const dragonite = beside({ LP: old(5, 680), MP: old(8, 520) })!;
+    assert.deepEqual([Math.round(dragonite.price), dragonite.lastSale], [1000, "2026-09-06"]);
+    assert.equal(pokescoutPrice(nm, [], DAY, null, dragonite)!.basis, "nearby");
+    assert.equal(pokescoutPrice(nm, [], DAY, 3000, dragonite)!.basis, "market");
     // A condition never speaks for itself, and the more worn of two neighbors comes first.
     assert.deepEqual(beside({ LP: many(9, 500), MP: many(3, 52), NM: many(3, 100), HP: many(3, 38) }, "LP")!.from.map(item => item.condition), ["MP", "NM"]);
 });
 
 test("nearby conditions price one with no sales and no market price, and stand in for a market price far off", () => {
-    const nearby = { price: 900, from: [{ condition: "LP" as const, sales: 4 }] };
+    const nearby = { price: 900, lastSale: "2026-12-19", from: [{ condition: "LP" as const, sales: 4 }] };
     assert.deepEqual(pokescoutPrice(nm, [], DAY, null, nearby), { price: 900, basis: "nearby", salesUsed: 0, lastSale: null, estimated: true, auction: null, market: null, nearby });
     const wrong = pokescoutPrice(nm, [], DAY, 3700, nearby)!, fair = pokescoutPrice(nm, [], DAY, 1000, nearby)!;
     assert.deepEqual([wrong.price, wrong.basis, wrong.market], [900, "nearby", null]);

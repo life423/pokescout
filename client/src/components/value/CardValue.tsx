@@ -262,7 +262,7 @@ function OurPrice({ edition, target, mint, current, settling, error, onRetry, on
                 <div><p className={`${styles.price} ${styles.big}`} data-long={ours.price >= 100 || undefined} key={targetKey(target) + current.checkedAt} data-reveal>{money(ours.price)}</p><p className={styles.kind}>{PRICE_WHAT[ours.basis]}</p></div>
                 {ours.auction && <div className={styles.auction}><p className={styles.auctionPrice}>{money(ours.auction.price)}</p><p className={styles.kind}><span className={styles.keyAuction} />At auction</p></div>}
             </div>
-            {ours.basis === "nearby" ? <p className={styles.basis}>No recent {targetLabel(target)} sales. Worked out from {nearbyText(ours.nearby!)}.</p>
+            {ours.basis === "nearby" ? <p className={styles.basis}>No recent {targetLabel(target)} sales. Worked out from {nearbyText(ours.nearby!)}, newest {dayLabel(ours.nearby!.lastSale).replace(" ", "\u00a0")}.</p>
                 : <p className={styles.basis} title={ours.nearby ? `Counting as one more sale: a price worked out from ${nearbyText(ours.nearby)}` : ours.market === null ? undefined : "TCGplayer's market price counts as one more sale"}>{ours.lastSale ? "From " : ""}{basisText(ours, dayLabel, beside)}</p>}
             {(target.kind === "raw" || target.qualifier === null) && <button type="button" className={styles.inStore} aria-expanded={inStore} onClick={onInStore}>In a store?</button>}
         </>;
