@@ -160,3 +160,24 @@ test("a picture we made serves its printing under any catalog's id, and says it 
     for (const [change, edition] of [[{}, "first-edition"], [{ name: "Unown (B)" }, "unlimited"], [{ number: "14/111" }, "unlimited"], [{ finishes: ["non-holo"] }, "unlimited"]] as const)
         assert.equal(referenceForChoice({ ...unown, ...change }, edition, "any", lib).referenceImage, undefined);
 });
+
+test("a replaced picture's old address leads to the one now used for the same printing, and nowhere else", async t => {
+    const [old, moved, gone] = ["a", "b", "c"].map(c => c.repeat(64));
+    const lib = createCatalogLibrary(async () => [
+        { ...row, digest: old, retired: true }, { ...row, digest: moved, catalogId: "tcgdex-base1-50", retired: true },
+        { ...row, digest: gone, edition: "unlimited", retired: true }, { ...row, retired: false },
+    ], async () => asset);
+    const server = express().get("/catalog/images/:digest.webp", lib.image).listen(0, "127.0.0.1");
+    t.after(() => server.close());
+    await once(server, "listening");
+    const open = (hash: string, redirect: RequestRedirect = "follow") =>
+        fetch("http://127.0.0.1:" + server.address().port + "/catalog/images/" + hash + ".webp", { redirect });
+    for (const hash of [old, moved]) {
+        const sent = await open(hash, "manual");
+        assert.deepEqual([sent.status, sent.headers.get("location"), sent.headers.get("cache-control")], [302, url, "no-store"]);
+        assert.deepEqual(Buffer.from(await (await open(hash)).arrayBuffer()), asset);
+    }
+    // Hidden with nothing in its place: another edition's picture never stands in.
+    assert.equal((await open(gone)).status, 404);
+    assert.equal(referenceForChoice(choice, "first-edition", "non-holo", lib).referenceImage?.url, url);
+});
