@@ -1586,6 +1586,17 @@ test("a copy dropped at the final check no longer settles the dearer ones left a
     }
 });
 
+test("a search whose graded copies all pass the final check doesn't go back", async () => {
+    // Mewtwo 10/102, December 24: all 25 graded copies counted as dropped, though none was.
+    const f = harness(Array.from({ length: 12 }, () => card())), criteria = exact(card());
+    regraded(f, f.rows.map(() => ["lightly-played", 6]), criteria);
+    const phases: string[] = [], phase = f.events.phase;
+    f.events.phase = (...args) => { phases.push(args[0]); phase(...args); };
+    const outcome = await runDealWorkflow(f.data, criteria, f.services, f.events, new AbortController().signal);
+    assert.equal(outcome.status, "complete");
+    assert.equal(phases.filter(name => name === "refreshing").length, 1);
+});
+
 test("no delivery is looked up once the money for grades is spent, unless no copy got one", async () => {
     for (const paid of [3, 0]) {
         const f = harness(Array.from({ length: 20 }, () => card())), criteria = exact(card());

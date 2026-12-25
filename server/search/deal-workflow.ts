@@ -734,7 +734,8 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
             unchecked.forEach(listing => refreshed.add(listing.id));
             comparable = currentOffers(assessed);
             // A graded copy that turns out to be another card, or is gone, no longer settles the dearer ones left alone because of it.
-            const lost = unchecked.filter(listing => rivals.has(listing.id) && !comparable.includes(listing));
+            const kept = new Set(comparable.map(listing => listing.id));
+            const lost = unchecked.filter(listing => rivals.has(listing.id) && !kept.has(listing.id));
             if (!lost.length || reviewTimedOut) break;
             dropped += lost.length;
             recordAll();
