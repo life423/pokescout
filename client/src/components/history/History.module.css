@@ -22,9 +22,9 @@
 .rows { display: grid; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
 .waiting { height: 88px; border-radius: var(--radius-card); background: var(--surface-panel); }
 .row { display: grid; grid-template-columns: 48px minmax(0, 1fr) auto; align-items: center; gap: var(--space-3); width: 100%; min-height: 88px; padding: 10px var(--space-3) 10px 10px; border: 1px solid var(--border-soft); border-radius: var(--radius-card);
-    background: var(--surface-panel); color: var(--text); text-align: left; cursor: pointer; transition: background-color var(--dur-fast) var(--ease-out); }
-.row[aria-current] { border-color: var(--border-selected); background: var(--surface-selected); }
-@media (hover: hover) { .row:not([aria-current]):hover { background: var(--surface-hover); } }
+    background: linear-gradient(90deg, color-mix(in oklab, var(--accent) 16%, transparent), transparent 40%) var(--surface-panel); color: var(--text); text-align: left; cursor: pointer; transition: background-color var(--dur-fast) var(--ease-out); }
+.row[aria-current] { border-color: color-mix(in oklab, var(--accent) 50%, var(--surface-panel)); background: color-mix(in oklab, var(--accent) 16%, var(--surface-panel)); }
+@media (hover: hover) { .row:not([aria-current]):hover { background-color: var(--surface-hover); } }
 .thumb { display: block; width: 48px; height: 67px; border-radius: 4px; object-fit: cover; background: var(--surface-raised); }
 .what, .result { display: grid; gap: 2px; min-width: 0; font-size: var(--text-sm); color: var(--text-soft); }
 .what strong { overflow: hidden; color: var(--text); font-size: var(--text-md); font-weight: 700; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; }
@@ -32,10 +32,12 @@
 .result { justify-items: end; font-size: var(--text-xs); text-align: right; white-space: nowrap; }
 .result strong { color: var(--text); font-size: 1.0625rem; font-weight: 750; line-height: 1.3; font-variant-numeric: tabular-nums; }
 .result time { color: var(--text-muted); }
-.kind { --accent: var(--section-find); display: inline-flex; align-items: center; gap: 6px; color: var(--accent); font-size: var(--text-xs); font-weight: 700; }
-.kind[data-kind="value"] { --accent: var(--section-value); }
-.kind[data-kind="flip"] { --accent: var(--section-flip); }
-.kind[data-kind="grade"] { --accent: var(--section-grade); }
+.kind { display: inline-flex; align-items: center; gap: 6px; color: var(--accent); font-size: var(--text-xs); font-weight: 700; }
+/* A row, its tag and what it opens share the color of the page they came from. */
+.page [data-kind] { --accent: var(--section-find); }
+.page [data-kind="value"] { --accent: var(--section-value); }
+.page [data-kind="flip"] { --accent: var(--section-flip); }
+.page [data-kind="grade"] { --accent: var(--section-grade); }
 .kind svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
 .more { display: grid; justify-items: center; gap: var(--space-2); }
@@ -61,6 +63,8 @@
 @media (hover: hover) { .checked button:hover { background: var(--primary-hover); } }
 .facts { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: 0; }
 .facts div { flex: 1 1 130px; display: flex; flex-direction: column-reverse; justify-content: flex-end; gap: 2px; padding: var(--space-3) var(--space-4); border-radius: 12px; background: var(--surface-panel); box-shadow: var(--elev-1); }
+.facts div[data-main] { background: color-mix(in oklab, var(--accent) 16%, var(--surface-panel)); }
+.facts div[data-main] dd { color: var(--accent); font-size: var(--text-xl); line-height: 1.2; }
 .facts dt { color: var(--text-soft); font-size: var(--text-sm); }
 .facts dd { margin: 0; font-size: var(--text-lg); font-weight: 750; font-variant-numeric: tabular-nums; }
 .part { display: grid; gap: var(--space-3); min-width: 0; }
@@ -103,7 +107,7 @@
 @media (min-width: 80rem) {
     .split { display: grid; grid-template-columns: minmax(0, 41fr) minmax(0, 57fr); gap: var(--space-6); align-items: start; }
     /* What is open stays in view while the list scrolls, and scrolls by itself when it is taller than the window. */
-    .opened { position: sticky; top: var(--space-4); max-height: calc(100dvh - var(--space-6)); overflow-y: auto; margin-top: 29px; padding: 28px; border-radius: 20px; background: var(--layer-2); box-shadow: var(--elev-2); }
+    .opened { position: sticky; top: var(--space-4); max-height: calc(100dvh - var(--space-6)); overflow-y: auto; margin-top: 29px; padding: 28px; border-radius: 20px; background: var(--layer-2); box-shadow: inset 0 3px 0 var(--accent), var(--elev-2); }
     .list:only-child { grid-column: 1 / -1; }
 }
 @media (prefers-reduced-motion: reduce) { .row { transition: none; } }

@@ -127,6 +127,17 @@ test("the grade result reads on its lavender panels, and the amber area on its t
     }
 });
 
+test("Recent cards reads on the tint of each page's color", () => {
+    const css = fs.readFileSync(path.join(root, "client/src/components/history/History.module.css"), "utf8");
+    const shares = [...css.matchAll(/background: (?:linear-gradient\(90deg, )?color-mix\(in oklab, var\(--accent\) (\d+)%/g)].map(match => Number(match[1]));
+    assert.equal(shares.length, 3, "a row, the open row and the main figure");
+    for (const accent of ["section-find", "section-value", "section-flip", "section-grade"]) for (const text of ["text", "text-soft", "text-muted", accent]) {
+        const tint = mix(accent, Math.max(...shares), "surface-panel");
+        assert.ok(wcag(text, tint) >= 4.5, `--${text} on ${accent}: WCAG ${wcag(text, tint).toFixed(2)}`);
+        assert.ok(apca(text, tint) >= 60, `--${text} on ${accent}: APCA Lc ${apca(text, tint).toFixed(1)}`);
+    }
+});
+
 test("control outlines and signal colors reach 3:1 against the surfaces they sit on", () => {
     for (const background of surfaces) for (const signal of ["border-control", "error", "focus", "deal", "warning", "primary", "chosen", "deal-edge"]) {
         assert.ok(wcag(signal, background) >= 3, `--${signal} on --${background}: ${wcag(signal, background).toFixed(2)}`);
