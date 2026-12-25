@@ -478,6 +478,33 @@ test("shorthand and \"or better\" reach the search as the condition, edition and
     assert.equal(notMint.criteria.condition, undefined, "\"not mint\" never becomes mint");
     assert.match(notMint.notes[0]!, /not mint/);
 });
+test("a request that refuses damaged copies never searches for them", async () => {
+    // Whatever condition the AI reports, only the wish in the words can come back.
+    const conditions = async (words: string, finish: string | null = null) => {
+        const accepted = new Set<string | undefined>();
+        for (const condition of [null, "damaged", "exclude-damaged", "near-mint", "heavily-played"]) {
+            try { accepted.add((await createSearchInterpreter({ interpret: async () => reading({ finish, condition }) })(`Charizard ${words}`)).criteria.condition); }
+            catch (error) { assert.ok(error instanceof SearchInterpretationError, words); }
+        }
+        return [...accepted];
+    };
+    for (const words of ["not a damaged card", "not a damaged copy", "isn't damaged", "isnt damaged", "not heavily damaged", "un-damaged", "non-damaged",
+        "never damaged", "no creases, bends or damaged", "no creases/damaged", "not creased or damaged", "no dents or damaged", "don't want damaged",
+        "avoid damaged", "anything but damaged", "except for damaged", "-damaged", "no major damage", "damage-free"])
+        assert.deepEqual(await conditions(words), ["exclude-damaged"], words);
+    assert.deepEqual(await conditions("not a damaged holo", "holo"), ["exclude-damaged"]);
+    for (const words of ["damaged", "damaged, not creased", "damaged no creases", "no stamp, damaged", "not mint, damaged"])
+        assert.deepEqual(await conditions(words), ["damaged"], words);
+    // A refusal that may not be about damage is a question, never a guess.
+    for (const words of ["not only damaged", "no shadow damaged", "I don't mind damaged"]) assert.deepEqual(await conditions(words), [], words);
+    // A grade already leaves damaged copies out, so it is the one that counts.
+    assert.deepEqual(await conditions("near mint, not damaged"), ["near-mint"]);
+    assert.deepEqual(await conditions("LP or better, not damaged"), ["lightly-played-or-better"]);
+    assert.deepEqual(await conditions("no HP or damaged"), ["moderately-played-or-better"]);
+    assert.deepEqual(await conditions("not LP or damaged"), ["exclude-damaged"]);
+    const slab = await createSearchInterpreter({ interpret: async () => reading({ grader: "PSA", grade: "9" }) })("Charizard PSA 9 not damaged");
+    assert.deepEqual([slab.criteria.grader, slab.criteria.grade, slab.criteria.condition], ["PSA", "9", undefined]);
+});
 test("AI unavailability never silently skips interpretation and aborted inputs do no work", async () => {
     const plan = createSearchInterpreter({ interpret: async () => { throw new Error("provider details"); } });
     for (const input of ["charizard", "Ampharos", "1999 Charizard holo"])

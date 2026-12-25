@@ -6,7 +6,7 @@ import { runTextStructured } from "../ai/text.ts";
 import { getAiUsageContext, withAiUsageContext } from "../ai/usage-context.ts";
 import { aiSpendingFailure } from "../ai/spending.ts";
 import { DASHED_CARD_FORM, POKEMON_NAMES, tidyCardText } from "../../shared/card-text.ts";
-import { COLLECTOR, takeSearchWords } from "../../shared/search-words.ts";
+import { COLLECTOR, damageWish, takeSearchWords } from "../../shared/search-words.ts";
 import { SearchInputError } from "./card-search.ts";
 import { normalizeObservedFinish, REQUEST_FINISH } from "./identity-values.ts";
 
@@ -133,14 +133,6 @@ function wearList(text: string): boolean {
 // exclusion, so a finish that follows it is the one the user wants.
 const EXCLUDED_FLAW = /\b(?:damage|wear|whitening|peeling|creas(?:es?|ing)|bends?|folds?|dents?|scratch(?:es)?|scuffs?|stains?|tears?|marks?|lines?|writing|ink|stamps?|lots?|slabs?|prox(?:y|ies)|fakes?|reprints?|reserve)$/i;
 
-function excludesDamage(input: string): boolean {
-    for (const clause of input.split(/\b(?:not|no|without|exclude|excluding|except|rather than|instead of)\s+/i).slice(1)) {
-        const list = clause.match(/^([^,;.!?]*?\b(?:damaged|dmg))\b/i);
-        if (list && wearList(list[1])) return true;
-    }
-    return false;
-}
-
 /** Read the longest finish phrases first so the "holo" in "not reverse
  * holo" cannot supply either a positive reverse or a positive standard foil. */
 function requestedFinish(input: string): Reading["finish"] {
@@ -209,12 +201,13 @@ export function validateInterpretation(value: unknown, input: string): SearchInt
     // Strip collector fractions first so “4/102 HP” keeps HP but “120 HP” is a health stat.
     const wearText = input.replace(/\b[a-z]*\d+[a-z]*\s*\/\s*[a-z]*\d+[a-z]*\b/gi, " ")
         .replace(/\b\d{2,3}\s*hp\b|\bhp\s*\d{2,3}\b/gi, " ");
-    const condition = excludesDamage(input) ? "exclude-damaged"
+    const damage = damageWish(input);
+    const condition = damage === "exclude-damaged" ? damage
         : /\b(?:mint\s*(?:or|\/|and)\s*(?:near[ -]mint|nm)|(?:near[ -]mint|nm)\s*(?:or|\/|and)\s*mint)\b/i.test(input) ? "mint-or-near-mint"
         : /\b(?:near[ -]mint|nm)\b/i.test(input) ? "near-mint" : !slab && /\bmint\b/i.test(input) ? "mint" : /\b(?:lightly[ -]played|lp)\b/i.test(input) ? "lightly-played"
         : /\b(?:moderately[ -]played|mp)\b/i.test(input) ? "moderately-played"
         : /\b(?:(?:heavily|highly)[ -]played|hp)\b/i.test(wearText) ? "heavily-played"
-        : /\b(?:damaged|dmg)\b/i.test(input) ? "damaged" : null;
+        : damage === "unclear" ? fail("We couldn't tell if you want damaged copies. Write \"not damaged\" to leave them out, or only \"damaged\" to see just those.") : damage;
     // These words are read here, so the AI's version of them is only a check. A wish that only the AI saw still
     // stops the search. A grader and a grade need a company's name, so the AI can't have found one of its own.
     // "Not near mint" needs both readings to agree, because the words alone can say the opposite.
