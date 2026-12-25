@@ -28,7 +28,7 @@
 .wrong { margin: 6px 0 0; color: var(--error); font-size: var(--text-sm); }
 :is(.options, .tiles, .segment) button[aria-pressed="true"], .options input[data-chosen]:not([aria-invalid]) { background: var(--chosen-fill); box-shadow: inset 0 0 0 1.5px var(--chosen); color: var(--chosen); font-weight: 750; }
 
-.pill { display: inline-flex; align-items: center; gap: 8px; min-height: var(--tap); padding: 0 15px 0 12px; border: 0; border-radius: var(--radius-pill); background: var(--surface-raised); box-shadow: inset 0 0 0 1px var(--border-control); color: var(--text-soft); font-size: .9375rem; font-weight: 650; white-space: nowrap; cursor: pointer; }
+.pill { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0 8px; max-width: 100%; min-height: var(--tap); padding: 0 15px 0 12px; border: 0; border-radius: var(--radius-pill); background: var(--surface-raised); box-shadow: inset 0 0 0 1px var(--border-control); color: var(--text-soft); font-size: .9375rem; font-weight: 650; cursor: pointer; }
 .pill:active { background: var(--surface-hover); }
 .over { position: fixed; inset: 0; z-index: 40; }
 .scrim { position: absolute; inset: 0; background: var(--scrim); }

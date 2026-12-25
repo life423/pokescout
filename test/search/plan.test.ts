@@ -254,3 +254,20 @@ test("one card filed apart by edition is not a question while any edition is wan
     assert.equal((await plan("any", plain, { ...plain, catalogId: "pkmnprices-3", set: "Celebrations" })).requiresReview, true, "another set is still a question");
     assert.equal((await plan("any", shadowless, { ...shadowless, catalogId: "pkmnprices-4" })).requiresReview, true);
 });
+
+test("a card named without its ex is found by its set and full number", async () => {
+    const ex = { ...card, catalogId: "sv03.5-199", name: "Charizard ex", number: "199/165", set: "151", year: 2023 };
+    const asked: (boolean | undefined)[] = [];
+    const planner = (number: string) => createSearchPlanner({ photoEditions: async choices => choices,
+        interpret: async () => ({ ...interpreted, criteria: { name: "Charizard", set: "151", number }, year: null }),
+        catalog: async ({ formOptional }) => {
+            asked.push(formOptional);
+            return formOptional ? { status: "matched", candidates: [ex], truncated: false } : { status: "not-found", candidates: [], truncated: false };
+        } });
+    const plan = await planner("199/165")({ input: "Charizard 151 199/165" });
+    assert.deepEqual([plan.catalogStatus, plan.criteria.name, plan.criteria.finish, plan.requiresReview], ["matched", "Charizard ex", "holo", false]);
+    assert.deepEqual(asked, [undefined, true]);
+    // Without the total, 199 could be another card.
+    assert.equal((await planner("199")({ input: "Charizard 151 199" })).criteria.name, "Charizard");
+    assert.equal(asked.length, 3);
+});

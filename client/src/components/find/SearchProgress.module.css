@@ -54,6 +54,8 @@
     background: var(--stage-pick); color: var(--on-deal); box-shadow: 0 0 0 2px var(--layer-2);
 }
 .sheet li[data-verdict="pass"][data-unquoted] .label { color: var(--warning); }
+/* "$11.29 + ship" is wider than its photo. */
+.sheet li[data-verdict="pass"][data-unquoted] { width: max-content; min-width: 60px; }
 /* Still open: waiting for its next check, or its photos leave something out. Neutral and still in the row, never ruled out. */
 .sheet li[data-verdict="unchecked"] .label { color: var(--text-soft); }
 .sheet li[data-verdict="unchecked"] .thumb { opacity: .85; box-shadow: 0 0 0 1px var(--border); }

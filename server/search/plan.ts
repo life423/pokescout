@@ -5,6 +5,7 @@ import { waitForRoute } from "./wait-for-route.ts";
 import { oneCard } from "./catalog/card-peek.ts";
 import { parseCardSearch, SearchInputError } from "./card-search.ts";
 import { mentionsFullArt, planSearch } from "./interpret.ts";
+import { printedName } from "../identity/catalog-name.ts";
 import { resolveCatalog } from "./catalog/catalog.ts";
 import { withCatalogPhotoEditions } from "./catalog/catalog-photo-edition.ts";
 import { referenceForChoice } from "../db/catalog-images.ts";
@@ -62,8 +63,14 @@ export function createSearchPlanner({ interpret = planSearch, catalog = resolveC
         const parsed = await timed("interpret", () => interpret(text, signal));
         signal?.throwIfAborted();
         const criteria = parseCardSearch({ ...defaults, ...parsed.criteria, year: parsed.year ?? 0, ...manual });
-        const listed = await timed("catalog", () => catalog({ name: criteria.name, year: parsed.year ?? undefined, set: criteria.set || undefined,
-            number: criteria.number || undefined, finish: criteria.finish, edition: criteria.edition }, { signal }));
+        const query = { name: criteria.name, year: parsed.year ?? undefined, set: criteria.set || undefined,
+            number: criteria.number || undefined, finish: criteria.finish, edition: criteria.edition };
+        let listed = await timed("catalog", () => catalog(query, { signal }));
+        // "Charizard 151 199/165" is Charizard ex: people leave off the ex or V, and the set and full number still name one card.
+        if (listed.status === "not-found" && query.set && query.number?.includes("/")) {
+            const fuller = await timed("catalog", () => catalog({ ...query, formOptional: true }, { signal }));
+            if (fuller.status === "matched") { listed = fuller; criteria.name = printedName(fuller.candidates[0]!.name); }
+        }
         signal?.throwIfAborted();
         // With any edition wanted, one card filed apart by edition is no question. Its plain record covers them all.
         // A list cut short by reprints from other sets is no doubt either, once the set and number are both given.

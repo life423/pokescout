@@ -2,7 +2,8 @@
    (container queries), so it fits wherever it is mounted. Holo foil tokens only. */
 .setup { container: setup / inline-size; }
 .layout { display: grid; gap: var(--space-4); }
-.head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-3); }
+.head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: var(--space-3); }
+.head > :first-child { flex: 1 1 11rem; min-width: 0; }
 .title { margin: 0; font-size: var(--text-xl); line-height: 1.1; font-weight: 800; letter-spacing: -.01em; }
 .title span { color: var(--section-grade); }
 .lead { margin: var(--space-2) 0 0; max-width: 60ch; color: var(--text-soft); font-size: var(--text-sm); }

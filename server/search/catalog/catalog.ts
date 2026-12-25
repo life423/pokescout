@@ -9,7 +9,7 @@ import { readCache, writeCache } from "../../lib/cache.ts";
 import { ProviderError, readBoundedText } from "../../lib/http.ts";
 import { requireLiveProvider } from "../../lib/saved-provider-evidence.ts";
 import { assertSqlStorageReady, StorageUnavailableError } from "../../storage/index.ts";
-import { resolvePkmnPricesCatalog, pkmnCatalogImage, catalogEdition } from "./pkmnprices-catalog.ts";
+import { namesCatalogCard, resolvePkmnPricesCatalog, pkmnCatalogImage, catalogEdition } from "./pkmnprices-catalog.ts";
 import { PriceResearchBudgetError } from "../../pricing/research-budget.ts";
 import { createSharedWork } from "../../lib/shared-work.ts";
 import { withBackupScan } from "./backup-scans.ts";
@@ -21,6 +21,8 @@ export interface CatalogQuery {
     number?: string;
     finish?: CardSearchRequest["finish"];
     edition?: CardSearchRequest["edition"];
+    /** See namesCatalogCard. */
+    formOptional?: boolean;
 }
 export type CatalogCard = CatalogChoice;
 export interface CatalogResolution {
@@ -156,7 +158,7 @@ function cachedNumbersMatchQuery(result: CatalogResolution, query: CatalogQuery)
 function cacheKey(query: CatalogQuery) {
     return "tcgdex:search-identity:v2:" + createHash("sha256").update(JSON.stringify({
         name: canonicalCatalogName(query.name), set: query.set ? setKey(query.set) : null, number: query.number?.toUpperCase() ?? null,
-        year: query.year ?? null, finish: query.finish ?? "any",
+        year: query.year ?? null, finish: query.finish ?? "any", ...(query.formOptional && { formOptional: true }),
     })).digest("hex");
 }
 function primaryCacheResult(value: unknown): value is CatalogResolution {
@@ -379,7 +381,7 @@ async function resolveTcgDexCatalog(query: CatalogQuery, options: Partial<Catalo
             }
             const briefs = list(await dependencies.fetch(page("cards", filters, CARD_PAGE), signal));
             truncated ||= briefs.length >= CARD_PAGE;
-            const matching = briefs.slice(0, CARD_PAGE).filter(card => text(card.localId, 30) && sameCatalogName(card.name, query.name) &&
+            const matching = briefs.slice(0, CARD_PAGE).filter(card => text(card.localId, 30) && namesCatalogCard(card.name, query) &&
                 (!scope || scope.some(id => card.id.startsWith(id + "-"))) &&
                 (!query.number || compareCardNumbers(query.number, card.localId) === true));
             truncated ||= matching.length > MAX_CARDS;
@@ -397,7 +399,7 @@ async function resolveTcgDexCatalog(query: CatalogQuery, options: Partial<Catalo
                 const group = await Promise.all(matching.slice(index, Math.min(index + 2, MAX_CARDS)).map(async brief => {
                     const card = await dependencies.fetch(`${BASE}cards/${encodeURIComponent(brief.id)}`, signal);
                     if (!identity(card) || card.id !== brief.id || !text(card.localId, 30) || !identity(card.set)) throw new ProviderError("The card catalog returned invalid card details.");
-                    if (!sameCatalogName(card.name, query.name) || setIds && !setIds.includes(card.set.id)) return null;
+                    if (!namesCatalogCard(card.name, query) || setIds && !setIds.includes(card.set.id)) return null;
                     const set = await resolveSet(card.set.id);
                     if (scope && (!isTwoEditionSet(set.name) || query.edition === "shadowless" && !/^base(?: set)?$/.test(setKey(set.name)))) return null;
                     const year = yearOf(set.releaseDate)!;
