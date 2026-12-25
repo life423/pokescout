@@ -473,3 +473,11 @@ test("a slow saved-answer read can't hold a review past the finish lookup's wait
     assert.equal(await lookup("Charizard", "4/102"), undefined);
     assert.ok(performance.now() - started < 300);
 });
+
+test("the ex can be left off a name only when asked for, with its set and full number", async () => {
+    const cards = [brief("base1-4", "Charizard ex")], named = { name: "Charizard", set: "Base Set", number: "4/102" };
+    const f = fixtures({}, cards);
+    assert.equal((await resolveCatalog(named, f.deps)).status, "not-found");
+    assert.equal((await resolveCatalog({ ...named, formOptional: true }, f.deps)).candidates[0]?.name, "Charizard ex", "the saved miss isn't reused");
+    assert.equal((await resolveCatalog({ ...named, number: "4", formOptional: true }, fixtures({}, cards).deps)).status, "not-found");
+});

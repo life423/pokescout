@@ -21,7 +21,7 @@ const STARTS = [
     { name: "Delta Reign", query: "Delta Reign", art: ["me6-136", "me6-138", "me6-117"] },
     { name: "30th Celebration", query: "30th Celebration", art: ["me55-154", "me55-152", "me55-149"] },
     { name: "Classic Collection", query: "30th Celebration: Classic Collection", art: ["me55c-203", "me55c-4", "me55c-58"] },
-    { name: "McDonald's 2026", query: "McDonald's Collection 2026", art: ["mcd26-9", "mcd26-4", "mcd26-3"] },
+    { name: "Pitch Black", query: "Pitch Black", art: ["me5-116", "me5-120", "me5-114"] },
 ];
 
 /** What's on screen lives in the address bar, so Back works and a refresh keeps it: ?view=flip&q=Delta+Reign&card=me6-117 */
@@ -235,7 +235,7 @@ export function FlipPage({ load = loadFlips }: {
             {market && !landing && !market.cards.length && (isNewQuery(place.query) ? <div className={styles.empty}>
                 <h1>No new flips yet</h1><p className={styles.lead}>Fast-selling cards are checked for new listings through the day.</p>
             </div> : <div className={styles.empty}>
-                <h1>Nothing found for “{market.label}”</h1><p className={styles.lead}>{market.sample ? "The samples cover Delta Reign, 30th Celebration, its Classic Collection and McDonald's 2026." : market.label === "popular cards" ? "The list of fast-selling cards updates once a day. Until then, search a set or card." : "Check the spelling, or search the set's name."}</p>
+                <h1>{market.checked ? `Nothing to flip in “${market.label}” right now` : `Nothing found for “${market.label}”`}</h1><p className={styles.lead}>{market.sample ? "The samples cover Delta Reign, 30th Celebration, its Classic Collection and McDonald's 2026." : market.label === "popular cards" ? "The list of fast-selling cards updates once a day. Until then, search a set or card." : market.checked ? "We found it, but no copy for sale fits this search. Try another condition or card." : "Check the spelling, or search the set's name."}</p>
             </div>)}
             {view && single && <div className={styles.single}><Checked market={view} onAgain={searchAgain} /><NextSteps market={view} found={Boolean(single.best)} {...carryOn} /></div>}
             {(card || view && !landing && market!.cards.length > 0) && (card

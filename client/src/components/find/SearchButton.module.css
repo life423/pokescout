@@ -32,7 +32,7 @@
 .action[data-state="busy"]:hover .button, .action[data-state="busy"]:focus-within .button { padding-right: 64px; }
 .stop:hover { color: var(--text); }
 
-/* Done: the fill completes in green, a check draws in, then the way to your deals rises up. */
+/* Done: the fill completes, a check draws in and light crosses the words. They are readable from the first frame, even in a tab whose animations are held. */
 .action[data-state="done"] .button { color: var(--on-primary); background: var(--section-find); }
 .action[data-state="done"] .fill { background: var(--section-find); }
 .check { fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
@@ -40,17 +40,17 @@
 @keyframes complete { from { transform: scaleX(.95); } to { transform: scaleX(1); } }
 .button[data-finishing] .check path { stroke-dasharray: 20; animation: draw 320ms ease-out 380ms both; }
 @keyframes draw { from { stroke-dashoffset: 20; } }
-.button[data-finishing] .doneText { animation: roll 360ms cubic-bezier(.2, .8, .2, 1) 650ms both; }
 .button[data-finishing] .label::after { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(110deg, transparent 30%, var(--sheen-strong) 50%, transparent 70%); animation: shine 700ms ease 700ms both; }
 @keyframes shine { from { transform: translateX(-110%); } to { transform: translateX(110%); } }
 
 @media (max-width: 40rem) {
     /* At rest it sits beside the request and says "Find"; at work it takes a row of its own for its longer words. */
-    .action { align-self: flex-end; }
+    /* It keeps to the first line, so details that appear under the request never move it from under a finger. */
+    .action { align-self: flex-start; }
     .button { min-width: 0; min-height: 46px; padding: 0 18px; font-size: 1rem; }
     .action[data-state="idle"] .more { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
     .action:not([data-state="idle"]) { flex: 1 1 100%; min-width: 0; }
     .action:not([data-state="idle"]) .button { width: 100%; }
     .label { white-space: normal; overflow-wrap: anywhere; }
 }
-@media (prefers-reduced-motion: reduce) { .fill, .label, .check path, .doneText, .label::after { animation: none !important; } }
+@media (prefers-reduced-motion: reduce) { .fill, .label, .check path, .label::after { animation: none !important; } }
