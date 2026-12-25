@@ -213,9 +213,12 @@ test("a copy whose printed number isn't the searched one is another card, whatev
         const { looked, right, graded } = await run(read);
         assert.deepEqual([looked, right, graded], [[], true, true], `${read} agrees, so nothing more is paid for`);
     }
-    // One reading isn't enough to rule a copy out: the enlarged photo decides.
-    const kept = await run("53/102", { "front.jpg": "58/102" });
-    assert.deepEqual([kept.looked, kept.right, kept.graded], [["front.jpg"], true, true]);
+    // Sabrina's Gengar 14/132, December 24: one enlarged reading overruled the grader, and a 29/132 became a pick.
+    const tied = await run("53/102", { "front.jpg": "58/102" });
+    assert.deepEqual([tied.looked, tied.right, tied.number], [["front.jpg", "corner.jpg"], false, "53/102"], "one reading each doesn't put it back");
+    const kept = await run("53/102", { "front.jpg": "58/102", "corner.jpg": "58/102" });
+    assert.deepEqual([kept.right, kept.graded], [true, true], "two enlarged photos outweigh one misreading");
+    assert.equal((await run("22", { "front.jpg": "58", "corner.jpg": "58" })).right, false, "a number without its total is no proof");
     const other = await run("60/64", { "corner.jpg": "60/64" });
     assert.deepEqual([other.looked, other.right, other.graded, other.triage, other.number], [["front.jpg", "corner.jpg"], false, false, "rejected", "60/64"], "the next photo of the front is tried");
     assert.match(other.summary, /60\/64/);
