@@ -197,6 +197,26 @@ test("a copy that looks near mint from its front and back is graded again from a
         assert.equal((await run(many, clean, second)).result!.conditionAssessment!.grade, 8);
 });
 
+test("a reverse holo sold as the holo is another card, when the card is sold as both", async () => {
+    // Mewtwo 20/165, December 25: the reverse holo became the first pick in a search for the holo.
+    const listed = { ...checked(), observations: [{ field: "finish", value: "holo", source: "photo", photoIndex: 1, evidence: "Reflective foil visible in artwork", relation: "supports" }] } as ListingReview;
+    const run = async (seen: "holo" | "reverse-holo" | null | Error, finish: "holo" | "reverse-holo" | "any" = "holo", finishes = ["holo", "reverse-holo"]) => {
+        const looked: string[] = [], wanted = { ...criteria(), finish };
+        const result = await gradeWith({ read: async () => ({ criteria: wanted, review: listed }), save: async (_id, _criteria, value) => value,
+            images: (async (urls: string[]) => urls.map(url => ({ url, dataUrl: url }))) as never, printing: async () => ({ finishes }) as never,
+            foil: async url => { looked.push(url); if (seen instanceof Error) throw seen; return seen; },
+            grade: (async () => ({ status: "graded", card: { name: "Pikachu", number: "58/102", set: null }, assessment: reading("lightly-played", 6, "moderate") })) as never })(searchId, listed.listingId, signal);
+        return { looked: looked.length > 0, triage: result!.identityTriage === "rejected", eligible: result!.eligibleForComparison, graded: result!.strongGrade === true, finish: result!.observations[0]!.value };
+    };
+    const kept = { triage: false, eligible: true, graded: true, finish: "holo" };
+    assert.deepEqual(await run("reverse-holo"), { looked: true, triage: true, eligible: false, graded: false, finish: "reverse-holo" });
+    assert.deepEqual(await run("holo"), { looked: true, ...kept });
+    assert.deepEqual(await run(null), { looked: true, ...kept }, "a photo in flat light says nothing against the copy");
+    assert.deepEqual(await run(new Error("offline")), { looked: true, ...kept }, "the grade is paid for and stands");
+    assert.deepEqual(await run("reverse-holo", "holo", ["holo"]), { looked: false, ...kept }, "a card sold only as a holo needs no look");
+    assert.deepEqual(await run("reverse-holo", "any"), { looked: false, ...kept });
+});
+
 test("a copy whose printed number isn't the searched one is another card, whatever the seller and the first check say", async () => {
     // Jolteon 4/64, December 24: an ordinary 20/64 sold as the holo 4/64 became the best deal. The full check had repeated the title's number.
     const original = { ...checked(), photos: [...checked().photos, { index: 3, url: "corner.jpg" }], reviewedPhotoCount: 3,

@@ -453,6 +453,31 @@ test("Find checks an apparent foil against the photographed plain printing befor
     assert.equal(await review([fossil, { photoIndices: [2], evidence: "A small symbol beside the number." }], false), true, "an unnamed symbol is not another set");
 });
 
+test("a holo read as a reverse holo gets a separate look at its foil before it is ruled out", async () => {
+    // Charizard 6/165, December 25: a real holo was read as the reverse holo and removed.
+    const name = "Charizard", number = "6/165", set = "Expedition Base Set";
+    const run = async (seen: "holo" | "reverse-holo" | null, { title = "Charizard 6/165 Holo Expedition eSeries Pokemon", finishes = ["holo", "reverse-holo"], read = "reverse-holo", finish = "holo" as "holo" | "reverse-holo", printed = number } = {}) => {
+        const looked: string[] = [], offer = { ...details, title, aspects: { Set: set } };
+        const photo = { ...identity(), unreadableFields: ["year", "grade", "edition"], printingAssessment: { ...originalPrinting(), release: "other", observations: [
+            { feature: "anniversary-mark", value: "absent", photoIndices: [1], evidence: "No anniversary logo." }] },
+            observations: [["name", name], ["number", printed], ["language", "English"], ["finish", read], ["grader", "raw"]]
+                .map(([field, value]) => ({ field, value, source: "photo", photoIndex: 1, evidence: field === "finish" ? "Foil visible on the card" : value })) };
+        const cache = analysisCache(request => request.schemaName === "listing_full_assessment_v2" ? fullOutput(photo) : photo);
+        const reviewer = createListingReviewer({ ...base, ...cache, ...receiptStore(), details: async () => offer, finishPrinting: async () => ({ name, number, set, catalogId: "ecard1-6", finishes }) as any,
+            foil: async url => { looked.push(url); return seen; } });
+        const target = parseCardSearch({ name, set, number, finish });
+        const first = await reviewer({ ...input, criteria: target }), full = first.identityTriage === "plausible" ? await reviewer({ ...input, criteria: target, mode: "deep" }) : null;
+        return { looked: looked.length > 0, kept: full?.identityTriage === "plausible" };
+    };
+    assert.deepEqual(await run("holo"), { looked: true, kept: true });
+    assert.deepEqual(await run("reverse-holo"), { looked: true, kept: false });
+    assert.deepEqual(await run(null), { looked: true, kept: false }, "an unclear photo leaves the first reading");
+    assert.deepEqual(await run("holo", { title: "Charizard 6/165 Reverse Holo Expedition" }), { looked: false, kept: false }, "the seller and the photo agree");
+    assert.deepEqual(await run("holo", { finishes: ["holo"] }), { looked: false, kept: false });
+    assert.deepEqual(await run("holo", { printed: "39/165" }), { looked: false, kept: false }, "another card needs no look");
+    assert.deepEqual(await run("reverse-holo", { read: "holo", finish: "reverse-holo", title: "Charizard 6/165 Expedition" }), { looked: true, kept: true });
+});
+
 test("a full look that loses sight of the foil doesn't rule out a card printed only as a holo", async () => {
     // Dark Gengar 6/105, December 24: the first look saw its foil, the full one called it non-holo.
     const name = "Dark Gengar", number = "6/105", set = "Neo Destiny", offer = { ...details, title: "Dark Gengar 6/105 Neo Destiny", aspects: { Set: set } };

@@ -10,6 +10,7 @@ import type { IdentityField, IdentityObservation, ListingReview, ResolvedListing
 import type { CardSearchRequest } from "../../shared/card-search.ts";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
 import { lookupFinishPrinting } from "./catalog/catalog.ts";
+import { foilFinish, isFoilFinish, soldInBothFoils } from "./foil-area.ts";
 import { createHash } from "node:crypto";
 import { normalizeCardNumber, sameCardNumber } from "../../shared/card-number.ts";
 import { DETAILS_MAX_AGE_HOURS, getCurrentOfferDetails, getListingDetails, readSellerPage, searchSummaryDetails, type ListingDetails } from "../ebay/listings.ts";
@@ -856,6 +857,8 @@ interface Dependencies {
     saveReceipt: typeof saveIdentityReceipt;
     catalog: typeof resolveObservedIdentity;
     finishPrinting: typeof lookupFinishPrinting;
+    /** Where the foil in a photo is, asked only when the reading and the search disagree about it. */
+    foil: typeof foilFinish;
     readSaved: typeof readReviewContext;
     now: () => Date;
     save: typeof saveReviewContext;
@@ -969,6 +972,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
         saveReceipt: overrides.read && !overrides.saveReceipt ? async () => {} : saveIdentityReceipt,
         catalog: overrides.read && !overrides.catalog ? async () => ({ status: "not-found", candidates: [], truncated: false }) : resolveObservedIdentity,
         finishPrinting: overrides.read ? async () => undefined : lookupFinishPrinting,
+        foil: overrides.read ? async () => null : foilFinish,
         readSaved: overrides.read && !overrides.readSaved ? async () => null : readReviewContext,
         now: () => new Date(), save: saveReviewContext, ...overrides };
     /** secondLook: the graded queue's one extra label read of a copy whose first
@@ -1043,6 +1047,25 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 const photographed = independentValue(reading, "finish");
                 if (photographed && target.set && target.number && (target.finish === "any" || same("finish", photographed, target.finish))) return undefined;
                 return completePrinting(name, number);
+            };
+            /** A holo read as a reverse holo, or the other way round, is ruled out. Before that, a separate look decides where its foil
+             * is, unless the seller names the same finish as the reading or the card is sold in only one of them. */
+            const settleFoil = async (reading: Extraction, photos: ListingReview["photos"]): Promise<Extraction> => {
+                const read = normalizeObservedFinish(independentValue(reading, "finish")), wanted = criteria.finish, number = independentValue(reading, "number");
+                if (graded || receiptOnly || replaySavedAiOnly() || !isFoilFinish(wanted) || !isFoilFinish(read) || read === wanted || !criteria.number || !number || !same("number", number, criteria.number) ||
+                    [...reading.observations, ...titleReadings(details.title)].some(item => item.field === "finish" && item.source !== "photo" && same("finish", item.value, read))) return reading;
+                const url = photos.find(photo => reading.observations.some(item => item.field === "finish" && item.source === "photo" && item.photoIndex === photo.index))?.url;
+                try {
+                    if (!url || !soldInBothFoils(await completePrinting(criteria.name, criteria.number)) || await dependencies.foil(url, signal) !== wanted) return reading;
+                } catch (error) {
+                    signal?.throwIfAborted();
+                    const spending = aiSpendingFailure(error);
+                    if (spending && !(spending instanceof SearchCostLimitError) || error instanceof StorageUnavailableError || error instanceof SpendingLeaseError) throw error;
+                    return reading;
+                }
+                console.info("foil-area-corrected", { searchId, listingId, read, wanted });
+                const evidence = wanted === "holo" ? "Holo: the foil is in the artwork, not around it" : "Reverse holo: the foil is around the artwork, not in it";
+                return { ...reading, observations: reading.observations.map(item => item.field === "finish" && item.source === "photo" ? { ...item, value: wanted, evidence } : item) };
             };
             /** The listing as read. A closer look adds the item specifics from the seller's full page. */
             let seller = details;
@@ -1575,6 +1598,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                     if (!again) return finish({ ...priorIdentity, summary: "The full photo assessment could not be validated. Earlier usable evidence was retained.", eligibleForComparison: false }, unknownCondition("Assessment unavailable: the response could not be validated. This is a processing failure, not a condition finding."), "invalid-response", "condition");
                     ({ output, reading } = again);
                 }
+                reading = await settleFoil(reading, photos);
                 const firstFinish = receipt && independentValue(receipt.extraction, "finish"), fullFinish = independentValue(reading, "finish");
                 fullCorrectedFinish = Boolean(firstFinish && fullFinish && conflicts("finish", firstFinish, fullFinish));
                 const gallery = photoEvidence;
@@ -1702,6 +1726,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 const again = await askAgain(identityRequest, identityPhotoInput, readFirstLook);
                 reading = again ?? recoverIdentityEvidence(output, details, images.length); valid = Boolean(again);
             }
+            reading = await settleFoil(reading, identityPhotos);
             const firstLook = identityAnalysis === "full-photo-assessment" ? reading : withEditionUnsettled(withLogoUnsettled(reading, criteria), criteria, details.title);
             const identity = await reconcile(firstLook, identityPhotos);
             const rejected = photographicConflict(identity, firstLook);

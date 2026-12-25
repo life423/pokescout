@@ -11,7 +11,9 @@ import { sellerDisclosesCardCrease, sellerDisclosesCardInk, sellerDisclosesCardP
 import type { ListingDetails } from "../ebay/listings.ts";
 import { bestDealGrader, gradeListingPhotos } from "../grading/photo-grade.ts";
 import { withProviderContext } from "../lib/provider-context.ts";
+import { lookupFinishPrinting } from "./catalog/catalog.ts";
 import { cornersHidden, withoutCorners } from "./cropped-photos.ts";
+import { type FoilFinish, foilFinish, isFoilFinish, soldInBothFoils } from "./foil-area.ts";
 import { observedCrease } from "./listing-condition.ts";
 import { loadListingImages } from "./listing-images.ts";
 import { printedNumber } from "./printed-number.ts";
@@ -180,9 +182,17 @@ export async function strongLook(review: ListingReview, searchId: string, signal
     return { photos, status: "graded", numbers, assessment: images && await cornersHidden(images) ? withoutCorners(result.assessment) : result.assessment };
 }
 
-const live = { ...look, number: printedNumber, read: readReviewContext, save: saveReviewContext };
+const live = { ...look, number: printedNumber, foil: foilFinish, printing: lookupFinishPrinting, read: readReviewContext, save: saveReviewContext };
 /** How many photos of the front are enlarged to read its number. */
 const NUMBER_PHOTOS = 3;
+/** How many photos of the front are looked at to see where its foil is. */
+const FOIL_PHOTOS = 2;
+/** The addresses of the copy's front photos, best first. */
+function frontUrls(review: ListingReview, field: "number" | "finish", photos: readonly number[]): string[] {
+    const cited = review.observations.filter(item => item.source === "photo" && item.field === field).map(item => item.photoIndex);
+    const fronts = review.conditionAssessment?.findings.filter(item => item.area === "front").flatMap(item => item.photoIndices) ?? [];
+    return [...new Set([photos[0], ...cited, ...fronts])].flatMap(index => review.photos.find(photo => photo.index === index)?.url ?? []);
+}
 /** Whether the number printed on a copy is the searched card's. The full check reads the photos together with the seller's title
  * and can repeat a wrong number from it: an ordinary Jolteon 20/64 sold as the holo 4/64 became the best deal. The strong grader
  * never sees the title. When it read none, the enlarged front decides. When it read another number, the searched one needs more
@@ -193,10 +203,8 @@ async function numberAgrees(review: ListingReview, wanted: string, numbers: read
     if (numbers.length && numbers.every(agrees)) return { agrees: true };
     const other = numbers.findLast(number => !agrees(number)), enlarged: string[] = [];
     let lead = numbers.reduce((sum, number) => sum + (agrees(number) ? 1 : -1), 0);
-    const cited = review.observations.filter(item => item.source === "photo" && item.field === "number").map(item => item.photoIndex);
-    const fronts = review.conditionAssessment?.findings.filter(item => item.area === "front").flatMap(item => item.photoIndices) ?? [];
-    for (const index of [...new Set([photos[0], ...cited, ...fronts])].slice(0, NUMBER_PHOTOS)) {
-        const url = review.photos.find(photo => photo.index === index)?.url, printed = url && await read(url);
+    for (const url of frontUrls(review, "number", photos).slice(0, NUMBER_PHOTOS)) {
+        const printed = await read(url);
         if (!printed) continue;
         enlarged.push(printed);
         // A promo 22 read as a bare 2 is no proof of 2/62.
@@ -207,10 +215,9 @@ async function numberAgrees(review: ListingReview, wanted: string, numbers: read
     return { agrees: !other, printed: other, enlarged };
 }
 /** The same check of a copy that turned out to be another card. */
-function anotherNumber(review: ListingReview, printed: string): ListingReview {
-    const note = `The number printed on this card is ${printed}.`;
-    const observations = review.observations.map(item => item.source === "photo" && item.field === "number"
-        ? { ...item, value: printed, evidence: note, relation: "conflicts" as const } : item);
+function anotherCard(review: ListingReview, field: "number" | "finish", value: string, note: string): ListingReview {
+    const observations = review.observations.map(item => item.source === "photo" && item.field === field
+        ? { ...item, value, evidence: note, relation: "conflicts" as const } : item);
     return { ...review, observations, verdict: "conflicting-evidence", identityStatus: "conflicting", identityTriage: "rejected", eligibleForComparison: false, summary: note, warnings: [note], remainingQuestions: [] };
 }
 /** Whether the strong grade came from every photo the copy has, as far as one look can hold them. */
@@ -243,7 +250,26 @@ export function createStrongGrader(overrides: Partial<typeof live> = {}, everyPh
                 const assumed = saved.review.observations.some(item => item.supersededByCatalog) ||
                     saved.review.resolvedIdentity?.some(item => item.field === "set" && item.source === "catalog" && item.sellerCorrections.length > 0);
                 if (assumed && !numbers.length && !enlarged?.length) return ungraded("number-unread");
-                if (!agrees && printed) return await deps.save(searchId, saved.criteria, anotherNumber(saved.review, printed));
+                if (!agrees && printed) return await deps.save(searchId, saved.criteria, anotherCard(saved.review, "number", printed, `The number printed on this card is ${printed}.`));
+            }
+            // The same card is often sold as a holo and as a reverse holo, and the full check can mix them up.
+            const finish = saved.criteria.finish;
+            if (wanted && isFoilFinish(finish)) {
+                let seen: FoilFinish | null = null;
+                try {
+                    if (soldInBothFoils(await deps.printing(saved.criteria.name, wanted, signal))) for (const url of frontUrls(saved.review, "finish", photos).slice(0, FOIL_PHOTOS)) {
+                        seen = await charged(searchId, listingId, () => deps.foil(url, signal));
+                        if (seen) break;
+                    }
+                } catch (error) {
+                    // The grade is paid for and stands without this look. Only broken accounting stops the work.
+                    signal.throwIfAborted();
+                    if (aiSpendingFailure(error)?.code === "AI_ACCOUNTING") throw error;
+                    console.warn("strong-grade-foil-failed", { searchId, listingId, error: error instanceof Error ? error.name : "unknown" });
+                }
+                console.info("strong-grade-foil", { searchId, listingId, wanted: finish, seen });
+                if (seen && seen !== finish) return await deps.save(searchId, saved.criteria, anotherCard(saved.review, "finish", seen,
+                    seen === "holo" ? "Holo: the foil is in the artwork." : "Reverse holo: the foil is around the artwork."));
             }
             const review = { ...withStrongGrade(saved.review, saved.criteria, assessment, photos), strongGradePhotos: [...photos] };
             // A grade and condition that contradict each other are no grade.
