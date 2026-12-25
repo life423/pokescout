@@ -47,6 +47,15 @@ test("no copy is settled until five can be shown, and damaged ones wait for that
     assert.equal(settled(copy("Damaged", 10), cheapWorn), true);
 });
 
+test("a played copy still matters while a pick costs far more for the same condition", () => {
+    // Vaporeon 12/64: one cheap played copy, two dear ones and two clean ones filled the picks while cheaper played copies waited.
+    const found = [graded(10.78, 1), graded(34.99, 1), graded(47.69, 1), graded(50, 2), graded(53.86, 3)];
+    for (const dry of [0, DRY_STREAK]) assert.equal(settled(copy("HP", 17.99), found, dry), false, `after ${dry} misses`);
+    assert.equal(settled(copy("HP", 17.99), found, DRY_STREAK, false), true, "it could only fill up the picks");
+    const fair = [graded(10.78, 1), graded(14.95, 1), graded(16.48, 1), graded(19.31, 1), graded(21.35, 1)];
+    assert.equal(settled(copy("HP", 17.99), fair), true, "a little dearer is no reason to go on");
+});
+
 test("a long run of misses ends the hunt for unlabelled copies, not for those sold as clean", () => {
     const plain = copy("", 60, nearMint), clean = copy("NM", 60, nearMint);
     assert.equal(settled(plain, [], DRY_STREAK - 1), false);
