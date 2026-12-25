@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { CheckedSale, SaleType, ValueTarget } from "../../shared/market-value.ts";
-import { pokescoutPrice } from "../../shared/pokescout-price.ts";
+import { pokescoutPrice, pokescoutPriceInOrder } from "../../shared/pokescout-price.ts";
 
 const DAY = "2026-12-20";
 const lp: ValueTarget = { kind: "raw", condition: "LP" }, psa: ValueTarget = { kind: "graded", grader: "PSA", grade: "9", qualifier: null };
@@ -46,4 +46,16 @@ test("a slab ignores the raw market price, any condition has no price, and later
     assert.equal(pokescoutPrice(psa, [], DAY, 900), null);
     assert.equal(pokescoutPrice({ kind: "raw", condition: "any" }, many(10, 100), DAY, 100), null);
     assert.equal(pokescoutPrice(lp, [sale(100, "fixed_price", "2026-12-01"), sale(900, "fixed_price", "2026-12-18")], "2026-12-10", null)!.price, 100);
+});
+
+test("a worn copy never costs more than a better one: the condition with more sales stands, and the better one when they tie", () => {
+    const prices = (sales: Partial<Record<string, CheckedSale[]>>, market: Partial<Record<string, number>> = {}) => (["NM", "LP", "MP", "HP", "DMG"] as const)
+        .map(condition => pokescoutPriceInOrder(condition, code => sales[code] ?? [], DAY, code => market[code] ?? null));
+    // Umbreon VMAX 215/203: TCGplayer lists Heavily Played above two better conditions, and none has sold.
+    const umbreon = prices({}, { NM: 1930, LP: 1486.5, MP: 1168.5, HP: 1400, DMG: 956.9 });
+    assert.deepEqual(umbreon.map(price => price!.price), [1891.4, 1352.72, 1203.56, 1203.56, 985.61]);
+    assert.deepEqual(umbreon.map(price => price!.alone), [undefined, undefined, undefined, 1442, undefined]);
+    // One odd cheap Near Mint sale doesn't pull down a well-sold Lightly Played, nor one dear Damaged sale the rest up.
+    assert.deepEqual(prices({ NM: many(1, 20), LP: many(12, 60), DMG: many(1, 90) }).map(price => price?.price), [60, 60, undefined, undefined, 60]);
+    assert.deepEqual(prices({ LP: many(3, 60), HP: many(3, 30) }).map(price => price?.alone), [undefined, undefined, undefined, undefined, undefined]);
 });

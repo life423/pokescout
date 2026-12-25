@@ -24,12 +24,12 @@ import { matchesDatedCard, matchesDatedOption, matchesRequest, numberedPromo, pr
 import { POKEMON_NAMES, tidyCardText } from "../../shared/card-text.ts";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
 import type { ListedCard } from "../../shared/movers/types.ts";
-import type { CardPrices, CardPrinting, CardValue, CheckedSale, ConditionEstimate, DailyPrice, DailyVolume, SoldSale, ValueTarget } from "../../shared/market-value.ts";
+import type { CardPrices, CardPrinting, CardValue, CheckedSale, ConditionEstimate, ConditionPrice, DailyPrice, DailyVolume, SoldSale, ValueTarget } from "../../shared/market-value.ts";
 import { CONDITION_CODES, valueConditionForFilter } from "../../shared/photo-grade.ts";
 import { checkSales, needsRead } from "./clean.ts";
 import { READ_BATCH, readTitles } from "./condition.ts";
 import { estimateValue } from "./estimate.ts";
-import { pokescoutPrice } from "../../shared/pokescout-price.ts";
+import { pokescoutPrice, pokescoutPriceInOrder } from "../../shared/pokescout-price.ts";
 import { closedDayEstimate, dayObservation, daySeries, readDays } from "./daily-estimate.ts";
 import { loadConditionHistory, loadVolume, parseConditionPrices, VOLUME_PERIODS, volumeReads, volumeRowsPerDay } from "./market-data.ts";
 import { createSeriesStore, seriesRows, seriesStore } from "./series-store.ts";
@@ -146,10 +146,12 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
         const raw = request.target.kind === "raw";
         // Every condition from the same sales, each worked out on its own copy (an estimate marks the sales it used).
         let anySales: CheckedSale[] = [];
+        const salesIn = new Map<ConditionCode, CheckedSale[]>();
         const conditions: ConditionEstimate[] = raw ? (["any", ...CONDITION_CODES] as const).map(condition => {
             const copy = checked.map(sale => ({ ...sale }));
             const each = estimateValue(copy, { kind: "raw", condition }, today, reads);
             if (condition === "any") anySales = copy;
+            else salesIn.set(condition, copy.filter(sale => sale.counted));
             return { condition, price: each.price, estimated: each.estimated, salesUsed: each.salesUsed, windowDays: each.windowDays };
         }) : [];
         const estimate = estimateValue(checked, request.target, today, reads);
@@ -174,13 +176,13 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
             result.pokescoutDays = prior;
         }
         result.sold = await soldSummaries(result, null);
-        // Our own price: from the sales now, then with JustTCG's market price once it answers.
-        const priced = () => {
-            if (request.target.kind === "raw" && request.target.condition === "any") return;
-            const quote = result.sold?.find(row => row.source === "justtcg")?.cents;
-            result.pokescout = pokescoutPrice(request.target, checked.filter(sale => sale.counted), today, quote ? quote / 100 : null);
+        // Our own price: from the sales now, then with the market price of each condition JustTCG has one for, once it answers.
+        const priced = (market: readonly ConditionPrice[]) => {
+            if (request.target.kind === "graded") result.pokescout = pokescoutPrice(request.target, checked.filter(sale => sale.counted), today, null);
+            else if (request.target.condition !== "any") result.pokescout = pokescoutPriceInOrder(request.target.condition, code => salesIn.get(code) ?? [], today,
+                code => market.find(row => row.condition === code)?.price ?? null);
         };
-        priced();
+        priced([]);
         observe(() => ({ table: "value_snapshots", key: digest(JSON.stringify([id, printing.variant, request.target, result.checkedAt])),
             data: { printing: projectPrinting(printing), variant: printing.variant, target: request.target, checkedAt: result.checkedAt,
                 price: estimate.price, salesUsed: estimate.salesUsed, conditions, tcgplayer } }));
@@ -188,11 +190,14 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
         if (opinion) {
             request.onPrimary?.(result);
             result.sold = await soldSummaries(result, opinion);
-            priced();
             // The same reply prices every condition and grade of this printing, more than the page shows. Already in hand: no wait, no call.
             const quotes = await opinion.quotes(printing).catch(() => []);
             if (quotes.length) {
-                if (raw) result.tcgplayer = onePrice(tcgplayer, currentPrices(quotes, result.checkedAt), conditions);
+                if (raw) {
+                    const current = currentPrices(quotes, result.checkedAt);
+                    result.tcgplayer = onePrice(tcgplayer, current, conditions);
+                    priced(result.tcgplayer.filter(row => current.some(({ condition }) => condition === row.condition)));
+                }
                 observe(() => quoteDayObservation(printing, result.checkedAt, quotes));
             }
         }
