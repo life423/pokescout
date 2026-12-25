@@ -1,16 +1,18 @@
 /* Color: lavender is Grade's own and carries the grade; amber only marks the one worst place; green is what was checked;
    cyan is the one button. Foil appears once, around a card that turned out mint. */
-.page { display: grid; gap: var(--space-6); }
-.more { display: grid; gap: var(--space-5); width: 100%; max-width: 40rem; margin-inline: auto; }
-.desk { --k: 1; --gap: var(--space-4); position: relative; isolation: isolate; display: grid; gap: var(--space-5); max-width: 40rem; margin-inline: auto; }
+/* The desk sizes the card by its own width, so a scroll bar or page margin never pushes it off the side. */
+.page { position: relative; isolation: isolate; }
+.room { container-type: inline-size; }
+.more { display: grid; gap: var(--space-5); min-width: 0; }
+.desk { --k: 1; --gap: var(--space-4); display: grid; gap: var(--space-5); width: 100%; max-width: 40rem; margin-inline: auto; }
 .glow { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
 .glow img { width: 100%; height: 100%; object-fit: cover; filter: blur(90px) saturate(1.3) brightness(.6); opacity: .3; mask-image: linear-gradient(180deg, var(--bg), transparent 85%); }
 .cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap); }
 .left { display: grid; gap: var(--space-5); }
 .panel { display: grid; gap: calc(var(--space-4) * var(--k)); }
-.desk :is(h2, h3, h4, p, ul) { margin: 0; padding: 0; }
-.desk ul { list-style: none; }
-.desk h3 { font-size: calc(var(--text-lg) * var(--k)); font-weight: 750; letter-spacing: -.01em; }
+:is(.left, .panel) :is(h2, h3, h4, p, ul) { margin: 0; padding: 0; }
+:is(.left, .panel) ul { list-style: none; }
+:is(.left, .panel) h3 { font-size: calc(var(--text-lg) * var(--k)); font-weight: 750; letter-spacing: -.01em; }
 
 .grade { position: relative; display: grid; align-content: center; gap: calc(var(--space-3) * var(--k)); padding: calc(var(--space-5) * var(--k)); border-radius: var(--radius-card);
     background: linear-gradient(155deg, color-mix(in oklab, var(--section-grade) 38%, var(--surface)), color-mix(in oklab, var(--section-grade) 12%, var(--surface)) 72%);
@@ -43,7 +45,7 @@
 
 .found ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr)); gap: calc(var(--space-2) * var(--k)); }
 .found li { overflow: hidden; border-radius: var(--radius-control); background: var(--surface); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--chosen) 45%, transparent); }
-.found img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; }
+.found img { display: block; width: 100%; aspect-ratio: 4 / 3; max-height: 15rem; object-fit: cover; }
 .found p { padding: calc(var(--space-3) * var(--k)); font-size: calc(var(--text-sm) * var(--k)); line-height: 1.35; }
 .found strong, .found span { display: block; }
 .found span { margin-top: 2px; color: var(--chosen); }
@@ -57,13 +59,16 @@
 .actions button { min-height: calc(3.25rem * var(--k)); font-size: calc(var(--text-md) * var(--k)); }
 .fine { color: var(--text-muted); font-size: calc(var(--text-sm) * var(--k)); }
 
+/* On a phone the grade and what to do next fit above the tab bar. */
+@media (max-width: 759px) { .desk { gap: var(--space-4); } .cards { width: min(100%, 38dvh); margin-inline: auto; } .psa strong { font-size: 5.5rem; } .grade { padding: var(--space-4); } }
 @media (min-width: 760px) { .desk { max-width: 48rem; } }
 /* The card stays large and everything about it sits beside it, from edge to edge. */
 @media (min-width: 1100px) and (min-aspect-ratio: 1 / 1) {
-    .desk { --gap: 1.5rem; --panel: 26rem; --under: 0rem; --tall: calc(100dvh - 4.5rem - 2 * var(--gap));
-        --card: min(calc((var(--tall) - var(--under)) * 63 / 88), calc((100vw - var(--panel) - 4 * var(--gap)) / 2));
+    .desk { --gap: 1.5rem; --panel: 26rem; --under: 0rem; --tall: calc(100dvh - 6.75rem - var(--gap));
+        --card: min(calc((var(--tall) - var(--under)) * 63 / 88), calc((100cqw - var(--panel) - 2 * var(--gap)) / 2));
         max-width: none; min-height: var(--tall); grid-template-columns: auto minmax(var(--panel), 1fr); align-items: start; gap: var(--gap); }
-    .left { position: sticky; top: var(--gap); gap: var(--gap); width: calc(2 * var(--card) + var(--gap)); }
+    .left { gap: var(--gap); width: calc(2 * var(--card) + var(--gap)); }
+    .more { grid-column: 1 / -1; }
     .panel { display: flex; flex-direction: column; min-height: var(--tall); }
     .grade { flex: 1 1 auto; }
     /* Before the closer look there is less to show, so the grade itself takes the room. */

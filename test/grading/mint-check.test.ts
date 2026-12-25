@@ -90,4 +90,6 @@ test("mint check: always starts with the four back corners, and a 9 needs all of
     const all = corners.reduce((progress, item) => addLookPhoto(progress, item, "data:x"), startMintCheck());
     assert.equal(mintTop(corners, closeOpenQuestion(all)), 9);
     assert.equal(mintTop(corners, closeOpenQuestion(skipLook({ ...all, at: 3 }, corners[3]!))), 8);
+    const { [corners[3]!.id]: _photo, ...three } = all.photos;
+    assert.equal(mintTop(corners, closeOpenQuestion({ ...all, photos: three, answers: { [corners[3]!.id]: "no" }, followUps: { [corners[3]!.id]: [] } })), 8, "words never stand in for a corner's photo");
 });

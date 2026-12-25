@@ -150,7 +150,9 @@ export const reopen = (looks: readonly MintLook[], progress: MintProgress) => ne
  * for added, at least one of them new. A 10 also takes both lamp photos. Anything less keeps the first look's 8.
  */
 export function mintTop(looks: readonly MintLook[], progress: MintProgress) {
-    const { steps } = mintSteps(looks, progress), given = (look: MintLook) => !!progress.photos[look.id] || progress.answers[look.id] === "no" || progress.followUps[look.id] !== undefined;
+    const { steps } = mintSteps(looks, progress), given = (look: MintLook) => !!progress.photos[look.id]
+        // Only a question can be settled without its own photo: by a no, or by a note that was read.
+        || !!look.question && (progress.answers[look.id] === "no" || progress.followUps[look.id] !== undefined);
     if (!progress.closed || !Object.keys(progress.photos).length || !steps.filter(look => !look.lamp).every(given)) return FIRST_LOOK_TOP;
     return steps.filter(look => look.lamp && progress.photos[look.id]).length >= 2 ? 10 : 9;
 }

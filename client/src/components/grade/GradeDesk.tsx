@@ -25,7 +25,6 @@ export function GradeDesk({ result, cards, photos, offer, note, more, actions, h
     photos: Record<string, string>;
     offer?: ReactNode; note?: ReactNode; more: ReactNode; actions: ReactNode; heading: Ref<HTMLHeadingElement>;
 }) {
-    const wide = useMedia("(min-width: 1100px) and (min-aspect-ratio: 1 / 1)");
     // Where the screen is wide but not tall, the four areas go under the card, so the whole result shows without scrolling.
     const under = useMedia("(min-width: 1100px) and (max-width: 2199px) and (min-aspect-ratio: 1 / 1)");
     const { mint, areas } = result, findings = mint?.findings ?? [], worst = limitingArea(areas);
@@ -42,10 +41,9 @@ export function GradeDesk({ result, cards, photos, offer, note, more, actions, h
             <span className={css.meter} aria-hidden="true">{[1, 2, 3, 4, 5].map(step => <i key={step} data-on={step <= level || undefined} />)}</span>
             {area.notes.map(text => <p key={text}>{text}</p>)}</li>;
     })}</ul></section>;
-    const buttons = <div className={css.actions}>{actions}</div>;
     return <div className={css.page} data-grade-desk>
-        <div className={css.desk} data-mint={result.psa === 10 && mint ? true : undefined} data-first={findings.length ? undefined : true}>
-            <div className={css.glow} aria-hidden="true"><img src={cards.front.src} alt="" /></div>
+        <div className={css.glow} aria-hidden="true"><img src={cards.front.src} alt="" /></div>
+        <div className={css.room}><div className={css.desk} data-mint={result.psa === 10 && mint ? true : undefined} data-first={findings.length ? undefined : true}>
             <div className={css.left}><div className={css.cards}>{(["front", "back"] as const).map(side => <div key={side}><CardFace side={cards[side]} name={side === "front" ? "Front of your card" : "Back of your card"} marks={marks(side)} /></div>)}</div>{under && why}</div>
             <div className={css.panel}>
                 <section className={css.grade}>
@@ -62,10 +60,10 @@ export function GradeDesk({ result, cards, photos, offer, note, more, actions, h
                 {offer}
                 {findings.length > 0 && <section className={css.found} aria-labelledby="closer-look"><h3 id="closer-look">What the close‑ups show</h3><ul>{findings.map(card)}</ul></section>}
                 {!under && why}
-                {wide && buttons}
+                <div className={css.actions}>{actions}</div>
                 <p className={css.fine}>Not an official PSA or CGC grade.</p>
             </div>
-        </div>
-        <div className={css.more}>{more}{!wide && buttons}</div>
+            <div className={css.more}>{more}</div>
+        </div></div>
     </div>;
 }
