@@ -104,3 +104,20 @@ test("Kabutops seller grade definitions are separate from actual copy damage", (
     for (const own of ["Edge chipping and paper loss on the back", "This card has edge chipping, a small tear, or paper loss"])
         assert.equal(sellerDisclosesSevereDamage(sellerDescriptionNotes({ description: own })), true, own);
 });
+
+test("a seller's explanation of each condition says nothing about the copy for sale", () => {
+    // Dark Alakazam 407245627378 and Espeon 366860344158, December 24 and 25: clean copies, left out over the Damaged entry.
+    const bullets = "<p>Condition guide</p><b>Near Mint (NM)</b><ul><li>Minor edge wear</li></ul><b>Lightly Played (LP)</b><ul><li>Minor scratches</li></ul><b>Heavily Played (HP)</b><ul><li>Heavy whitening</li></ul>" +
+        "<b>Damaged (DMG)</b><ul><li>Major edge chipping, tears, or paper loss</li><li>Major surface indentations</li><li>Creases</li></ul>";
+    const lines = "NM = Near Mint: minimal wear<br>LP = Lightly Played: light scratches<br>MP = Moderately Played: visible wear<br>DMG = Damaged: major creases, tears, water damage, peeling";
+    const damaged = (description: string) => { const notes = sellerDescriptionNotes({ description }); return sellerDisclosesCardCrease(notes) || sellerDisclosesSevereDamage(notes); };
+    for (const guide of [bullets, lines]) {
+        assert.deepEqual(sellerDescriptionNotes({ description: guide }), []);
+        for (const own of ["This card has a crease", "Crease on the front middle left of the card", "There is a crease near the top"]) {
+            assert.equal(damaged(`<p>${own}</p>${guide}`), true, `${own}, before`);
+            assert.equal(damaged(`${guide}<p>${own}</p>`), true, `${own}, after`);
+        }
+        assert.equal(damaged(`<p>Creased, sold as is</p>${guide}`), true, "whatever comes before the list is about this copy");
+    }
+    assert.equal(damaged("<p>LP</p><p>DMG = Damaged: major creases, tears</p>"), true, "one or two conditions make no list");
+});
