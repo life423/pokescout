@@ -118,6 +118,7 @@ async function walk(t, [width, height], name, setup, steps) {
         async corners({ skipped, pictures } = {}) {
             for (const [index, place] of CORNERS.entries()) {
                 await at(place);
+                if (pictures && phone) await page.evaluate(src => window.view(src), await url(place.slice(6, -7).replace(" ", "-")));
                 if (pictures && index < 2) await api.shot(`corner-${index + 1}`);
                 if (place === skipped) await api.skip(); else await api.add(place.slice(6, -7).replace(" ", "-"));
             }
