@@ -31,5 +31,6 @@ test("the shared eBay return page sends each sign-in back only to the hosted app
     assert.equal(new URL(land("?state=l3019@evil.example.abc&code=x").target!).host, "localhost:3017");
     assert.equal(new URL(land("?state=hevil.example&code=x").target!).host, "localhost:3017");
     assert.equal(land("?state=h.abc").target, null);
-    assert.match(land("").status, /Sign in with eBay/);
+    assert.match(land("").status, /Open Pokescout/);
+    assert.doesNotMatch(page + land("").status, /snip/i);
 });

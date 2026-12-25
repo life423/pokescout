@@ -14,6 +14,6 @@ if (state && (params.has("code") || params.has("error"))) {
   }
   location.replace(callback.href);
 } else {
-  document.getElementById("status").textContent = "Open Pokescout, go to Sniper, then choose Sign in with eBay.";
+  document.getElementById("status").textContent = "There's nothing to finish here. Open Pokescout to keep going.";
 }
   

@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { AUCTION_REVIEW_LIMIT, type AuctionCard, type AuctionWindow } from "../../../../shared/auctions/types.ts";
 import { CONDITION_NAMES } from "../../../../shared/photo-grade.ts";
 import { armSnipe, previewSnipe } from "../../api.ts";
+import { SNIPER_SHOWN } from "../../sniper/shown.ts";
 import type { AuctionRunState } from "./useAuctionRun.ts";
 import { displayBid, endingSoon, endsAt, money, readableCondition, submittedCard, supportedForecast, timeLeft, wholeDollars } from "./format.ts";
 import { auctionView } from "./view.ts";
@@ -17,7 +18,7 @@ export interface AuctionResultsProps {
     /** Checks the next auctions in the same hours and adds them to the list. */
     onCheckMore(): void;
     onBuyNow(): void;
-    /** The buttons under each auction. Defaults to Open on eBay and Remind me; the sniper adds Snipe it here. */
+    /** The buttons under each auction. Defaults to Open on eBay, plus Remind me while the sniper is shown. */
     renderActions?: (auction: AuctionCard) => ReactNode;
 }
 
@@ -173,7 +174,7 @@ function AuctionTile({ auction, now, actions }: { auction: AuctionCard; now: num
     </article>;
 }
 
-/** Open on eBay, and a reminder before the auction ends (the sniper's reminder mode; never a bid). */
+/** Open on eBay, and while the sniper is shown a reminder before the auction ends (its reminder mode; never a bid). */
 export function DefaultActions({ auction }: { auction: AuctionCard }) {
     const [reminder, setReminder] = useState<"idle" | "saving" | "saved" | "failed">("idle");
     const reminderLabel = { idle: "Remind me", saving: "Saving…", saved: "Reminder set", failed: "Try again" }[reminder];
@@ -187,9 +188,9 @@ export function DefaultActions({ auction }: { auction: AuctionCard }) {
     }
     return <>
         <a className={styles.primary} href={auction.url} target="_blank" rel="noopener noreferrer" aria-label={`Open on eBay · ${auction.title}`}>Open on eBay</a>
-        <button type="button" className={styles.secondary} onClick={remind} disabled={reminder === "saving" || reminder === "saved"} aria-live="polite"
+        {SNIPER_SHOWN && <button type="button" className={styles.secondary} onClick={remind} disabled={reminder === "saving" || reminder === "saved"} aria-live="polite"
             aria-label={`${reminderLabel} · ${auction.title}`}>
             {reminderLabel}
-        </button>
+        </button>}
     </>;
 }

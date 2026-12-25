@@ -4,7 +4,7 @@ import { chromium } from "playwright-core";
 import { fixtureServer } from "../browser/fixture-server.mjs";
 
 test("separate listing facts, estimates and missing evidence across screen sizes", async t => {
-    const server = await fixtureServer(t);
+    const server = await fixtureServer(t, { sniper: true });
     const origin = server.resolvedUrls.local[0];
     const browser = await chromium.launch({channel: "chrome", args: ["--disable-gpu", "--disable-background-networking"]});
     t.after(() => browser.close());
@@ -176,4 +176,29 @@ test("separate listing facts, estimates and missing evidence across screen sizes
     await first.waitFor({state:"detached"});
     await page.getByText(/shown here have ended/).waitFor();
     assert.deepEqual(errors,[]);
+});
+
+test("while the Sniper is hidden, an auction offers only Open on eBay", async t => {
+    const server = await fixtureServer(t);
+    const origin = server.resolvedUrls.local[0];
+    const browser = await chromium.launch({channel: "chrome"});
+    t.after(() => browser.close());
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 }, serviceWorkers: "block" });
+    page.setDefaultTimeout(5000);
+    await page.route("**/*", route => {
+        const url = route.request().url();
+        if (url === origin) return route.fulfill({ contentType: "text/html; charset=utf-8", body: '<meta name="viewport" content="width=device-width, initial-scale=1"><main id="app"></main>' });
+        return url.startsWith(origin) && !url.startsWith(origin + "api/") ? route.continue() : route.abort();
+    });
+    await page.goto(origin);
+    await page.evaluate(() => import("/test/auctions/results-fixture.jsx").then(() => null));
+    await page.evaluate(() => window.draw("done"));
+    await page.getByRole("link", { name: /Open on eBay/ }).first().waitFor();
+    assert.equal(await page.getByRole("button", { name: /remind/i }).count(), 0);
+    assert.equal(await page.getByText(/snip/i).count(), 0);
+    for (const width of [390, 820, 1440, 2560]) {
+        await page.setViewportSize({ width, height: 960 });
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), String(width));
+        if (process.env.POKESCOUT_SHOTS) await page.screenshot({ path: `${process.env.POKESCOUT_SHOTS}/auctions-${width}.png` });
+    }
 });
