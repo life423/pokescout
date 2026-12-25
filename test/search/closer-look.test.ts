@@ -313,3 +313,14 @@ test("a card numbered out of 165 is never the original Base Set print", () => {
     assert.notEqual(seen("3/165").printingStatus, "conflicting");
     assert.equal(seen("3").printingStatus, "conflicting");
 });
+
+test("a copy whose wear stays open after the closer look is marked for the stronger AI", async () => {
+    const { run } = await check([full(ROWS[0]!, maybeCreased), full(ROWS[0]!, maybeCreased)]);
+    const result = await run("deep");
+    assert.deepEqual([result.gradeOpen, result.eligibleForComparison, result.conditionAssessment?.grade], [true, false, null]);
+    const unpriced = await check([full(ROWS[0]!, maybeCreased), full(ROWS[0]!, maybeCreased)], undefined, { details: { shipping: null } });
+    const waiting = await unpriced.run("deep");
+    assert.deepEqual([waiting.gradeOpen, waiting.awaitingDelivery], [true, true], "it can still have its delivery looked up");
+    const settled = await check([full(ROWS[0]!)]);
+    assert.equal((await settled.run("deep")).gradeOpen, undefined);
+});

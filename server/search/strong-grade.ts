@@ -12,9 +12,10 @@ import type { ListingDetails } from "../ebay/listings.ts";
 import { bestDealGrader, gradeListingPhotos } from "../grading/photo-grade.ts";
 import { withProviderContext } from "../lib/provider-context.ts";
 import { lookupFinishPrinting } from "./catalog/catalog.ts";
+import { cautiousAssessment, hiddenInHolder, showsNoSingleCard } from "./cautious-grade.ts";
 import { cornersHidden, withoutCorners } from "./cropped-photos.ts";
 import { type FoilFinish, foilFinish, isFoilFinish, soldInBothFoils } from "./foil-area.ts";
-import { observedCrease } from "./listing-condition.ts";
+import { observedCrease, recommendable } from "./listing-condition.ts";
 import { loadListingImages } from "./listing-images.ts";
 import { printedNumber } from "./printed-number.ts";
 import { normalizeSavedCondition, readReviewContext, saveReviewContext } from "./review-context.ts";
@@ -84,9 +85,17 @@ export function sellerSaysWithin(title: string, label: string | null | undefined
     return claims.length > 0 && matchesRawCondition(wanted, { condition: claims[0]![0], grade: claims[0]![1] });
 }
 
+/** The same finished check with its condition left out, and with a stand-in for a grade it could not give. The stand-in only
+ * lets the copy be graded: the saved check keeps none, so without a strong grade the copy is never a pick. */
+export function beforeGrade(review: ListingReview): ListingReview {
+    if (!review.gradeOpen) return anyCondition(review);
+    const { gradeOpen: _, unsettled: __, ...rest } = review;
+    return { ...rest, eligibleForComparison: !review.awaitingDelivery, reviewStatus: "complete", conditionStatus: "complete",
+        cautiousGrade: true, conditionAssessment: { ...review.conditionAssessment!, condition: "damaged", grade: 1, cgcGrade: 1 } };
+}
 /** The full check confirmed the card, printing and offer, whatever its grade said. */
 export function confirmedCard(review: ListingReview | undefined, criteria: CardSearchRequest): review is ListingReview {
-    return Boolean(review && supportedReview(anyCondition(review), { ...criteria, condition: "any" }, true));
+    return Boolean(review && supportedReview(beforeGrade(review), { ...criteria, condition: "any" }, true));
 }
 
 /** The photo numbers of the front and the back, as the full check described them. */
@@ -115,8 +124,11 @@ const NEAR_MINT_GRADE = 7;
 /** The same finished check with the strong grade in place of the first one. */
 export function withStrongGrade(review: ListingReview, criteria: CardSearchRequest, graded: ConditionAssessment, photos: readonly number[]): ListingReview {
     const conditionAssessment = { ...graded, findings: graded.findings.map(item => ({ ...item, photoIndices: item.photoIndices.map(index => photos[index - 1]!) })) };
-    return normalizeSavedCondition(criteria, { ...anyCondition(review), conditionAssessment, photoAssessment: undefined, strongGrade: true });
+    return normalizeSavedCondition(criteria, { ...beforeGrade(review), conditionAssessment, cautiousGrade: undefined, photoAssessment: undefined, strongGrade: true });
 }
+/** The same check with the best condition the photos prove, for a copy the strong grader can't settle. */
+const withCautiousGrade = (review: ListingReview, criteria: CardSearchRequest, strong?: ConditionAssessment | null) =>
+    normalizeSavedCondition(criteria, { ...beforeGrade(review), conditionAssessment: cautiousAssessment(review.photoAssessment ?? review.conditionAssessment!, strong), photoAssessment: undefined, strongGrade: true, cautiousGrade: true });
 
 /** Run paid AI work on one copy as part of its search. */
 const charged = <T>(searchId: string, listingId: string, work: () => Promise<T>) =>
@@ -158,7 +170,7 @@ export async function strongLook(review: ListingReview, searchId: string, signal
     }
     const before = review.photoAssessment ?? review.conditionAssessment, worn = wornPhotos(before);
     /** A better grade than the first check's, given without all the photos in which that check saw wear. */
-    const unseen = () => (usable(result)?.grade ?? 0) > (before?.grade ?? 10) && worn.some(index => !sent.has(index));
+    const unseen = () => (usable(result)?.grade ?? 0) > (before?.grade ?? (review.gradeOpen ? 0 : 10)) && worn.some(index => !sent.has(index));
     let closeUps = [...new Set([...worn, ...review.photos.map(photo => photo.index)])].filter(index => !photos.includes(index)).slice(0, MAX_CLOSE_UPS);
     if (photos.length === 2 && closeUps.length && (everyPhoto || (usable(result)?.grade ?? 0) >= NEAR_MINT_GRADE || unseen())) {
         try {
@@ -232,16 +244,17 @@ export function createStrongGrader(overrides: Partial<typeof live> = {}, everyPh
         const saved = await deps.read(searchId, listingId);
         if (!saved || !confirmedCard(saved.review, saved.criteria)) return null;
         const before = saved.review.strongGrade ? saved.review.photoAssessment ?? saved.review.conditionAssessment : undefined;
-        if (before && (!everyPhoto || sawEveryPhoto(saved.review))) return saved.review;
+        if (before && (!everyPhoto || saved.review.cautiousGrade || sawEveryPhoto(saved.review))) return saved.review;
         const ungraded = (status: string, problems: string[] = []) => {
             console.warn("strong-grade-missing", { searchId, listingId, status, problems });
             return null;
         };
         try {
             const { assessment, photos, status, problems, numbers = [] } = await strongLook(saved.review, searchId, signal, deps, everyPhoto);
-            if (!assessment) return ungraded(status, problems);
+            // A listing with one photo has no second side to send, which settles its condition. Other photos that didn't load may load next time.
+            if (!assessment && (before || status === "no-photo" && saved.review.photos.length > 1 || showsNoSingleCard(problems))) return ungraded(status, problems);
             // An extra photo that only made the grader less sure takes nothing away from the grade it gave before.
-            if (before && assessment.confidence === "low" && (assessment.grade ?? 0) >= (before.grade ?? 0)) return null;
+            if (before && assessment && assessment.confidence === "low" && (assessment.grade ?? 0) >= (before.grade ?? 0)) return null;
             const wanted = saved.criteria.number ?? saved.review.resolvedCriteria?.number;
             if (wanted && normalizeCardNumber(wanted)?.number != null) {
                 const { agrees, printed, enlarged } = await numberAgrees(saved.review, wanted, numbers, photos, url => charged(searchId, listingId, () => deps.number(url, signal)));
@@ -271,9 +284,13 @@ export function createStrongGrader(overrides: Partial<typeof live> = {}, everyPh
                 if (seen && seen !== finish) return await deps.save(searchId, saved.criteria, anotherCard(saved.review, "finish", seen,
                     seen === "holo" ? "Holo: the foil is in the artwork." : "Reverse holo: the foil is around the artwork."));
             }
-            const review = { ...withStrongGrade(saved.review, saved.criteria, assessment, photos), strongGradePhotos: [...photos] };
+            const strong = assessment && { ...withStrongGrade(saved.review, saved.criteria, assessment, photos), strongGradePhotos: [...photos] };
             // A grade and condition that contradict each other are no grade.
-            return review.conditionAssessment?.grade ? await deps.save(searchId, saved.criteria, review) : ungraded("contradictory");
+            if (strong?.conditionAssessment?.grade && recommendable(strong) && !hiddenInHolder(saved.review)) return await deps.save(searchId, saved.criteria, strong);
+            if (before && !strong?.conditionAssessment?.grade) return ungraded("contradictory");
+            const review = { ...withCautiousGrade(saved.review, saved.criteria, assessment), strongGradePhotos: [...photos] };
+            console.info("strong-grade-cautious", { searchId, listingId, status, problems, first: saved.review.conditionAssessment?.grade, strong: assessment?.grade, grade: review.conditionAssessment?.grade });
+            return await deps.save(searchId, saved.criteria, review);
         } catch (error) {
             signal.throwIfAborted();
             // Without a strong grade the search still has its first ones. Broken accounting stops it, and at its cost limit no more are asked for.

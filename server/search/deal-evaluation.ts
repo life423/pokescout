@@ -745,7 +745,7 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                 if (!finalReadsBlocked && !cheaperNow.has(pick.listingId)) liveReads.set(pick.listingId, null);
                 return false;
             };
-            const unseenPhotos = (row: Candidate) => Boolean(row.review.strongGrade) && !sawEveryPhoto(row.review) && !looked.has(row.details.id);
+            const unseenPhotos = (row: Candidate) => Boolean(row.review.strongGrade) && !row.review.cautiousGrade && !sawEveryPhoto(row.review) && !looked.has(row.details.id);
             /** Grades a pick from all its photos. True when that changed its grade, and the copies were compared again. */
             const lookAgain = async (row: Candidate) => {
                 looked.add(row.details.id);

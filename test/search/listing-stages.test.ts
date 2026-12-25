@@ -190,6 +190,19 @@ test("a stronger supported identity remains authoritative over later ordinary un
 });
 
 
+test("a saved check without a grade gives way to a cautious one, but not to a repeat of itself", async () => {
+    const searchId = "f13e726a-0323-442a-bd36-e57d5bed6015";
+    const reviewer = createListingReviewer({ ...base, ...receiptStore(), now: () => new Date("2026-11-27T23:00:00.000Z"), read: async () => identity() });
+    const open: ListingReview = { ...await reviewer({ ...input, searchId }), identityAnalysis: "full-photo-assessment", reviewStage: "condition", mode: "deep", gradeOpen: true,
+        conditionStatus: "insufficient-evidence", reviewStatus: "insufficient-evidence", eligibleForComparison: false, conditionAssessment: { ...condition(), condition: null, grade: null, confidence: "low" } };
+    await saveReviewContext(searchId, criteria, open);
+    const graded: ListingReview = { ...open, gradeOpen: undefined, strongGrade: true, cautiousGrade: true, conditionStatus: "complete", reviewStatus: "complete", eligibleForComparison: true,
+        conditionAssessment: { ...condition(), condition: "moderately-played", grade: 4, cgcGrade: 4, summary: "Counted as moderately played, the best condition its photos prove.", confidence: "medium" } };
+    const saved = await saveReviewContext(searchId, criteria, graded);
+    assert.deepEqual([saved.conditionAssessment?.grade, saved.cautiousGrade, saved.eligibleForComparison], [4, true, true]);
+    assert.equal((await readReviewContext(searchId, details.id))?.review.conditionAssessment?.grade, 4);
+});
+
 test("a newer complete condition report with stronger identity keeps its updated grade and findings", async () => {
     const searchId = "c13e726a-0323-442a-bd36-e57d5bed6015";
     const reviewer = createListingReviewer({ ...base, now: () => new Date("2026-11-27T23:40:00.000Z"), read: async request =>

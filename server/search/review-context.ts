@@ -76,7 +76,10 @@ export async function saveReviewContext(searchId: string, criteria: CardSearchRe
         const previous = await readReviewContext(searchId, review.listingId);
         // Recheck under the write lock in case an older deep read finishes
         // after the verification that rejected this same evidence.
-        if (previous && repeatsWithheldReview(previous, criteria, review.sourceFingerprint ?? "", photoEvidence)) {
+        // The stronger AI's answer about a copy the full check could not grade is new evidence, from the same photos.
+        // So is a delivered price for one that still waited for it.
+        const answered = previous?.review.gradeOpen && (review.strongGrade || review.identityTriage === "rejected" || previous.review.awaitingDelivery && !review.awaitingDelivery);
+        if (previous && !answered && repeatsWithheldReview(previous, criteria, review.sourceFingerprint ?? "", photoEvidence)) {
             // Report a transient offer failure for this request without erasing
             // the photographic rejection when the price later comes back down.
             return review.preflightExcluded ? review : previous.review;
@@ -85,7 +88,7 @@ export async function saveReviewContext(searchId: string, criteria: CardSearchRe
             Boolean(previous.review.sourceFingerprint) && previous.review.sourceFingerprint === review.sourceFingerprint;
         // Even different bytes can be stale when the earlier request finishes
         // last. Reopening a verified rejection needs a later gallery check.
-        if (sameSource && withheldFullReview(previous.review) &&
+        if (sameSource && !answered && withheldFullReview(previous.review) &&
             !(Date.parse(review.checkedAt) > Date.parse(previous.review.checkedAt))) return previous.review;
         const previousPhotos = new Map(previous?.photoEvidence?.photos.map(photo => [normalizedPhoto(photo.url), photo.hash]));
         // A URL can serve replacement bytes. Never carry an old grade across an
@@ -156,7 +159,8 @@ export async function readReviewContext(searchId: string, listingId: string): Pr
 export function normalizeSavedCondition(criteria: CardSearchRequest, review: ListingReview): ListingReview {
     const parsed = parseCardSearch(criteria);
     if (parsed.grader !== "raw" || !review.conditionAssessment) return review;
-    const photos = agreeingNotes(validateConditionAssessment(review.conditionAssessment, review.photos.length, [], "search"));
+    const photos = review.cautiousGrade ? review.conditionAssessment
+        : agreeingNotes(validateConditionAssessment(review.conditionAssessment, review.photos.length, [], "search"));
     const capped = withinSellerCeiling(photos, review.listingSnapshot?.title ?? "", review.listingSnapshot?.condition);
     const conditionAssessment = capped === photos ? photos : agreeingNotes(capped);
     const condition = conditionAssessment.condition;

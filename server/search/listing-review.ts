@@ -35,7 +35,7 @@ import { withoutConditionSpecifics, withoutConditionWording } from "../../shared
 import { FULL_PRINTING_SCHEMA, PRINTING_SCHEMA, validatePrintingAssessment, printingGateForSet, twinHoloGate, withoutReaderLogo, namedOriginal, unknownPrinting, observedBaseSetEdition, rawBaseSetEdition, shadowlessYearsOpen, copyrightPrint, anniversaryMarkState, editionStamps, isAnniversarySet } from "./listing-printing.ts";
 import { normalizeSavedCondition, readReviewContext, repeatsWithheldReview, saveReviewContext, withheldFullReview, type ReviewPhotoEvidence } from "./review-context.ts";
 import { normalizedPhoto } from "../../shared/listing-evidence.ts";
-import { DELIVERY_UNKNOWN, withDelivery } from "../../shared/deals.ts";
+import { DELIVERY_UNKNOWN, STOCK_PHOTO, withDelivery } from "../../shared/deals.ts";
 import { cents, money } from "../../shared/money.ts";
 import { resolveObservedIdentity, normalizeObservedEdition } from "./catalog/observed-catalog.ts";
 import { labelEdition, psaBaseSetLabel, SLAB_LABEL_INSTRUCTIONS, SLAB_STATUSES, type SlabStatus } from "./graded/label-read.ts";
@@ -1290,7 +1290,8 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 const unsettled = !graded && resultMode === "deep" && reviewStage === "condition" && !complete && identityTriage !== "rejected"
                     ? { question: analysisOutcome !== "assessed" ? "answer" as const : !identityConfirmed ? "printing" as const : "wear" as const, ...tried } : undefined;
                 if (unsettled) console.info("copy-left-open", { searchId, listingId, ...unsettled });
-                const checked: ListingReview = { ...result, unsettled, listingSnapshot, refreshedTerms: freshTerms, mode: resultMode, sourceFingerprint, availablePhotoCount, reviewedPhotoCount,
+                const gradeOpen = unsettled?.question === "wear" && (result.eligibleForComparison || result.awaitingDelivery) && !result.conditionConcerns?.length && !remainingQuestions.some(question => STOCK_PHOTO.test(question)) || undefined;
+                const checked: ListingReview = { ...result, unsettled, ...(gradeOpen && { gradeOpen }), listingSnapshot, refreshedTerms: freshTerms, mode: resultMode, sourceFingerprint, availablePhotoCount, reviewedPhotoCount,
                     photoCoverage, duplicatePhotos, remainingQuestions, warnings: remainingQuestions,
                     reviewStage, identityAnalysis, identityStatus: identityConfirmed || identifiedCopy ? "confirmed" : result.verdict === "conflicting-evidence" ? "conflicting" : "unresolved",
                     conditionStatus: reviewStage === "identity" ? "not-reviewed" : analysisOutcome !== "assessed" ? "failed" :
@@ -1300,7 +1301,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                     ...(identifiedCard && { identifiedCard }),
                     ...(identityConfirmed && identifiedCard && { resolvedCriteria }),
                     eligibleForComparison: Boolean(reviewStage === "condition" && result.eligibleForComparison && complete),
-                    awaitingDelivery,
+                    awaitingDelivery: awaitingDelivery || gradeOpen && result.awaitingDelivery,
                     needsFullReview: !result.preflightExcluded && resultMode !== "deep" && analysisOutcome === "assessed" && result.verdict !== "conflicting-evidence" };
                 const review = !graded && assessment.condition ? normalizeSavedCondition(criteria, checked) : checked;
                 observe(() => listingRows(details, checked, photoEvidence?.photos ?? [], TEXT_MODEL, searchId));
@@ -1379,8 +1380,11 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 return finish({ ...result, preflightExcluded: true, summary, remainingQuestions: [summary], eligibleForComparison: false });
             }
             photoEvidence = { version: 1, photos: images.map(image => ({ url: image.url, hash: identityPhotoHash(image) })) };
-            if (!graded && savedContext && repeatsWithheldReview(savedContext, criteria, sourceFingerprint, photoEvidence))
-                return normalizeSavedCondition(criteria, { ...savedContext.review, listingSnapshot, refreshedTerms: freshTerms });
+            if (!graded && savedContext && repeatsWithheldReview(savedContext, criteria, sourceFingerprint, photoEvidence)) {
+                const known = normalizeSavedCondition(criteria, { ...savedContext.review, listingSnapshot, refreshedTerms: freshTerms });
+                // Delivery was all it lacked before the stronger AI could look at it, so that has to see the delivered price.
+                return known.gradeOpen && known.awaitingDelivery && freshTerms.total !== null ? dependencies.save(searchId, criteria, withDelivery(known, freshTerms), photoEvidence) : known;
+            }
             // Condition comes only from the photos: no seller condition wording reaches the AI.
             const publicAspects = (details: ListingDetails) => Object.fromEntries(Object.entries(withoutConditionSpecifics(details.aspects))
                 .filter(([key]) => !graded || !/^(?:cert|certification|certificate)(?: number| no)?$/.test(norm(key)))
