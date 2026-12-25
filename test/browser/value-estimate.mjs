@@ -161,6 +161,14 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
         await page.close();
     });
 
+    await t.test("a condition with no sales is priced from the ones beside it, and says so", async () => {
+        const { page, chart } = await open("nearby"), ours = page.locator("[class*=ours]").first();
+        assert.match(await ours.innerText(), /Lightly Played\s+Estimated\s+\$412\.50\s+From nearby conditions, today\s+No recent Lightly Played sales\. Worked out from 15 Moderately Played and 9 Near Mint sales\./);
+        const line = page.locator('polyline[class*="pokescoutLine"]');
+        assert.equal(await line.evaluate(element => element.points.numberOfItems), Number(await chart.getAttribute("aria-valuemax")) + 1);
+        await page.close();
+    });
+
     await t.test("Mint shows no price and offers Near Mint; Any asks for a condition; a slab has its own price", async () => {
         const { page } = await open("full");
         const ours = page.locator("[class*=ours]").first(), choose = name => page.getByRole("button", { name, exact: true }).click();

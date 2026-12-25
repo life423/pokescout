@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { CheckedSale, SaleType, ValueTarget } from "../../shared/market-value.ts";
-import { pokescoutPrice, pokescoutPriceInOrder } from "../../shared/pokescout-price.ts";
+import { nearbyPrice, pokescoutPrice, pokescoutPriceInOrder } from "../../shared/pokescout-price.ts";
 
 const DAY = "2026-12-20";
 const lp: ValueTarget = { kind: "raw", condition: "LP" }, psa: ValueTarget = { kind: "graded", grader: "PSA", grade: "9", qualifier: null };
@@ -56,6 +56,31 @@ test("a worn copy never costs more than a better one: the condition with more sa
     assert.deepEqual(umbreon.map(price => price!.price), [1891.4, 1352.72, 1203.56, 1203.56, 985.61]);
     assert.deepEqual(umbreon.map(price => price!.alone), [undefined, undefined, undefined, 1442, undefined]);
     // One odd cheap Near Mint sale doesn't pull down a well-sold Lightly Played, nor one dear Damaged sale the rest up.
-    assert.deepEqual(prices({ NM: many(1, 20), LP: many(12, 60), DMG: many(1, 90) }).map(price => price?.price), [60, 60, undefined, undefined, 60]);
+    assert.deepEqual(prices({ NM: many(1, 20), LP: many(12, 60), DMG: many(1, 90) }).map(price => price?.price), [60, 60, 47.99, 47.99, 47.99]);
     assert.deepEqual(prices({ LP: many(3, 60), HP: many(3, 30) }).map(price => price?.alone), [undefined, undefined, undefined, undefined, undefined]);
+});
+
+const nm: ValueTarget = { kind: "raw", condition: "NM" };
+const beside = (sales: Partial<Record<string, CheckedSale[]>>, condition: "NM" | "LP" | "MP" = "NM") => nearbyPrice(condition, code => sales[code] ?? [], DAY);
+
+test("the two nearest conditions with enough recent sales say what a condition should sell for", () => {
+    const nearby = beside({ LP: many(5, 68), MP: many(3, 52), HP: many(9, 1000) })!;
+    assert.ok(Math.abs(nearby.price - 100) < .01);
+    assert.deepEqual(nearby.from, [{ condition: "LP", sales: 5 }, { condition: "MP", sales: 3 }]);
+    // Too few sales, or none in 60 days, and a condition is passed over.
+    assert.deepEqual(beside({ LP: many(2, 68), MP: Array.from({ length: 6 }, () => sale(52, "fixed_price", "2026-10-01")), HP: many(3, 38) })!.from, [{ condition: "HP", sales: 3 }]);
+    assert.equal(beside({ LP: many(2, 68) }), null);
+    // A condition never speaks for itself, and the more worn of two neighbors comes first.
+    assert.deepEqual(beside({ LP: many(9, 500), MP: many(3, 52), NM: many(3, 100), HP: many(3, 38) }, "LP")!.from.map(item => item.condition), ["MP", "NM"]);
+});
+
+test("nearby conditions price one with no sales and no market price, and stand in for a market price far off", () => {
+    const nearby = { price: 900, from: [{ condition: "LP" as const, sales: 4 }] };
+    assert.deepEqual(pokescoutPrice(nm, [], DAY, null, nearby), { price: 900, basis: "nearby", salesUsed: 0, lastSale: null, estimated: true, auction: null, market: null, nearby });
+    const wrong = pokescoutPrice(nm, [], DAY, 3700, nearby)!, fair = pokescoutPrice(nm, [], DAY, 1000, nearby)!;
+    assert.deepEqual([wrong.price, wrong.basis, wrong.market], [900, "nearby", null]);
+    assert.deepEqual([fair.price, fair.basis, fair.market, fair.nearby], [980, "market", 1000, undefined]);
+    // With sales of its own it counts as one more, as the market price does.
+    assert.equal(pokescoutPrice(nm, [sale(400)], DAY, null, nearby)!.price, 600);
+    assert.equal(pokescoutPrice(psa, [], DAY, null, nearby), null);
 });
