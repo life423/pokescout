@@ -870,3 +870,26 @@ test("when older sales can't be read, the ones in hand still price the card", as
             read: async () => ({ reads: new Map(), failed: false }), label: async () => null, log: async () => {}, creditsLeft: async () => 15_000 });
     assert.equal(value.estimate.salesUsed, 12);
 });
+
+test("reading further back stops when title reads fail, and never pays again for sales a saved list already holds", async () => {
+    const detail = fixture("charizard-base-detail.json"), now = () => Date.parse("2026-12-18T12:00:00Z");
+    const run = async (saved: ReturnType<typeof memory>, reads: "fail" | "work") => {
+        const source = fakeListings(10, "2026-12-18");
+        let asked = 0;
+        const get = async (path: string) => path.includes("/listings/ebay?") ? source.get(path) : detail;
+        await valueCard({ catalogId: "pkmnprices-12927", target: { kind: "raw", condition: "NM" }, today: "2026-12-18", deeper: true }, undefined,
+            { get, sales: createSalesStore({ get, store: saved, now, keep: async () => true }), label: async () => null, log: async () => {}, creditsLeft: async () => 15_000,
+                read: async sales => { asked += sales.length; return reads === "fail" ? { reads: new Map(), failed: sales.length > 0 }
+                    : { reads: new Map(sales.map(sale => [sale.id, { condition: "LP", confidence: 1, graded: false, lot: false, altered: false, edition: null }] as const)), failed: false }; } });
+        return { pages: source.paths.length, asked };
+    };
+    assert.deepEqual(await run(memory(), "fail"), { pages: MAX_ROWS / 20, asked: MAX_ROWS });
+    // Read to the cap, then the cursor put back where an older version left it.
+    const full = memory();
+    assert.equal((await run(full, "work")).pages, DEEPER.most / 20);
+    const key = storeKey({ cardId: 12927, variant: "Holofoil", target: { kind: "raw", condition: "NM" } }), list = (await full.read(key))!;
+    await full.write(key, { ...list, backfill: { cursor: "120", rows: 120 } });
+    assert.equal((await run(full, "work")).pages, 0);
+    await full.write(key, { ...list, sales: list.sales.slice(0, 300), backfill: { cursor: "120", rows: 120 } });
+    assert.equal((await run(full, "work")).pages, DEEPER.step / 20, "one step finds nothing new and ends it");
+});

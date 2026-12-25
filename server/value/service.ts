@@ -72,7 +72,7 @@ export const CREDIT_CAPS = { value: 121, prices: 2, find: 100 } as const;
 /** On a busy card the newest 120 sales can be a week's, with hardly any in the chosen condition. A Check value lookup then reads
  * older ones, `step` rows at a time, until the condition has `enough` sales or `most` rows are held. Each row costs a credit
  * once, so it stops while today's credits are still above `reserve`. */
-export const DEEPER = { enough: 20, step: 40, most: 360, reserve: 5_000 } as const;
+export const DEEPER = { enough: 20, step: 40, most: 500, reserve: 5_000 } as const;
 export const seriesCap = (days: number, rowsPerDay: number) => 1 + seriesRows(days, rowsPerDay) + 10;
 /** A chart's sale counts: the first read, and the longer one a quiet card may need after it. */
 export const volumeCap = (period: Parameters<typeof volumeReads>[0]) => { const { first, most } = volumeReads(period), rows = volumeRowsPerDay(true); return seriesCap(first, rows) + (most > first ? seriesRows(most, rows) : 0); };
@@ -151,10 +151,12 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
             const usable = sales.filter(sale => !unread.has(sale.id));
             return { unread, usable, checked: checkSales(usable, printing, request.target, reads) };
         };
-        if (request.deeper && band) while (rows !== undefined && rows < DEEPER.most && estimateValue(judged().checked, request.target, today, reads).salesUsed < DEEPER.enough) {
+        // A saved list can hold sales from before its cursor, so what is held counts too, and a step that brings nothing new is the last.
+        let failed = answers.some(answer => answer.failed);
+        if (request.deeper && band) while (!failed && rows !== undefined && Math.max(rows, sales.length) < DEEPER.most && estimateValue(judged().checked, request.target, today, reads).salesUsed < DEEPER.enough) {
             const left = await creditsLeft().catch(() => null);
             if (left === null || left < DEEPER.reserve) break;
-            const before = rows;
+            const held = sales.length;
             // The sales in hand still price the card when older ones can't be read.
             const older = await store.load(query, undefined, Math.min(rows + DEEPER.step, DEEPER.most)).catch(error => {
                 signal?.throwIfAborted();
@@ -167,7 +169,8 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
             const answer = await read(asked.filter(sale => !reads.has(sale.id)), signal, { cardId: id, fresh: true });
             for (const [saleId, value] of answer.reads) reads.set(saleId, value);
             signal?.throwIfAborted();
-            if (rows === before) break;
+            failed = answer.failed;
+            if (sales.length === held) break;
         }
         const titlesDone = performance.now();
         printing.image = await photo;
