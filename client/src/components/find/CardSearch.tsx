@@ -13,6 +13,9 @@ import { cardName, readSearchWords, wordFields, wordsFor, withWords } from "../.
 import { editionsOf, isTwoEditionSet } from "../../../../shared/catalog-photo.ts";
 import { useCardSets } from "./card-sets.ts";
 import { coverImages, onlySet } from "./set-picks.ts";
+import type { Suggestion } from "../../../../shared/suggestions.ts";
+import { SuggestionPanel } from "../common/CardPicks.tsx";
+import { useSuggesting, useSuggestions } from "../common/smart-suggest.ts";
 import { SearchBox, type SearchPrompt } from "./SearchBox";
 import type { ChosenSet } from "./SetPicks.tsx";
 import { SearchChoices } from "./SearchChoices";
@@ -333,6 +336,11 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start }: { st
     // Choices that show the card may look further for its picture. Typing, prices and wear never do.
     const showsCard = openOption === "edition" || openOption === "finish" || openOption === "condition" && shown.grader !== "raw";
     const peek = useCardPeek(gate?.signedOut || !boxText ? null : { name: wantedCard.name, set: wantedCard.set, number: wantedCard.number }, showsCard);
+    // A name still being typed is finished with real cards; a whole one has its details to offer instead.
+    const finish = useSuggesting();
+    const suggestions = useSuggestions(finish.typing && typing && !words.length ? boxText.trim() : "", gate?.signedOut).filter(item => item.kind === "card" && item.value.toLowerCase() !== boxText.trim().toLowerCase());
+    const suggesting = !openOption && !busy && suggestions.length > 0 && !cardSets.picks.some(pick => pick.exact);
+    function suggest({ value }: Suggestion) { finish.stop(); update("name", value); searchField.current?.focus(); }
     function clearReviews() {
         // Auctions found for the last card, filters or ZIP never stay under changed ones.
         auctions.reset(); setOpenId(null); setOpenInList(null); setValueOpen(false); setFavoriteValue(null);
@@ -870,17 +878,22 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start }: { st
                 <img src="/favorites/swsh7-215.png" alt="" /><img src="/favorites/sv3pt5-199.png" alt="" /><img src="/favorites/base1-4.png" alt="" />
             </div>
         </div></div></div>
-        <form ref={searchForm} className={styles.searchForm} onSubmit={event => void search(event)} aria-busy={busy}
+        <form ref={searchForm} className={styles.searchForm} onSubmit={event => {
+                if (suggesting && finish.active >= 0) { event.preventDefault(); suggest(suggestions[finish.active]!); return; }
+                finish.stop(); void search(event);
+            }} aria-busy={busy}
             onKeyDown={event => {
+                if (suggesting && event.target === searchField.current && finish.onKey(event, suggestions.length)) return;
                 if (event.key === "Escape" && openOption && !event.nativeEvent.isComposing) {
                     event.preventDefault();
                     closeOption();
                 }
             }}>
-            <SearchBox boxRef={searchBar} fieldRef={searchField} text={boxText} words={words} prompts={prompts} covers={covers} ready={!busy && !result && searchedName.length > 2} open={openOption} onEngage={engage} onOpen={openChoices} onText={text => update("name", text)}>
+            <SearchBox boxRef={searchBar} fieldRef={searchField} text={boxText} words={words} prompts={suggesting ? [] : prompts} covers={suggesting ? [] : covers} list={suggesting ? finish.list : undefined} ready={!busy && !result && !suggesting && searchedName.length > 2} open={openOption} onEngage={engage} onOpen={openChoices} onText={text => { finish.start(); update("name", text); }}>
                 <SearchButton graded={graded} busy={busy} stage={phase} work={{ planned: plannedChecks, identified: identifiedCount, matched: matchedCount, assessed: assessedCount }}
                     partial={completion === "partial" || completion === "limited"} picks={recommendations.length} onStop={cancel} onShowPicks={() => { resultsHeading.current?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth", block: "start" }); resultsHeading.current?.focus({ preventScroll: true }); }} />
             </SearchBox>
+            {suggesting && <SuggestionPanel id={finish.id} items={suggestions} typed={boxText.trim()} active={finish.active} onPick={suggest} />}
             <div className={styles.slide} data-open={openOption ? "true" : undefined}><div className={styles.slideInner} inert={!openOption}>
                 <SearchChoices sets={{ name: cardSets.picks.find(pick => pick.exact)?.name ?? searchedName.replace(/^./, first => first.toUpperCase()), picks: cardSets.picks, loading: cardSets.loading, chosen: shown.set || filledSet, onPick: chooseSet }}
                     panelRef={optionPanel} kind={shownOption} onClose={closeOption} shown={shown} card={peek.card} settled={peek.settled} choose={choose} budgetError={budgetError}

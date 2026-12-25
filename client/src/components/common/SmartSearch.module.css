@@ -1,0 +1,8 @@
+/* The living-words box on other pages, edged in the page's own color. */
+.form { min-width: 0; scroll-margin-top: var(--space-2); }
+.form[data-section="flip"] > :first-child { --section: var(--section-flip); }
+.form[data-section="value"] > :first-child { --section: var(--section-value); }
+.form button[type="submit"] { min-height: 54px; border-radius: 15px; }
+@media (max-width: 40rem) {
+    .form button[type="submit"] { min-width: 86px; min-height: 52px; padding-inline: 18px; }
+}

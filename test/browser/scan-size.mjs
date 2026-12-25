@@ -28,13 +28,13 @@ test("The scan button folds, is remembered, and still scans in one tap", async t
             const { ValueLookup } = await import("/client/src/components/value/ValueLookup.tsx");
             createRoot(document.querySelector("main")).render(React.createElement(ValueLookup));
         });
-        await page.getByRole("combobox").waitFor();
+        await page.getByRole("textbox", { name: "Card", exact: true }).waitFor();
     };
     const scan = page.getByRole("button", { name: /^Scan a card/ }), fold = page.getByRole("button", { name: "Minimize Scan" });
     const settled = () => page.waitForFunction(() => !("glide" in document.documentElement.dataset));
     const inside = async () => {
-        const [button, field] = [await scan.boundingBox(), await page.getByRole("combobox").boundingBox()];
-        return field.width > 320 && button.y >= field.y && button.y + button.height <= field.y + field.height && button.width >= 44 && button.height >= 44;
+        const [button, field] = [await scan.boundingBox(), await page.locator("form[role=search] > div").first().boundingBox()];
+        return button.x > field.x && button.y >= field.y && button.y + button.height <= field.y + field.height && button.width >= 44 && button.height >= 44;
     };
 
     await open();
@@ -50,12 +50,12 @@ test("The scan button folds, is remembered, and still scans in one tap", async t
     assert.equal(await inside(), true, "remembered after a reload");
     // One button at a time in the field: Check while there are new words, Scan again once they're gone.
     const check = page.getByRole("button", { name: "Check", exact: true });
-    await page.getByRole("combobox").fill("Dark Charizard 4/82 Team Rocket");
+    await page.getByRole("textbox", { name: "Card", exact: true }).fill("Dark Charizard 4/82 Team Rocket");
     assert.deepEqual([await check.isVisible(), await scan.isVisible()], [true, false]);
-    // In the app's font that name is about 250px wide with the field's clear button beside it, on a phone with 328px to give.
-    // (Chrome's clientWidth for a search field is the room for text, without the padding.)
-    assert.ok(await page.getByRole("combobox").evaluate(input => input.clientWidth) >= 245, "a long name has room");
-    await page.getByRole("combobox").fill("");
+    // The words never run under the button.
+    const words = await page.getByRole("textbox", { name: "Card", exact: true }).boundingBox();
+    assert.ok(words.x + words.width <= (await check.boundingBox()).x, "a long name has room");
+    await page.getByRole("textbox", { name: "Card", exact: true }).fill("");
     assert.deepEqual([await check.isVisible(), await scan.isVisible()], [false, true]);
     const camera = page.waitForEvent("filechooser").catch(() => null);
     await scan.click();
@@ -67,7 +67,7 @@ test("The scan button folds, is remembered, and still scans in one tap", async t
     assert.equal(await inside(), false);
 
     // A card on the page folds the button by itself, without changing what the person chose for the start.
-    await page.getByRole("combobox").fill("missing");
+    await page.getByRole("textbox", { name: "Card", exact: true }).fill("missing");
     await page.keyboard.press("Enter");
     await page.getByText(/No card in the price catalog/).waitFor();
     await settled();

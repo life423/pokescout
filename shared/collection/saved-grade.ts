@@ -3,6 +3,8 @@
 // API behind it are Codex's (server/db); see docs/claude/my-grades.md.
 
 import type { ConditionCode } from "../photo-grade.ts";
+import type { Suggestion } from "../suggestions.ts";
+import { plainText } from "../text.ts";
 import type { NoteAnswer } from "../scanner/grade-notes.ts";
 
 export interface SavedGrade {
@@ -42,6 +44,22 @@ export function filterGrades(grades: readonly SavedGrade[], query: string, sort:
     return found.sort((a, b) => sort === "highest" ? score(b) - score(a) || newest(a, b)
         : sort === "name" ? displayName(a).localeCompare(displayName(b), undefined, { sensitivity: "base" }) || newest(a, b)
         : newest(a, b));
+}
+
+/** Names and sets among the saved grades that finish what is typed, the ones with the most grades first. */
+export function suggestGrades(grades: readonly SavedGrade[], query: string): Suggestion[] {
+    const typed = plainText(query), found = new Map<string, Suggestion & { count: number; starts: boolean }>();
+    if (!typed) return [];
+    for (const grade of grades) for (const [kind, value] of [["card", grade.title], ["card", grade.card?.name], ["set", grade.card?.set]] as const) {
+        const name = plainText(value ?? ""), at = ` ${name}`.indexOf(` ${typed}`);
+        if (!value || at < 0 || name === typed) continue;
+        const key = `${kind} ${name}`, item = found.get(key) ?? { kind, name: value, value, detail: "", images: [], count: 0, starts: at === 0 };
+        item.count++;
+        if (grade.thumbnailUrl && item.images.length < 3) item.images.push(grade.thumbnailUrl);
+        found.set(key, item);
+    }
+    return [...found.values()].sort((a, b) => Number(b.starts) - Number(a.starts) || b.count - a.count).slice(0, 5)
+        .map(({ count, starts, ...item }) => ({ ...item, detail: `${item.kind === "set" ? "Set · " : ""}${count} grade${count === 1 ? "" : "s"}` }));
 }
 
 /** A rename: trimmed, 1–80 characters. An empty name (or the card's own name) goes back to the card's name. */
