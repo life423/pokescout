@@ -23,7 +23,7 @@
 @media (hover: hover) { .row:not([aria-current]):hover { background-color: var(--surface-hover); } }
 .thumb { display: block; width: 48px; height: 67px; border-radius: 4px; object-fit: cover; background: var(--surface-raised); }
 .what, .result { display: grid; gap: 2px; min-width: 0; font-size: var(--text-sm); color: var(--text-soft); }
-.what strong { overflow: hidden; color: var(--text); font-size: var(--text-md); font-weight: 700; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; }
+.what strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; color: var(--text); font-size: var(--text-md); font-weight: 700; line-height: 1.3; overflow-wrap: anywhere; }
 .what > span:last-child { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.35; }
 .result { justify-items: end; font-size: var(--text-xs); text-align: right; white-space: nowrap; }
 .result strong { color: var(--text); font-size: 1.0625rem; font-weight: 750; line-height: 1.3; font-variant-numeric: tabular-nums; }

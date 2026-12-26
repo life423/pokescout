@@ -198,6 +198,7 @@ test("A search that didn't finish says why, and can be tried again or put into o
     state.searches[22] = { kind: "unfinished", criteria: { name: "Pikachu 58/102 yellow cheeks" }, reason: "This search supports one English card.", refused: true };
     await page.reload(); await load();
     await row("Blastoise").getByText("Didn't finish").waitFor();
+    assert.ok(await row("Pikachu 58/102 yellow cheeks").locator("strong").first().evaluate(node => node.scrollHeight <= node.clientHeight + 1 && node.scrollWidth <= node.clientWidth), "a long name shows whole, on two lines");
     await shot("unfinished-list");
     await row("Pikachu 58/102 yellow cheeks").click();
     await page.getByText("This search supports one English card.").waitFor();
