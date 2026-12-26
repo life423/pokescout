@@ -50,7 +50,7 @@ const reported = (1500 * 2 + 100 * 10) / 1e6;
 /** A script run whose OpenAI requests are answered here. `sends` counts requests that would have been billed. */
 function scriptRun(guard: Parameters<typeof createScriptRun>[0]["guard"], answer: () => Response | Promise<Response> = () => Response.json(receipt)) {
     const counter = { sends: 0 };
-    const run = createScriptRun({ guard, apiKey: "test-key", request: (async (url: string, init: RequestInit) => {
+    const run = createScriptRun({ guard, apiKey: "test-key", onExit: false, request: (async (url: string, init: RequestInit) => {
         counter.sends++;
         assert.equal(url, "https://api.openai.com/v1/responses");
         assert.deepEqual(JSON.parse(String(init.body)), body);
@@ -141,7 +141,7 @@ test("a call that fails after it was sent keeps its whole hold as the cost; a go
 
 test("a script with no API key sends nothing and holds nothing", async () => {
     const guard = await guardFor(sharedRow());
-    const run = createScriptRun({ guard, apiKey: "", request: (async () => assert.fail("sent")) as typeof fetch });
+    const run = createScriptRun({ guard, apiKey: "", onExit: false, request: (async () => assert.fail("sent")) as typeof fetch });
     await assert.rejects(run.respond(body), /OPENAI_API_KEY/);
     assert.equal((await guard.summary(run.runId)).attempts, 0);
 });
@@ -231,7 +231,7 @@ test("a request changed while its hold is being saved goes out as it was held", 
         async reserve(request: unknown) { held.push(structuredClone(request)); await gate; return { searchId: randomUUID(), attemptId: "a", model: "gpt-6.2-sol" }; },
         async settle() { return null; },
     } as unknown as Parameters<typeof createScriptRun>[0]["guard"];
-    const run = createScriptRun({ guard, apiKey: "test-key", request: (async (_url: string, init: RequestInit) => {
+    const run = createScriptRun({ guard, apiKey: "test-key", onExit: false, request: (async (_url: string, init: RequestInit) => {
         sent.push(JSON.parse(String(init.body))); return Response.json(receipt);
     }) as typeof fetch });
     const request: Record<string, unknown> = { ...body };
@@ -274,4 +274,96 @@ test("every script that calls OpenAI imports the spending guard", () => {
     const callers = scripts.filter(file => /api\.openai\.com|from\s*["']openai["']|require\(\s*["']openai["']\s*\)|\.responses\.create\(|\.chat\.completions\.create\(|\.batches\.create\(/.test(code(file)));
     assert.ok(callers.some(file => file.endsWith("overnight-grade.ts")), "the scan must see overnight-grade.ts, whose address is built from a template");
     assert.deepEqual(callers.filter(file => !guarded.test(code(file))).map(file => path.relative(root, file)), []);
+});
+
+// A sol call with three photos, as a scoring script sends it.
+const photo = "data:image/jpeg;base64," + Buffer.alloc(3000, 7).toString("base64");
+const photoBody = { model: "gpt-6.2-sol", service_tier: "default", max_output_tokens: 1000,
+    input: [{ role: "user", content: [{ type: "input_text", text: "Grade this card." }, ...[1, 2, 3].map(() => ({ type: "input_image", image_url: photo, detail: "high" }))] }] };
+const photoReceipt = { service_tier: "default", usage: { input_tokens: 4200, output_tokens: 300, input_tokens_details: { cached_tokens: 0, cache_write_tokens: 0 } } };
+function photoRun(guard: Parameters<typeof createScriptRun>[0]["guard"], { count = 4200 as number | null, fail = false } = {}) {
+    const calls = { counts: 0, sends: 0 };
+    const run = createScriptRun({ guard, apiKey: "test-key", onExit: false, request: (async (url: string, init: RequestInit) => {
+        if (url.endsWith("/responses/input_tokens")) {
+            calls.counts++;
+            assert.deepEqual(Object.keys(JSON.parse(String(init.body))).sort(), ["input", "model"]);
+            return count === null ? new Response("no", { status: 503 }) : Response.json({ object: "response.input_tokens", input_tokens: count });
+        }
+        calls.sends++;
+        return fail ? new Response("busy", { status: 500 }) : Response.json(photoReceipt);
+    }) as typeof fetch });
+    return Object.assign(run, { calls });
+}
+
+test("photos are counted before the hold, so a three-photo call sets aside cents, not dollars", () => withDailyLimit("30", async () => {
+    const shared = sharedRow();
+    const run = photoRun(await guardFor(shared));
+    await run.respond(photoBody);
+    assert.equal(run.calls.counts, 1);
+    // One ordinary 25-cent share covers it; uncounted, three photos would need about $5 of sol context.
+    assert.equal(shared.usd("2026-12-26"), 0.25);
+}));
+
+test("without a count, photos keep the full cautious hold", () => withDailyLimit("30", async () => {
+    const shared = sharedRow();
+    const run = photoRun(await guardFor(shared), { count: null });
+    await run.respond(photoBody);
+    assert.ok(shared.usd("2026-12-26") > 5, String(shared.usd("2026-12-26")));
+}));
+
+test("closing a run hands back what it never used, and only that", async () => {
+    const shared = sharedRow();
+    const run = photoRun(await guardFor(shared));
+    await run.respond(photoBody);
+    await run.close();
+    const spent = (4200 * 2 + 300 * 10) / 1e6;
+    assert.ok(Math.abs(shared.usd("2026-12-26") - spent) < 1e-9, String(shared.usd("2026-12-26")));
+    await run.close(); // twice is harmless
+    assert.ok(Math.abs(shared.usd("2026-12-26") - spent) < 1e-9);
+});
+
+test("after a failed call, closing hands back the spare money but the failed call's hold stays counted", async () => {
+    const shared = sharedRow();
+    const run = photoRun(await guardFor(shared), { fail: true });
+    await assert.rejects(run.respond(photoBody), /HTTP 500/);
+    await run.close();
+    const left = shared.usd("2026-12-26");
+    assert.ok(left > (4200 * 2 + 300 * 10) / 1e6, "an unknown outcome is never handed back");
+    assert.ok(left < 0.25, String(left));
+});
+
+test("a script that ends hands back its unused money by itself", async () => {
+    const shared = sharedRow();
+    const before = new Set(process.listeners("beforeExit"));
+    const guard = await guardFor(shared);
+    const run = createScriptRun({ guard, apiKey: "test-key", request: (async (url: string) => url.endsWith("/input_tokens")
+        ? Response.json({ object: "response.input_tokens", input_tokens: 4200 }) : Response.json(photoReceipt)) as typeof fetch });
+    await run.respond(photoBody);
+    assert.equal(shared.usd("2026-12-26"), 0.25);
+    const added = process.listeners("beforeExit").filter(listener => !before.has(listener));
+    // This is the first run in this file that watches for the end; only its listener is fired, not the test runner's.
+    assert.equal(added.length, 1);
+    (added[0] as (code: number) => void)(0);
+    await run.close(); // waits for the same hand-back
+    assert.ok(Math.abs(shared.usd("2026-12-26") - (4200 * 2 + 300 * 10) / 1e6) < 1e-9, String(shared.usd("2026-12-26")));
+});
+
+test("the day's total shows what was really spent and what is only set aside", async () => {
+    const shared = sharedRow();
+    let receipts = 0.0114;
+    const guard = createAiSpendingGuard({ directory: folder(), now: () => centralNoon, allocate: shared.allocate, release: shared.release,
+        holdWaitMs: 0, spent: async day => { assert.equal(day, "2026-12-26"); return receipts; } });
+    await guard.configure({ paused: false, perSearchCapUsd: null });
+    // Another process (a script) spends 1.14 cents and still holds the rest of its 25-cent share.
+    await photoRun(await guardFor(shared)).respond(photoBody);
+    // Seen from the app: set aside, not spent.
+    assert.deepEqual(await guard.sharedDailyBudget().then(({ committedUsd, spentUsd, setAsideUsd }) => ({ committedUsd, spentUsd, setAsideUsd })),
+        { committedUsd: 0.25, spentUsd: 0.0114, setAsideUsd: 0.2386 });
+    // An unreadable receipt total leaves the view out; nothing is blocked.
+    receipts = NaN;
+    const failing = createAiSpendingGuard({ directory: folder(), now: () => centralNoon, allocate: shared.allocate, holdWaitMs: 0,
+        spent: async () => { throw Error("offline"); } });
+    const view = await failing.sharedDailyBudget();
+    assert.equal(view.spentUsd, null);
+    assert.equal(view.setAsideUsd, null);
 });
