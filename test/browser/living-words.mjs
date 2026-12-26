@@ -84,6 +84,22 @@ test("words light up as they are typed, and each choice becomes a word in the bo
     assert.deepEqual(errors, []);
 });
 
+test("an old error goes away once the search is changed", async t => {
+    const { page, box, panel, prompt, pick, errors } = await open(t);
+    const alert = page.getByRole("alert").filter({ hasText: "Search update" });
+    const fail = async () => { await page.getByRole("button", { name: /^Find/ }).last().click(); await alert.waitFor(); };
+    await box.fill("Gengar Fossil");
+    await fail();
+    await box.fill("Gengar Fossil 5/62");
+    await alert.waitFor({ state: "detached" });
+    await fail();
+    await prompt("any condition").click();
+    await panel.getByRole("button", { name: "PSA", exact: true }).click();
+    await pick("9");
+    await alert.waitFor({ state: "detached" });
+    assert.deepEqual(errors, []);
+});
+
 test("a tap on a lit word opens its choices without the keyboard, and typing still places the cursor", async t => {
     const { page, box, panel } = await open(t);
     await box.fill("Raichu 14/102 PSA 9");

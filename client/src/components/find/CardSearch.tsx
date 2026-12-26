@@ -343,8 +343,8 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
     const suggesting = !openOption && !busy && suggestions.length > 0 && !cardSets.picks.some(pick => pick.exact);
     function suggest({ value }: Suggestion) { finish.stop(); update("name", value); searchField.current?.focus(); }
     function clearReviews() {
-        // Auctions found for the last card, filters or ZIP never stay under changed ones.
-        auctions.reset(); setOpenId(null); setOpenInList(null); setValueOpen(false); setFavoriteValue(null);
+        // Auctions found for the last card, filters or ZIP never stay under changed ones, and neither does its error.
+        auctions.reset(); setError(""); setOpenId(null); setOpenInList(null); setValueOpen(false); setFavoriteValue(null);
         setSearchCost(null); setSearchBuild(undefined);
         rememberSearch(null); setResumeId(null);
         chatRequests.current.forEach(request => request.abort()); chatRequests.current.clear(); setDealEvaluation(null); setRecentSales(undefined);
@@ -416,7 +416,6 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
         setPlan(null);
         setSelectedCatalogId(null);
         setOpenOption(null);
-        setError("");
         setBoxWords(null); titleParts.current = { set: "", number: "" };
         originalIntent.current = null;
         changedAfterText.current.clear();
@@ -719,7 +718,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
         if (keepCondition) manualFields.current.add("condition");
         setForm(keepCondition ? { ...initial, condition: keepCondition } : initial); setPlan(null); setSelectedCatalogId(null);
         setChoicesOpen(true); setOpenOption(null); setResult(null); setSubmitted(""); setBusy(false); setCompletion(null);
-        setAutoReviewNote(""); setError(""); setSearchStopped(false); setDestinationChanged(false);
+        setAutoReviewNote(""); setSearchStopped(false); setDestinationChanged(false);
         setCandidatesOpen(false); setShownCandidates(6);
         requestAnimationFrame(() => {
             if (current !== seq.current) return;
