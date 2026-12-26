@@ -82,32 +82,58 @@ p.questions { padding-left: 0; }
 .totalLabel, .breakdown, .tax { color: var(--text-muted); font-size: var(--text-xs); }
 .total { font-size: var(--text-xl); font-weight: 650; font-variant-numeric: tabular-nums; letter-spacing: -.03em; }
 .breakdown { text-align: right; }
-/* The best pick's price sits straight on the card: a thin line sets it apart, never a fill. */
-.best:not([data-expanded="true"]) :is(.totalLabel, .breakdown, .tax) { color: var(--text-soft); }
-.best:not([data-expanded="true"]) .total { font-size: 2rem; font-weight: 800; }
-.best:not([data-expanded="true"]) .primaryLink { font-size: var(--text-md); }
-@media (min-width: 40.01rem) {
-    .best:not([data-expanded="true"]) .price { align-items: flex-start; padding-left: var(--space-5); border-left: 1px solid var(--border); }
-    .best:not([data-expanded="true"]) .breakdown { text-align: left; }
-}
-@media (min-width: 60.01rem) { .best:not([data-expanded="true"]) .body { grid-template-columns: 104px minmax(0, 1fr) 264px; } }
-@media (min-width: 40.01rem) and (max-width: 60rem) { .best:not([data-expanded="true"]) .body { grid-template-columns: 84px minmax(0, 1fr) 208px; } }
-/* On a phone the button takes the full width, so even a five-figure price has room. */
-@media (max-width: 40rem) {
-    .best:not([data-expanded="true"]) .price { grid-template-columns: auto minmax(0, 1fr); padding-top: var(--space-4); }
-    .best:not([data-expanded="true"]) .dealBadge { grid-row: 1; }
-    .best:not([data-expanded="true"]) .totalLabel { grid-area: 2/1; }
-    .best:not([data-expanded="true"]) .total { grid-area: 3/1; line-height: 1.15; }
-    .best:not([data-expanded="true"]) .breakdown { grid-area: 2/2; text-align: right; }
-    .best:not([data-expanded="true"]) .tax { grid-area: 3/2; align-self: start; margin-top: 2px; text-align: right; }
-    .best:not([data-expanded="true"]) .primaryLink { grid-area: 4/1/5/-1; margin-top: var(--space-4); }
-}
 .tax { margin-bottom: var(--space-3); }
 .ebayLink, .primaryLink { display: flex; justify-content: center; align-items: center; gap: var(--space-3); width: 100%; min-height: var(--tap); margin-top: auto; border: 1px solid var(--border-control); border-radius: var(--radius-control); padding: var(--space-2) var(--space-3); font-size: var(--text-sm); text-decoration: none; white-space: nowrap; }
 .ebayLink { color: var(--text); font-weight: 600; }
 .ebayLink:hover { background: var(--surface-raised); border-color: var(--border-strong); }
 .primaryLink { min-height: 52px; background: var(--primary); border-color: var(--primary); color: var(--on-primary); font-weight: 750; }
 .primaryLink:hover { background: var(--primary-hover); }
+/* The closed best pick. Its photo stands as tall as the condition and price beside it, and nothing sits on a fill.
+   Four text sizes (28, 20, 16, 14) and gaps of 4, 8, 16 and 24; the eBay button is its only blue. */
+.pick { display: grid; grid-template-columns: 124px minmax(0, 1fr); gap: var(--space-4); padding: var(--space-4);
+    grid-template-areas: "badge badge" "photo condition" "photo cost" "notes notes" "link link"; }
+.pickBadge { grid-area: badge; }
+.pickBadge > * { margin: 0; }
+.pick .photoButton { grid-area: photo; align-self: center; width: 100%; }
+.pick .photoFrame { min-height: 140px; background: none; }
+.pick .photoFrame img { height: auto; max-height: 208px; border-radius: 6px; }
+.pickCondition { grid-area: condition; align-self: end; min-width: 0; }
+.pickCondition .conditionHeadline { margin: 0; font-size: var(--text-lg); line-height: 1.2; letter-spacing: -.015em; }
+.pickCondition .aiCondition { margin: 0; gap: var(--space-2) var(--space-4); }
+.pickCondition .aiCondition dt { font-size: var(--text-sm); }
+.pickCost { grid-area: cost; align-self: start; min-width: 0; }
+.pickCost > :not(.visuallyHidden) { display: block; margin: 0; text-align: left; }
+.pickCost .total { font-size: var(--text-xl); font-weight: 800; line-height: 1.15; }
+.pickCost .breakdown { margin-top: var(--space-1); }
+.pickCost :is(.breakdown, .tax) { font-size: var(--text-sm); line-height: 1.4; }
+.pickNotes { grid-area: notes; min-width: 0; }
+.pickNotes h3 { margin: 0; }
+/* A quiet line to read, still a full-height target to tap. */
+.pickNotes .titleButton { position: relative; min-height: 0; padding: 0; color: var(--text-soft); font-size: var(--text-sm); font-weight: 500; }
+.pickNotes .titleButton::after { content: ""; position: absolute; inset: -12px 0 0; }
+.pickNotes h3:last-child .titleButton::after { bottom: -12px; }
+.pickNotes .sellerChecks { font-size: var(--text-sm); }
+.pickNotes .sellerChecks a { color: var(--text-soft); }
+.pickLink { grid-area: link; }
+.pickLink:empty { display: none; }
+.pickLink .primaryLink { margin: 0; font-size: var(--text-md); }
+.pick .why { grid-column: 1 / -1; gap: var(--space-1); margin: 0; padding: var(--space-4) 0 0; border-top: 1px solid var(--border); }
+.pick .whyHeading { color: var(--text); font-weight: 700; }
+.pick .notes:has(> :only-child) { padding: 0; list-style: none; }
+.best .askButton { border-color: var(--border-control); background: var(--surface-raised); color: var(--text); }
+.best .askButton:hover { border-color: var(--text-soft); }
+/* With room, the price and its button stand in their own column and the reasons join the condition. */
+@media (min-width: 40.01rem) {
+    .pick { grid-template-columns: 124px minmax(0, 1fr) 224px; grid-template-rows: auto auto auto minmax(min-content, 1fr); gap: var(--space-4) var(--space-5); padding: var(--space-5);
+        grid-template-areas: "photo badge cost" "photo condition cost" "photo notes link" "photo why link"; }
+    .pick .photoButton, .pickCondition { align-self: start; }
+    .pickCondition .conditionHeadline { font-size: var(--text-xl); }
+    .pickCost { align-self: end; }
+    .pickLink, .pickCost { padding-left: var(--space-5); }
+    .pick .why { grid-area: why; padding: 0; border: 0; max-width: 70ch; }
+    .pick::before { content: ""; grid-area: 1 / 3 / -1 / 4; border-left: 1px solid var(--border); pointer-events: none; }
+}
+@media (min-width: 60.01rem) { .pick { grid-template-columns: 148px minmax(0, 1fr) 248px; } }
 .actions { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-2) var(--space-5); border-top: 1px solid var(--border); padding: var(--space-2) var(--space-5); }
 .detailsButton, .textButton, .refineButton { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-3); min-height: var(--tap); border: 0; padding: var(--space-2) 0; background: transparent; color: var(--quiet-action); font-size: var(--text-sm); text-align: left; cursor: pointer; }
 .detailsButton:hover, .textButton:hover:not(:disabled), .refineButton:hover { color: var(--quiet-action-hover); text-decoration: underline; text-underline-offset: 4px; }
