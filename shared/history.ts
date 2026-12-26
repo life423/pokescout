@@ -54,6 +54,8 @@ export interface PastCopy {
     url: string;
     imageUrl: string | null;
     condition: string | null;
+    /** The condition the seller chose on eBay, which may disagree with their title. */
+    sellerCondition?: string;
     /** Photo estimates, or the slab's printed grade. */
     psa: number | null;
     cgc: number | null;

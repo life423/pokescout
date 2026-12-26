@@ -28,6 +28,9 @@ export function searchPhotosFitDetails(expected: readonly string[], details: rea
     return wanted[0] === available[0] && wanted.every((photo) => available.includes(photo));
 }
 
+/** The largest size eBay serves of a photo. Search results name each photo at 225 pixels, which is only a blur when it is shown big. */
+export const fullSizePhoto = (url: string): string => /^https:\/\/i\.ebayimg\.com\/images\/g\/[^/]+\/s-l\d+\.(?:jpe?g|png|webp)$/i.test(url) ? url.replace(/\/s-l\d+(\.\w+)$/, "/s-l1600$1") : url;
+
 type PhotoAlias = { url: string; duplicateOf: string };
 /** Aliases come only from a byte comparison of this exact listing evidence version. */
 export function sellerPhotoIdentity(url: string, duplicates: readonly PhotoAlias[] = []) {
@@ -54,5 +57,5 @@ export function sellerPhotoUrls(images: readonly string[], duplicates: readonly 
             if (!previous || size > previous.size) photos.set(key, { url: url.href, size });
         } catch { /* Only supplied HTTPS seller-image URLs enter the gallery. */ }
     }
-    return [...photos.values()].map(photo => photo.url);
+    return [...photos.values()].map(photo => fullSizePhoto(photo.url));
 }
