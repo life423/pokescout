@@ -10,6 +10,7 @@ import { SmartSearch } from "../common/SmartSearch.tsx";
 import { closeKeyboard } from "../../keyboard.ts";
 import { FLOORS, loadQuery, saveQuery } from "./settings.ts";
 import { Thumb } from "./Thumb.tsx";
+import { useBackOnline } from "../../back-online.ts";
 import styles from "./MoversPage.module.css";
 
 const WINDOWS: MoverWindow[] = ["24h", "7d", "30d"];
@@ -82,6 +83,7 @@ export function MoversPage({ onCheckValue, onSearch, onFindCard, load = fetchMov
             () => { if (!controller.signal.aborted) setResult({ state: "error" }); });
         return () => controller.abort();
     }, [period, direction, minPrice, attempt, load]);
+    useBackOnline(result.state === "error", () => setAttempt(n => n + 1));
 
     useEffect(() => {
         const back = () => { pushed.current = false; setOpenKey(cardInUrl()); };

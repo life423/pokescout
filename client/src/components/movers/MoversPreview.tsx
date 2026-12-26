@@ -6,6 +6,7 @@ import { sinceText, updatedText } from "./format.ts";
 import { Arrow, DIRECTION_LABELS, DirectionTabs, MoverCells, rowLabel } from "./parts.tsx";
 import { loadQuery, saveQuery } from "./settings.ts";
 import list from "./MoversPage.module.css";
+import { useBackOnline } from "../../back-online.ts";
 import styles from "./MoversPreview.module.css";
 
 const COUNT = 5;
@@ -47,13 +48,14 @@ function Side({ direction, onOpen, onSeeAll, onDated }: { direction: MoverDirect
             () => { if (!controller.signal.aborted) setResult("failed"); });
         return () => controller.abort();
     }, [direction, attempt, onDated]);
+    useBackOnline(result === "failed", () => setAttempt(n => n + 1));
     const rows = typeof result === "object" ? result.rows.slice(0, COUNT) : [];
     const label = DIRECTION_LABELS[direction];
     return <div className={`${list.page} ${styles.side}`} data-direction={direction}>
         {onSeeAll && <div className={styles.head}><h4><Arrow direction={direction} />{label}</h4>
             <button type="button" className={styles.all} aria-label={`See all ${label.toLowerCase()}`} onClick={onSeeAll}>See all</button></div>}
         {result === "loading" ? <div className={styles.loading} role="status" aria-label={`Loading ${label.toLowerCase()}`}>{Array.from({ length: COUNT }, (_, index) => <span key={index} />)}</div>
-            : result === "failed" ? <div className={styles.message} role="alert"><p>Movers didn't load.</p><button type="button" className={styles.again} onClick={() => setAttempt(count => count + 1)}>Try again</button></div>
+            : result === "failed" ? <div className={styles.message} role="alert"><p>Movers didn't load. Check your connection.</p><button type="button" className={styles.again} onClick={() => setAttempt(count => count + 1)}>Try again</button></div>
             : !rows.length ? <p className={styles.message}>{result.status === "pending" ? "The first list appears after the next daily price update." : `No card ${direction === "up" ? "rose" : "fell"} enough today to make the list.`}</p>
             : <div className={list.ranked}><ol className={list.list} aria-label={`Today's ${label.toLowerCase()}`}>
                 {rows.map((row, index) => <li key={row.tcgplayerId + row.printing}>

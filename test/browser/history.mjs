@@ -422,7 +422,7 @@ for (const width of [390, 2560]) test(`One card's deals and price are one page, 
     await reopen("card-all-gone", "All 3 deals are gone");
     assert.equal(await filled(), true);
     state.now = null;
-    await reopen("card-unread", "Prices are from 7:12 PM.");
+    await reopen("card-unread", "eBay couldn't be checked just now. Prices are from 7:12 PM.");
     assert.equal(await best.count(), 1);
 
     // Past six hours no listing's price is left, on the page or in the list.

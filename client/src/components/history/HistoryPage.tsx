@@ -10,6 +10,7 @@ import { loadCards, loadHistory, type HistoryPlace } from "./load.ts";
 import { OpenedEntry, type HistoryActions } from "./OpenedEntry.tsx";
 import { EntryRow } from "./parts.tsx";
 import { dayText, HISTORY_NAME, KINDS, type Left } from "./words.ts";
+import { useBackOnline } from "../../back-online.ts";
 import styles from "./History.module.css";
 
 type List = { state: "loading" } | { state: "error" } | { state: "ready"; entries: HistoryEntry[]; next: string | null; more?: "loading" | "error" };
@@ -63,6 +64,7 @@ export function HistoryPage({ flips, actions }: { flips: boolean; actions: Histo
             () => { if (!controller.signal.aborted) setList({ state: "error" }); });
         return () => { controller.abort(); paging.current?.abort(); };
     }, [place.kind, place.text, place.archived, attempt]);
+    useBackOnline(list.state === "error", () => { setList({ state: "loading" }); setAttempt(n => n + 1); });
     /** What the box can finish and offer, read again each time it is used. Without it, the box still searches. */
     function readCards() {
         readingCards.current?.abort();
@@ -134,7 +136,7 @@ export function HistoryPage({ flips, actions }: { flips: boolean; actions: Histo
         <div className={styles.split}>
             <div hidden={alone} className={styles.list} aria-busy={list.state === "loading" || undefined}>
                 {list.state === "loading" && <ul className={styles.rows} aria-label="Loading your recent cards">{[0, 1, 2, 3, 4].map(n => <li key={n} className={styles.waiting} />)}</ul>}
-                {list.state === "error" && <Message title="Your recent cards didn't load" text="Nothing is lost. Try again in a moment."><button type="button" onClick={() => { setList({ state: "loading" }); setAttempt(n => n + 1); }}>Try again</button></Message>}
+                {list.state === "error" && <Message title="Your recent cards didn't load" text="They're still saved. Check your connection and try again."><button type="button" onClick={() => { setList({ state: "loading" }); setAttempt(n => n + 1); }}>Try again</button></Message>}
                 {list.state === "ready" && !entries.length && (place.text ? <Message title={`Nothing matches “${place.text}”`} text="Try the card's name or its set."><button type="button" onClick={() => { setText(""); search.current?.querySelector("textarea")?.focus(); }}>Clear search</button></Message>
                     : <Message title={place.archived ? "Nothing archived" : place.kind ? `Nothing under ${KINDS[place.kind].short} yet` : "Nothing here yet"} text={place.archived ? "Cards you archive wait here." : place.kind === "grade" ? "Cards you grade show up here." : "What you look up shows up here."} />)}
                 {[...days].map(([day, rows]) => <section key={day}><h3 className={styles.day} data-put-day>{day}</h3>

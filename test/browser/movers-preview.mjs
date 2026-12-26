@@ -152,7 +152,7 @@ test("a slow, failed or empty list says so and keeps See all", async t => {
     await loading.waitFor();
     const waiting = (await loading.boundingBox()).height;
     state.release();
-    await preview.getByText("Movers didn't load.").waitFor();
+    await preview.getByText("Movers didn't load.", { exact: false }).waitFor();
     state.movers = undefined;
     await preview.getByRole("button", { name: "Try again" }).click();
     await preview.getByRole("listitem").first().waitFor();

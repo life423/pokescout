@@ -55,7 +55,7 @@ test("a recheck drops what is gone or changed, and names a best pick only while 
     assert.deepEqual(says(here("a", 100_00), here("b", 99_00), here("c", 120_00)).slice(1), [false, "Found today at 9:00 AM", "All 3 are still for sale. 1 has a new price."]);
     assert.equal(says(here("a", 95_00), here("b", 110_00), here("c", 125_00))[1], true);
     // eBay couldn't be read: the prices are the ones found, and say from when.
-    assert.deepEqual(says(), ["abc", true, "Found today at 9:00 AM", "Prices are from 9:00 AM."]);
+    assert.deepEqual(says(), ["abc", true, "Found today at 9:00 AM", "eBay couldn't be checked just now. Prices are from 9:00 AM."]);
 });
 test("a price check becomes a search for the same printing and condition, and back", () => {
     const printing = { name: "Charizard", set: "Base Set", number: "4/102", finish: "holo", edition: "shadowless" } as Parameters<typeof startFrom>[0]["printing"];
