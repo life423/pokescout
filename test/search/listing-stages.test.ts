@@ -1120,6 +1120,28 @@ function slabReading(grader = "PSA", grade = "9", slabStatus = "standard") {
         observations: [...identity().observations, read("finish", "holo"), read("grader", grader), read("grade", grade)] };
 }
 
+test("promo slabs pass on their printed label, whatever the photos make of the foil", async () => {
+    // Pikachu 085, December 25: 18 PSA 9 slabs read, none shown.
+    const name = "Pikachu with Grey Felt Hat", number = "085", set = "SV: Scarlet & Violet Promo Cards";
+    const label = "2023 POKEMON SVP EN #085 PIKACHU/GREY FELT HAT MINT POKEMON X VAN GOGH 9";
+    const run = async ({ text = label, seenSet = "SVP EN", printed = "085/SVP EN", finish = "holo", logo = "absent", issues = ["special-printing"], only = "non-holo" } = {}) => {
+        const reading = { ...slabReading(), issues, unreadableFields: ["year"], labelViews: [{ photoIndex: 1, text, certificate: null, editionLine: "blank" }],
+            printingAssessment: { release: "other", edition: null, confidence: "high", observations: [["anniversary-mark", logo], ["edition-stamp", "absent"], ["copyright-line", "present"], ["front-layout", "present"], ["variant-stamp", "absent"]]
+                .map(([feature, value]) => ({ feature, value, photoIndices: [1], evidence: "Seen on the front" })) },
+            observations: [["name", name], ["number", printed], ["set", seenSet], ["language", "English"], ["finish", finish], ["grader", "PSA"], ["grade", "9"]]
+                .map(([field, value]) => ({ field, value, source: "photo", photoIndex: 1, evidence: value })) };
+        return createListingReviewer({ ...base, ...receiptStore(), details: async () => ({ ...details, title: "PSA 9 Pikachu with Grey Felt Hat 085", aspects: {}, condition: "Graded" }), read: async () => reading,
+            finishPrinting: async () => ({ name, number, set: "SVP Black Star Promos", catalogId: "svp-085", finishes: only ? [only] : ["holo", "non-holo"], exclusiveFinish: only || undefined }) as any })(
+            { ...input, criteria: parseCardSearch({ name, number, set, grader: "PSA", grade: "9", finish: "non-holo" }) });
+    };
+    for (const change of [{}, { seenSet: "Pokemon x Van Gogh", printed: "085/???", issues: [] }, { logo: "present" }, { finish: "non-holo" }, { seenSet: "Scarlet & Violet Promo (SVP EN)" }]) {
+        const review = await run(change);
+        assert.deepEqual([review.eligibleForComparison, review.verdict, review.slabLabel?.grade], [true, "likely-match", "9"], `${JSON.stringify(change)} ${review.warnings.join(" | ")}`);
+    }
+    for (const change of [{ only: "" }, { issues: ["stock-photo"] }, { text: "2023 P.M. BLACK STAR PROMO POKEMON X VAN GOGH PIKACHU/GFH-2 CARD PK-EN MINT 9", seenSet: "2023 P.M. Black Star Promo", printed: "085/SVP" }])
+        assert.equal((await run(change)).eligibleForComparison, false, JSON.stringify(change));
+});
+
 test("a seller's deep scratch disclosure survives a saved label replay at the same grade and price", async () => {
     const target = { ...input, criteria: parseCardSearch({ ...criteria, grader: "PSA", grade: "9" }) };
     const offer = { ...details, condition: "Graded", conditionNotes: [

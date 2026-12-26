@@ -43,7 +43,7 @@ import { plainText as norm } from "../../shared/text.ts";
 import { namesAnotherExpansion } from "../../shared/sets.ts";
 import { claimsFirstEdition, numberInTitle } from "./listing-title.ts";
 import { conflicts, disagree, explicitBaseSetEdition, normalizedValue, normalizeObservedFinish, same, TITLE_FINISH } from "./identity-values.ts";
-import { baseSlabEvidence, prepareSlabReading, tidySlabAnswer, twoPrintings } from "./graded/slab-evidence.ts";
+import { baseSlabEvidence, prepareSlabReading, slabAsLabelled, tidySlabAnswer, twoPrintings } from "./graded/slab-evidence.ts";
 import { checkSlab } from "./graded/eligibility.ts";
 import { EDITION_LINES, checkCertificate, lookupPsa, parseLabelViews, type LabelView } from "./graded/certificate.ts";
 import { readIdentityReceipt, saveIdentityReceipt, reuseIdentityReceipt, identityPhotoHash, SLAB_SCHEMA_NAME, slabReceiptVersions, type IdentityReceipt } from "./identity-receipt.ts";
@@ -1530,8 +1530,11 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                     return finish({ ...invalid, summary: "The grading label check could not be validated.", eligibleForComparison: false },
                         undefined, "invalid-response", "condition");
                 }
-                const result = await reconcile(prepareSlabReading(reading, views), photos, views);
-                const proof = photographicProof(result, reading), rejected = proof || photosDisagree(result);
+                const read = prepareSlabReading(reading, views);
+                const listed = criteria.finish !== "any" && criteria.number && !read.observations.some(item => item.field === "finish" && item.source === "photo" && same("finish", item.value, criteria.finish))
+                    ? await dependencies.finishPrinting(criteria.name, criteria.number, signal, criteria.set).catch(() => { signal?.throwIfAborted(); return undefined; }) : undefined;
+                const labelled = slabAsLabelled(read, views, criteria, listed?.exclusiveFinish), result = await reconcile(labelled, photos, views);
+                const proof = photographicProof(result, labelled === read ? reading : labelled), rejected = proof || photosDisagree(result);
                 checkSlab(result, status, resolvedCriteria, views);
                 identityTriage = rejected || !result.slabLabel ? "rejected" : "plausible";
                 if (rejected) result.eligibleForComparison = false;
