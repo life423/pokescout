@@ -62,6 +62,11 @@ async function describe(pool: sql.ConnectionPool): Promise<Table[]> {
     }
     return [...tables.values()];
 }
+/** The tables both databases have. Tables added on this computer, in any schema, are never copied, tracked or changed. */
+async function shared(live: sql.ConnectionPool, local: sql.ConnectionPool): Promise<Table[]> {
+    const there = new Set((await describe(live)).map(table => table.name));
+    return (await describe(local)).filter(table => there.has(table.name));
+}
 const names = (table: Table) => table.columns.map(c => `[${c.name}]`).join(",");
 const staging = (table: Table) => `refresh.[${table.name}]`;
 const photoRows = (table: Table) => table.name === "media.photo_files" || table.name === "training.card_photos" ? " AND blob_path IS NOT NULL" : "";
@@ -172,7 +177,7 @@ const finished = (local: sql.ConnectionPool, version: string | null) => local.re
 export async function track(live: sql.ConnectionPool, local: sql.ConnectionPool) {
     await live.request().batch(`IF NOT EXISTS (SELECT 1 FROM sys.change_tracking_databases WHERE database_id=DB_ID())
         ALTER DATABASE CURRENT SET CHANGE_TRACKING = ON (CHANGE_RETENTION = 14 DAYS, AUTO_CLEANUP = ON)`);
-    for (const { name } of await describe(local)) await live.request().batch(`IF NOT EXISTS (SELECT 1 FROM sys.change_tracking_tables WHERE object_id=OBJECT_ID('${name}'))
+    for (const { name } of await shared(live, local)) await live.request().batch(`IF NOT EXISTS (SELECT 1 FROM sys.change_tracking_tables WHERE object_id=OBJECT_ID('${name}'))
         ALTER TABLE ${name} ENABLE CHANGE_TRACKING`);
 }
 
@@ -189,7 +194,7 @@ export async function sync(live: sql.ConnectionPool, local: sql.ConnectionPool, 
     if (here!.version === null || here!.layout !== there!.layout || BigInt(here!.version) > BigInt(there!.version)) return { ...await refresh(live, local, files, options), full: true };
     await takeTurn(local);
     await keepListings(local);
-    const tables = await describe(local), changed = new Set<string>();
+    const tables = await shared(live, local), changed = new Set<string>();
     const { recordset: listed } = await live.request().input("tables", sql.NVarChar(sql.MAX), JSON.stringify(tables.map(t => t.name))).query<{ name: string; oldest: string | null }>(
         "SELECT value name, CONVERT(varchar(20),CHANGE_TRACKING_MIN_VALID_VERSION(OBJECT_ID(value))) oldest FROM OPENJSON(@tables)");
     let rows = 0;
@@ -244,7 +249,7 @@ export async function refresh(live: sql.ConnectionPool, local: sql.ConnectionPoo
     await local.request().batch(`IF OBJECT_ID('refresh.loaded_files') IS NULL CREATE TABLE refresh.loaded_files (path varchar(120) PRIMARY KEY);
         IF OBJECT_ID('refresh.runs') IS NULL CREATE TABLE refresh.runs (finished_at datetime2(0) NOT NULL DEFAULT SYSUTCDATETIME());
         IF COL_LENGTH('refresh.runs','version') IS NULL ALTER TABLE refresh.runs ADD version bigint NULL;`);
-    const tables = await describe(local);
+    const tables = await shared(live, local);
     for (const table of tables) {
         await local.request().query(emptyStaging(table));
         const count = GROWING.has(table.name) ? await readNew(live, local, table) : await readAll(live, local, table);
@@ -269,7 +274,7 @@ const contents = (table: Table) => table.columns.filter(c => c.name !== HASHED_P
 /** Every live row must be here with the same contents. Growing tables compare the live rows older than an hour. */
 export async function check(live: sql.ConnectionPool, local: sql.ConnectionPool) {
     const before = new Date(Date.now() - OVERLAP_MS).toISOString().slice(0, -1), results = [];
-    for (const table of await describe(local)) {
+    for (const table of await shared(live, local)) {
         if (!GROWING.has(table.name)) {
             const rows = await readAll(live, local, table);
             const { recordset: [{ different }] } = await local.request().query(`SELECT COUNT(*) different FROM (SELECT ${names(table)} FROM ${staging(table)} EXCEPT SELECT ${names(table)} FROM ${table.name}) d; DROP TABLE ${staging(table)};`);
@@ -291,7 +296,7 @@ export async function check(live: sql.ConnectionPool, local: sql.ConnectionPool)
 export async function behind(live: sql.ConnectionPool, local: sql.ConnectionPool) {
     const newest = "SELECT MAX(version) version FROM dbo.schema_version", counts: { table: string; rows: number }[] = [];
     const [there, here] = [(await live.request().query(newest)).recordset[0].version, (await local.request().query(newest)).recordset[0].version];
-    for (const table of await describe(local)) {
+    for (const table of await shared(live, local)) {
         if (GROWING.has(table.name)) {
             const { recordset: [last] } = await local.request().query<{ at: string | null }>(`SELECT CONVERT(varchar(40),MAX(recorded_at),126) at FROM ${table.name}`);
             const { recordset: [{ rows }] } = await live.request().input("from", sql.VarChar(40), last?.at ?? "2000-01-01")
