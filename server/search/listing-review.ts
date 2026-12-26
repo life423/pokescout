@@ -1163,7 +1163,8 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                     cataloged = Boolean(card && same("set", criteria.set, card.set) && ONE_FOIL.test(`${card.name} ${card.number}`) && card.finishes.includes(wanted) && !card.finishes.includes(read));
                     if (!cataloged && (!url || !soldInBothFoils(card))) return reading;
                     const seen = cataloged ? wanted : await dependencies.foil(url!, signal);
-                    if (seen === null && firstLook) {
+                    // One of the two foils was read, so no foil anywhere settles nothing between them.
+                    if ((seen === null || seen === "non-holo") && firstLook) {
                         console.info("foil-area-open", { searchId, listingId, read, wanted });
                         return { ...reading, observations: reading.observations.filter(item => item.field !== "finish" || item.source !== "photo"), unreadableFields: [...new Set([...reading.unreadableFields ?? [], "finish" as const])] };
                     }

@@ -14,7 +14,7 @@ import { withProviderContext } from "../lib/provider-context.ts";
 import { lookupFinishPrinting } from "./catalog/catalog.ts";
 import { cautiousAssessment, hiddenInHolder, showsNoSingleCard } from "./cautious-grade.ts";
 import { cornersHidden, withoutCorners } from "./cropped-photos.ts";
-import { type FoilFinish, foilFinish, isFoilFinish, soldInBothFoils } from "./foil-area.ts";
+import { foilFinish, isFoilFinish, type SeenFinish, soldInBothFoils, soldPlainToo } from "./foil-area.ts";
 import { observedCrease, recommendable } from "./listing-condition.ts";
 import { loadListingImages } from "./listing-images.ts";
 import { printedNumber } from "./printed-number.ts";
@@ -278,13 +278,16 @@ export function createStrongGrader(overrides: Partial<typeof live> = {}, everyPh
                 if (assumed && !numbers.length && !enlarged?.length) return ungraded("number-unread");
                 if (!agrees && printed) return await deps.save(searchId, saved.criteria, anotherCard(saved.review, "number", printed, `The number printed on this card is ${printed}.`));
             }
-            // The same card is often sold as a holo and as a reverse holo, and the full check can mix them up.
+            // The same card is often sold as a holo and as a reverse holo, or as an ordinary card and a reverse holo, and the full check can mix them up.
             const finish = saved.criteria.finish;
             if (wanted && isFoilFinish(finish)) {
-                let seen: FoilFinish | null = null;
+                let seen: SeenFinish | null = null;
                 try {
-                    if (soldInBothFoils(await deps.printing(saved.criteria.name, wanted, signal))) for (const url of frontUrls(saved.review, "finish", photos).slice(0, FOIL_PHOTOS)) {
+                    const card = await deps.printing(saved.criteria.name, wanted, signal), plainToo = soldPlainToo(card, finish);
+                    if (soldInBothFoils(card) || plainToo) for (const url of frontUrls(saved.review, "finish", photos).slice(0, FOIL_PHOTOS)) {
                         seen = await charged(searchId, listingId, () => deps.foil(url, signal));
+                        // A card never sold without foil is not an ordinary one, however dull its photo.
+                        if (seen === "non-holo" && !plainToo) seen = null;
                         if (seen) break;
                     }
                 } catch (error) {
@@ -295,7 +298,7 @@ export function createStrongGrader(overrides: Partial<typeof live> = {}, everyPh
                 }
                 console.info("strong-grade-foil", { searchId, listingId, wanted: finish, seen });
                 if (seen && seen !== finish) return await deps.save(searchId, saved.criteria, anotherCard(saved.review, "finish", seen,
-                    seen === "holo" ? "Holo: the foil is in the artwork." : "Reverse holo: the foil is around the artwork."));
+                    seen === "holo" ? "Holo: the foil is in the artwork." : seen === "non-holo" ? "Non-holo: this card shows no foil." : "Reverse holo: the foil is around the artwork."));
             }
             const strong = assessment && { ...withStrongGrade(saved.review, saved.criteria, assessment, photos), strongGradePhotos: [...photos] };
             // A grade and condition that contradict each other are no grade.
