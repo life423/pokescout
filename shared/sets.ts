@@ -89,12 +89,6 @@ export function knownExpansionName(value: string): string | undefined {
     return expansionNames.get(plainText(value).replace(/^pokemon /, "").replace(/\b(sun|sword) and (moon|shield)\b/, "$1 $2"));
 }
 
-/** Whether a card's only foil version is its reverse holo, with the foil in the artwork where other sets put a holo's. That is FireRed & LeafGreen
- * from 18 to 103, except 32: "holo" in a photo note or a seller's words means the reverse holo there. */
-export function reverseIsOnlyFoil(set: string, number: number | null | undefined): boolean {
-    return setKey(set) === "firered leafgreen" && number != null && number >= 18 && number <= 103 && number !== 32;
-}
-
 /** Whether a catalog set is from the XY era (2013) or later. A set it can't place counts as older. */
 export function isModernSet(name: string): boolean {
     const set = name.trim();
@@ -285,4 +279,20 @@ export function namesAnotherExpansion(note: string, set: string): boolean {
     return note.split(/[.,;]/).filter(part => !/\b(?:no|not|without)\b/i.test(part))
         .some(part => (plainText(part).match(EXPANSION_NAME) ?? []).some(name => !(own.match(EXPANSION_NAME) ?? [own]).includes(name)
             && plainText(catalogSetName(name)) !== own));
+}
+
+// The EX sets, 2003 to 2007. Their reverse holos have the foil in the artwork, and from Team Rocket Returns on also the set's name printed there.
+const EX_SETS = ["Ruby & Sapphire", "Sandstorm", "Dragon", "Team Magma vs Team Aqua", "Hidden Legends", "FireRed & LeafGreen"].map(setKey);
+const STAMPED_REVERSES = ["Team Rocket Returns", "Deoxys", "Emerald", "Unseen Forces", "Delta Species", "Legend Maker", "Holon Phantoms", "Crystal Guardians", "Dragon Frontiers", "Power Keepers"].map(setKey);
+export const stampsItsReverses = (set: string): boolean => STAMPED_REVERSES.includes(setKey(set));
+/** Whether a reverse holo of this set has its foil in the artwork, where other sets put a holo's. */
+export const foilsArtworkOfReverses = (set: string): boolean => EX_SETS.includes(setKey(set)) || stampsItsReverses(set);
+/** Whether a note about a stamp names only the set, which marks the reverse holos of these sets. An event's name beside it is an added stamp. */
+export function namesReverseStamp(note: string, set: string): boolean {
+    return stampsItsReverses(set) && (" " + plainText(note) + " ").includes(" " + setKey(set) + " ") && !/\b(?:pre-?release|staff|winner|league|championships?|promo\w*)\b/i.test(note);
+}
+/** Whether a card's only foil version is its reverse holo, with the foil in the artwork where other sets put a holo's. That is FireRed & LeafGreen
+ * from 18 to 103, except 32: "holo" in a photo note or a seller's words means the reverse holo there. */
+export function reverseIsOnlyFoil(set: string, number: number | null | undefined): boolean {
+    return setKey(set) === "firered leafgreen" && number != null && number >= 18 && number <= 103 && number !== 32;
 }

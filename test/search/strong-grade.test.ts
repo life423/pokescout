@@ -246,19 +246,24 @@ test("an ordinary card that passed as its reverse holo is another card", async (
     assert.deepEqual(await run(true, "reverse-holo", ["reverse-holo"]), [null, true]);
 });
 
-test("foil in the artwork proves a FireRed & LeafGreen reverse holo, and none makes it the ordinary card", async () => {
+test("an older set's own mark tells its reverse holo from the ordinary card and the holo", async () => {
     // Pikachu 74/112, December 26: three of four picks for the reverse holo were ordinary cards.
     const listed = { ...checked(), observations: [{ field: "finish", value: "reverse-holo", source: "photo", photoIndex: 1, evidence: "Foil pattern across card", relation: "supports" }] } as ListingReview;
-    const run = async (foil: boolean | null, number = "74/112") => {
-        const looked: string[] = [], result = await createStrongGrader({ number: async () => number, read: async () => ({ criteria: { ...criteria(), number, set: "FireRed & LeafGreen", finish: "reverse-holo" }, review: { ...listed, resolvedIdentity: listed.resolvedIdentity?.filter(item => !["number", "set"].includes(item.field)) } }), save: async (_id, _criteria, value) => value,
-            images: (async (urls: string[]) => urls.map(url => ({ url, dataUrl: url }))) as never, printing: async () => ({ set: "FireRed & LeafGreen", finishes: ["reverse-holo", "non-holo"] }) as never,
-            foil: async () => { looked.push("foil"); return null; }, plain: async () => { looked.push("plain"); return true; }, artwork: async () => { looked.push("artwork"); return foil; },
+    const run = async (reverse: boolean | null, { number = "74/112", set = "FireRed & LeafGreen", finish = "reverse-holo", finishes = ["reverse-holo", "non-holo"] } = {}) => {
+        const looked: string[] = [], result = await createStrongGrader({ number: async () => number, read: async () => ({ criteria: { ...criteria(), number, set, finish: finish as "holo" }, review: { ...listed, observations: listed.observations.map(item => ({ ...item, value: finish })), resolvedIdentity: listed.resolvedIdentity?.filter(item => !["number", "set"].includes(item.field)) } }), save: async (_id, _criteria, value) => value,
+            images: (async (urls: string[]) => urls.map(url => ({ url, dataUrl: url }))) as never, printing: async () => ({ set, finishes }) as never,
+            foil: async () => { looked.push("foil"); return null; }, plain: async () => { looked.push("plain"); return true; }, mark: async (_url, mark) => { looked.push(mark); return reverse; },
             grade: (async () => ({ status: "graded", card: { name: "Pikachu", number, set: null }, assessment: reading("lightly-played", 6, "moderate") })) as never })(searchId, listed.listingId, signal);
         return [looked[0], result!.identityTriage === "rejected" ? result!.observations[0]!.value : result!.strongGrade === true];
     };
-    assert.deepEqual(await run(false), ["artwork", "non-holo"]);
-    assert.deepEqual(await run(true), ["artwork", true]);
-    assert.deepEqual(await run(null), ["artwork", true], "an unclear photo says nothing against the copy");
+    assert.deepEqual(await run(false), ["symbols", "non-holo"]);
+    assert.deepEqual(await run(true), ["symbols", true]);
+    assert.deepEqual(await run(null), ["symbols", true], "an unclear photo says nothing against the copy");
+    const deoxys = { number: "4/107", set: "Deoxys", finishes: ["holo", "reverse-holo"] };
+    assert.deepEqual(await run(false, deoxys), ["stamp", "holo"]);
+    assert.deepEqual(await run(true, { ...deoxys, finish: "holo" }), ["stamp", "reverse-holo"]);
+    assert.deepEqual(await run(false, { ...deoxys, finish: "holo" }), ["stamp", true]);
+    assert.deepEqual(await run(false, { number: "124/165", set: "Expedition Base Set" }), ["strips", "non-holo"]);
 });
 
 test("a copy whose printed number isn't the searched one is another card, whatever the seller and the first check say", async () => {

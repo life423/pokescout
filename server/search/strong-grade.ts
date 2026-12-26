@@ -14,8 +14,8 @@ import { withProviderContext } from "../lib/provider-context.ts";
 import { lookupFinishPrinting } from "./catalog/catalog.ts";
 import { cautiousAssessment, hiddenInHolder, showsNoSingleCard } from "./cautious-grade.ts";
 import { cornersHidden, withoutCorners } from "./cropped-photos.ts";
-import { type FoilFinish, foilFinish, foilInArtwork, isFoilFinish, plainCard, soldInBothFoils, soldPlainOrReverse } from "./foil-area.ts";
-import { promoNumber, reverseIsOnlyFoil } from "../../shared/sets.ts";
+import { type FoilFinish, foilFinish, isFoilFinish, plainCard, reverseByMark, reverseMark, soldInBothFoils, soldPlainOrReverse } from "./foil-area.ts";
+import { promoNumber } from "../../shared/sets.ts";
 import { observedCrease, recommendable } from "./listing-condition.ts";
 import { loadListingImages } from "./listing-images.ts";
 import { printedNumber } from "./printed-number.ts";
@@ -208,7 +208,7 @@ export async function strongLook(review: ListingReview, searchId: string, signal
     return { photos, status: "graded", numbers, assessment: images && await cornersHidden(images) ? withoutCorners(result.assessment) : result.assessment };
 }
 
-const live = { ...look, number: printedNumber, foil: foilFinish, artwork: foilInArtwork, plain: plainCard, printing: lookupFinishPrinting, read: readReviewContext, save: saveReviewContext };
+const live = { ...look, number: printedNumber, foil: foilFinish, mark: reverseByMark, plain: plainCard, printing: lookupFinishPrinting, read: readReviewContext, save: saveReviewContext };
 /** How many photos of the front are enlarged to read its number. */
 const NUMBER_PHOTOS = 3;
 /** How many photos of the front are looked at to see where its foil is. */
@@ -293,14 +293,16 @@ export function createStrongGrader(overrides: Partial<typeof live> = {}, everyPh
             if (wanted && isFoilFinish(finish)) {
                 let seen: FoilFinish | "non-holo" | null = null;
                 try {
-                    const card = await deps.printing(saved.criteria.name, wanted, signal), artwork = finish === "reverse-holo" && Boolean(card && reverseIsOnlyFoil(card.set, normalizeCardNumber(wanted)?.number)),
-                        plainOrReverse = artwork || finish === "reverse-holo" && soldPlainOrReverse(card);
-                    if (plainOrReverse || soldInBothFoils(card)) for (const url of frontUrls(saved.review, "finish", photos).slice(0, FOIL_PHOTOS)) {
-                        const plain = !plainOrReverse ? null : await charged(searchId, listingId, async () => {
-                            if (!artwork) return deps.plain(url, signal);
-                            const foil = await deps.artwork(url, signal);
-                            return foil === null ? null : !foil;
-                        });
+                    const card = await deps.printing(saved.criteria.name, wanted, signal), plainOrReverse = finish === "reverse-holo" && soldPlainOrReverse(card);
+                    const mark = reverseMark(saved.criteria.set || card?.set || "", normalizeCardNumber(wanted)?.number, card);
+                    if (mark || plainOrReverse || soldInBothFoils(card)) for (const url of frontUrls(saved.review, "finish", photos).slice(0, FOIL_PHOTOS)) {
+                        if (mark) {
+                            const reverse = await charged(searchId, listingId, () => deps.mark(url, mark, signal));
+                            seen = reverse === null ? null : reverse ? "reverse-holo" : finish === "holo" || card?.finishes.includes("holo") ? "holo" : "non-holo";
+                            if (seen) break;
+                            continue;
+                        }
+                        const plain = plainOrReverse ? await charged(searchId, listingId, () => deps.plain(url, signal)) : null;
                         seen = !plainOrReverse ? await charged(searchId, listingId, () => deps.foil(url, signal)) : plain === null ? null : plain ? "non-holo" : "reverse-holo";
                         if (seen) break;
                     }
@@ -312,7 +314,7 @@ export function createStrongGrader(overrides: Partial<typeof live> = {}, everyPh
                 }
                 console.info("strong-grade-foil", { searchId, listingId, wanted: finish, seen });
                 if (seen && seen !== finish) return await deps.save(searchId, saved.criteria, anotherCard(saved.review, "finish", seen,
-                    seen === "holo" ? "Holo: the foil is in the artwork." : seen === "non-holo" ? "Non-holo: this card has no foil." : "Reverse holo: the foil is around the artwork."));
+                    seen === "holo" ? "Holo: this is not the reverse holo." : seen === "non-holo" ? "Non-holo: this card has no foil." : "Reverse holo: this is not the holo."));
             }
             const strong = assessment && { ...withStrongGrade(saved.review, saved.criteria, assessment, photos), strongGradePhotos: [...photos] };
             // A grade and condition that contradict each other are no grade.

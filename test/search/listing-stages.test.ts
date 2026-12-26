@@ -490,7 +490,7 @@ test("a holo read as a reverse holo gets a separate look at its foil before it i
     // Rayquaza ex 97/97, December 25: foil in the artwork and the border of every copy, read as a reverse holo.
     const ex = { name: "Rayquaza ex", number: "97/97", set: "Dragon", title: "Rayquaza ex 97/97 EX Dragon", finishes: ["holo", "non-holo"] };
     assert.deepEqual(await run(null, ex), { looked: false, kept: true });
-    assert.deepEqual(await run(null, { ...ex, finishes: ["holo", "reverse-holo"] }), { looked: true, kept: false });
+    assert.deepEqual(await run(null, { ...ex, finishes: ["holo", "reverse-holo"] }), { looked: false, kept: false }, "both foils of an EX set are in the artwork");
     assert.deepEqual(await run("holo", { printed: "39/165" }), { looked: false, kept: false }, "another card needs no look");
     assert.deepEqual(await run("reverse-holo", { read: "holo", finish: "reverse-holo", title: "Charizard 6/165 Expedition" }), { looked: true, kept: true });
 });
@@ -1143,6 +1143,31 @@ test("a FireRed & LeafGreen common called a holo is its reverse holo", async () 
     assert.equal(await run("Pikachu 74/112 FireRed & LeafGreen", "non-holo"), false);
     assert.equal(await run("Pikachu 74/112 FireRed & LeafGreen", "holo", "non-holo"), false);
     assert.equal(await run("Pikachu 4/112 FireRed & LeafGreen", "holo", "reverse-holo", "4/112"), false, "a rare was sold as a holo too");
+});
+
+test("the set's name in the picture of an EX card is its reverse holo's mark, not an added stamp", async () => {
+    // Pikachu 60/106 Emerald: every reverse holo of ten EX sets carries the set's name, and an added stamp rules a copy out.
+    const name = "Pikachu", number = "60/106";
+    const run = async ({ stamp = "“EX EMERALD” logo stamp at the lower right of the artwork" as string | null, seen = "holo", finish = "reverse-holo" as "reverse-holo" | "non-holo" | "holo", set = "Emerald", finishes = ["reverse-holo", "non-holo"], mark = null as boolean | null } = {}) => {
+        const photo: any = { ...identity(), issues: stamp ? ["special-printing"] : [], unreadableFields: ["set", "year", "grade", "edition"], printingAssessment: { ...originalPrinting(), release: "other", observations: [
+            { feature: "variant-stamp", value: stamp ? "present" : "absent", photoIndices: [1], evidence: stamp ?? "No added stamp." }] },
+            observations: [...[["name", name], ["number", number], ["language", "English"], ["finish", seen], ["grader", "raw"]].map(([field, value]) => ({ field, value, source: "photo", photoIndex: 1, evidence: value })),
+                { field: "set", value: set, source: "title", photoIndex: null, evidence: set }] };
+        const looked: string[] = [], reviewer = createListingReviewer({ ...base, ...analysisCache(() => photo), ...receiptStore(), details: async () => ({ ...details, title: `Pikachu ${number} EX ${set} Holo Stamped`, aspects: {} }),
+            foil: async () => null, mark: async (_url, asked) => { looked.push(asked); return mark; }, finishPrinting: async () => ({ name, number, set, year: 2005, catalogId: "ex9-60", finishes }) as any });
+        const { identityTriage, observations } = await reviewer({ ...input, criteria: parseCardSearch({ name, set, number, finish }) });
+        return [identityTriage, observations.find(item => item.field === "finish" && item.source === "photo")?.value, ...looked];
+    };
+    assert.deepEqual(await run(), ["plausible", "reverse-holo"]);
+    assert.deepEqual(await run({ finish: "holo", finishes: ["holo", "reverse-holo"] }), ["rejected", "reverse-holo"], "it isn't the holo");
+    assert.deepEqual(await run({ finish: "non-holo" }), ["rejected", "reverse-holo"]);
+    assert.equal((await run({ stamp: "“EX EMERALD” and STAFF stamps on the artwork" }))[0], "rejected", "an event's stamp still counts");
+    assert.equal((await run({ stamp: "PRERELEASE stamp on the artwork" }))[0], "rejected");
+    assert.equal((await run({ set: "Hidden Legends" }))[0], "rejected", "a set that doesn't print its name there");
+    // Foil in the artwork, and no word of the stamp.
+    assert.deepEqual(await run({ stamp: null }), ["plausible", "reverse-holo"], "the catalog has no holo of it");
+    assert.deepEqual(await run({ stamp: null, finishes: ["holo", "reverse-holo"], mark: true }), ["plausible", "reverse-holo", "stamp"]);
+    assert.deepEqual(await run({ stamp: null, finishes: ["holo", "reverse-holo"], mark: false }), ["rejected", "holo", "stamp"]);
 });
 
 test("a loose promo stays when its title names the promo set in pieces", async () => {
