@@ -107,8 +107,6 @@ function orderByPrinting(rows: SearchListing[], criteria: CardSearchRequest): Se
 
 /** Copies without a delivery cost are looked up this many at a time. */
 const DELIVERY_GROUP = 4;
-/** How many of them are fully checked at a time. The next lookups are chosen from these, and more are checked once too few are left for a group. */
-const DELIVERY_CHOICE = 16;
 /** Maximum reviews one search can keep in flight. */
 export const SEARCH_REVIEW_WORKERS = 96;
 /** How many full condition checks an ungraded search runs at a time. Each one sends up to ten large photos. More at
@@ -378,14 +376,15 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
             (review.availablePhotoCount ?? 0) >= 2 && (review.awaitingDelivery || plausibleIdentity(review)));
     });
     const checkedForDelivery = new Set<string>();
-    /** The next copies without a delivery cost to fully check, `count` at most. A check costs money and few copies can be
-     * looked up, so only enough are checked to choose the next lookups from. */
-    const takeForDelivery = (count: number) => {
-        if (count <= 0 || !gradesCopies() || reviewLimited) return [];
+    /** The copies without a delivery cost to fully check: every one that could still be a pick. Few can be looked up, and only the check
+     * tells a clean one from the cheaper worn ones. Brock's Ninetales 3/132, December 26: the copy a careful shopper chose cost more
+     * than most, so it was never among the first sixteen checked and never got a lookup. */
+    const takeForDelivery = () => {
+        if (!gradesCopies() || reviewLimited) return [];
         // A copy fully checked in an earlier search starts this one with its card settled, but its wear and price still need the check.
         const rows = awaitingDelivery(all).filter(row => reviews[row.id]!.result!.reviewStage !== "condition" &&
             !checkedForDelivery.has(row.id) && (!selectedCandidates || selectedCandidates.has(row.id)) && !sellerNamesDamage([row.title]) && !irrelevant(row))
-            .sort(byPromise).slice(0, count);
+            .sort(byPromise);
         rows.forEach(row => checkedForDelivery.add(row.id));
         return rows;
     };
@@ -406,7 +405,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
                 return review.awaitingDelivery && !lookedUp.has(row.id) && (!selectedCandidates || selectedCandidates.has(row.id)) && !sellerNamesDamage([row.title]) &&
                     !irrelevant(row) && (!leadersOnly || couldLead(outlook(row), rivals.values())) && confirmedCard(withDelivery(review, { ...terms, shipping: 0, total: terms.price }), criteria);
             }).sort(byPromise);
-            const unchecked = takeForDelivery(!leadersOnly && ready.length < DELIVERY_GROUP ? DELIVERY_CHOICE - ready.length : 0);
+            const unchecked = leadersOnly ? [] : takeForDelivery();
             if (unchecked.length) { await assess(unchecked, true); continue; }
             const next = ready.slice(0, Math.min(DELIVERY_GROUP, limit - metrics.attempted));
             if (!next.length) return;
@@ -553,7 +552,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
                 if (!listing) { listing = nextCondition ? nextLook() : nextCheck(); condition = !nextCondition && !!listing; }
                 // The first copies without a delivery cost are checked while the last grades run.
                 if (!listing && exactCard() && producerDone && !checkedForDelivery.size && (!active || active === grading.size && !identities.length && !conditions.length)) {
-                    const rows = takeForDelivery(DELIVERY_CHOICE);
+                    const rows = takeForDelivery();
                     if (rows.length) { conditions.push(...rows); wake(); continue; }
                 }
                 // Every copy left could only fill up the picks. Enough checked ones are waiting, so they are graded before more are checked.

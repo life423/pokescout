@@ -1791,19 +1791,20 @@ test("a copy fully checked in an earlier search still gets its delivery cost loo
     assert.equal(outcome.evaluation?.evaluatedListingIds.length, 3);
 });
 
-test("only as many copies without a delivery cost are fully checked as the lookups can choose from", async () => {
-    // Mewtwo 10/102, December 24: 74 such copies got a full check for 21 cents and could never be picked, because only 14 can be looked up.
-    const f = harness(Array.from({ length: 70 }, () => card())), criteria = exact(card());
+test("every copy without a delivery cost that could be a pick is checked before the few lookups are given out", async () => {
+    // Brock's Ninetales 3/132, December 26: a clean copy cost more than most, so it was not among the first sixteen checked and got no lookup.
+    const f = harness(Array.from({ length: 40 }, () => card())), criteria = exact(card());
     f.rows.forEach((row, i) => { row.price = row.total = 100 + i; });
-    const lookups = undelivered(f);
-    regraded(f, f.rows.map(() => ["heavily-played", 3]), criteria);
+    const lookups = undelivered(f), clean = f.rows[35]!.id, review = f.services.review;
+    f.services.review = async (...args) => {
+        const value = await review(...args), grade = args[0].id === clean ? 8 : 4;
+        return args[2] === "deep" ? { ...value, conditionAssessment: { ...value.conditionAssessment!, condition: grade === 8 ? "near-mint" : "moderately-played", grade, cgcGrade: grade + 0.5 } } : value;
+    };
+    regraded(f, f.rows.map((_, i) => i === 35 ? ["near-mint", 8] : ["moderately-played", 4]), criteria);
     const outcome = await runDealWorkflow(f.data, criteria, f.services, f.events, new AbortController().signal);
-    // The two further ones were already checked, and might have beaten these.
-    assert.equal(lookups.length, DELIVERY_LOOKUP_CAP + 2);
-    assert.deepEqual([...lookups].sort(), f.rows.slice(0, DELIVERY_LOOKUP_CAP + 2).map(row => row.id).sort(), "the cheapest ones");
-    const checked = new Set(f.calls.filter(call => call.stage === "deep").map(call => call.id));
-    assert.ok(checked.size <= DELIVERY_LOOKUP_CAP + 16, `${checked.size} full checks`);
-    assert.equal(outcome.evaluation!.evaluatedListingIds.length, DELIVERY_LOOKUP_CAP + 2);
+    assert.ok(lookups.indexOf(clean) >= 0 && lookups.indexOf(clean) < 4, `lookup ${lookups.indexOf(clean)}`);
+    assert.ok(lookups.length <= DELIVERY_LOOKUP_CAP + LEADER_LOOKUPS);
+    assert.ok(outcome.evaluation!.evaluatedListingIds.includes(clean));
 });
 
 test("a search whose graded copies all pass the final check doesn't go back", async () => {
@@ -1829,8 +1830,8 @@ test("no delivery is looked up once the money for grades is spent, unless no cop
         const outcome = await runDealWorkflow(f.data, criteria, f.services, f.events, new AbortController().signal);
         assert.equal(outcome.status, "limited");
         // With no money left, no more copies are checked, so only those already checked can be looked up.
-        assert.equal(lookups.length, paid ? 4 : DELIVERY_LOOKUP_CAP + 2);
-        assert.equal(outcome.evaluation!.evaluatedListingIds.length, paid || DELIVERY_LOOKUP_CAP + 2);
+        assert.equal(lookups.length, paid ? 4 : DELIVERY_LOOKUP_CAP + LEADER_LOOKUPS);
+        assert.equal(outcome.evaluation!.evaluatedListingIds.length, paid || DELIVERY_LOOKUP_CAP + LEADER_LOOKUPS);
     }
 });
 
