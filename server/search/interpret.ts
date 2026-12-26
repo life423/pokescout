@@ -51,7 +51,18 @@ function withoutSet(input: string, set: string | null, name: string): string[] {
         .map(text => text.replace(phrase("Mega Evolution"), " , ")).filter(text => contains(joined(text), joined(name)));
     return texts.length ? texts : [input];
 }
-export const mentionsFullArt = (text: string) => contains(text, "full art");
+// Words that describe the artwork or how rare a card is. They choose neither a foil finish nor a printing on their own.
+const ARTWORK = String.raw`full art|alt(?:ernate|ernative)?(?: full)? art|special (?:illustration|art)(?: rare)?|illustration rare|character (?:super )?rare|art rare|hyper rare|rainbow rare|secret rare|gold(?:en)? (?:secret )?rare|sir`;
+/** The request names a card by its artwork, so without a collector number the person picks it from pictures. */
+export const mentionsArtwork = (text: string) => new RegExp(String.raw`\b(?:${ARTWORK})\b`, "i").test(norm(text));
+/** Words that ask for nothing the search doesn't do anyway. Every Unlimited Base Set Pikachu has yellow cheeks. */
+const HARMLESS = new RegExp(String.raw`\b(?:${ARTWORK}|(?:ultra|double|holo|shiny|amazing|common|uncommon) rare|rare holo|ultra|rare|common|uncommon|english(?: language| version)?|any edition|pokemon|tcg|ccg|trading|cards?|game|wotc|wizards of the coast|vintage|modern|chase|original|authentic|genuine|real|single|yellow cheeks?)\b`, "g");
+/** What is left of a requirement the reader couldn't place, once harmless words and those it did place are gone. */
+function unplaced(item: string, input: string, placed: (string | null)[]): string {
+    let rest = ` ${norm(item)} `;
+    for (const value of placed) if (value && contains(input, value)) rest = rest.replaceAll(` ${norm(value)} `, " ");
+    return rest.replace(HARMLESS, " ").replace(/\b(?:a|an|the|and|with|in|holo(?:graphic)?|foil|raw|ungraded|unlimited)\b/g, " ").trim();
+}
 const optionalString = (value: unknown): value is string | null => value === null || typeof value === "string" && value.trim().length > 0 && value.length <= 100;
 const fail = (message: string): never => { throw new SearchInterpretationError(message); };
 function checkPriceText(input: string) {
@@ -189,14 +200,16 @@ export function validateInterpretation(value: unknown, input: string): SearchInt
         ![null, ...rawConditionFilters.filter(value => value !== "any")].includes(r.condition as any) ||
         !Array.isArray(r.unsupported) || r.unsupported.length > 8 || r.unsupported.some(item => typeof item !== "string" || item.length > 100))
         return fail("The interpretation did not preserve your card request. Try the card name with its set or number.");
-    // Full art describes the artwork of a numbered printing. It neither
-    // selects a foil finish nor relaxes any other explicit requirement.
-    const fullArt = mentionsFullArt(input);
-    const unsupported = r.unsupported.some(item => !contains(input, item) ||
-        !/^(?:english|any edition)$/i.test(item.trim()) && !(fullArt && norm(item) === "full art"));
-    if (unsupported || /\b(?:japanese|korean|chinese|german|french|italian|spanish|portuguese|SGC|TAG)\b/i.test(input) ||
+    if (/\b(?:japanese|korean|chinese|german|french|italian|spanish|portuguese|SGC|TAG)\b/i.test(input) ||
         /\b(?:signed|autographed)\b/i.test(input) || /\b(?:graded|slab)\b/i.test(input) && !/\b(?:PSA|CGC|BGS)\b/i.test(input))
         return fail("This search supports one English card and ungraded, PSA, CGC or BGS copies. Please enter supported card details.");
+    // On December 26 "special illustration rare" and "yellow cheeks" each stopped a search for a card that was fully named.
+    const unsupported = r.unsupported.find(item => unplaced(item, input, [r.name, r.set, r.number]));
+    if (unsupported !== undefined) {
+        console.warn("card-request-unsupported", { words: unsupported });
+        return fail(contains(input, unsupported) ? `Find can't search by "${unsupported.trim()}". Take that out and search again.`
+            : "The interpretation did not preserve your card request. Try the card name with its set or number.");
+    }
     // Field evidence is checked locally; model memory cannot become a card identity.
     if (r.set && !contains(input, r.set)) return fail("We couldn't match that set. Check its spelling, or leave it out and pick the set after.");
     if (r.year !== requestedYear(input)) return fail("The interpretation changed the requested release year.");
