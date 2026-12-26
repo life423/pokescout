@@ -2,8 +2,9 @@ import sharp from "sharp";
 import type { ConditionAssessment } from "../../shared/listing-review.ts";
 
 // Some sellers post flatbed scans cut inside the card, so its printed border runs off all four sides. No corner or outer
-// edge can be seen, yet the grader calls them clean. This finds those photos from their pixels, for the yellow fronts and
-// blue backs of older English cards. Rounded corners or any background around the card show other colors in the corners.
+// edge can be seen, yet the grader calls them clean. This finds those photos from their pixels: the blue back of an English
+// card, and a front with a yellow border or with art up to its edge. Rounded corners or any background around the card show
+// other colors in the corners. A plain silver border can't be told from a plain background, so those fronts are left alone.
 
 type Face = "front" | "back";
 const isYellow = (r: number, g: number, b: number) => r >= 140 && g >= 105 && r - b > 50 && g - b > 30 && r >= g - 12;
@@ -21,15 +22,28 @@ async function borderToTheEdge(dataUrl: string): Promise<Face | null> {
         const share = (matches: typeof isBlue, left: number, top: number, wide: number, tall: number) => {
             let count = 0;
             for (let y = top; y < top + tall; y++) for (let x = left; x < left + wide; x++) {
-                const at = (y * width + x) * 3;
-                if (matches(data[at]!, data[at + 1]!, data[at + 2]!)) count++;
+                const start = (y * width + x) * 3;
+                if (matches(data[start]!, data[start + 1]!, data[start + 2]!)) count++;
             }
             return count / (wide * tall);
         };
         const fills = (matches: typeof isBlue) =>
             [[0, 0, width, strip], [0, height - strip, width, strip], [0, 0, strip, height], [width - strip, 0, strip, height]].every(([x, y, w, h]) => share(matches, x!, y!, w!, h!) >= 0.9) &&
             [0, width - corner].every(x => [0, height - corner].every(y => share(matches, x, y, corner, corner) >= 0.95));
-        return fills(isYellow) ? "front" : fills(isBlue) ? "back" : null;
+        if (fills(isYellow)) return "front";
+        if (fills(isBlue)) return "back";
+        // Art up to the edge: the colors change along every side, and the four corners don't share one, as they do when a
+        // background shows around the card or behind its rounded corners.
+        const at = (x: number, y: number) => [0, 1, 2].map(channel => data[(y * width + x) * 3 + channel]!);
+        const distance = (a: number[], b: number[]) => Math.hypot(...a.map((value, channel) => value - b[channel]!));
+        const area = (left: number, top: number, wide: number, tall: number) => Array.from({ length: wide * tall }, (_, i) => at(left + i % wide, top + Math.floor(i / wide)));
+        const plain = (pixels: number[][]) => {
+            const middle = [0, 1, 2].map(channel => pixels.map(pixel => pixel[channel]!).sort((a, b) => a - b)[pixels.length >> 1]!);
+            return pixels.filter(pixel => distance(pixel, middle) < 36).length / pixels.length >= 0.7;
+        };
+        const tips = [0, width - 3].flatMap(x => [0, height - 3].map(y => area(x, y, 3, 3))).map(pixels => [0, 1, 2].map(channel => pixels.reduce((sum, pixel) => sum + pixel[channel]!, 0) / pixels.length));
+        return tips.some(a => tips.some(b => distance(a, b) >= 40)) &&
+            ![area(0, 0, width, strip), area(0, height - strip, width, strip), area(0, 0, strip, height), area(width - strip, 0, strip, height)].some(plain) ? "front" : null;
     } catch { return null; }
 }
 
