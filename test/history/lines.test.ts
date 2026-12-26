@@ -61,9 +61,12 @@ test("a search for any condition shares a line with its card's newest price out 
 });
 
 test("the same auction search run again is one line, showing the newest, and joins nothing else", () => {
-    const auctions = (n: number, detail: string, hours: number): HistoryEntry => ({ ...find(n, detail, hours, "Mew ex"), result: { kind: "auctions", auctions: 0, windowHours: 12 } }), mew = "151 · 232/091";
+    const auctions = (n: number, detail: string, hours: number, windowHours = 12): HistoryEntry => ({ ...find(n, detail, hours, "Mew ex"), result: { kind: "auctions", auctions: 0, windowHours } }), mew = "151 · 232/091";
     const joined = lines([value(1, `${mew} · Near Mint`, 1, "Mew ex"), auctions(2, mew, 2), auctions(3, mew, 3), find(4, mew, 4, "Mew ex"), auctions(5, `${mew} · PSA 10`, 5)]);
     assert.deepEqual(joined.map(line => line.ids?.map(id => Number(id.slice(-4))) ?? [Number(line.id.slice(-4))]), [[1, 4], [2, 3], [5]]);
+    // How many hours ahead it looked is on the line, so a line never stands for a search with another window.
+    const windows = lines([auctions(1, mew, 1), auctions(2, mew, 2), auctions(3, mew, 3, 10)]);
+    assert.deepEqual(windows.map(({ ids, id, result }) => [ids ?? [id], result.kind === "auctions" && result.windowHours]), [[[uuid(1), uuid(2)], 12], [[uuid(3)], 10]]);
 });
 
 const copy = (n: number): PastCopy => ({ itemId: `v1|${n}|0`, title: `Copy ${n}`, url: `https://www.ebay.com/itm/${n}`, imageUrl: null, condition: "near-mint", psa: 8, cgc: 8, slab: null, totalCents: 68_900 });
