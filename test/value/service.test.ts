@@ -920,6 +920,7 @@ test("older sales load a step at a time, and older or unstated ones are listed w
     const set = last.sales.filter(sale => sale.counted), other = last.sales.filter(sale => last.otherSaleIds!.includes(sale.id));
     assert.equal(set.every(sale => sale.condition === "NM" && sale.soldOn >= "2026-11-18"), true);
     assert.equal(set.length + other.length, OLDER.most * 0.9);
+});
 
 test("the last name tried keeps the card's form", () => {
     assert.equal(catalogQueries({ name: "Charizard VMAX shiny gold" }).at(-1)!.name, "Charizard VMAX");
