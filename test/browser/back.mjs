@@ -227,11 +227,12 @@ test("Back from a saved grade returns to the same place in My grades, and its fo
     const origin = server.resolvedUrls.local[0], page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, reducedMotion: "reduce" });
     page.setDefaultTimeout(5000);
     const grades = Array.from({ length: 30 }, (_, index) => ({ ...saved, id: `g${index}`, card: { ...saved.card, name: index % 2 ? "Poliwag" : "Growlithe", number: `${index}/102` } }));
-    await page.route("**/*", route => {
+    let slow;
+    await page.route("**/*", async route => {
         const url = new URL(route.request().url());
         if (url.origin !== new URL(origin).origin) return route.abort();
         if (url.pathname === "/") return route.fulfill({ contentType: "text/html", body: '<meta name="viewport" content="width=device-width,initial-scale=1"><main id="root"></main>' });
-        if (url.pathname === "/api/my-grades") return route.fulfill({ json: grades });
+        if (url.pathname === "/api/my-grades") { await slow; return route.fulfill({ json: grades }).catch(() => {}); }
         if (url.pathname.startsWith("/api/my-grades/")) return route.fulfill({ json: { ...saved, confidence: "medium", areas: [], summary: "Edge wear.", costUsd: null, savedToGrades: true, savedForTraining: true } });
         if (url.pathname.startsWith("/api/value")) return route.fulfill({ status: 503, json: { error: "Not in this test." } });
         if (url.pathname.startsWith("/api/")) return route.fulfill({ json: { gradesLeft: 2, unlimited: true } });
@@ -254,9 +255,12 @@ test("Back from a saved grade returns to the same place in My grades, and its fo
     await rows.last().click();
     await page.getByText("Why this grade", { exact: true }).waitFor();
     assert.equal(await page.evaluate(() => scrollY), 0, "the grade opens at its top");
+    // The list is there at once, however long the newest one takes.
+    let arrive; slow = new Promise(resolve => { arrive = resolve; });
     await page.goBack();
-    await rows.last().waitFor();
+    await rows.last().waitFor({ timeout: 1500 });
     assert.equal(await search.inputValue(), "poliwag");
+    arrive(); slow = undefined;
     await page.waitForFunction(top => Math.abs(scrollY - top) < 2, before);
     await page.waitForTimeout(300);
     assert.ok(Math.abs(await page.evaluate(() => scrollY) - before) < 2, "it stays there");

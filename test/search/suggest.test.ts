@@ -6,7 +6,7 @@ import express from "express";
 import type { CardPrinting } from "../../shared/card-sets.ts";
 import type { SetInfo } from "../../server/search/catalog/card-sets.ts";
 import { cardSearchRoutes } from "../../server/search/routes.ts";
-import { createSetCards, createSetContents, createSuggestions } from "../../server/search/catalog/suggest.ts";
+import { createCardNames, createSetCards, createSetContents, createSuggestions } from "../../server/search/catalog/suggest.ts";
 
 const SETS: SetInfo[] = [{ id: "base1", name: "Base Set", year: 1999, cardCount: { official: 102, total: 102 } }, { id: "base4", name: "Base Set 2", year: 2000, cardCount: { official: 130, total: 130 } },
     { id: "ecard1", name: "Expedition Base Set", year: 2002, cardCount: { official: 165, total: 165 } }, { id: "ecard2", name: "Aquapolis", year: 2003, cardCount: { official: 147, total: 186 } }];
@@ -14,34 +14,47 @@ const sets = async () => new Map(SETS.map(set => [set.id, set]));
 const printing = (name: string, set: string, number: string, exact = true): CardPrinting => ({ id: `${set}-${number}`, name, set, year: 2000, number, image: `https://assets.tcgdex.net/${set}-${number}`, exact });
 const contents = async (set: SetInfo) => ["1", "2", "3", "4"].map(number => printing("Card", set.name, number));
 const printings = async ({ name }: { name?: unknown }) => [printing(String(name), "Base Set", "4/102"), printing(`Dark ${String(name)}`, "Team Rocket", "4/82", false), printing(String(name), "Base Set 2", "4/130")];
+const cardNames = async () => [];
 const slowly = () => new Promise<never>((_, reject) => { setTimeout(reject, 200); });
 
 test("half a set's name offers that set, with its size and three of its cards", async () => {
-    const { suggestions, partial } = await createSuggestions({ sets, contents, printings })({ q: "aquap" });
+    const { suggestions, partial } = await createSuggestions({ sets, contents, printings, cardNames })({ q: "aquap" });
     assert.equal(partial, undefined);
     assert.deepEqual(suggestions[0], { kind: "set", name: "Aquapolis", value: "Aquapolis", detail: "Set · 2003 · 186 cards", images: ["1", "2", "3"].map(number => `https://assets.tcgdex.net/Aquapolis-${number}`) });
 });
 
 test("the set that starts with the word comes before one that only holds it", async () => {
-    const { suggestions } = await createSuggestions({ sets, contents, printings })({ q: "base" });
+    const { suggestions } = await createSuggestions({ sets, contents, printings, cardNames })({ q: "base" });
     assert.deepEqual(suggestions.filter(item => item.kind === "set").map(item => item.name), ["Base Set", "Base Set 2", "Expedition Base Set"]);
 });
 
 test("half a Pokémon's name offers the one collectors look for first, counted by the sets it is really in", async () => {
-    const { suggestions } = await createSuggestions({ sets, contents, printings })({ q: "char" });
+    const { suggestions } = await createSuggestions({ sets, contents, printings, cardNames })({ q: "char" });
     assert.deepEqual({ ...suggestions[0], images: suggestions[0]!.images.length }, { kind: "card", name: "Charizard", value: "Charizard", detail: "In 2 sets", images: 1 });
     assert.ok(suggestions.some(item => /\d/.test(item.value) && item.images[0]?.startsWith("/favorites/")), "well-known cards come with their own picture");
 });
 
 test("a slow or broken catalog costs pictures, never the names", async () => {
-    const slow = await createSuggestions({ sets, contents: slowly, printings: slowly, wait: 20 })({ q: "aquap" });
+    const slow = await createSuggestions({ sets, contents: slowly, printings: slowly, cardNames: slowly, wait: 20 })({ q: "aquap" });
     assert.deepEqual([slow.partial, slow.suggestions[0]?.name, slow.suggestions[0]?.images], [true, "Aquapolis", []]);
-    const down = await createSuggestions({ sets: async () => { throw new Error("offline"); }, contents, printings })({ q: "blast" });
+    const down = await createSuggestions({ sets: async () => { throw new Error("offline"); }, contents, printings, cardNames })({ q: "blast" });
     assert.deepEqual([down.partial, down.suggestions[0]?.name], [true, "Blastoise"]);
 });
 
+test("names of more than one word are offered, however their apostrophe is typed, with one lookup for each finished word", async () => {
+    const asked: string[] = [], saved = new Map<string, unknown>(), card = (id: string, name: string) => ({ id, localId: id.split("-")[1], name, image: `https://assets.tcgdex.net/en/base/${id.replace("-", "/")}` });
+    const names = createCardNames({ read: async key => saved.get(key) ?? null, write: async (key, value) => { saved.set(key, value); }, fetch: async url => { const word = new URL(url).searchParams.get("name")!; asked.push(word);
+        return [card("base1-4", "Dark Charizard"), card("base4-4", "Dark Charizard"), card("base1-9", "Dark Charmeleon"), card("A1-1", "Dark Charjabug"), card("base1-7", "Rocket’s Mewtwo"), card("base4-7", "Rocket's Mewtwo"), card("base1-8", "Farfetch'd"), card("base4-8", "Galarian Farfetch'd"), card("base1-3", "Research (Dark Char)")].filter(({ name }) => name.toLowerCase().includes(word)); } }, sets);
+    const suggest = createSuggestions({ sets, contents, printings, cardNames: names }), found = async (q: string) => (await suggest({ q })).suggestions.filter(item => !/\d\/\d/.test(item.value)).map(item => [item.name, item.detail]);
+    assert.deepEqual(await found("dark char"), [["Dark Charizard", "In 2 sets"], ["Dark Charmeleon", "In 1 set"]]);
+    assert.deepEqual(await found("dark charm"), [["Dark Charmeleon", "In 1 set"]]);
+    assert.deepEqual(asked, ["dark"]);
+    for (const typed of ["rockets mew", "Rocket's mew", "rocket’s mewtwo"]) assert.deepEqual(await found(typed), [["Rocket's Mewtwo", "In 2 sets"]]);
+    assert.ok((await found("farfetchd")).some(([name]) => name === "Galarian Farfetch'd"));
+});
+
 test("one letter asks for nothing", async () => {
-    assert.deepEqual(await createSuggestions({ sets: slowly, contents, printings })({ q: "a" }), { suggestions: [] });
+    assert.deepEqual(await createSuggestions({ sets: slowly, contents, printings, cardNames })({ q: "a" }), { suggestions: [] });
 });
 
 test("a set's rarest cards lead, then the rest by number, and it is read once", async () => {

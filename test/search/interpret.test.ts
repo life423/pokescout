@@ -67,6 +67,30 @@ test("numbered full-art requests keep their exact identity and other constraints
     assert.equal(plan.choices[0].number, "113/114");
     assert.throws(() => validateInterpretation(reading({ ...card, number: "112/114", unsupported: ["full art"] }), text), /collector number/);
 });
+test("words about rarity, artwork or yellow cheeks don't stop a search for a named card", async () => {
+    // Both searches on December 26 ended with "This search supports one English card".
+    const charizard = { name: "Charizard ex", number: "199/165", set: "Scarlet & Violet 151" }, pikachu = { name: "Pikachu", number: "58/102", set: "Base Set", year: 1999, edition: "unlimited" };
+    for (const [text, card, unsupported] of [
+        ["Charizard ex 199/165 Scarlet & Violet 151 special illustration rare English ungraded", charizard, ["special illustration rare", "English"]],
+        ["Charizard ex 199/165 Scarlet & Violet 151 special illustration rare English ungraded", charizard, ["special illustration rare English"]],
+        ["Charizard ex 199/165 Scarlet & Violet 151 SIR ungraded", charizard, ["SIR"]],
+        ["1999 Base Set Unlimited Pikachu 58/102 yellow cheeks ungraded", pikachu, ["yellow cheeks"]],
+        ["1999 Base Set Unlimited Pikachu 58/102 yellow cheeks ungraded", pikachu, ["Pikachu yellow cheeks"]],
+    ] as const) {
+        const found = validateInterpretation(reading({ ...card, grader: "raw", unsupported }), text);
+        assert.equal(found.criteria.number, card.number, text);
+        assert.equal(found.criteria.set, card.set);
+    }
+    for (const words of ["red cheeks", "signed", "misprint", "lot of 5"])
+        assert.throws(() => validateInterpretation(reading({ ...pikachu, unsupported: [words] }), "1999 Base Set Unlimited Pikachu 58/102 " + words),
+            words === "signed" ? /supports one English card/ : new RegExp(`Find can't search by "${words}"`));
+    assert.throws(() => validateInterpretation(reading({ ...pikachu, unsupported: ["free shipping"] }), "1999 Base Set Unlimited Pikachu 58/102"), /did not preserve/);
+    // Without a collector number the artwork is picked from pictures.
+    const choose = createSearchPlanner({ interpret: createSearchInterpreter({ interpret: async () => reading({ name: "Charizard ex", unsupported: ["special illustration rare"] }) }),
+        catalog: async () => ({ status: "matched", truncated: false, candidates: [{ catalogId: "sv03.5-199", name: "Charizard ex",
+            set: "151", number: "199/165", finishes: ["holo"], year: 2023, sourceUrl: "https://api.tcgdex.net/v2/en/cards/sv03.5-199" }] }), photoEditions: async cards => cards });
+    assert.equal((await choose({ input: "Charizard ex special illustration rare" })).requiresReview, true);
+});
 test("compound printed names retain their complete form through interpretation", async () => {
     for (const input of ["Charizard ex", "Dark Charizard", "Blaine's Charizard", "Mr. Mime", "Shining Magikarp", "Alolan Vulpix"]) {
         let calls = 0;

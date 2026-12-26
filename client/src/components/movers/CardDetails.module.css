@@ -93,7 +93,7 @@
     .stats { display: none; }
     .actions { flex-wrap: nowrap; }
     .segment { align-self: stretch; }
-    .segment button { flex: 1; min-height: 36px; }
+    .segment button { flex: 1; min-height: var(--tap); }
     .plot { height: 120px; margin-left: 40px; }
     .dates { margin-left: 40px; }
 }

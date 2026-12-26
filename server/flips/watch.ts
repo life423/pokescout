@@ -6,7 +6,7 @@ import type { ConditionCode } from "../../shared/photo-grade.ts";
 import { NEW_QUERY } from "../../shared/flips.ts";
 import { LISTINGS_SHOWN_MS } from "../../shared/history.ts";
 import { auctionStop } from "../auctions/stops.ts";
-import { EbayError } from "../ebay/api.ts";
+import { listingEnded } from "../ebay/api.ts";
 import { nextEbayReset } from "../ebay/daily-budget.ts";
 import { quotedShipping } from "../ebay/listings.ts";
 import { browseSearchAllowance } from "../ebay/search-budget.ts";
@@ -112,13 +112,6 @@ const LIVE: WatchDependencies = {
     used: searchId => withProviderContext({ searchId }, async () => (await browseSearchAllowance())?.used ?? 0),
 };
 
-/** The listing is gone, as opposed to a read that failed and may work next time. */
-function ended(error: unknown): boolean {
-    for (let current = error, depth = 0; current instanceof Error && depth < 10; current = current.cause, depth++)
-        if (current instanceof EbayError) return current.status === 404 || current.status === 410;
-    return false;
-}
-
 export type WatchResult = "checked" | "waiting";
 
 /** One look at the newest listings. Saves what it found, and what it spent even when it fails. */
@@ -171,7 +164,7 @@ export async function checkNewListings(signal?: AbortSignal, dependencies: Parti
                 signal?.throwIfAborted();
                 // One listing that ended is only that listing; a spent budget ends the check.
                 if (auctionStop(error)) throw error;
-                if (!ended(error)) retry(key, error);
+                if (!listingEnded(error)) retry(key, error);
                 return null;
             });
             if (unsettled.has(key)) return [];
@@ -190,7 +183,7 @@ export async function checkNewListings(signal?: AbortSignal, dependencies: Parti
         let finds: Find[] = [], finished = true, photoChecks = 0;
         const looked = new Set<string>(), read = new Set<string>(), prices = new Map<string, number>();
         const settle = (error: unknown, key: string): never => {
-            if (ended(error)) { looked.add(key); failed.add(key); } else retry(key, error);
+            if (listingEnded(error)) { looked.add(key); failed.add(key); } else retry(key, error);
             throw error;
         };
         if (searched.length) {

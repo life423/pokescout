@@ -10,6 +10,7 @@ import { SizeIcon } from "../common/SizeIcon.tsx";
 import { foldPanel, readPanel } from "./fold-panel.ts";
 import { InspectionLens } from "./InspectionLens.tsx";
 import { CardsToBeat } from "./CardsToBeat.tsx";
+import { SearchClock } from "./SearchClock.tsx";
 import styles from "./SearchProgress.module.css";
 
 export type { SearchStage, CheckedPhoto };
@@ -87,7 +88,8 @@ function useLensPhoto(photos: CheckedPhoto[]) {
 /** hasPicks: copies that passed are already shown below; nothing is called a deal until every listing is checked.
  * On a phone the panel is compact and follows from the start; it can be minimized into a slim bar for the rest of the search. The card under review and
  * Cards to beat come after it there and scroll with the page. */
-export function SearchProgress({ graded, stage, found, planned, identified, matched, assessed, photos, listings, spots, hasPicks = false, onStop, onOpen }: {
+export function SearchProgress({ graded, stage, found, planned, identified, matched, assessed, photos, listings, spots, hasPicks = false, startedAt = null, onStop, onOpen }: {
+    /** When this page started the search. */ startedAt?: number | null;
     graded: boolean; stage: SearchStage; found: number; planned: number; identified: number; matched: number; assessed: number; photos: CheckedPhoto[];
     listings: PricedListing[]; spots: Spot[]; hasPicks?: boolean; onStop: () => void; onOpen?: (id: string) => void;
 }) {
@@ -174,13 +176,14 @@ export function SearchProgress({ graded, stage, found, planned, identified, matc
     const whole = <div key="whole" ref={panel} className={styles.panel} data-graded={graded || undefined} data-compact={compact || undefined} data-follows={phone || undefined}>
         {status}
         {phone && shortText}
+        {phone && <SearchClock startedAt={startedAt} graded={graded} />}
         <ol className={styles.track} data-fold-track aria-label="Search progress">
             {STAGES.map(({ label, color }, index) => {
                 if (graded && index === 3) return null;
                 return <li key={label} data-state={stageState(index)} style={{ "--stage": color } as CSSProperties} aria-current={index === current ? "step" : undefined}><span className={styles.bar} /><span className={styles.stageLabel}>{stageText(index)}</span></li>;
             })}
         </ol>
-        {!phone && <div className={styles.headline}><h3 aria-hidden="true">{headline}</h3>{progressCount && <span className={styles.checkedCount}>{progressCount}</span>}</div>}
+        {!phone && <div className={styles.headline}><h3 aria-hidden="true">{headline}</h3><span className={styles.pace}>{progressCount && <span className={styles.checkedCount}>{progressCount}</span>}<SearchClock startedAt={startedAt} graded={graded} /></span></div>}
         {!phone && funnel}
         {photos.length > 0 && <div className={styles.inspection} data-spots={toBeat ? spots.length : undefined}>
             <ul data-inspection-row className={styles.sheet} aria-label="Seller photos being checked">

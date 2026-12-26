@@ -40,9 +40,11 @@ import { createFavorites } from "./favorites.ts";
 import { replayMode, replayStatus, withReplayProviders } from "./lib/dev-replay.ts";
 import { findRecord } from "./history/record.ts";
 import { searchPicture } from "./search/catalog/past-picture.ts";
+import { copyNow } from "./search/copy-now.ts";
 import { historyRoutes } from "./history/routes.ts";
 import { putAway } from "./history/put-away.ts";
 import { pastSearches, remember } from "./history/store.ts";
+import { unfinishedSearches } from "./history/unfinished.ts";
 import { replayPlanner, searchRecordings } from "./search/search-recordings.ts";
 import { prepareCardSearch } from "./search/plan.ts";
 import { gradeHistoryRoutes } from "./grading/saved-grades.ts";
@@ -154,9 +156,9 @@ app.use(["/api/photo-grade", "/api/value", "/api/auctions", "/api/card-search"],
     if (!gone.signal.aborted) next();
 });
 app.use("/api/photo-grade", photoGradeRoutes({ balance }));
-const history = pastSearches(), marks = putAway();
+const history = pastSearches(), marks = putAway(), unfinished = unfinishedSearches(history, marks);
 app.use("/api/my-grades", gradeHistoryRoutes(undefined, marks));
-app.use("/api/history", historyRoutes({ picture: searchPicture, searches: history, marks }));
+app.use("/api/history", historyRoutes({ picture: searchPicture, recheck: copyNow, searches: history, marks }));
 app.use("/api/value", valueRoutes(undefined, history));
 // Biggest movers: reads the saved daily snapshot only; the scan runs on its own schedule (MOVERS_ENABLED).
 app.use("/api/movers", createMoversRouter());
@@ -165,7 +167,11 @@ let moversSchedule: MoversSchedule | null = null;
 app.use("/api/flips", accounts.requireAdmin, flipsRouter({ shutdownSignal: shutdown.signal, history }));
 app.use("/api/auctions", auctionsRouter({ access: searchAccess, shutdownSignal: shutdown.signal, ...(!replaying && { history }) }));
 app.use("/api/card-search", cardSearchRoutes({ shutdownSignal: shutdown.signal, access: searchAccess,
-    run: { finished: (searchId, data, outcome) => { void balance.owner(searchId).then(owner => remember(history, owner, () => findRecord(searchId, data, outcome, new Date()))).catch(() => {}); } }, ...(replaying && { prepare: replayPlanner(prepareCardSearch) }) }));
+    run: {
+        finished: (searchId, data, outcome) => { void balance.owner(searchId).then(owner => Promise.all([remember(history, owner, () => findRecord(searchId, data, outcome, new Date())), unfinished.worked(owner, outcome.criteria)])).catch(() => {}); },
+        failed: (searchId, criteria, reason) => { void balance.owner(searchId).then(owner => unfinished.failed(owner, criteria, reason)).catch(() => {}); },
+    },
+    read: (owner, name, refusal) => { void (refusal ? unfinished.failed(owner, { name }, refusal.reason, refusal.invalid) : unfinished.worked(owner, { name })).catch(() => {}); }, ...(replaying && { prepare: replayPlanner(prepareCardSearch) }) }));
 // The local Sandbox buyer grant is shared by the installation. Only admins manage it.
 app.delete("/api/sniper/:id", async (req, res, next) => {
     if ((await auctionSniper.list()).some(job => job.id === req.params.id && job.mode === "sandbox"))

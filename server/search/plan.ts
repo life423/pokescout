@@ -4,7 +4,7 @@ import { catalogPhotosForEdition, isTwoEditionSet } from "../../shared/catalog-p
 import { waitForRoute } from "./wait-for-route.ts";
 import { oneCard } from "./catalog/card-peek.ts";
 import { parseCardSearch, SearchInputError } from "./card-search.ts";
-import { mentionsFullArt, planSearch } from "./interpret.ts";
+import { mentionsArtwork, planSearch } from "./interpret.ts";
 import { printedName } from "../identity/catalog-name.ts";
 import { resolveCatalog } from "./catalog/catalog.ts";
 import { withCatalogPhotoEditions } from "./catalog/catalog-photo-edition.ts";
@@ -77,10 +77,10 @@ export function createSearchPlanner({ interpret = planSearch, catalog = resolveC
         const plain = criteria.edition === "any" && (!listed.truncated || criteria.set && criteria.number) && listed.candidates.length > 1 && oneCard(listed.candidates) && listed.candidates.find(card => !card.edition);
         const found = plain ? { ...listed, status: "matched" as const, candidates: [plain], truncated: false } : listed;
         const notes = [...parsed.notes], graded = criteria.grader !== "raw";
-        const chooseArtwork = mentionsFullArt(text) && !criteria.number;
+        const chooseArtwork = mentionsArtwork(text) && !criteria.number;
         if (chooseArtwork) {
-            if (!found.candidates.length) throw new SearchInputError("Add the full-art card’s printed collector number so Find can match its artwork.");
-            notes.push("Choose the full-art printing by its artwork and collector number.");
+            if (!found.candidates.length) throw new SearchInputError("Add the card’s printed collector number so Find can match its artwork.");
+            notes.push("Choose the printing by its artwork and collector number.");
         }
         const exactCard = found.status === "matched" && found.candidates.length === 1 && !found.truncated;
         const explicitAnyFinish = (manual.finish ?? defaults.finish) === "any";

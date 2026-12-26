@@ -50,6 +50,9 @@ button.size { min-height: var(--tap); }
 .headline h3 { font-size: 1.0625rem; font-weight: 700; letter-spacing: -.01em; }
 .checkedCount { color: var(--verified); font-size: var(--text-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
+.pace { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-3); }
+.clock { color: var(--quiet-action); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
+
 .funnel { position: relative; display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; color: var(--quiet-action); font-size: var(--text-sm); }
 .count { display: inline-flex; align-items: baseline; gap: 6px; }
 .count strong { color: var(--text); font-size: 1.125rem; font-weight: 700; font-stretch: 72%; font-variant-numeric: tabular-nums; }
@@ -146,6 +149,8 @@ button.size { min-height: var(--tap); }
 /* On a phone it says what the slim bar says, then the moving cards, then its two buttons. */
 .panel[data-follows] { gap: 10px 16px; padding: 10px 14px 0; }
 .panel[data-follows] .slimText { grid-column: 1 / -1; }
+/* One line even at twice the text size. */
+.panel[data-follows] > .clock { grid-column: 1 / -1; margin-top: -8px; font-size: min(var(--text-sm), 6.2vw); }
 .panel[data-follows] .track li { gap: 0; }
 .panel[data-follows] .track .stageLabel { display: none; }
 .panel[data-follows] .sheet { min-height: 62px; padding-inline: 2px; }

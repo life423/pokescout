@@ -1,6 +1,7 @@
 import type { CardPrices, CardValue } from "./market-value.ts";
 import type { CardSearchRequest } from "./card-search.ts";
 import type { FlipMarket } from "./calculators/market.ts";
+import type { AreaNote } from "./copy-evidence.ts";
 import type { SavedCard } from "./saved-words.ts";
 
 // Past searches and grades: what a person looked up and what came back, exactly as it was then.
@@ -25,9 +26,16 @@ export interface HistoryEntry {
     imageUrl: string | null;
     /** Set on an archived one, which the list shows only in the archive or in a search. */
     archived?: true;
+    /** The newest lookup of the other kind for the same card in the same condition: a Find search's price check, or the other way round. */
+    also?: Omit<HistoryEntry, "also" | "ids">;
+    /** Every lookup this line stands for, itself included. Left out when it is the only one. */
+    ids?: string[];
     result:
+        /** `bestCents` is left out of what the app is sent once its listing may no longer be shown (listingsShown). */
         | { kind: "find"; bestCents: number | null; copies: number }
         | { kind: "auctions"; auctions: number; windowHours: number }
+        /** A Find search that ended without an answer. */
+        | { kind: "unfinished" }
         /** Pokescout's own price leads the page; it needs one condition or grade. */
         | { kind: "value"; pokescoutCents: number | null; tcgplayerCents: number | null; estimateCents: number | null }
         | { kind: "flip"; flips: number; bestProfitCents: number | null }
@@ -47,15 +55,24 @@ export interface PastCopy {
     slab: string | null;
     /** With shipping. */
     totalCents: number;
+    /** What the listing's words and photos were when it was graded (search/listing-source.ts). */
+    fingerprint?: string;
+    /** Every seller photo, the front first. */
+    photos?: { url: string; caption?: string }[];
+    /** What our check found. `photos` are places in the photos above. A slab has only its holder's warning. */
+    notes?: { summary: string | null; warning: string | null; areas: (AreaNote & { photos: number[] })[] };
 }
 export type PastSearch =
     | { kind: "find"; criteria: CardSearchRequest; searched: number; complete: boolean; copies: PastCopy[] }
     /** Bids move by the minute, so an auction search keeps what was asked and how many there were, never the auctions. */
     | { kind: "auctions"; criteria: CardSearchRequest; catalogId: string | null; windowHours: number; auctions: number; complete: boolean }
+    /** `reason` is what the page said. `refused`: its words weren't understood, so they are to be changed before trying again. */
+    | { kind: "unfinished"; criteria: CardSearchRequest; reason: string; refused?: true }
     | { kind: "value"; value: Pick<CardValue, "printing" | "target" | "estimate" | "conditions" | "sold" | "pokescout" | "checkedAt"> & Pick<CardPrices, "tcgplayer"> }
     | { kind: "flip"; query: string; market: FlipMarket };
 /** eBay's API terms (section 8.1(c)) don't allow showing a listing from data more than six hours old. */
 export const LISTINGS_SHOWN_MS = 6 * 60 * 60_000;
+export const listingsShown = (readAt: string, now = Date.now()) => now - Date.parse(readAt) < LISTINGS_SHOWN_MS;
 export interface PastSearchDetails {
     entry: HistoryEntry;
     search: PastSearch;
@@ -63,10 +80,15 @@ export interface PastSearchDetails {
     listingsExpired: boolean;
 }
 
+/** What eBay says now about a copy a recent search showed. "gone": eBay no longer offers it, without saying whether it sold.
+ * "changed": its words or photos are different, so our grade no longer fits it. "unknown": it couldn't be read this time. */
+export type CopyNow = { itemId: string } & ({ state: "here"; totalCents: number } | { state: "gone" | "changed" | "unknown" });
+export interface Recheck { copies: CopyNow[] }
+
 /** Archived ones wait in the archive. Deleted ones are hidden. */
 export type PutAway = "archived" | "deleted";
-/** Every past search and grade, as its search box knows them. */
-export interface HistoryCards { cards: (SavedCard & { kind: HistoryKind; archived?: true })[] }
+/** Every line of the list, as its search box knows them. */
+export interface HistoryCards { cards: (SavedCard & { kinds: HistoryKind[]; archived?: true })[] }
 export interface HistoryPage {
     entries: HistoryEntry[];
     /** How many are in the archive. */

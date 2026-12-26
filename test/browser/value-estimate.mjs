@@ -252,8 +252,11 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
         for (const width of [360, 390, 820, 1440, 2560]) {
             await page.setViewportSize({ width, height: 900 });
             assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "width " + width);
-            const [box, chart] = [await ours.boundingBox(), await page.locator("figure").boundingBox()];
-            assert.equal(chart.x > box.x + box.width, width >= 1440, "beside at " + width);
+            // The chart can be drawn again at a new width, so this waits for it.
+            await page.waitForFunction(beside => {
+                const [price, chart] = ["[class*=ours]", "figure"].map(part => document.querySelector(part)?.getBoundingClientRect());
+                return price?.width > 0 && chart?.width > 0 && chart.x > price.right === beside;
+            }, width >= 1440, { timeout: 5000 }).catch(() => assert.fail(`the chart is ${width >= 1440 ? "" : "not "}beside the price at ${width}`));
             // Both in one look: the page can still be moving to its new width.
             const [ebay, tcg] = await page.evaluate(() => ["ebay", "tcgplayer"].map(source => document.querySelector(`div[data-source=${source}]`).getBoundingClientRect().y));
             assert.equal(ebay, tcg, "the two sources share a row at " + width);

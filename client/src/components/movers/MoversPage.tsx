@@ -192,7 +192,7 @@ export function MoversPage({ onCheckValue, onFindCard, load = fetchMovers }: {
                         <span className={styles.colPrice}>Price</span><span className={styles.colPct}>{change}</span><span className={styles.colUsd}>$ change</span>
                         <span className={styles.colSales}>{byMonth(rows[0], period) ? "Sales, 30d" : "Sales, 7d"}</span>
                     </div>
-                    <ol className={styles.list} aria-label="Top movers">
+                    <ol className={`${styles.list} ${styles.full}`} aria-label="Top movers">
                         {shown.map((row, index) => { const key = cardKey(row), isOpen = key === openKey; return <li key={row.tcgplayerId + row.printing} data-open={isOpen || undefined}
                             onKeyDown={event => { if (isOpen && event.key === "Escape") { event.preventDefault(); closeDetails(); } }}>
                             <button type="button" className={styles.row} data-top={index < 3 ? index + 1 : undefined} data-card={key} data-selected={isOpen || undefined}

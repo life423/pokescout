@@ -5,6 +5,9 @@ import { listingChatReady, sellerFeedbackNote, selectedReference, interpretation
 import { createSearchInterpreter } from "../../server/search/interpret.ts";
 import { applyOfferRefresh, autoReviewListings, mergeListingSnapshot, rankOffers, reviewCandidates } from "../../shared/search-pipeline.ts";
 import type { CardSearchResponse, SearchListing } from "../../shared/card-search.ts";
+import type { PastCopy } from "../../shared/history.ts";
+import type { WorkflowOutcome } from "../../shared/search-pipeline.ts";
+import { findRecord } from "../../server/history/record.ts";
 import type { ListingReview } from "../../shared/listing-review.ts";
 import type { SearchPlan } from "../../shared/search-plan.ts";
 import { dealCriteriaKey, dealEvidenceKey, type DealEvaluation } from "../../shared/deals.ts";
@@ -262,6 +265,14 @@ test("one reviewed current offer qualifies without a below-market valuation", ()
     const reports = { "1": checked("1", 29) }, criteria = { name: "Mewtwo" };
     assert.equal(rankOffers(result([row(1)]), reports, criteria).best, null, "AI must make the final choice even for one offer.");
     assert.equal(rankOffers(result([row(1)]), reports, criteria, true, decision(reports, ["1"], criteria)).best?.id, "1");
+});
+test("a pick goes into the person's history with its photos and condition notes", () => {
+    const reports = { "1": checked("1", 29) }, criteria = { name: "Mewtwo" }, listing = { ...row(1), seller: { username: "alice", feedbackPercentage: 100, feedbackScore: 50 } };
+    const saved = findRecord("fixture", result([listing]), { status: "complete", note: "", reviews: reports, evaluation: decision(reports, ["1"], criteria), groups: [], criteria } as unknown as WorkflowOutcome, new Date())!;
+    const [{ copy }] = saved.copies as [{ copy: PastCopy }];
+    assert.ok(copy.photos!.some(photo => photo.url === listing.image));
+    assert.equal(copy.notes!.summary, reports["1"].result.conditionAssessment!.summary);
+    assert.doesNotMatch(JSON.stringify(saved), /alice/);
 });
 test("photo-resolved seller mistakes remain eligible but changed corrections invalidate a final decision", () => {
     const reports = { "1": checked("1", 29) }, criteria = { name: "Mewtwo" }, saved = reports["1"].result;

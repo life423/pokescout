@@ -1,6 +1,7 @@
 import { matchesRawCondition, labelGrades, type CardSearchRequest } from "./card-search.ts";
 import { CONDITION_OUTSIDE_SEARCH, variantStampState, type ListingOfferRefresh, type ListingReview } from "./listing-review.ts";
 import { cents } from "./money.ts";
+import type { ConditionCode } from "./photo-grade.ts";
 
 type Slab = NonNullable<ListingReview["slabLabel"]>;
 export const GRADED_PICK_LIMIT = 3;
@@ -41,6 +42,8 @@ export interface DealEvidenceSnapshot { listingId: string; key: string }
 export interface MarketSale {
     id: number; title: string; price: number; currency: "USD"; soldAt: string; url: string;
     saleType: "auction" | "fixed_price" | "best_offer_accepted";
+    /** The condition an ungraded sale's title states, null when it states none. */
+    condition?: ConditionCode | null;
 }
 export interface MarketComparison {
     source: "PKMNPrices";

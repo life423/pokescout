@@ -27,3 +27,32 @@ export function searchPhotosFitDetails(expected: readonly string[], details: rea
     if (!wanted.length) return !available.length;
     return wanted[0] === available[0] && wanted.every((photo) => available.includes(photo));
 }
+
+type PhotoAlias = { url: string; duplicateOf: string };
+/** Aliases come only from a byte comparison of this exact listing evidence version. */
+export function sellerPhotoIdentity(url: string, duplicates: readonly PhotoAlias[] = []) {
+    const aliases = new Map(duplicates.map(photo => [normalizedPhoto(photo.url), normalizedPhoto(photo.duplicateOf)]));
+    const original = normalizedPhoto(url), visited = new Set<string>();
+    let identity = original;
+    while (aliases.has(identity)) {
+        if (visited.has(identity)) return original;
+        visited.add(identity);
+        identity = aliases.get(identity)!;
+    }
+    return identity;
+}
+
+export function sellerPhotoUrls(images: readonly string[], duplicates: readonly PhotoAlias[] = []) {
+    const photos = new Map<string, { url: string; size: number }>();
+    for (const value of images) {
+        try {
+            const url = new URL(value);
+            if (url.protocol !== "https:" || url.username || url.password || url.port || !/(^|\.)ebayimg\.com$/.test(url.hostname)) continue;
+            const key = sellerPhotoIdentity(url.href, duplicates);
+            const size = Number(url.pathname.match(/\/s-l(\d+)(?=\.)/)?.[1] ?? 0);
+            const previous = photos.get(key);
+            if (!previous || size > previous.size) photos.set(key, { url: url.href, size });
+        } catch { /* Only supplied HTTPS seller-image URLs enter the gallery. */ }
+    }
+    return [...photos.values()].map(photo => photo.url);
+}

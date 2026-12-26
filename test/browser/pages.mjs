@@ -55,6 +55,15 @@ test("every page names itself in the browser tab, and a phone's tabs never cover
         assert.equal(await page.locator("#root main").count(), 1, `${title} has one main landmark`);
         await clear(title, page.locator("footer").last());
     }
+    // Find's tab returns to how far down it was; tapped again there, it goes to the top. Pages that load afresh open at the top.
+    const tabTo = async (tab, title) => { await tabs.getByRole("button", { name: tab }).tap(); await titled(title); await page.waitForTimeout(100); return page.evaluate(() => Math.round(scrollY)); };
+    await tabTo("Find", "Find a card");
+    await page.evaluate(() => { document.querySelector("#root main > div").style.minHeight = "2000px"; window.scrollTo(0, 600); });
+    assert.equal(await tabTo("Value", "Check value"), 0);
+    assert.equal(await tabTo("Find", "Find a card"), 600);
+    assert.equal(await tabTo("Find", "Find a card"), 0);
+    await page.goBack(); await page.goBack(); await page.goBack();
+    await titled("Grade a card");
     await page.goBack();
     await titled("Movers");
     // The name at the top goes to Find without loading the app again.

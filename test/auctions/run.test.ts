@@ -42,7 +42,7 @@ function fakes(listings: ListingDetails[], overrides: Partial<AuctionDependencie
         async review(input) { calls.reviews.push(`${input.mode}:${input.listingId}`); return review(input.listingId, input.listingId === idOf(2) ? "lightly-played" : "near-mint"); },
         passes: () => true, async value() { return value; }, now: () => NOW,
         snapshots: { async record(catalogId, sightings) { calls.recorded.push(...sightings); }, async settle(catalogId) { calls.settled.push(catalogId); return 0; } },
-        async learned() { return null; },
+        async learned() { return null; }, async strongGrade() { return null; },
         ...overrides,
     };
     return { deps, calls };

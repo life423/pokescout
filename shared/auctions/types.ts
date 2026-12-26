@@ -56,6 +56,8 @@ export interface AuctionCard {
     sellerFeedback: number | null;
     /** What the photo check found: "NM", "LP", … for raw cards, "PSA 8" for slabs. */
     grade: string;
+    /** What this printing recently sold for in this copy's own condition or grade. Null without a matching price. */
+    worth?: number | null;
     /** Raw model output in dollars. Check evidence.forecast before presenting an estimate. */
     predicted: number | null;
     /** The next bid is already above what this card usually sells for at auction. */
@@ -89,7 +91,10 @@ export type AuctionEvent =
     | { type: "bids"; bids: AuctionBid[] }
     | { type: "market"; market: AuctionMarket | null }
     | { type: "checking"; total: number; done: number }
+    /** A new auction, or the same one again once the stronger photo grade is in. */
     | { type: "auction"; auction: AuctionCard }
+    /** The stronger look found that this auction is not what was asked for. */
+    | { type: "removed"; id: string }
     /** What this search spent its checks on, and how many it found but had no checks left for. */
     | { type: "coverage"; checked: string[]; left: number }
     | { type: "done"; shown: number; checked: number; nextEndTime: string | null; stopped: AuctionStop | null }

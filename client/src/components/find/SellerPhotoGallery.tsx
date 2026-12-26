@@ -1,37 +1,8 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { useBack } from "../../back.ts";
-import { normalizedPhoto } from "../../../../shared/listing-evidence.ts";
+import { normalizedPhoto, sellerPhotoUrls } from "../../../../shared/listing-evidence.ts";
 import styles from "./SellerPhotoGallery.module.css";
 import { StatusIcon } from "../common/StatusIcon";
-
-type PhotoAlias = { url: string; duplicateOf: string };
-/** Aliases come only from a byte comparison of this exact listing evidence version. */
-export function sellerPhotoIdentity(url: string, duplicates: readonly PhotoAlias[] = []) {
-    const aliases = new Map(duplicates.map(photo => [normalizedPhoto(photo.url), normalizedPhoto(photo.duplicateOf)]));
-    const original = normalizedPhoto(url), visited = new Set<string>();
-    let identity = original;
-    while (aliases.has(identity)) {
-        if (visited.has(identity)) return original;
-        visited.add(identity);
-        identity = aliases.get(identity)!;
-    }
-    return identity;
-}
-
-export function sellerPhotoUrls(images: readonly string[], duplicates: readonly PhotoAlias[] = []) {
-    const photos = new Map<string, { url: string; size: number }>();
-    for (const value of images) {
-        try {
-            const url = new URL(value);
-            if (url.protocol !== "https:" || url.username || url.password || url.port || !/(^|\.)ebayimg\.com$/.test(url.hostname)) continue;
-            const key = sellerPhotoIdentity(url.href, duplicates);
-            const size = Number(url.pathname.match(/\/s-l(\d+)(?=\.)/)?.[1] ?? 0);
-            const previous = photos.get(key);
-            if (!previous || size > previous.size) photos.set(key, { url: url.href, size });
-        } catch { /* Only supplied HTTPS seller-image URLs enter the gallery. */ }
-    }
-    return [...photos.values()].map(photo => photo.url);
-}
 
 /** A photo that has neither arrived nor failed by now gets a way to ask again. It still shows if it does arrive. */
 const SLOW_MS = 12_000;

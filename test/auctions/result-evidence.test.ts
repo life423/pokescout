@@ -98,7 +98,7 @@ test("missing price link, failed lookup, printing mismatch and thin condition ha
             async remember() {}, async summary() { return listing; }, async details() { return listing; }, sharedGalleries: () => new Set(),
             async refresh() { throw new Error("The fixture's quote is already current"); },
             async review() { return raw("moderately-played"); }, passes: () => true, now: () => new Date(at),
-            snapshots: undefined, async learned() { return null; },
+            snapshots: undefined, async learned() { return null; }, async strongGrade() { return null; },
             async value(...args) { reads++; return get(...args); },
         });
         assert.equal(reads, 1);

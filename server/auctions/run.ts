@@ -12,6 +12,10 @@ import { replayIgnoresCacheAge } from "../lib/dev-replay.ts";
 import { withProviderContext } from "../lib/provider-context.ts";
 import { withPriceResearchSignal } from "../pricing/research-budget.ts";
 import { CREDIT_CAPS, valueCard } from "../value/service.ts";
+import { aiSpendingFailure, SearchCostLimitError } from "../ai/spending.ts";
+import { recommendable } from "../search/listing-condition.ts";
+import { confirmedCard, createStrongGrader, sellerWordsAllow, withCautiousGrade } from "../search/strong-grade.ts";
+import { mostRoomFirst } from "../../shared/auctions/room.ts";
 import { withDelivery } from "../../shared/deals.ts";
 import { CONDITION_NAMES, valueConditionForFilter, type ConditionCode } from "../../shared/photo-grade.ts";
 import type { CardSearchRequest } from "../../shared/card-search.ts";
@@ -34,6 +38,9 @@ import { AUCTION_PAGES, AUCTION_PAGE_SIZE, AUCTION_REVIEW_LIMIT, auctionParamete
 
 const REVIEW_WORKERS = 4;
 const NEXT_LOOKAHEAD_HOURS = 7 * 24;
+/** The leading auctions, by room, that get Buy now's stronger photo grade. The search's 20 cents of photo checks can end it sooner. */
+const STRONG_GRADES = 6;
+const STRONG_WORKERS = 2;
 
 export interface AuctionDependencies {
     browse(parameters: URLSearchParams, signal: AbortSignal): Promise<{ itemSummaries?: (AuctionSummary & Record<string, unknown>)[]; total?: number }>;
@@ -46,6 +53,8 @@ export interface AuctionDependencies {
     /** The full listing read from eBay now, counted against the search's 30 calls. */
     refresh(id: string, signal: AbortSignal): Promise<ListingDetails>;
     review(input: { criteria: CardSearchRequest; listingId: string; searchId: string; mode: "initial" | "deep" }, signal: AbortSignal): Promise<ListingReview>;
+    /** Buy now's stronger photo grade for a checked copy. Null when none came back. */
+    strongGrade(review: ListingReview, criteria: CardSearchRequest, searchId: string, signal: AbortSignal): Promise<ListingReview | null>;
     passes(details: ListingDetails, review: ListingReview, criteria: Required<CardSearchRequest>, now: number): boolean;
     value(request: AuctionRequest, criteria: Required<CardSearchRequest>, signal: AbortSignal): Promise<CardValue | null>;
     /** Prediction snapshots (snapshots.ts): what was shown, settled later from sold sales. Best effort, never stops a search. */
@@ -67,6 +76,9 @@ const LIVE: AuctionDependencies = {
     details: getCurrentOfferDetails,
     refresh: (id, signal) => getListingDetails(id, { maxAgeHours: 0, signal }),
     review: (input, signal) => reviewListing(input, signal),
+    // It works from this very check, which knows the delivery cost the full listing gave; the saved one doesn't.
+    strongGrade: (review, criteria, searchId, signal) => createStrongGrader({ async read() { return { criteria, review }; },
+        async save(_search, _criteria, graded) { return graded; } })(searchId, review.listingId, signal),
     passes: passesPhotoChecks,
     async value(request, criteria, signal) {
         if (!request.catalogId?.startsWith("pkmnprices-")) return null;
@@ -96,7 +108,7 @@ export function marketOf(value: CardValue | null, criteria: Required<CardSearchR
         others: (["LP", "MP"] as const).flatMap(code => { const price = row(code)?.price; return price ? [{ label: CONDITION_NAMES[code], price }] : []; }) };
 }
 
-type ShownCard = AuctionCard & { soldValue: number | null; method: string; features: number[] | null };
+type ShownCard = AuctionCard & { method: string; features: number[] | null };
 /**
  * One shown auction. The prediction and range come only from our own data (PKMNPrices sold sales and our
  * photo check), never from the listing's eBay fields: Andrew's rule of Dec 21 2026. eBay's current and next
@@ -119,7 +131,7 @@ export function auctionCard(details: ListingDetails, review: ListingReview, crit
         currentBid, bids, nextBid: next, shipping: details.shipping, seller: details.seller?.username ?? null,
         sellerFeedback: details.seller?.feedbackPercentage ?? null, grade,
         evidence: auctionEvidence(details, review, criteria, value, matches, code),
-        predicted, range, aboveUsual: predicted !== null && next > predicted, soldValue, method, features };
+        predicted, range, aboveUsual: predicted !== null && next > predicted, worth: soldValue, method, features };
 }
 
 /** What bidding changed on an auction already shown, from the search result just read. Null when it lacks the bid or the end. */
@@ -146,9 +158,9 @@ function prediction(soldValue: number | null, features: number[] | null, criteri
 /** What the snapshot log keeps of a shown auction: our prediction, our features and the item number, no listing fields. */
 export function sightingOf(card: ShownCard, criteria: Required<CardSearchRequest>): AuctionSighting | null {
     const itemId = legacyItemId(card.id);
-    if (!itemId || card.predicted === null || card.soldValue === null) return null;
+    if (!itemId || card.predicted === null || card.worth == null) return null;
     return { itemId, scope: criteria.grader === "raw" ? card.grade : `${criteria.grader} ${criteria.grade}`, grade: card.grade, endTime: card.endTime,
-        soldValue: card.soldValue, predicted: card.predicted, range: card.range, aboveUsual: card.aboveUsual, method: card.method, features: card.features };
+        soldValue: card.worth, predicted: card.predicted, range: card.range, aboveUsual: card.aboveUsual, method: card.method, features: card.features };
 }
 
 const cents = (amount: number) => Math.round(amount * 100);
@@ -234,12 +246,10 @@ function pastCeiling(details: ListingDetails, ceiling: number | null): boolean {
     return cents(nextAuctionBid(details, currentBid)) + cents(details.shipping ?? 0) > cents(ceiling);
 }
 
-/** The review as the full listing leaves it: a raw copy's grade held to its seller's own condition as in Buy now, and a
- * delivery cost the search result didn't state no longer open. A cost nobody states is shown as "Not listed". */
-function forAuction(review: ListingReview, details: ListingDetails, criteria: Required<CardSearchRequest>, now: Date): ListingReview {
+/** The same check once the full listing gave the delivery cost its search result didn't state. A cost nobody states is shown as "Not listed". */
+function delivered(review: ListingReview, details: ListingDetails, now: Date): ListingReview {
     const terms = currentTerms(details, now.toISOString(), configuredShippingZip());
-    const delivered = terms.price === null ? review : withDelivery(review, { ...terms, total: terms.total ?? terms.price });
-    return criteria.grader === "raw" ? forListing(delivered, details) : delivered;
+    return terms.price === null ? review : withDelivery(review, { ...terms, total: terms.total ?? terms.price });
 }
 
 const worthChecking = (details: ListingDetails, criteria: Required<CardSearchRequest>, now: number) =>
@@ -310,11 +320,28 @@ export async function findAuctions(request: AuctionRequest, searchId: string, em
         // Earlier searches' predictions for this card settle from the sold sales Value just read (no extra calls).
         if (value && request.catalogId) await deps.snapshots?.settle(request.catalogId, value.sales).catch(() => 0);
         const learned = value ? await deps.learned().catch(() => null) : null;
-        const sightings: AuctionSighting[] = [];
+        /** The right copies found: on the page already, or waiting for a stronger look at photos that left the grade open. */
+        const leaders: { details: ListingDetails; review: ListingReview; card: ShownCard; open: boolean }[] = [];
+        const onPage = new Map<string, { card: ShownCard; seller: ListingDetails["seller"] }>();
+        const held = (review: ListingReview, details: ListingDetails) => criteria.grader === "raw" ? forListing(review, details) : review;
+        const cardFor = (details: ListingDetails, review: ListingReview) => {
+            const today = deps.now().toISOString().slice(0, 10);
+            const card = auctionCard(details, review, criteria, value, learned && { model: learned, today }, today);
+            const belowMinimum = card && criteria.minPrice !== null && card.predicted !== null && card.shipping !== null &&
+                cents(card.predicted) + cents(card.shipping) < cents(criteria.minPrice);
+            return card && !belowMinimum && Date.parse(card.endTime) > deps.now().getTime() ? card : null;
+        };
+        const show = (card: ShownCard, seller: ListingDetails["seller"]) => {
+            const { method: _method, features: _features, ...auction } = card;
+            // Explain an unavailable price on the event only. Keep prediction records unchanged.
+            if (absence && auction.evidence) auction.evidence = { ...auction.evidence, forecast: absence };
+            onPage.set(card.id, { card, seller });
+            emit({ type: "auction", auction });
+        };
 
         // A slot is spent only when a photo check starts: an auction that ended while it waited gives its slot to the next.
         // `done` is finished slots; `checked` is the copies whose photos really were read.
-        let slots = 0, done = 0, checked = 0, shown = 0;
+        let slots = 0, done = 0, checked = 0;
         const taken: string[] = [];
         // Checks that failed or were cut short: still to do, so "Try again" takes them up again.
         const unfinished = new Set<string>();
@@ -363,8 +390,11 @@ export async function findAuctions(request: AuctionRequest, searchId: string, em
             signal.throwIfAborted();
             if (listingSourceFingerprint(details) !== (review.sourceFingerprint ?? listingSourceFingerprint(summary))) return;
             if (!withinMaximum(details, criteria.maxPrice)) return;
-            review = forAuction(review, details, criteria, deps.now());
-            if (!deps.passes(details, review, input.criteria, deps.now().getTime())) return;
+            review = delivered(review, details, deps.now());
+            const passes = deps.passes(details, held(review, details), input.criteria, deps.now().getTime());
+            // The right card, only its photos left the grade unsure: a stronger look settles it, as in Buy now.
+            const open = !passes && criteria.grader === "raw" && !recommendable(review) && confirmedCard(review, input.criteria) && sellerWordsAllow(details, review);
+            if (!passes && !open) return;
             const now = deps.now().getTime();
             if (!replayIgnoresCacheAge()) {
                 if (needsFreshRead(details, latest, now)) return;
@@ -374,21 +404,35 @@ export async function findAuctions(request: AuctionRequest, searchId: string, em
                     details = { ...details, retrievedAt: latest.retrievedAt };
                 }
             }
-            const today = new Date(now).toISOString().slice(0, 10);
-            const card = auctionCard(details, review, criteria, value, learned && { model: learned, today }, today);
-            if (card && criteria.minPrice !== null && card.predicted !== null && card.shipping !== null &&
-                cents(card.predicted) + cents(card.shipping) < cents(criteria.minPrice)) return;
-            if (card && Date.parse(card.endTime) > now) {
-                const { soldValue: _base, method: _method, features: _features, ...auction } = card;
-                // Explain an unavailable price on the event only. Keep prediction records unchanged.
-                if (absence && auction.evidence) auction.evidence = { ...auction.evidence, forecast: absence };
-                const sighting = sightingOf(card, criteria);
-                if (sighting) {
-                    sightings.push(sighting);
-                    if (request.catalogId) recordPrediction(searchId, request.catalogId, details.seller, sighting);
-                }
-                shown++; emit({ type: "auction", auction });
+            const card = cardFor(details, held(review, details));
+            if (!card) return;
+            leaders.push({ details, review, card, open });
+            if (!open) show(card, details.seller);
+        };
+        /** The stronger grade in place of the first one. Without one the first stands, or what the photos do prove for a copy it left open. */
+        let limited = false, looking = 0;
+        /** False when it has to wait: money set aside for a look still running can be all that is in the way. */
+        const settle = async ({ details, review, open }: typeof leaders[number]): Promise<boolean> => {
+            let strong: ListingReview | null = null;
+            const asked = { ...criteria, minPrice: null };
+            if (!stopped && !limited && !ended(details)) {
+                looking++;
+                try { strong = await deps.strongGrade(review, asked, searchId, signal); }
+                catch (error) {
+                    signal.throwIfAborted();
+                    // The photo checks are done and stand. Running out of money for a second look isn't a search cut short.
+                    if (aiSpendingFailure(error) instanceof SearchCostLimitError) {
+                        if (looking > 1) return false;
+                        limited = true;
+                    } else stopped ??= auctionStop(error);
+                } finally { looking--; }
             }
+            if (!strong && !open) return true;
+            const settled = held(strong ? delivered(strong, details, deps.now()) : withCautiousGrade(review, asked), details);
+            const card = deps.passes(details, settled, asked, deps.now().getTime()) ? cardFor(details, settled) : null;
+            if (card) show(card, details.seller);
+            else if (onPage.delete(details.id)) emit({ type: "removed", id: details.id });
+            return true;
         };
         const worker = async () => {
             for (let summary = take(); summary; summary = take()) {
@@ -406,6 +450,24 @@ export async function findAuctions(request: AuctionRequest, searchId: string, em
             }
         };
         await Promise.all(Array.from({ length: Math.min(REVIEW_WORKERS, candidates.length) }, worker));
+        if (criteria.grader === "raw") {
+            // Copies the first look left open go first: they aren't on the page yet.
+            const order = mostRoomFirst(leaders.map(row => row.card), deps.now().getTime()).map(card => leaders.find(row => row.card === card)!);
+            const queue = [...order.filter(row => row.open), ...order.filter(row => !row.open)];
+            const waiting = queue.splice(STRONG_GRADES).filter(row => row.open);
+            await Promise.all(Array.from({ length: STRONG_WORKERS }, async () => {
+                for (let row = queue.shift(); row; row = queue.shift()) if (!await settle(row)) { queue.unshift(row); return; }
+            }));
+            limited = true;
+            for (const row of waiting) await settle(row);
+        }
+        const sightings: AuctionSighting[] = [];
+        for (const { card, seller } of onPage.values()) {
+            const sighting = sightingOf(card, criteria);
+            if (!sighting) continue;
+            sightings.push(sighting);
+            if (request.catalogId) recordPrediction(searchId, request.catalogId, seller, sighting);
+        }
         if (request.catalogId) await deps.snapshots?.record(request.catalogId, sightings).catch(() => {});
 
         // Nothing to show: say when the next auction for this card ends (one more call, only in this case).
@@ -424,6 +486,6 @@ export async function findAuctions(request: AuctionRequest, searchId: string, em
             } catch (error) { signal.throwIfAborted(); stopped = auctionStop(error) ?? "interrupted"; }
         }
         emit({ type: "coverage", checked: taken.filter(id => !unfinished.has(id)), left: candidates.filter(row => !ended(row)).length + unfinished.size });
-        emit({ type: "done", shown, checked, nextEndTime, stopped });
+        emit({ type: "done", shown: onPage.size, checked, nextEndTime, stopped });
     })));
 }

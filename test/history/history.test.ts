@@ -21,6 +21,10 @@ import { findRecord, flipRecord, flipSettings, valueRecord, type SavedSearch } f
 import { putAway } from "../../server/history/put-away.ts";
 import { historyRoutes } from "../../server/history/routes.ts";
 import { PAGE, pastSearches, remember } from "../../server/history/store.ts";
+import { unfinishedSearches } from "../../server/history/unfinished.ts";
+import { SearchInterpretationError } from "../../server/search/interpret.ts";
+import { cardSearchRoutes } from "../../server/search/routes.ts";
+import { createSearchRuns } from "../../server/search/search-run.ts";
 import { localApi } from "../../server/lib/local-api.ts";
 import { searchPicture } from "../../server/search/catalog/past-picture.ts";
 
@@ -172,6 +176,47 @@ test("a Find search is kept once it settles, not while it waits for a choice", (
     assert.equal(search.kind === "find" && search.complete, false);
 });
 
+test("a search that ends without an answer is one line that says why, beside the card's good search, and goes once the same search works", async t => {
+    const marks = putAway(await temp()), store = pastSearches(await temp(), undefined, undefined, soon, marks), unfinished = unfinishedSearches(store, marks);
+    const app = await server(store, [], undefined, marks);
+    t.after(app.close);
+    const criteria = { name: "Blastoise", set: "Base Set", number: "2/102" }, list = async () => (await app.call("/api/history")).body.entries as { id: string; name: string; result: { kind: string } }[];
+    await store.save("me", findRecord(uuid(1), { searched: 9, verified: [], candidates: [] } as unknown as CardSearchResponse, { status: "no-listings", criteria, reviews: {}, groups: [], evaluation: null } as unknown as WorkflowOutcome, new Date("2026-12-23T18:00:00Z"))!);
+    await unfinished.failed("me", criteria, "eBay is temporarily limiting listing searches. Try again later.");
+    await unfinished.failed("me", { ...criteria, name: "blastoise " }, "The search could not finish.");
+    await unfinished.failed(null, { name: "Nobody's" }, "Not saved.");
+    assert.deepEqual((await list()).map(entry => entry.result.kind), ["unfinished", "find"]);
+    const [{ id }] = await list() as [{ id: string }], opened = (await app.call("/api/history/" + id)).body;
+    assert.deepEqual([opened.search.reason, opened.search.criteria.set, opened.listingsExpired], ["The search could not finish.", "Base Set", false]);
+    await unfinished.worked("me", { name: "Blastoise", number: "4/102" });
+    assert.equal((await list()).length, 2, "another search working says nothing about this one");
+    await unfinished.worked("me", criteria);
+    assert.deepEqual((await list()).map(entry => entry.result.kind), ["find"]);
+    await unfinished.failed("me", criteria, "Down again.");
+    assert.equal((await list()).length, 2, "it is back when it fails again");
+});
+
+test("words Find can't read are kept with the reason, and a failed run tells once", async t => {
+    const told: unknown[] = [];
+    let answer: () => unknown = () => { throw new SearchInterpretationError("This search supports one English card."); };
+    const app = await server(pastSearches(await temp()), [], app => app.use("/api/card-search", cardSearchRoutes({ prepare: async () => answer() as never, read: (...args) => { told.push(args); } })));
+    t.after(app.close);
+    const ask = (input: string) => app.call("/api/card-search/interpret", "POST", { input });
+    await ask(" Pikachu 58/102 yellow cheeks ");
+    answer = () => { throw new SearchInterpretationError("Search interpretation is unavailable.", "INTERPRETATION_UNAVAILABLE", 503); };
+    await ask("Pikachu 58/102");
+    answer = () => ({ criteria: {} });
+    await ask("Pikachu 58/102");
+    assert.deepEqual(told, [["me", "Pikachu 58/102 yellow cheeks", { reason: "This search supports one English card.", invalid: true }],
+        ["me", "Pikachu 58/102", { reason: "Search interpretation is unavailable.", invalid: false }], ["me", "Pikachu 58/102", null]]);
+
+    const failed: unknown[] = [], runs = createSearchRuns({ search: async () => { throw new Error("offline"); }, failed: (_id, criteria, reason) => { failed.push([criteria.name, reason]); }, replay: () => "off" });
+    t.mock.method(console, "error", () => {});
+    await runs.start(uuid(3), { kind: "new", criteria: { name: "Blastoise", set: "Base Set", number: "2/102" } });
+    for (let n = 0; n < 200 && !failed.length; n++) await new Promise(resolve => { setTimeout(resolve, 20); });
+    assert.deepEqual(failed, [["Blastoise", "The search stopped before any listings arrived. Try the search again."]]);
+});
+
 async function server(store: ReturnType<typeof pastSearches>, grades: SavedGrade[] = [], extra?: (app: express.Express) => void, given?: ReturnType<typeof putAway>) {
     const marks = given ?? putAway(await temp());
     const app = express().use(express.json());
@@ -204,7 +249,7 @@ test("the list joins searches and grades by date, filters, and belongs only to i
         assert.deepEqual(await kinds("?q=psa%209"), ["grade"]);
         assert.deepEqual(await kinds("?q=psa%209&kind=flip"), []);
         const { cards } = (await app.call("/api/history/cards")).body;
-        assert.deepEqual(cards.map(({ kind, name, set, states }: any) => [kind, name, set, states]), [["value", "Gengar ex", "30th Celebration", ["Near mint"]], ["grade", "Umbreon VMAX", "Evolving Skies", ["PSA 9", "CGC 9.5"]], ["flip", "Delta Reign", "Delta Reign", []]]);
+        assert.deepEqual(cards.map(({ kinds, name, set, states }: any) => [kinds[0], name, set, states]), [["value", "Gengar ex", "30th Celebration", ["Near mint"]], ["grade", "Umbreon VMAX", "Evolving Skies", ["PSA 9", "CGC 9.5"]], ["flip", "Delta Reign", "Delta Reign", []]]);
         assert.equal((await app.call("/api/history/" + uuid(1))).body.search.market.cards[0].listings.length, 2);
         assert.equal((await app.call("/api/history/nope")).status, 404);
         app.as("someone-else");
@@ -243,7 +288,7 @@ test("archived ones leave the list for the archive, a search still finds them, a
         assert.deepEqual(await list("?q=eevee%20umbreon"), [[], 2]);
         assert.deepEqual(await list("?q=umbreon"), [["grade*"], 2]);
         await put([uuid(901)], "deleted");
-        assert.deepEqual((await app.call("/api/history/cards")).body.cards.map((card: any) => [card.kind, card.archived]), [["value", undefined], ["flip", true]]);
+        assert.deepEqual((await app.call("/api/history/cards")).body.cards.map((card: any) => [card.kinds[0], card.archived]), [["value", undefined], ["flip", true]]);
         assert.deepEqual(await list("?archived=1"), [["flip*"], 1]);
         assert.deepEqual(await list("?q=umbreon"), [[], 1]);
         // Undo puts a deleted one back where it was: the archive.
@@ -267,7 +312,7 @@ test("while Flip is hidden its saved searches are in no list, count or search bo
         assert.deepEqual(await list("&archived=1"), [["grade"], 1, null]);
         assert.deepEqual(await list("&q=eevee"), [[], 1, null]);
         assert.deepEqual(await list("&kind=flip"), [[], 1, null]);
-        assert.deepEqual((await app.call("/api/history/cards?hide=flip")).body.cards.map((card: any) => card.kind), ["value", "grade"]);
+        assert.deepEqual((await app.call("/api/history/cards?hide=flip")).body.cards.map((card: any) => card.kinds[0]), ["value", "grade"]);
         assert.equal((await app.call("/api/history?archived=1")).body.archived, 2, "nothing was removed");
         assert.equal((await app.call("/api/history?kind=flip")).body.entries.length, PAGE);
     } finally { app.close(); }

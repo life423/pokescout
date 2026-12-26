@@ -95,6 +95,8 @@ export interface SearchRunDependencies {
     speed?: () => number;
     /** Told once about each run that ended with an outcome. */
     finished?: (searchId: string, data: CardSearchResponse, outcome: WorkflowOutcome) => void;
+    /** Told once about each run that ended without one, unless the person stopped it. */
+    failed?: (searchId: string, criteria: CardSearchRequest, reason: string) => void;
 }
 const defaults: SearchRunDependencies = { search: searchCards, review: reviewListing, admit: admitSearchReview, refresh: refreshListingOffer,
     compare: evaluateCurrentDeals, regrade: gradeStrongly, graded: selectGradedOffers, inventory: loadSearchInventory, asks: saveAskingPrices, sales: recentSales, workers: SEARCH_REVIEW_WORKERS,
@@ -437,6 +439,9 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
                 if (!run.replaySource) void auditSearch(run).catch(() => {});
                 const last = run.events.at(-1);
                 if (last?.type === "outcome" && run.data && !run.replaySource) deps.finished?.(searchId, run.data, last.outcome);
+                const reason = last?.type === "error" ? last.message : last?.type === "stopped" && shutdownSignal?.aborted ? "The app was updated while this search was running." : null;
+                // One that already had an answer keeps it.
+                if (reason && run.criteria && !run.replaySource && previous?.events.at(-1)?.type !== "outcome") deps.failed?.(searchId, run.criteria, reason);
                 // However the search ended, its checked copies are real asking prices. A stopped one checked too few.
                 if (!run.replaySource && deps.replay!() === "off" && last?.type === "outcome" && run.data)
                     void deps.asks(searchId, last.outcome, run.data).catch(() => console.error("The day's asking prices weren't saved"));

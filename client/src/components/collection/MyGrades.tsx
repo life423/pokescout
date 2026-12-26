@@ -11,8 +11,8 @@ import styles from "./MyGrades.module.css";
 const formatGrade = (value: number | null) => value === null ? "–" : Number.isInteger(value) ? String(value) : value.toFixed(1);
 const dateText = (iso: string, short: boolean) => new Date(iso).toLocaleDateString(undefined, short ? { month: "short", day: "numeric" } : { month: "short", day: "numeric", year: "numeric" });
 
-/** What Back from an opened grade returns to: how far down the list was, and what it showed. */
-export interface GradesPlace { top: number; query: string; sort: GradeSort }
+/** What Back from an opened grade returns to: how far down the list was, what it showed, and its grades, so it is there at once. */
+export interface GradesPlace { top: number; query: string; sort: GradeSort; grades?: SavedGrade[] }
 
 /**
  * My grades: every saved grade, with search, sort, a menu per grade (Open, Rename, Grade again,

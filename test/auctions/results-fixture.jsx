@@ -23,6 +23,8 @@ window.draw = mode => {
     const missing = forecast => ({ auctions: [{ ...card, predicted: null, evidence: {...evidence, forecast, sellerCondition: null} }] });
     const variants = {
         custom: { request: {...state.request, windowHours: 36} },
+        deal: { auctions: [{ ...card, worth: 345 }, { ...second, worth: 440, predicted: 400 }] },
+        past: { auctions: [{ ...card, worth: 300 }, { ...second, worth: 200, predicted: 182 }] },
         more: { left: 24 },
         last: { left: 1 },
         adding: { left: 24, status: "checking", total: 16, completedSlots: 5, earlier: { found: 15, checked: 12 } },

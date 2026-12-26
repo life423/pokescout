@@ -2,9 +2,13 @@ import { createHash } from "node:crypto";
 import { assertCosts, assertTargets } from "../../shared/calculators/costs.ts";
 import { bestCards, cardFlips, FLIP_DEFAULTS, type FlipListing, type FlipMarket, type FlipSettings } from "../../shared/calculators/market.ts";
 import type { AuctionEvent, AuctionRequest } from "../../shared/auctions/types.ts";
-import { conditionNames, type CardSearchRequest, type CardSearchResponse } from "../../shared/card-search.ts";
+import { conditionNames, type CardSearchRequest, type CardSearchResponse, type SearchListing } from "../../shared/card-search.ts";
+import { conditionAreas, conditionSummary, copyPhotos, sellerCaution } from "../../shared/copy-evidence.ts";
+import { dealCriteriaKey } from "../../shared/deals.ts";
 import type { HistoryEntry, PastCopy, PastSearch } from "../../shared/history.ts";
+import { normalizedPhoto } from "../../shared/listing-evidence.ts";
 import { mixedPrice, targetLabel, type CardValue } from "../../shared/market-value.ts";
+import type { ListingReview } from "../../shared/listing-review.ts";
 import { rankOffers, type WorkflowOutcome } from "../../shared/search-pipeline.ts";
 import { sellerKey } from "../db/observations.ts";
 
@@ -31,6 +35,13 @@ const asked = ({ set, number, edition, finish, condition, grader, grade }: CardS
     line(set || card?.set, number || card?.number, EDITIONS[edition ?? ""], FINISHES[finish ?? ""], grader && grader !== "raw" ? `${grader} ${grade ?? ""}`.trim() : condition && condition !== "any" && conditionNames[condition]);
 
 const SETTLED = new Set(["complete", "partial", "limited", "no-eligible", "no-listings"]);
+/** The photos and findings the open listing showed, so a reopened search needs no new check to look at them again. */
+export function evidence(listing: SearchListing, review: ListingReview | undefined): Pick<PastCopy, "photos" | "notes"> {
+    const slab = review?.slabLabel, assessment = slab ? undefined : review?.conditionAssessment, { urls, captions, places } = copyPhotos(listing, review, assessment, slab);
+    const warning = slab ? slab.holderWarning ?? null : sellerCaution(listing, review, assessment);
+    return { ...(urls.length && { photos: urls.map(url => { const caption = captions[normalizedPhoto(url)]; return { url, ...(caption && { caption }) }; }) }),
+        ...((assessment || warning) && { notes: { summary: assessment ? conditionSummary(assessment) : null, warning, areas: conditionAreas(assessment).map(({ photoIndices, ...row }) => ({ ...row, photos: places(photoIndices).found })) } }) };
+}
 /** Null while the search still waits for the person to choose a printing. */
 export function findRecord(searchId: string, data: CardSearchResponse, outcome: WorkflowOutcome, at: Date): SavedSearch | null {
     if (!SETTLED.has(outcome.status)) return null;
@@ -39,7 +50,7 @@ export function findRecord(searchId: string, data: CardSearchResponse, outcome: 
     const copies = picks.flatMap(({ listing }): SavedCopy[] => {
         const seller = sellerKey(listing.seller), review = outcome.reviews[listing.id]?.result, slab = review?.slabLabel, seen = review?.conditionAssessment;
         return seller && listing.total !== null ? [{ seller, readAt: listing.checkedAt, copy: { itemId: listing.id, title: listing.title, url: listing.url, imageUrl: listing.images?.[0] ?? listing.image,
-            condition: seen?.condition ?? null, psa: seen?.grade ?? null, cgc: seen?.cgcGrade ?? null, slab: slab ? `${slab.grader} ${slab.grade}` : null, totalCents: cents(listing.total)! } }] : [];
+            condition: seen?.condition ?? null, psa: seen?.grade ?? null, cgc: seen?.cgcGrade ?? null, slab: slab ? `${slab.grader} ${slab.grade}` : null, totalCents: cents(listing.total)!, ...(listing.sourceFingerprint && { fingerprint: listing.sourceFingerprint }), ...evidence(listing, outcome.reviews[listing.id]?.result) } }] : [];
     });
     const card = outcome.groups.find(group => group.criteria.number === criteria.number && group.criteria.set === criteria.set)?.card ?? outcome.groups[0]?.card;
     return {
@@ -65,6 +76,14 @@ const day = (at: Date) => at.toLocaleDateString("en-CA", { timeZone: "America/Ch
 function stableId(...parts: unknown[]): string {
     const hex = createHash("sha256").update(JSON.stringify(parts)).digest("hex");
     return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+}
+export const unfinishedId = (criteria: CardSearchRequest) => stableId("unfinished", dealCriteriaKey(criteria));
+export function unfinishedRecord(criteria: CardSearchRequest, reason: string, refused: boolean, at: Date): SavedSearch {
+    return {
+        entry: { id: unfinishedId(criteria), kind: "find", at: at.toISOString(), name: criteria.name, imageUrl: null, detail: asked(criteria), result: { kind: "unfinished" } },
+        search: { kind: "unfinished", criteria, reason, ...(refused && { refused }) },
+        copies: [],
+    };
 }
 /** One card looked up several times in a day, for several conditions, is one line showing the last. */
 export function valueRecord(value: CardValue, at: Date): SavedSearch {
