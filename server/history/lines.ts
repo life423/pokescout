@@ -4,7 +4,7 @@ import { savedEntry } from "../../shared/saved-words.ts";
 import { setKey } from "../../shared/sets.ts";
 
 // The list's lines. Finding a card and checking its value are two looks at one card, so both are one line, in each
-// condition or grade asked for. Grades, flips and auction searches keep lines of their own.
+// condition or grade asked for. Grades, flips and auction searches never join them.
 
 const plain = (text: string) => text.toLowerCase().replace(/\s+/g, " ").trim();
 /** What both kinds leave unsaid as often as they say it. First edition, shadowless, reverse holo and non-holo are other cards. */
@@ -13,6 +13,8 @@ const VERSION = /^(?:1st edition|shadowless|reverse holo|non-holo)$/i, SLAB = /^
 
 /** Which card an entry is about, and the condition or grade asked for, empty when any would do. Lookups that are the same in both are one line. */
 export function cardOf(entry: HistoryEntry): { card: string; state: string } {
+    // The same auction search run again is one line, showing the newest.
+    if (entry.result.kind === "auctions") return { card: JSON.stringify(["auctions", plain(entry.name), plain(entry.detail)]), state: "" };
     if (entry.result.kind !== "find" && entry.result.kind !== "value") return { card: entry.id, state: "" };
     // The detail is written "set · number · edition · finish · condition", with what isn't known left out.
     const { set } = savedEntry(entry), [, number = "", ...rest] = entry.detail.split(" · "), read = /\s/.test(number) ? null : normalizeCardNumber(number);
