@@ -346,6 +346,22 @@ const onlyReprints = (cards: readonly { set: string }[], number: string | null |
     cards.length > 0 && Boolean(number?.includes("/")) && !/\b(?:celebrations?|classic)\b/i.test(words) && cards.every(card => /\bclassic collection\b/i.test(card.set));
 /** "004/102" and "4" are the same card; "TG13/TG30" is "tg13". */
 const localNumber = (number: string) => number.split("/")[0]!.trim().toLowerCase().replace(/^0+(?=\w)/, "");
+const BASE_SET = /^base set(?: \(shadowless\))?$/i;
+/** Base Set's Unlimited copies are on one catalog record and its Shadowless and 1st Edition copies on another, and a
+ * name-and-number search finds only one of them. Bring in the other so every edition is a choice. */
+export async function withBaseSetEditions(options: PrintingOption[], printings: typeof printingOptions, signal?: AbortSignal): Promise<PrintingOption[]> {
+    const known = options.find(option => BASE_SET.test(option.set));
+    if (!known) return options;
+    const sets = ["Base Set", "Base Set (Shadowless)"].filter(set => !options.some(option => option.set.toLowerCase() === set.toLowerCase()));
+    const found = (await Promise.all(sets.map(set => printings({ name: known.name, number: known.number, set }, signal).catch(error => {
+        signal?.throwIfAborted();
+        console.warn("Other editions not found:", error instanceof Error ? error.message : error);
+        return [];
+    }))))
+        .flat().filter(option => BASE_SET.test(option.set) && localNumber(option.number) === localNumber(known.number));
+    const all = [...options, ...found];
+    return all.filter((option, index) => all.findIndex(other => other.catalogId === option.catalogId && other.finish === option.finish && other.firstEdition === option.firstEdition) === index);
+}
 
 // Words people type that aren't part of a card's name or set: years, finishes, editions, filler.
 const NOISE = /\b(?:(?:19|20)\d{2}|pok[eé]mon|tcg|cards?|holo(?:foil|graphic)?|non[\s-]?holo|reverse(?:[\s-]holo)?|foil|1st(?:\s+ed(?:ition)?)?|first\s+edition|unlimited|shadowless|english|eng)\b/gi;
@@ -531,9 +547,7 @@ async function findTypedCard(input: string, signal: AbortSignal | undefined, dep
         }
         // Base Set's Shadowless and 1st Edition copies are a record of their own, so with no edition typed they're offered beside Unlimited.
         else if (!dated && options.length && options.every(option => /^base set$/i.test(option.set)) && new Set(options.map(option => option.catalogId)).size === 1) {
-            const { name, number } = options[0]!;
-            const others = await deps.printings({ name, number, set: "Base Set (Shadowless)" }, signal).catch(error => { signal?.throwIfAborted(); console.warn("Other editions not found:", error instanceof Error ? error.message : error); return []; });
-            options.push(...others.filter(option => /^base set \(shadowless\)$/i.test(option.set) && localNumber(option.number) === localNumber(number)));
+            options = await withBaseSetEditions(options, deps.printings, signal);
         }
         if (dated) options = options.filter(option => choices.some(reference => matchesDatedOption(reference, option, criteria.number)));
         // A finish the collector typed must match. One filled in from the catalog is only a preference.

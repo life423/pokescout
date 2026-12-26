@@ -5,7 +5,7 @@ import type { ValueTarget } from "../../shared/market-value.ts";
 import { randomUUID } from "node:crypto";
 import { withAiUsageContext } from "../ai/usage-context.ts";
 import { withProviderContext } from "../lib/provider-context.ts";
-import { printingOptions, ValueInputError, type PrintingOption } from "./service.ts";
+import { printingOptions, ValueInputError, withBaseSetEditions, type PrintingOption } from "./service.ts";
 
 // Check value's quick scan: one photo of the front, read once by the cheap model for what the
 // card is and a rough condition. No grading rubric, no close-ups: the full grade stays on the
@@ -87,20 +87,6 @@ export function narrowByScan(options: PrintingOption[], reading: CardScanReading
     }
     const guess = scanEdition(reading);
     return guess ? [...left.filter(option => editionOf(option) === guess), ...left.filter(option => editionOf(option) !== guess)] : left;
-}
-
-const BASE_SET = /^base set(?: \(shadowless\))?$/i;
-const localNumber = (number: string) => number.split("/")[0]!.trim().toLowerCase().replace(/^0+(?=\w)/, "");
-/** Base Set's Unlimited copies are on one catalog record and its Shadowless and 1st Edition copies on another, and a
- * name-and-number search finds only one of them. Bring in the other so every edition is a choice. */
-export async function withBaseSetEditions(options: PrintingOption[], printings: typeof printingOptions, signal?: AbortSignal): Promise<PrintingOption[]> {
-    const known = options.find(option => BASE_SET.test(option.set));
-    if (!known) return options;
-    const sets = ["Base Set", "Base Set (Shadowless)"].filter(set => !options.some(option => option.set.toLowerCase() === set.toLowerCase()));
-    const found = (await Promise.all(sets.map(set => printings({ name: known.name, number: known.number, set }, signal).catch(() => []))))
-        .flat().filter(option => BASE_SET.test(option.set) && localNumber(option.number) === localNumber(known.number));
-    const all = [...options, ...found];
-    return all.filter((option, index) => all.findIndex(other => other.catalogId === option.catalogId && other.finish === option.finish && other.firstEdition === option.firstEdition) === index);
 }
 
 /** The selection to open on: a slab's grade. A raw card opens on every condition: one quick photo is no condition call,
