@@ -3,7 +3,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { gunzip, gzip } from "node:zlib";
 import sql from "mssql";
-import { LISTINGS_SHOWN_MS, type HistoryEntry, type HistoryKind, type PastSearch, type PastSearchDetails } from "../../shared/history.ts";
+import { listingsShown, type HistoryEntry, type HistoryKind, type PastSearch, type PastSearchDetails } from "../../shared/history.ts";
 import { dbSettings } from "../db/config.ts";
 import { writeJsonAtomic } from "../lib/atomic-json.ts";
 import { withFileLease } from "../lib/file-lease.ts";
@@ -50,7 +50,7 @@ export function pastSearches(directory = DIRECTORY, settings = dbSettings(), con
 
     /** The result with only the copies that may still be shown. Older ones stay saved: nothing here is deleted for its age. */
     const opened = (entry: HistoryEntry, search: PastSearch, copies: readonly { readAt: string; copy: SavedCopy["copy"] }[]): PastSearchDetails => {
-        const current = (at: string) => now() - Date.parse(at) < LISTINGS_SHOWN_MS, shown = copies.filter(({ readAt }) => current(readAt));
+        const current = (at: string) => listingsShown(at, now()), shown = copies.filter(({ readAt }) => current(readAt));
         return { entry, search: restore(search, shown.map(({ copy }) => copy)),
             listingsExpired: (search.kind === "find" || search.kind === "flip") && (shown.length < copies.length || !current(entry.at)) };
     };

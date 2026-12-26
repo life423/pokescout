@@ -9,7 +9,7 @@ const SLOP = 8;
 /** A flick this fast, in pixels a millisecond, opens or closes it however short. */
 const FLICK = .4;
 
-export interface PutAwayItem { id: string; name: string; archived?: boolean | undefined }
+export interface PutAwayItem { id: string; /** Everything the line stands for, when that is more than one. */ ids?: readonly string[] | undefined; name: string; archived?: boolean | undefined }
 
 /** The two choices for a card, wherever they are offered. */
 export function PutAwayButtons({ item, away, className }: { item: PutAwayItem; away: PutAwayActions; className?: string | undefined }) {
