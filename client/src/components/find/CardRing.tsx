@@ -110,7 +110,7 @@ export function CardRing({ spots, listings, photos, left, bestId, unchecked = 0,
                 {won ? <em>✓ Best deal</em> : verdict && <><b>{verdict}</b><i aria-hidden="true">·</i></>}
                 <span key={`${front}:${size}`} data-count>{size === 1 ? "1 copy" : `${size} copies`}</span></>}</p>
         </div>
-        <ul className={styles.prices} data-tight={tight || undefined} style={{ "--spots": count } as CSSProperties}>
+        <ul className={styles.prices} data-tight={tight ? landed.some(stack => stack[0] && stack[0].price >= 1000) ? "long" : true : undefined} style={{ "--spots": count } as CSSProperties}>
             {spots.map(({ name }, spot) => {
                 const top = landed[spot]![0], best = crowned?.spot === spot, unpaid = top?.delivered === false;
                 return <li key={name} data-won={best || undefined}><button type="button" aria-label={[name, top ? `${money(top.price)}${top.delivered ? "" : " plus shipping"}` : "none yet", best && "best deal"].filter(Boolean).join(", ")} aria-pressed={spot === front} data-beaten={!best && isBeaten(landed, spot) || undefined} onClick={() => turnTo(spot)}>

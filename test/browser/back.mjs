@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { chromium } from "playwright-core";
 import { fixtureServer } from "./fixture-server.mjs";
+import { largestText } from "./cut-text.mjs";
 import { PHOTO_GRADES_SHOWN } from "../../shared/photo-grades.ts";
 const WHY = PHOTO_GRADES_SHOWN ? "Why this grade" : "Why this condition";
 
@@ -268,7 +269,7 @@ test("Back from a saved grade returns to the same place in My grades, and its fo
     assert.ok(Math.abs(await page.evaluate(() => scrollY) - before) < 2, "it stays there");
 
     await rows.first().click();
-    await page.evaluate(() => { document.documentElement.style.fontSize = "32px"; });
+    await largestText(page);
     await page.setViewportSize({ width: 360, height: 780 });
     await page.getByText(PHOTO_GRADES_SHOWN ? "Know the real grade?" : "Know its real condition?").click();
     await page.getByRole("button", { name: "Save correction" }).waitFor();
