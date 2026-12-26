@@ -96,7 +96,7 @@ export function CardRing({ spots, listings, photos, left, bestId, leadingId, unc
                 {won ? <em>✓ Best pick</em> : left && leadingId && lead.id === leadingId ? <em data-ahead>Leading</em> : verdict && <><b>{verdict}</b><i aria-hidden="true">·</i></>}
                 <span key={`${front}:${size}`} data-count>{size === 1 ? "1 copy" : `${size} copies`}</span></>}</p>
         </div>
-        <ul className={styles.prices} data-tight={tight || undefined} style={{ "--spots": count } as CSSProperties}>
+        <ul className={styles.prices} data-tight={tight ? stacks.some(stack => stack[0] && stack[0].price >= 1000) ? "long" : true : undefined} style={{ "--spots": count } as CSSProperties}>
             {spots.map((place, spot) => {
                 const { name } = place;
                 const top = stacks[spot]![0], best = crowned?.spot === spot, ahead = Boolean(left && leadingId && top?.id === leadingId), unpaid = top?.delivered === false;

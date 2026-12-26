@@ -152,7 +152,7 @@ button.size { min-height: var(--tap); }
 .panel[data-follows] { gap: 10px 16px; padding: 10px 14px 0; }
 .panel[data-follows] .slimText { grid-column: 1 / -1; }
 /* One line even at twice the text size. */
-.panel[data-follows] > .clock { grid-column: 1 / -1; margin-top: -8px; font-size: min(var(--text-sm), 6.2vw); }
+.panel[data-follows] > .clock { grid-column: 1 / -1; margin-top: -8px; font-size: min(var(--text-sm), 6.2vw / var(--text-zoom, 1)); }
 .panel[data-follows] .track li { gap: 0; }
 .panel[data-follows] .track .stageLabel { display: none; }
 .panel[data-follows] .sheet { min-height: 62px; padding-inline: 2px; }

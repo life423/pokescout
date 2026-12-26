@@ -5,16 +5,29 @@ import type { PrintingGroup, RecentSales, ReviewEntry, SearchRunEvent, StreamHan
 // The server runs every search stage. The browser starts or reattaches to a
 // run and draws its events; it never reviews, ranks or prices listings itself.
 
-const key = "pokescout.pendingSearch", cardKey = "pokescout.pendingSearchCard";
+const key = "pokescout.pendingSearch", cardKey = "pokescout.pendingSearchCard", finishedKey = "pokescout.finishedSearch";
+/** How long a finished search comes back when its page is opened again. The server holds it for an hour. */
+const FINISHED_MS = 30 * 60_000;
 /** The search to reattach to after a refresh, until it finishes. */
 export function rememberSearch(id: string | null, card = "") {
     try {
+        sessionStorage.removeItem(finishedKey);
         if (id) { sessionStorage.setItem(key, id); sessionStorage.setItem(cardKey, card); }
         else { sessionStorage.removeItem(key); sessionStorage.removeItem(cardKey); }
     } catch { /* Searches still run with browser storage disabled. */ }
 }
 export function pendingSearch() {
     try { return sessionStorage.getItem(key); } catch { return null; }
+}
+/** The finished search still on the page, so a refresh or signing in again doesn't lose it. Cleared like the pending one. */
+function rememberFinished(id: string | undefined) {
+    try { if (id) sessionStorage.setItem(finishedKey, JSON.stringify({ id, at: Date.now() })); } catch { /* it stays in Recent cards */ }
+}
+export function finishedSearch(): string | null {
+    try {
+        const saved = JSON.parse(sessionStorage.getItem(finishedKey) ?? "null") as { id: string; at: number } | null;
+        return saved && Date.now() - saved.at < FINISHED_MS ? saved.id : null;
+    } catch { return null; }
 }
 /** The button that reattaches to it. After a refresh nothing else on the page says which card it was for. */
 export function resumeLabel(): string {
@@ -44,6 +57,8 @@ export class SearchInterrupted extends Error {
 
 /** Seconds before each try at getting a lost connection back. One that held for STEADY_MS starts them over. */
 const RETRY_AFTER = [0, 1, 2, 4, 8, 8], STEADY_MS = 10_000;
+/** The server sends something at least every 15 seconds. A line quiet for this long is dead, even when the browser still calls it open. */
+const QUIET_MS = 45_000;
 /** Resolves after `seconds`, once the page is in front: a phone cuts off an app in the background. */
 async function readyToRetry(seconds: number, signal = new AbortController().signal) {
     const until = (start: (done: () => void) => () => void) => new Promise<void>((resolve, reject) => {
@@ -68,13 +83,17 @@ export async function streamSearchRun(route: "run" | "run/continue", body: objec
     let searchId: string | undefined, tries = 0;
     const known = (id: string | null) => { if (id) searchId = id; };
     for (;;) {
-        const began = Date.now();
+        let opened = 0, last = 0;
+        const heard = () => { last = Date.now(); opened ||= last; };
         try {
-            const result = await followStream(route, body, handlers, signal, known, onResponse);
-            if (!("type" in result)) return result;
+            const result = await followStream(route, body, handlers, signal, known, heard, onResponse);
+            if (!("type" in result)) {
+                if (result.kind === "outcome" && !pendingSearch()) rememberFinished(searchId);
+                return result;
+            }
             route = "run/continue"; body = { searchId: result.searchId, from: result.from };
         } catch (error) {
-            if (Date.now() - began > STEADY_MS) tries = 0;
+            if (last - opened > STEADY_MS) tries = 0;
             if (!(error instanceof SearchInterrupted) || error.ended || !searchId || tries >= RETRY_AFTER.length) throw error;
             await readyToRetry(RETRY_AFTER[tries++], signal);
             route = "run/continue"; body = { searchId, follow: true };
@@ -83,13 +102,27 @@ export async function streamSearchRun(route: "run" | "run/continue", body: objec
     }
 }
 async function followStream(route: "run" | "run/continue", body: object, handlers: SearchRunHandlers, signal: AbortSignal,
-    known: (searchId: string | null) => void, onResponse?: () => void): Promise<SearchRunResult | StreamHandover> {
-    const response = await fetch(`/api/card-search/${route}`, { method: "POST", headers, body: JSON.stringify(body), signal }).catch(() => {
+    known: (searchId: string | null) => void, heard: () => void, onResponse?: () => void): Promise<SearchRunResult | StreamHandover> {
+    const line = new AbortController(), hangUp = () => line.abort();
+    let quiet: ReturnType<typeof setTimeout> | undefined;
+    const listen = () => { clearTimeout(quiet); quiet = setTimeout(hangUp, QUIET_MS); };
+    signal.throwIfAborted();
+    signal.addEventListener("abort", hangUp, { once: true });
+    // A search being admitted may take its time. Picking one up again is answered at once.
+    if (route === "run/continue") listen();
+    try { return await readStream(route, body, handlers, signal, line.signal, known, () => { listen(); heard(); }, onResponse); }
+    finally { clearTimeout(quiet); signal.removeEventListener("abort", hangUp); }
+}
+async function readStream(route: "run" | "run/continue", body: object, handlers: SearchRunHandlers, signal: AbortSignal, line: AbortSignal,
+    known: (searchId: string | null) => void, heard: () => void, onResponse?: () => void): Promise<SearchRunResult | StreamHandover> {
+    const response = await fetch(`/api/card-search/${route}`, { method: "POST", headers, body: JSON.stringify(body), signal: line }).catch(() => {
         signal.throwIfAborted();
         throw new SearchInterrupted();
     });
     onResponse?.();
-    if (!response.ok && "follow" in body) throw new SearchInterrupted(response.status < 500);
+    // Being asked to wait or a restarting server is not the end of the search.
+    const passing = response.status >= 500 || response.status === 429;
+    if (!response.ok && ("follow" in body || "from" in body && passing)) throw new SearchInterrupted(!passing);
     if (!response.ok) {
         const refusal = await response.json().catch(() => null) as { error?: string } | null;
         // Out of searches for today is a calm note, not an error.
@@ -99,6 +132,7 @@ async function followStream(route: "run" | "run/continue", body: object, handler
     }
     if (!response.body) throw new Error("No search updates were received.");
     known(response.headers.get("X-Search-Id"));
+    heard();
     const reader = response.body.getReader(), decoder = new TextDecoder();
     let buffer = "";
     try {
@@ -108,6 +142,7 @@ async function followStream(route: "run" | "run/continue", body: object, handler
                 throw new SearchInterrupted();
             });
             signal.throwIfAborted();
+            heard();
             buffer += decoder.decode(value, { stream: !done });
             const lines = buffer.split("\n");
             buffer = done ? "" : lines.pop()!;
