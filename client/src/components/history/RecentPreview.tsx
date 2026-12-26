@@ -2,17 +2,8 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { HistoryEntry } from "../../../../shared/history.ts";
 import { loadHistory } from "./load.ts";
 import { EntryRow } from "./parts.tsx";
-import { HISTORY_NAME } from "./words.ts";
+import { HISTORY_NAME, LAST_FEW, latest } from "./words.ts";
 import styles from "./History.module.css";
-
-const COUNT = 3;
-
-/** The newest few, with a card looked up the same way twice shown once. */
-export function latest(entries: HistoryEntry[]): HistoryEntry[] {
-    const seen = new Map<string, HistoryEntry>();
-    for (const entry of entries) { const key = JSON.stringify([entry.kind, entry.name, entry.detail, entry.same ?? entry.limits]); if (!seen.has(key)) seen.set(key, entry); }
-    return [...seen.values()].slice(0, COUNT);
-}
 
 /** The last few recent cards, on Find's start screen on a phone (Andrew, Dec 25). Someone with none yet, or whose list
  * didn't load, sees `children` instead. `active` is false while another page is showing, so coming back reads the list again. */
@@ -40,6 +31,6 @@ export function RecentPreview({ active, flips, onOpen, onSeeAll, children }: { a
             <button type="button" onClick={onSeeAll} aria-label={`See all ${HISTORY_NAME.toLowerCase()}`}>See all</button>
         </header>
         <ul className={styles.rows}>{entries ? entries.map(entry => <li key={entry.id}><EntryRow entry={entry} onOpen={() => { left.current = { id: entry.id, top: window.scrollY }; onOpen(entry); }} /></li>)
-            : Array.from({ length: COUNT }, (_, n) => <li key={n} className={styles.waiting} />)}</ul>
+            : Array.from({ length: LAST_FEW }, (_, n) => <li key={n} className={styles.waiting} />)}</ul>
     </section>;
 }

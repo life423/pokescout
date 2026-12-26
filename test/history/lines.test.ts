@@ -8,6 +8,7 @@ import path from "node:path";
 import test from "node:test";
 import express from "express";
 import type { CopyNow, HistoryEntry, PastCopy } from "../../shared/history.ts";
+import { latest } from "../../client/src/components/history/words.ts";
 import { EbayError } from "../../server/ebay/api.ts";
 import type { ListingDetails } from "../../server/ebay/listings.ts";
 import { sellerKey } from "../../server/db/observations.ts";
@@ -80,7 +81,30 @@ test("an auction search that asked for anything else is a line of its own, and s
     // One whose search can't be read may have asked for anything.
     const { same: _same, ...unread } = auctions(2, 2);
     assert.deepEqual(idsOf([auctions(1, 1), unread, { ...unread, id: uuid(3) }]), [[1], [2], [3]]);
-    assert.deepEqual(idsOf([auctions(1, 1, {}, null), auctions(2, 2)]), [[1], [2]]);
+    // Nor can two that didn't save their time window be told apart.
+    assert.deepEqual(idsOf([auctions(1, 1, {}, null), auctions(2, 2), auctions(3, 3, {}, null)]), [[1], [2], [3]]);
+});
+
+test("only true reruns share a line or a place among the last few, whatever a search leaves unsaved", () => {
+    const cap = { maxPrice: 20 }, { same: _eight, limits: _limits, ...bare } = auctions(10, 10, cap);
+    const all = [auctions(1, 1, cap), auctions(2, 2, cap), auctions(3, 3, cap, 10), auctions(4, 4, { maxPrice: 200 }), auctions(5, 5, { minPrice: 5, maxPrice: 20 }), auctions(6, 6, { ...cap, finish: "holo" }), auctions(7, 7, { ...cap, year: 2023 }),
+        auctions(8, 8, cap, null), auctions(9, 9, cap, null), bare, { ...bare, id: uuid(11), at: ago(11) }];
+    assert.deepEqual(idsOf(all), [[1, 2], [3], [4], [5], [6], [7], [8], [9], [10], [11]]);
+    const few = (from: number) => latest(all.slice(from)).map(entry => Number(entry.id.slice(-4)));
+    assert.deepEqual([few(0), few(7), few(8)], [[1, 3, 4], [8, 9, 10], [9, 10, 11]]);
+});
+
+test("a damaged entry never keeps the others from the list, and stays saved", async t => {
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), "damaged-")), store = pastSearches(directory, undefined), logged = t.mock.method(console, "error", () => {});
+    for (const n of [1, 2, 3]) await store.save("me", saved(find(n, "Base Set · 4/102", n)));
+    const [name] = (await fs.readdir(directory)).filter(file => file.endsWith(".json")), file = path.join(directory, name!), rows = JSON.parse(await fs.readFile(file, "utf8")) as SavedSearch[];
+    delete (rows.find(row => row.entry.id === uuid(2))!.entry as Partial<HistoryEntry>).result;
+    rows.find(row => row.entry.id === uuid(3))!.search = { kind: "auctions", criteria: { name: {} }, windowHours: 12 } as never;
+    const damaged = JSON.stringify(rows);
+    await fs.writeFile(file, damaged);
+    assert.deepEqual((await store.list("me")).map(entry => entry.id), [uuid(1), uuid(3)]);
+    assert.equal(logged.mock.callCount(), 2);
+    assert.equal(await fs.readFile(file, "utf8"), damaged);
 });
 
 test("the list reads what each auction and unfinished search asked for from the saved search, older ones included", async () => {

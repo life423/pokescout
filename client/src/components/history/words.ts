@@ -51,3 +51,15 @@ export function rowText({ result, detail, at, also }: HistoryEntry, left?: Left,
 /** The price a value check leads with, and whose it is. */
 const figureOf = (result: Extract<HistoryEntry["result"], { kind: "value" }>): [number, string] | null => result.pokescoutCents != null ? [result.pokescoutCents, "Pokescout price"]
     : result.tcgplayerCents !== null ? [result.tcgplayerCents, "TCGplayer"] : result.estimateCents !== null ? [result.estimateCents, "eBay sales"] : null;
+
+export const LAST_FEW = 3;
+/** The newest few, with a card looked up the same way twice shown once. */
+export function latest(entries: HistoryEntry[]): HistoryEntry[] {
+    const seen = new Map<string, HistoryEntry>();
+    for (const entry of entries) {
+        // An auction search that doesn't say all it asked for may be a different one.
+        const key = entry.result.kind === "auctions" ? entry.same ?? entry.id : JSON.stringify([entry.kind, entry.name, entry.detail, entry.limits]);
+        if (!seen.has(key)) seen.set(key, entry);
+    }
+    return [...seen.values()].slice(0, LAST_FEW);
+}

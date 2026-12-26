@@ -26,7 +26,7 @@ export interface HistoryEntry {
     imageUrl: string | null;
     /** What else was asked for that the detail leaves out, such as "Up to $20". Set on searches that aren't part of a card's line, so two of them never look the same. */
     limits?: string;
-    /** The same for auction searches that asked for exactly the same. Without it one is never joined with another. */
+    /** The same for auction searches that asked for exactly the same. Without it, as when the time window wasn't saved, one is never joined with another. */
     same?: string;
     /** Set on an archived one, which the list shows only in the archive or in a search. */
     archived?: true;

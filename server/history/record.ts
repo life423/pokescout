@@ -79,7 +79,7 @@ export function withAsked(entry: HistoryEntry, search: PastSearch | null): Histo
     const { finish, year, minPrice, maxPrice } = search.criteria;
     const range = minPrice != null && maxPrice != null ? `${dollars(minPrice)} to ${dollars(maxPrice)}` : maxPrice != null ? `Up to ${dollars(maxPrice)}` : minPrice != null ? `From ${dollars(minPrice)}` : null;
     const limits = line(finish === "holo" && "Holo", !!year && String(year), range);
-    return { ...entry, ...(limits && { limits }), ...(search.kind === "auctions" && { same: JSON.stringify([dealCriteriaKey(search.criteria), search.windowHours ?? null]) }) };
+    return { ...entry, ...(limits && { limits }), ...(search.kind === "auctions" && search.windowHours && { same: JSON.stringify([dealCriteriaKey(search.criteria), search.windowHours]) }) };
 }
 
 const day = (at: Date) => at.toLocaleDateString("en-CA", { timeZone: "America/Chicago" });
