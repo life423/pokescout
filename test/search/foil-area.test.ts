@@ -15,8 +15,9 @@ test("only foil seen in one area and not the other names a finish", async () => 
     assert.ok(sizes[1]![0] > 1200 && sizes[2]![0] > 1200, "both parts are enlarged");
     assert.equal(await read("no", "yes"), "reverse-holo");
     for (const [artwork, surround] of [["yes", "yes"], ["no", "no"], ["unsure", "yes"], ["yes", "unsure"]] as const) assert.equal(await read(artwork, surround), null);
-    assert.equal(soldInBothFoils({ finishes: ["non-holo", "reverse-holo"] }), false);
-    assert.equal(soldInBothFoils({ finishes: ["holo", "reverse-holo"] }), true);
+    assert.equal(soldInBothFoils({ set: "Expedition Base Set", finishes: ["non-holo", "reverse-holo"] }), false);
+    assert.equal(soldInBothFoils({ set: "Expedition Base Set", finishes: ["holo", "reverse-holo"] }), true);
+    assert.equal(soldInBothFoils({ set: "FireRed & LeafGreen", finishes: ["holo", "reverse-holo"] }), false, "its reverse holos have foil in the artwork too");
     assert.equal(soldInBothFoils(undefined), false);
 });
 
@@ -26,7 +27,8 @@ test("only a front that plainly has no pattern is the ordinary card of a pair", 
     assert.equal(await read("plain"), true);
     assert.equal(await read("patterned"), false);
     for (const answer of ["unsure", undefined, null]) assert.equal(await read(answer), null);
-    assert.equal(soldPlainOrReverse({ finishes: ["reverse-holo", "non-holo"] }), true);
-    for (const finishes of [["holo", "reverse-holo"], ["holo", "reverse-holo", "non-holo"], ["non-holo"]] as const) assert.equal(soldPlainOrReverse({ finishes: [...finishes] }), false);
+    assert.equal(soldPlainOrReverse({ set: "SV: Scarlet & Violet 151", finishes: ["reverse-holo", "non-holo"] }), true);
+    for (const finishes of [["holo", "reverse-holo"], ["holo", "reverse-holo", "non-holo"], ["non-holo"]] as const) assert.equal(soldPlainOrReverse({ set: "SV: Scarlet & Violet 151", finishes: [...finishes] }), false);
+    assert.equal(soldPlainOrReverse({ set: "FireRed & LeafGreen", finishes: ["reverse-holo", "non-holo"] }), false);
     assert.equal(soldPlainOrReverse(undefined), false);
 });

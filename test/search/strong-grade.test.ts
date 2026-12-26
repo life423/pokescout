@@ -213,7 +213,7 @@ test("a reverse holo sold as the holo is another card, when the card is sold as 
     const run = async (seen: "holo" | "reverse-holo" | null | Error, finish: "holo" | "reverse-holo" | "any" = "holo", finishes = ["holo", "reverse-holo"]) => {
         const looked: string[] = [], wanted = { ...criteria(), finish };
         const result = await gradeWith({ read: async () => ({ criteria: wanted, review: listed }), save: async (_id, _criteria, value) => value,
-            images: (async (urls: string[]) => urls.map(url => ({ url, dataUrl: url }))) as never, printing: async () => ({ finishes }) as never,
+            images: (async (urls: string[]) => urls.map(url => ({ url, dataUrl: url }))) as never, printing: async () => ({ set: "Expedition Base Set", finishes }) as never,
             foil: async url => { looked.push(url); if (seen instanceof Error) throw seen; return seen; },
             grade: (async () => ({ status: "graded", card: { name: "Pikachu", number: "58/102", set: null }, assessment: reading("lightly-played", 6, "moderate") })) as never })(searchId, listed.listingId, signal);
         return { looked: looked.length > 0, triage: result!.identityTriage === "rejected", eligible: result!.eligibleForComparison, graded: result!.strongGrade === true, finish: result!.observations[0]!.value };
@@ -232,7 +232,7 @@ test("an ordinary card that passed as its reverse holo is another card", async (
     const listed = { ...checked(), observations: [{ field: "finish", value: "reverse-holo", source: "photo", photoIndex: 1, evidence: "Foil pattern visible across card face", relation: "supports" }] } as ListingReview;
     const run = async (plain: boolean | null | Error, finish: "reverse-holo" | "non-holo" | "holo" = "reverse-holo", finishes = ["reverse-holo", "non-holo"]) => {
         const looked: string[] = [], result = await gradeWith({ read: async () => ({ criteria: { ...criteria(), finish }, review: { ...listed, observations: listed.observations.map(item => ({ ...item, value: finish })) } }), save: async (_id, _criteria, value) => value,
-            images: (async (urls: string[]) => urls.map(url => ({ url, dataUrl: url }))) as never, printing: async () => ({ finishes }) as never,
+            images: (async (urls: string[]) => urls.map(url => ({ url, dataUrl: url }))) as never, printing: async () => ({ set: "SV: Scarlet & Violet 151", finishes }) as never,
             foil: async () => { looked.push("foil"); return null; }, plain: async () => { looked.push("plain"); if (plain instanceof Error) throw plain; return plain; },
             grade: (async () => ({ status: "graded", card: { name: "Pikachu", number: "58/102", set: null }, assessment: reading("lightly-played", 6, "moderate") })) as never })(searchId, listed.listingId, signal);
         return [looked[0] ?? null, result!.identityTriage === "rejected" ? result!.observations[0]!.value : result!.strongGrade === true];
