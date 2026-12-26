@@ -1,6 +1,6 @@
 import { rankRaw, type RawOffer, type SaleBand } from "./raw-rank.ts";
 import { trackMarket } from "../value/market-calibration.ts";
-import { agreeingNotes, SELLER_CREASE, sellerDamageWarning, withinSellerCeiling, withinSeveralCopies } from "../../shared/condition-wording.ts";
+import { agreeingNotes, SELLER_CREASE, sellerClaim, sellerDamageWarning, withinSellerCeiling, withinSeveralCopies } from "../../shared/condition-wording.ts";
 import { observe, type Observation } from "../db/observations.ts";
 import { finalistForecast, rememberPaidPage, type VerifiedPeer } from "../value/market-evidence.ts";
 import { droppedFinalists } from "../db/search-audit.ts";
@@ -253,6 +253,9 @@ function visibleWear(row: Pick<Candidate, "review">, area: string) {
  * more than LEAD_PREMIUM for each step of condition gives way to the best value among the cheaper sound copies, a lightly played or
  * better one where there is one. In 38 logged searches 1.8 changed three leaders, all wrong by eye, and 1.6 also moved right ones. */
 const LEAD_PREMIUM = 1.8;
+/** Near mint over lightly played is worth less than the other steps. Dark Hypno 26/82, December 26: near mint at $10.62 led over
+ * lightly played at $5.99, and a careful shopper took the cheaper one. A Slowking at 1.67 times the price was the right first pick. */
+const NEAR_MINT_PREMIUM = 1.7;
 /** Grades 7 to 10 are one step of condition, and settle each other when Find chooses what to grade. Among them a higher grade can
  * lead for at most this much more per grade. In 48 logged searches the AI mostly paid 5 to 16% a grade, but once 32%. */
 const GRADE_PREMIUM = 1.15;
@@ -273,10 +276,34 @@ function overpricedLeader(first: Candidate, pool: Candidate[], criteria: Require
     const nearMint = level(first) < 3 ? [] : sound.filter(row => level(row) === 3 && gradeOf(row) < gradeOf(first) &&
         (strong(row) || !strong(first)) && allowed(row) < centsOf(first)).sort(byPrice(allowed));
     const leader = nearMint[0] ?? first;
-    const worth = (row: Candidate) => centsOf(row) / LEAD_PREMIUM ** level(row);
+    const worth = (row: Candidate) => centsOf(row) / LEAD_PREMIUM ** Math.min(level(row), 2) / (level(row) === 3 ? NEAR_MINT_PREMIUM : 1);
     const fair = sound.filter(row => level(row) < level(leader) && worth(row) < worth(leader));
     const clean = fair.filter(row => level(row) >= 2);
     return (clean.length ? clean : fair).sort(byPrice(worth))[0] ?? nearMint[0];
+}
+
+/** At most this much more buys the copy whose seller doesn't contradict our grade. */
+const SURER_PREMIUM = 1.2;
+/** A leader graded above what its own seller says gives way to a copy graded at least as high whose seller claims more, for a
+ * little more money. Pinsir 9/64, December 26: a "LP-/MP+" copy graded 8 led at $16.77, and a cleaner one graded 8 cost $19.88. */
+function surerCopy(first: Candidate, pool: Candidate[], criteria: Required<CardSearchRequest>): Candidate | undefined {
+    const claim = (row: Candidate) => sellerClaim(row.details.title, row.details.cardCondition), said = claim(first);
+    const printing = marketPrinting(criteria, first.review);
+    if (!printing || gradeLevel(gradeOf(first)) <= said) return;
+    const value = (row: Candidate) => centsOf(row) / GRADE_PREMIUM ** (gradeOf(row) - gradeOf(first));
+    return pool.filter(row => {
+        const other = marketPrinting(criteria, row.review);
+        return row !== first && gradeOf(row) >= gradeOf(first) && claim(row) > said && centsOf(row) <= Math.round(centsOf(first) * SURER_PREMIUM) &&
+            (row.review.strongGrade || !first.review.strongGrade) && !losesBackVisibility(row, first) &&
+            conditionOrder[row.review.conditionAssessment!.condition!] >= conditionOrder[first.review.conditionAssessment!.condition!] &&
+            !row.review.conditionAssessment!.findings.some(f => f.severity === "major") && (row.details.seller?.feedbackPercentage ?? 0) >= MIN_SELLER_FEEDBACK &&
+            other?.edition === printing.edition && other.finish === printing.finish;
+    }).sort((a, b) => value(a) - value(b) || centsOf(a) - centsOf(b) || a.details.id.localeCompare(b.details.id))[0];
+}
+/** The copy that should lead instead of this one, if any. */
+function betterLeader(first: Candidate, pool: Candidate[], criteria: Required<CardSearchRequest>): Candidate | undefined {
+    const challenger = overpricedLeader(first, pool, criteria) ?? valueChallenger(first, pool, criteria);
+    return surerCopy(challenger ?? first, pool, criteria) ?? challenger;
 }
 
 /** Called only on the same pool that passed the regular eligibility checks. */
@@ -432,6 +459,12 @@ function recommendations(value: unknown, candidates: Candidate[], criteria: Requ
         a.review.refreshedTerms!.total! - b.review.refreshedTerms!.total! || a.details.id.localeCompare(b.details.id);
     const ordered: DealRecommendation[] = [], placed = new Set<string>();
     let checkedLeader = false;
+    const pickOf = (candidate: Candidate): DealRecommendation => {
+        const total = candidate.review.refreshedTerms!.total!;
+        return selected.get(candidate.details.id) ?? { listingId: candidate.details.id, label: "good-deal",
+            reason: `${citedCondition(candidate, null).text}. ${gradeAndPrice(candidate, total)}`,
+            sourceFingerprint: candidate.review.sourceFingerprint!, total };
+    };
     const place = (candidate: Candidate) => {
         if (placed.has(candidate.details.id) || ordered.length >= count) return;
         const stronger = strongerOffers(candidate, candidates.filter(row => !placed.has(row.details.id)), criteria, count);
@@ -445,10 +478,7 @@ function recommendations(value: unknown, candidates: Candidate[], criteria: Requ
         }
         if (ordered.length >= count || placed.has(candidate.details.id)) return;
         placed.add(candidate.details.id);
-        const total = candidate.review.refreshedTerms!.total!;
-        ordered.push(selected.get(candidate.details.id) ?? { listingId: candidate.details.id, label: "good-deal",
-            reason: `${citedCondition(candidate, null).text}. ${gradeAndPrice(candidate, total)}`,
-            sourceFingerprint: candidate.review.sourceFingerprint!, total });
+        ordered.push(pickOf(candidate));
     };
     // Check the costliest replaceable alternative first, even if the model
     // put it in the middle. Preserve the winner and cheaper budget options.
@@ -473,6 +503,9 @@ function recommendations(value: unknown, candidates: Candidate[], criteria: Requ
         remaining.sort((a, b) => a.beatenBy - b.beatenBy || byQuality(a.row, b.row));
         for (const { row } of remaining) place(row);
     }
+    // Last, so that the cheaper copy it passes keeps second place.
+    const surer = surerCopy(candidates.find(row => row.details.id === ordered[0]!.listingId)!, candidates, criteria);
+    if (surer) ordered.splice(0, ordered.length, pickOf(surer), ...ordered.filter(pick => pick.listingId !== surer.details.id));
     return { picks: ordered.slice(0, 5).map((pick, index) => ({ ...pick, label: index === 0 ? "best-overall" : "good-deal" })), omittedAlternatives, comparisons };
 }
 
@@ -943,7 +976,7 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                 if (verified.length && verified[0]!.listingId !== selected.picks[0]?.listingId) {
                     const survivors = pool.filter(row => confirmedIds.has(row.details.id));
                     const leader = survivors.find(row => row.details.id === verified[0]!.listingId)!;
-                    const challenger = overpricedLeader(leader, survivors, criteria) ?? valueChallenger(leader, survivors, criteria);
+                    const challenger = betterLeader(leader, survivors, criteria);
                     if (challenger) {
                         const index = verified.findIndex(pick => pick.listingId === challenger.details.id);
                         verified.unshift(...verified.splice(index, 1));

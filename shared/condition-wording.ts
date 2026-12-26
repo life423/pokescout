@@ -125,6 +125,16 @@ export function agreeingNotes<T extends Graded & { findings: { detail: string }[
     return summary === assessment.summary && findings.every((item, index) => item === assessment.findings[index]) ? assessment : { ...assessment, summary, findings };
 }
 
+/** The condition the seller's own words claim, on the scale of our grades: 3 near mint or nothing said, 2 lightly played,
+ * 1 moderately played, 0 heavily played or damaged. "LP-/MP+" lies between two. Any near mint word sets no limit. */
+export function sellerClaim(title: string, label?: string | null): number {
+    const text = [title, label ?? ""].join(" | ").replace(NO_CLAIM, "");
+    if (/\b(?:near[ -]?mint|nm|mint)\b/i.test(text)) return 3;
+    const claims = [...(/\b(?:lightly[ -]played|lp|excellent)\b/i.test(text) ? [2] : []), ...(MODERATE_CLAIM.test(text) ? [1] : []),
+        ...(heavyPlayWord(title) || heavyPlayWord(label ?? "") || listedAsDamaged(title, label) ? [0] : [])];
+    return claims.length ? (Math.max(...claims) + Math.min(...claims)) / 2 : 3;
+}
+
 /** Said of a copy whose seller names a crease that our photo grade didn't find, so the buyer isn't surprised by it. */
 export const SELLER_CREASE = "Seller mentions a crease.";
 

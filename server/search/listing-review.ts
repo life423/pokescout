@@ -52,7 +52,9 @@ const FIELDS: IdentityField[] = ["name", "number", "set", "language", "finish", 
 const SOURCES = ["photo", "title", "item-specifics"] as const;
 const ISSUES = ["multiple-cards", "unclear-photos", "special-printing", "stock-photo"] as const;
 export type Reading = Omit<IdentityObservation, "relation">;
-export interface Extraction { observations: Reading[]; issues: typeof ISSUES[number][]; unreadableFields?: IdentityField[]; conditionAssessment?: ConditionAssessment; printingAssessment?: PrintingAssessment }
+export interface Extraction { observations: Reading[]; issues: typeof ISSUES[number][]; unreadableFields?: IdentityField[]; conditionAssessment?: ConditionAssessment; printingAssessment?: PrintingAssessment;
+    /** Every look at the photos left the printed number unread, and the marks around it are the original card's (see numberCovered). */
+    numberCovered?: boolean }
 export class ListingReviewError extends Error {}
 const LIMITATIONS = "Condition and grade are estimates from the inspected seller photos. They cannot authenticate the card or establish unseen details.";
 export const LISTING_REVIEW_SCHEMA = {
@@ -890,7 +892,8 @@ export function reconcileListingReading(reading: Extraction, details: ListingDet
     const missing = Object.keys(requested).filter(field => !effectiveObservations.some(item => item.field === field && item.relation === "supports") &&
         !resolvedIdentity.some(item => item.field === field && same(item.field, item.value, requested[item.field]!)));
     if (missing.length) warnings.push(`Still unclear: ${missing.join(", ")}.`);
-    const photoIdentity = ["name", "number"].every(field => observations.some(item => item.field === field && item.source === "photo" && item.relation === "supports"));
+    const photoIdentity = ["name", "number"].every(field => observations.some(item => item.field === field && item.relation === "supports" &&
+        (item.source === "photo" || field === "number" && reading.numberCovered)));
     const blocked = printing && !printing.supported || effectiveIssues.some(issue => issue !== "stock-photo" && !(issue === "unclear-photos" && photoIdentity && !missing.length)) || inspected.reasons.some(reason => /special printing|disagree|below 95|qualifier|premium grading|availability/i.test(reason));
     const verdict = conflict ? "conflicting-evidence" : !blocked && criteria.set && criteria.number && !missing.length && photoIdentity ? "likely-match" : "unclear";
     const refreshedTerms = currentTerms(details, at, destination);
@@ -913,6 +916,19 @@ export function reconcileListingReading(reading: Extraction, details: ListingDet
         observations, warnings: remainingQuestions, remainingQuestions, resolvedQuestions, resolvedIdentity, unresolvedFields: [...new Set([...missing as IdentityField[], ...fieldConflicts])],
         eligibleForComparison, ...(awaitingDelivery && { awaitingDelivery }), refreshedTerms, photos, limitations: LIMITATIONS, printingAssessment: reading.printingAssessment,
         printingStatus: printing ? printing.conflict ? "conflicting" : printing.supported ? "supported" : "unresolved" : "not-required" };
+}
+
+/** Something in front of the card hides its number, as eBay's "Authenticity Guarantee" print does. The seller's number then stands
+ * when it is the searched one and the photos show the name, a set symbol and the copyright line, and no anniversary logo.
+ * The strong grade still enlarges the front, and a number read there decides. Blastoise 4/165, December 26: a $483.79 copy was
+ * left out for this, and the best deal cost $856.05. */
+function numberCovered(reading: Extraction, result: ListingReview, set: string): boolean {
+    const mark = (feature: string, value: string) => reading.printingAssessment?.observations.some(item => item.feature === feature && item.value === value &&
+        !(feature === "expansion-symbol" && namesAnotherExpansion(item.evidence, set)));
+    const supports = (field: IdentityField, photo: boolean) => result.observations.some(item => item.field === field && item.relation === "supports" && (item.source === "photo") === photo);
+    return result.verdict === "unclear" && !reading.issues.length && !result.unresolvedFields?.length && supports("name", true) && supports("number", false) &&
+        !result.observations.some(item => item.field === "number" && item.source === "photo" && /\d/.test(item.value)) &&
+        Boolean(mark("expansion-symbol", "present") && mark("copyright-line", "present") && mark("anniversary-mark", "absent"));
 }
 
 // A full reading can correct the finish. If it is silent, carry one cited
@@ -1835,6 +1851,8 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                         result = await reconcile({ ...reading, conditionAssessment: condition.assessment }, photos);
                     }
                 }
+                if (criteria.grader === "raw" && tried.closerLook && !condition.concerns.length && numberCovered(reading, result, criteria.set))
+                    result = await reconcile({ ...reading, numberCovered: true, conditionAssessment: condition.assessment }, photos);
                 if (yearsOpen && result.verdict === "conflicting-evidence" && shadowlessYearsOpen(reading.printingAssessment)) {
                     result.verdict = "unclear"; result.printingStatus = "unresolved";
                 }

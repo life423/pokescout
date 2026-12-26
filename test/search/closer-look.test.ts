@@ -205,6 +205,34 @@ test("the seller's page can't settle a printing that the photos leave open", asy
     assert.deepEqual(result.unsettled, { question: "printing", closerLook: true, sellerPage: true });
 });
 
+test("a number that something covers in every photo is taken from the seller once the closer look can't read it either", async () => {
+    // Blastoise 4/165, December 26: eBay's "Authenticity Guarantee" print lies over the number of a $483.79 copy, and the best deal cost $856.05.
+    const target = parseCardSearch({ name: "Blastoise", number: "4/165", set: "Expedition Base Set", finish: "holo", edition: "any", condition: "any" });
+    const title = "Blastoise 4/165 Holo Rare Expedition Base Set 2002 WOTC Pokemon Card";
+    const seen = (change: (value: ReturnType<typeof reading>) => void = () => {}) => {
+        const value = reading({ ...ROWS[0]!, copyright: "© 2002 Pokémon / Nintendo", release: "other", edition: null, confidence: "high" });
+        value.observations = value.observations.filter(item => item.field !== "number").map(item => item.field === "name" ? { ...item, value: "Blastoise", evidence: "Printed name: Blastoise" } : item);
+        Object.assign(value.printingAssessment.observations[1]!, { value: "present", evidence: "Small circular Expedition set mark at the lower right." });
+        value.observations.push({ field: "set", value: "Expedition Base Set", source: "title", photoIndex: null, evidence: "Expedition Base Set" } as never);
+        change(value);
+        return { identityReading: value, conditionAssessment: grade(), identityConcerns: [] };
+    };
+    const mark = (index: number, value: string, evidence?: string) => (row: ReturnType<typeof reading>) => { Object.assign(row.printingAssessment.observations[index]!, { value, ...(evidence && { evidence }) }); };
+    const outcome = async (answers: unknown[], words = title) => {
+        const { run, asked } = await check(answers, undefined, { target, details: { title: words } });
+        const result = await run("deep");
+        return { asked, kept: result.eligibleForComparison, result };
+    };
+    const { asked, kept, result } = await outcome([seen(), seen()]);
+    assert.deepEqual([asked, kept, result.identityStatus, result.unsettled], [["full", "printing"], true, "confirmed", undefined]);
+    assert.ok(!result.observations.some(item => item.field === "number" && item.source === "photo"), "the number isn't said to come from a photo");
+    const other = (value: string) => (row: ReturnType<typeof reading>) => { row.observations.push({ field: "number", value, source: "photo", photoIndex: 1, evidence: `Printed number: ${value}` }); };
+    for (const [why, change, words] of [["another number in a photo", other("36/165")], ["an anniversary logo not ruled out", mark(0, "unreadable")], ["no set symbol", mark(1, "unreadable")],
+        ["another set's symbol", mark(1, "present", "Aquapolis set symbol at the lower right.")], ["no copyright line", mark(2, "unreadable")], ["unclear photos", (row: any) => { row.issues.push("unclear-photos"); }],
+        ["no number from the seller", undefined, "Blastoise Holo Rare Expedition Base Set 2002"], ["another number from the seller", undefined, title.replace("4/165", "36/165")]] as const)
+        assert.equal((await outcome([seen(change as any), seen(change as any)], words)).kept, false, why);
+});
+
 test("a copyright line filed as a grade is dropped without a second paid answer", async () => {
     const slip = full(ROWS[0]!);
     slip.identityReading.observations.push({ field: "grade", value: "1995, 96, 98 Nintendo", source: "photo", photoIndex: 1, evidence: "©1995, 96, 98 Nintendo ©1999 Wizards" } as never);

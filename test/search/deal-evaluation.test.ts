@@ -53,7 +53,7 @@ test("five supported choices can be ranked without requiring each alternative to
     assert.match(result.recommendations[1]!.reason, /\$101\.00 delivered/);
     assert.doesNotMatch(result.recommendations[1]!.reason, /fixture's listing/);
 });
-function fixture(rows = [listing(1, 100), listing(2, 180)], grades = [6, 8], extra: any = {}) {
+function fixture(rows = [listing(1, 100), listing(2, 160)], grades = [6, 8], extra: any = {}) {
     const reviews = new Map(rows.map((row, i) => [row.id, review(row, grades[i] ?? 8)]));
     const defaults = { ready: async () => {}, destination: () => "10001", now: () => new Date(at),
         context: async (_search: string, listingId: string) => reviews.has(listingId) ? { criteria, review: reviews.get(listingId)! } : null,
@@ -468,10 +468,10 @@ test("AI can choose the cleaner more expensive offer and gives an auditable cond
     assert.equal(result.status, "complete");
     assert.deepEqual(result.recommendations.map(row => [row.listingId, row.label]), [[id(2), "best-overall"], [id(1), "good-deal"]]);
     assert.match(result.recommendations[0]!.reason, /Little visible edge whitening/);
-    assert.match(result.recommendations[0]!.reason, /\$80\.00 more/);
+    assert.match(result.recommendations[0]!.reason, /\$60\.00 more/);
     assert.match(result.recommendations[1]!.reason, /Visible edge whitening/);
     assert.equal(result.evidence[0]!.key, dealEvidenceKey(reviews.get(id(1))!));
-    assert.equal(prompt.candidates.length, 2); assert.equal(prompt.candidates[1].total, 180);
+    assert.equal(prompt.candidates.length, 2); assert.equal(prompt.candidates[1].total, 160);
     assert.deepEqual(result.marketComparisons, []); assert.match(result.notice, /not a resale valuation/);
 });
 test("a sole eligible offer still receives a final AI decision without below-market or sales requirements", async () => {
@@ -1023,7 +1023,7 @@ test("a new identity conflict removes a finalist even if the grade and findings 
 });
 
 test("a stricter second-opinion grade on a top pick replaces the first grade and the picks are chosen again", async () => {
-    const rows = [listing(1, 100), listing(2, 180)];
+    const rows = [listing(1, 100), listing(2, 160)];
     let selects = 0, corrected: ListingReview | undefined;
     const f = fixture(rows, [6, 8], {
         verifyEnabled: true,
@@ -1039,7 +1039,7 @@ test("a stricter second-opinion grade on a top pick replaces the first grade and
 });
 
 test("a failed enabled second-opinion check retains supported picks and reports the gap", async () => {
-    const rows = [listing(1, 100), listing(2, 180)];
+    const rows = [listing(1, 100), listing(2, 160)];
     let selects = 0, verified = 0;
     const f = fixture(rows, [6, 8], { verifyEnabled: true, select: async () => { selects++; return { picks: [pick(id(2), "quality-for-price", id(1))] }; },
         verify: async () => { verified++; throw new Error("Provider unavailable"); } });
@@ -1936,6 +1936,41 @@ test("a very clean copy can't lead at a price its condition doesn't justify", as
     const rows = [listing(1, 486.98), listing(2, 232.05)], f = fixture(rows, [6, 4], { select: async () => ({ picks: rows.map(row => pick(row.id)) }) });
     f.reviews.get(id(2))!.conditionAssessment!.condition = "heavily-played";
     assert.equal((await f.evaluate(request())).recommendations[0]!.listingId, id(1));
+});
+
+test("near mint leads a lightly played copy for at most 70% more", async () => {
+    const lead = async (prices: number[], grades: number[]) => {
+        const rows = prices.map((price, i) => listing(i + 1, price)), f = fixture(rows, grades, { select: async () => ({ picks: rows.map(row => pick(row.id)) }) });
+        return (await f.evaluate(request(rows.map(row => row.id)))).recommendations[0]!.listingId;
+    };
+    // Dark Hypno 26/82, December 26: a careful shopper took the $5.99 copy over the first pick.
+    assert.equal(await lead([10.62, 9.78, 5.99, 4.74], [8, 7, 6, 4]), id(3));
+    assert.equal(await lead([169, 100], [8, 6]), id(1));
+    assert.equal(await lead([171, 100], [8, 6]), id(2));
+    // Over a played copy it may still ask that times the 80% of the step below. Alakazam 1/110 and Terapagos ex 170/142, December 25: right first picks.
+    assert.equal(await lead([93, 59.99], [9, 6]), id(1));
+    assert.equal(await lead([35.95, 13.86], [9, 4]), id(1));
+});
+
+test("a leader graded above its own seller's words gives way to an equal copy for a little more", async () => {
+    const lead = async (copies: [number, number, string][], change: (row: ReturnType<typeof listing>, review: ListingReview, index: number) => void = () => {}) => {
+        const rows = copies.map(([price, , words], i) => ({ ...listing(i + 1, price), title: `Mewtwo 10/102 Base Set Unlimited Holo ${words}`, cardCondition: null }));
+        const f = fixture(rows, copies.map(copy => copy[1]), { select: async () => ({ picks: rows.map(row => pick(row.id)) }) });
+        rows.forEach((row, i) => change(row, f.reviews.get(row.id)!, i));
+        const result = await f.evaluate(request(rows.map(row => row.id)));
+        assert.equal(result.recommendations.length, rows.length, "the other copy stays a pick");
+        return result.recommendations[0]!.listingId;
+    };
+    // Pinsir 9/64, December 26: both graded 8, and a careful shopper took the second.
+    assert.equal(await lead([[16.77, 8, "(LP-/MP+)"], [19.88, 8, "(LP)"]]), id(2));
+    assert.equal(await lead([[16.77, 8, "(LP-/MP+)"], [20.13, 8, "(LP)"]]), id(1), "more than 20% dearer");
+    assert.equal(await lead([[16.77, 8, "(LP-/MP+)"], [18, 7, ""]]), id(1), "a lower grade");
+    assert.equal(await lead([[16.77, 8, "(LP)"], [18, 8, "(LP)"]]), id(1), "both sellers say the same");
+    assert.equal(await lead([[16.77, 6, "(LP)"], [18, 6, ""]]), id(1), "the seller agrees with the grade");
+    // Latias & Latios-GX 170/181, December 25: "NM-LP" sets no limit, and the dearer copy was the worse one.
+    assert.equal(await lead([[2425.03, 7, "NM-LP"], [2800, 8, ""]]), id(1));
+    assert.equal(await lead([[16.77, 8, "MP"], [18, 8, ""]], (_, review, i) => { if (i === 0) review.strongGrade = true; }), id(1), "a first-look grade can't take the lead from a strong one");
+    assert.equal(await lead([[16.77, 8, "MP"], [18, 8, ""]], (row, _, i) => { if (i === 1) row.seller = { ...row.seller!, feedbackPercentage: 90 }; }).catch(() => id(1)), id(1), "a poorly rated seller");
 });
 
 test("among near mint copies a higher grade leads for at most 15% more per grade", async () => {
