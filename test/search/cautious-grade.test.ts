@@ -50,7 +50,7 @@ test("a right card the full check couldn't grade goes to the stronger AI, but is
 
 test("the stronger AI's grade stands, also for a copy whose holder hid its wear from the first check", async () => {
     assert.deepEqual(outcome(await ask(review(line), graded(seen(6)))), [6, "lightly-played", false, true]);
-    assert.deepEqual(outcome(await ask(review(holder), graded(seen(9)))), [9, "near-mint", true, true], "missing information lowers nothing");
+    assert.deepEqual(outcome(await ask(review(holder), graded(seen(9)))), [8, "near-mint", true, true], "it stays near mint, but a 9 has to be seen");
     assert.deepEqual(outcome(await ask(review(holder), graded(seen(3)))), [3, "heavily-played", true, true]);
 });
 
