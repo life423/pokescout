@@ -21,6 +21,10 @@ export const DRY_STREAK = 12;
 /** An unlabelled copy whose first grade is this low has never earned a strong grade of 5 or more: 0 of 24 graded both ways.
  * At WORN_GRADE it is graded only to fill up the picks, and at PLAYED_GRADE it counts as a played copy at best. */
 const WORN_GRADE = 3, PLAYED_GRADE = 4;
+/** From this first grade up a copy may well be near mint, whatever its title leaves out or says about light or moderate play.
+ * Of copies graded both ways by December 26, 10% of the 711 with a first grade of 5 came out near mint, 42% of the 212 with a 6
+ * and 76% of the 38 with a 7, but only 2 of the 240 with a 4 or less. */
+const HOPEFUL_GRADE = 5;
 
 /** 3 near mint or better, 2 lightly played, 1 played, 0 heavily worn or damaged. */
 export type Level = 0 | 1 | 2 | 3;
@@ -38,8 +42,7 @@ export interface Prospect {
     ruledOut?: boolean;
     /** Nothing but its photos could make it fit a search for one condition. */
     longShot: boolean;
-    /** Its title promises nothing, but its full check found it lightly played or better. Counting a first grade of 5 too cost
-     * five cents more a search in replays, for no better best deals. */
+    /** Its title promises nothing, but its full check found it lightly played or better. */
     promising?: boolean;
     /** How many graded copies at least as good, for no more money, settle this one. */
     rivals: number;
@@ -58,24 +61,27 @@ export function prospect(listing: Pick<SearchListing, "title" | "condition" | "i
     // One photo proves a heavily played copy at best, whatever the title says, so it only helps to fill up the picks.
     if (listing.images?.length === 1 && !["heavily-played", "damaged"].includes(criteria.condition ?? "any"))
         return { cents, best: 0, claimed: false, lastResort: true, longShot: onlyOneCondition(criteria), rivals: 1 };
-    if (onlyOneCondition(criteria)) {
-        // Every copy that fits a search for one condition is as good as the next. The others may still fit, whatever their titles say.
-        const claimed = sellerSaysWithin(title, condition, criteria);
-        return { cents, best: 3, claimed, lastResort, longShot: !claimed, rivals: PICKS_WANTED };
-    }
-    const ceiling = sellerCeiling(title, condition);
-    if (ceiling) return { cents, best: ceiling === "damaged" ? 0 : 1, claimed: false, lastResort: lastResort || ceiling === "damaged", longShot: false, rivals: 1 };
-    const claimed = sellerSaysWithin(title, condition, { condition: "near-mint" });
     // A first grade that counted the printed e-Reader logo as damage says nothing, so the copy waits for the stronger one like any other.
     const assessment = review?.conditionAssessment;
     const first = assessment && criteria.set && blamesReaderLogo(assessment, criteria.set) ? undefined
         // A copy whose holder hides its wear, or with major wear and no grade, counts as played at best, like a low grade.
         : assessment?.grade ?? (review && (hiddenInHolder(review) || review.gradeOpen && assessment?.findings.some(item => item.severity === "major")) ? PLAYED_GRADE : undefined);
+    const hopes = (first ?? 0) >= HOPEFUL_GRADE;
+    if (onlyOneCondition(criteria)) {
+        // Every copy that fits a search for one condition is as good as the next. The others may still fit, whatever their titles say.
+        const claimed = sellerSaysWithin(title, condition, criteria);
+        // A search for clean copies left "MP" titles for last, though 13 of the 101 with a first grade of 5 or 6 were near mint.
+        const clean = ["mint", "near-mint", "mint-or-near-mint"].includes(criteria.condition!), hopeful = clean && hopes;
+        return { cents, best: 3, claimed, lastResort: hopeful ? false : lastResort || clean && !claimed && Boolean(first), longShot: !claimed && !hopeful, rivals: PICKS_WANTED };
+    }
+    const ceiling = sellerCeiling(title, condition);
+    if (ceiling) return { cents, best: ceiling === "damaged" ? 0 : 1, claimed: false, lastResort: lastResort || ceiling === "damaged", longShot: false, rivals: 1 };
+    const claimed = sellerSaysWithin(title, condition, { condition: "near-mint" });
     if (!claimed && first && first <= PLAYED_GRADE) {
         const worn = first <= WORN_GRADE;
         return { cents, best: worn ? 0 : 1, claimed, lastResort: lastResort || worn, longShot: false, rivals: 1 };
     }
-    return { cents, best: claimed || (first ?? 0) >= 7 ? 3 : 2, claimed, lastResort, longShot: false, promising: !claimed && gradeLevel(first ?? 0) >= 2, rivals: 1 };
+    return { cents, best: claimed || hopes ? 3 : 2, claimed, lastResort: lastResort && !hopes, longShot: false, promising: !claimed && gradeLevel(first ?? 0) >= 2, rivals: 1 };
 }
 
 /** Whether a graded copy counts toward the dry streak: true for a miss, false for a find, null when its title already said what to expect. */
@@ -120,8 +126,9 @@ export function settled(copy: Prospect, graded: Iterable<Rival>, dry = 0, fill =
         if (other.level >= miss && other.level < copy.best) usual += other.weight;
         if (other.level >= miss && other.cents <= copy.cents) cheaper += other.weight;
     }
-    // A long run of misses says this copy probably misses too. Where such misses can still be picks, it matters if it costs less than those found.
-    if (!copy.claimed && dry >= (copy.longShot || fair >= PICKS_WANTED ? DRY_STREAK : 2 * DRY_STREAK) && (copy.longShot || !usual || cheaper >= 1)) return true;
+    // A long run of misses says this copy probably misses too, unless its own check found it clean enough to hope for near mint.
+    // Where such misses can still be picks, it matters if it costs less than those found.
+    if (!copy.claimed && (copy.best < 3 || copy.longShot) && dry >= (copy.longShot || fair >= PICKS_WANTED ? DRY_STREAK : 2 * DRY_STREAK) && (copy.longShot || !usual || cheaper >= 1)) return true;
     if (copy.lastResort) return !fill || shown >= PICKS_WANTED;
     return (!fill || fair >= PICKS_WANTED) && better >= copy.rivals;
 }
@@ -138,5 +145,5 @@ export const priceForGrade = (cents: number, grade: number) => cents / STEP_PREM
 export function byProspect(a: Prospect, b: Prospect, criteria: Pick<CardSearchRequest, "condition">): number {
     const broad = !onlyOneCondition(criteria);
     const worth = (copy: Prospect) => copy.cents / STEP_PREMIUM ** (broad ? copy.claimed ? copy.best : copy.best - 1 : 0);
-    return Number(a.lastResort) - Number(b.lastResort) || (broad ? 0 : Number(b.claimed) - Number(a.claimed)) || worth(a) - worth(b) || a.cents - b.cents;
+    return Number(a.lastResort) - Number(b.lastResort) || (broad ? 0 : Number(a.longShot) - Number(b.longShot)) || worth(a) - worth(b) || a.cents - b.cents;
 }
