@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { behindLine, localPool } from "../../scripts/local-database.ts";
+import { behindLine } from "../../scripts/local-database.ts";
+import { localPool } from "../../server/db/local-pool.ts";
 
 test("the copy on this computer needs its own password and never leaves this computer", () => {
     assert.throws(() => localPool({}), /POKESCOUT_LOCAL_SQL_PASSWORD/);

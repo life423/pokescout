@@ -7,6 +7,7 @@ import type { CatalogChoice } from "../../shared/search-plan.ts";
 import { referenceEdition, type PhotoEdition } from "../../shared/catalog-photo.ts";
 import { dbSettings } from "./config.ts";
 import { getPool } from "./pool.ts";
+import { savedPictures, type SavedPictures } from "./saved-card-pictures.ts";
 
 export interface CatalogFront {
     catalogId: string; language: "en"; name: string; set: string; number: string;
@@ -169,7 +170,12 @@ export const catalogLibrary = createCatalogLibrary(async () => {
     return rows.recordset[0]?.webp ?? null;
 });
 
-export function referenceForChoice(card: CatalogChoice, edition?: string, finish?: string, library = catalogLibrary): CatalogChoice {
+/** Adds our own picture of the card, and one saved on this computer, for the page to show ahead of the catalogs' addresses. */
+export function referenceForChoice(card: CatalogChoice, edition?: string, finish?: string, library = catalogLibrary, saved: Pick<SavedPictures, "lookup"> = savedPictures): CatalogChoice {
+    const shows = referenceEdition(card.set, edition, card.edition), url = shows && (!card.edition || card.edition === shows) ? saved.lookup(card, shows) : undefined;
+    return withReference(url ? { ...card, savedImage: { url, edition: shows! } } : card, edition, finish, library);
+}
+function withReference(card: CatalogChoice, edition: string | undefined, finish: string | undefined, library: typeof catalogLibrary): CatalogChoice {
     const selected = finish && finish !== "any" ? finish : card.finishes.length === 1 ? card.finishes[0] : undefined;
     const wanted = referenceEdition(card.set, edition, card.edition);
     if (!selected || !card.finishes.some(f => f === selected) || card.edition && card.edition !== wanted) return card;

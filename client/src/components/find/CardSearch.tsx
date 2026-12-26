@@ -1,6 +1,6 @@
 import { valueConditionForFilter } from "../../../../shared/photo-grade.ts";
 import type { RawConditionFilter } from "../../../../shared/card-search.ts";
-import { catalogPhotosForEdition, isLibraryImage, isOneEditionSet, isVerifiedCatalogPhoto, referenceEdition } from "../../../../shared/catalog-photo.ts";
+import { catalogPhotosForEdition, isAppImage, isOneEditionSet, isVerifiedCatalogPhoto, referenceEdition } from "../../../../shared/catalog-photo.ts";
 import { StockPhoto, useStockPhoto } from "../common/StockPhoto.tsx";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
 import { fetchSearchCost, fetchShippingDestination } from "../../api";
@@ -77,7 +77,7 @@ const priceRangeLabel = (range: NonNullable<SearchResult["priceRange"]>) => rang
 function SearchIcon() { return <svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.7"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 4.5 4.5" /></svg>; }
 /** Catalog reference photos are restricted to catalog hosts and the individually verified reference scan. */
 function catalogPhoto(value: string | undefined): string | null {
-    if (value && (isVerifiedCatalogPhoto(value) || isLibraryImage(value) || isBackupScan(value))) return value;
+    if (value && (isVerifiedCatalogPhoto(value) || isAppImage(value) || isBackupScan(value))) return value;
     try {
         const url = new URL(value ?? "");
         return url.protocol === "https:" && ["images.pkmnprices.com", "assets.tcgdex.net"].includes(url.hostname) && !url.username && !url.password && !url.port && !url.search && !url.hash ? url.href : null;
@@ -102,8 +102,8 @@ function CatalogArtwork({ card, edition, finish, pulled = false }: { card: Catal
         {pulled && <span className={styles.sparks} aria-hidden="true">{Array.from({ length: 12 }, (_, index) => <i key={index} style={{ "--k": index } as CSSProperties} />)}</span>}
         <div>{image ? <img key={image} src={image} width="245" height="337" alt={`${card.name}, ${card.set} ${card.number} — catalog reference`} decoding="async" referrerPolicy="no-referrer" onError={onError} />
             : <span className={styles.cardTile} aria-label={`${card.name}, ${card.set} ${card.number}`}><strong>{card.name}</strong><small>{card.set}</small><small className={styles.number}>{card.number}</small></span>}</div>
-        {/* Pictures from our own library carry no label. */}
-        {image && !isLibraryImage(image) && <figcaption>{caption}</figcaption>}
+        {/* Pictures the app serves itself carry no label. */}
+        {image && !isAppImage(image) && <figcaption>{caption}</figcaption>}
     </figure>;
 }
 

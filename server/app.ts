@@ -18,6 +18,7 @@ import { assertSqlStorageReady, closeDatabase } from "./storage/index.ts";
 import { startHistoryArchive } from "./db/history.ts";
 import { startDatabase, stopDatabase } from "./db/index.ts";
 import { catalogLibrary } from "./db/catalog-images.ts";
+import { hasSavedPictures, savedPictures } from "./db/saved-card-pictures.ts";
 import { reportPhotoGap } from "./search/catalog/catalog-photo-gap.ts";
 import { requestDestination, shippingDestinationRoutes, withShippingDestination } from "./ebay/shipping-destination.ts";
 import { zipPlaceRoutes } from "./ebay/zip-places.ts";
@@ -204,6 +205,11 @@ app.use("/api", (req, res) => {
 app.use("/catalog/images", rateLimit({ windowMs: 60_000, max: 300 }));
 app.get("/catalog/images/:digest.webp", catalogLibrary.image);
 app.use("/catalog/images", (_req, res) => { res.sendStatus(404); });
+// Pictures kept on this computer. The hosted app has none.
+if (hasSavedPictures()) {
+    void savedPictures.refresh();
+    app.get("/catalog/pictures/:id", rateLimit({ windowMs: 60_000, max: 300 }), savedPictures.serve);
+}
 
 const favorites = await createFavorites();
 app.get("/favorites/catalog.json", (_req, res) => {
