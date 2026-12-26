@@ -47,6 +47,18 @@ const body = { model: "gpt-6.2-sol", service_tier: "default", max_output_tokens:
 const receipt = { service_tier: "default", usage: { input_tokens: 1500, output_tokens: 100, input_tokens_details: { cached_tokens: 0, cache_write_tokens: 0 } } };
 const reported = (1500 * 2 + 100 * 10) / 1e6;
 
+/** A script run whose OpenAI requests are answered here. `sends` counts requests that would have been billed. */
+function scriptRun(guard: Parameters<typeof createScriptRun>[0]["guard"], answer: () => Response | Promise<Response> = () => Response.json(receipt)) {
+    const counter = { sends: 0 };
+    const run = createScriptRun({ guard, apiKey: "test-key", request: (async (url: string, init: RequestInit) => {
+        counter.sends++;
+        assert.equal(url, "https://api.openai.com/v1/responses");
+        assert.deepEqual(JSON.parse(String(init.body)), body);
+        return answer();
+    }) as typeof fetch });
+    return Object.assign(run, { counter, spend: (options?: { countedInputTokens?: number }) => run.respond(body, options) });
+}
+
 function withDailyLimit<T>(usd: string, run: () => Promise<T>) {
     const before = process.env.POKESCOUT_DAILY_AI_USD;
     process.env.POKESCOUT_DAILY_AI_USD = usd;
@@ -57,34 +69,29 @@ function withDailyLimit<T>(usd: string, run: () => Promise<T>) {
 
 test("a script's calls count toward the same daily total as the app's, and stop when the app has used it", () => withDailyLimit("0.5", async () => {
     const shared = sharedRow();
-    const app = await guardFor(shared), script = createScriptRun({ guard: await guardFor(shared) });
+    const app = await guardFor(shared), script = scriptRun(await guardFor(shared));
     // The app's searches take the first quarter of a 50-cent day, the script's first call the second.
     const held = await app.reserve(body, { searchId: randomUUID() });
-    let sent = 0;
-    const result = await script.call(body, async wire => { sent++; assert.equal(wire, body); return receipt; });
-    assert.equal(result, receipt);
+    assert.deepEqual(await script.spend(), receipt);
     assert.equal(shared.usd("2026-12-26"), 0.5);
-    // Nothing left for a third grant: the script is refused before anything is sent.
+    // Nothing left for another grant: the script is refused before anything is sent.
     await app.settle(held, receipt);
-    await assert.rejects(script.call(body, async () => { sent++; return receipt; }, { countedInputTokens: 250_000 }), { code: "AI_BUDGET" });
-    assert.equal(sent, 1);
+    await assert.rejects(script.spend({ countedInputTokens: 250_000 }), { code: "AI_BUDGET" });
+    assert.equal(script.counter.sends, 1);
 }));
 
 test("parallel script calls never get more than the shared total allows", () => withDailyLimit("0.5", async () => {
     const shared = sharedRow();
-    // The app already holds most of the day.
-    const appRun = createScriptRun({ guard: await guardFor(shared) });
-    await appRun.call(body, async () => receipt);
-    const runs = await Promise.all([1, 2, 3].map(async () => createScriptRun({ guard: await guardFor(shared) })));
-    let sent = 0;
-    const outcomes = await Promise.allSettled(Array.from({ length: 30 }, (_, i) =>
-        runs[i % runs.length]!.call(body, async () => { sent++; return receipt; }, { countedInputTokens: 20_000 })));
+    await scriptRun(await guardFor(shared)).spend(); // the app's quarter
+    const runs = await Promise.all([1, 2, 3].map(async () => scriptRun(await guardFor(shared))));
+    const outcomes = await Promise.allSettled(Array.from({ length: 30 }, (_, i) => runs[i % runs.length]!.spend({ countedInputTokens: 20_000 })));
     const refused = outcomes.filter(outcome => outcome.status === "rejected");
     assert.ok(refused.length > 0, "some calls must be refused");
     // Refused for want of money, or because another grant in the same process was still on its way: never sent either way.
     for (const outcome of refused) assert.match((outcome as PromiseRejectedResult).reason.code, /^AI_(BUDGET|ACCOUNTING)$/);
-    assert.equal(sent, outcomes.length - refused.length);
-    assert.ok(sent >= 1);
+    const sends = runs.reduce((sum, run) => sum + run.counter.sends, 0);
+    assert.equal(sends, outcomes.length - refused.length);
+    assert.ok(sends >= 1);
     assert.ok(shared.usd("2026-12-26") <= 0.5, String(shared.usd("2026-12-26")));
 }));
 
@@ -93,7 +100,7 @@ test("the daily total starts over at Central midnight, not at OpenAI's UTC midni
     // The app used the whole 25-cent day before noon Central.
     shared.days.set("2026-12-26", 0.25 * UNITS);
     // Each try is a new script process, so it has no money left over from an earlier grant.
-    const spend = async () => createScriptRun({ guard: await guardFor(shared, time.now) }).call(body, async () => receipt);
+    const spend = async () => scriptRun(await guardFor(shared, time.now)).spend();
     await assert.rejects(spend(), { code: "AI_BUDGET" });
     // 6:30 PM Central is already Dec 27 in UTC, where OpenAI's billing day starts. The app's day does not.
     time.set("2026-12-27T00:30:00Z");
@@ -108,80 +115,128 @@ test("the daily total starts over at Central midnight, not at OpenAI's UTC midni
 
 test("an unavailable shared total refuses without sending, and the next call works once it is back", async () => {
     const shared = sharedRow();
-    const run = createScriptRun({ guard: await guardFor(shared) });
-    let sent = 0;
+    const run = scriptRun(await guardFor(shared));
     shared.fail(10);
-    await assert.rejects(run.call(body, async () => { sent++; return receipt; }), { code: "AI_ACCOUNTING" });
-    assert.equal(sent, 0);
+    await assert.rejects(run.spend(), { code: "AI_ACCOUNTING" });
+    assert.equal(run.counter.sends, 0);
     shared.fail(0);
-    await run.call(body, async () => { sent++; return receipt; });
-    assert.equal(sent, 1);
+    await run.spend();
+    assert.equal(run.counter.sends, 1);
 });
 
-test("a call that fails after it was sent keeps its whole hold as the cost", async () => {
-    const shared = sharedRow(), directory = folder();
-    const guard = await guardFor(shared, () => centralNoon, directory);
-    const run = createScriptRun({ guard });
-    await assert.rejects(run.call(body, async () => { throw Error("timed out") }), /timed out/);
+test("a call that fails after it was sent keeps its whole hold as the cost; a good receipt books OpenAI's cost", async () => {
+    const shared = sharedRow();
+    const guard = await guardFor(shared);
+    let answer = () => new Response("busy", { status: 500 });
+    const run = scriptRun(guard, () => answer());
+    await assert.rejects(run.spend(), /HTTP 500/);
     const after = await guard.summary(run.runId);
     assert.equal(after.heldUsd, 0);
     assert.ok(after.settledUsd > reported, "an unknown outcome is booked at its hold, not at a guess");
-    // A good receipt books OpenAI's reported cost.
-    await run.call(body, async () => receipt);
+    answer = () => Response.json(receipt);
+    await run.spend();
     assert.ok(Math.abs((await guard.summary(run.runId)).settledUsd - after.settledUsd - reported) < 1e-9);
+    assert.equal(run.counter.sends, 2);
+});
+
+test("a script with no API key sends nothing and holds nothing", async () => {
+    const guard = await guardFor(sharedRow());
+    const run = createScriptRun({ guard, apiKey: "", request: (async () => assert.fail("sent")) as typeof fetch });
+    await assert.rejects(run.respond(body), /OPENAI_API_KEY/);
+    assert.equal((await guard.summary(run.runId)).attempts, 0);
 });
 
 test("with no shared spending database set up, scripts and the app send no paid calls", async () => {
     // The real database allocator, as a checkout without POKESCOUT_SQL_SERVER would use it.
     const guard = await guardFor({ allocate: allocateDaily, release: releaseDaily });
-    const run = createScriptRun({ guard });
-    let sent = 0;
-    await assert.rejects(run.call(body, async () => { sent++; return receipt; }), (error: any) => {
+    const run = scriptRun(guard);
+    await assert.rejects(run.spend(), (error: any) => {
         assert.equal(error.code, "AI_ACCOUNTING");
         assert.match(String(error.cause?.message), /Shared spending database unavailable/);
         return true;
     });
     await assert.rejects(guard.reserve(body, { searchId: randomUUID(), rawSearch: true }, "review"), { code: "AI_ACCOUNTING" });
-    assert.equal(sent, 0);
+    assert.equal(run.counter.sends, 0);
 });
 
+const ownFile = () => { const file = path.join(folder(), "total.json"); fs.mkdirSync(path.dirname(file), { recursive: true }); return file; };
+
 test("a scoring run with its own budget also draws from the shared daily total, and needs room in both", () => withDailyLimit("0.5", async () => {
-    const shared = sharedRow(), budgetFile = path.join(folder(), "total.json");
-    fs.mkdirSync(path.dirname(budgetFile), { recursive: true });
-    const own = ownBudget(budgetFile);
-    const run = createScriptRun({ guard: await guardFor(bothBudgets(own, shared)) });
-    await run.call(body, async () => receipt);
+    const shared = sharedRow(), own = ownBudget(ownFile());
+    const run = scriptRun(await guardFor(bothBudgets(own, shared)));
+    await run.spend();
     assert.equal(shared.usd("2026-12-26"), 0.25);
     assert.equal((await own.allocate("", 0)).allocated, 0.25 * UNITS);
     // The shared day is full: the scoring run's own grant is handed back and nothing is sent.
     await shared.allocate("2026-12-26", 0.25 * UNITS, 0.5 * UNITS);
-    let sent = 0;
-    await assert.rejects(run.call(body, async () => { sent++; return receipt; }, { countedInputTokens: 250_000 }), { code: "AI_BUDGET" });
-    assert.equal(sent, 0);
-    assert.equal((await own.allocate("", 0)).allocated, 0.25 * UNITS);
-    // An unavailable shared total refuses too, and gives the scoring run's grant back.
-    shared.fail(10);
-    const fresh = createScriptRun({ guard: await guardFor(bothBudgets(own, shared)) });
-    await assert.rejects(fresh.call(body, async () => { sent++; return receipt; }), { code: "AI_ACCOUNTING" });
-    assert.equal(sent, 0);
+    await assert.rejects(run.spend({ countedInputTokens: 250_000 }), { code: "AI_BUDGET" });
+    assert.equal(run.counter.sends, 1);
     assert.equal((await own.allocate("", 0)).allocated, 0.25 * UNITS);
 }));
 
-test("every script that calls OpenAI directly goes through the spending guard", () => {
+test("when the shared grant fails after the zero check passed, the scoring run's own grant is handed back", async () => {
+    const own = ownBudget(ownFile()), reports: unknown[] = [];
+    // The shared database answers the read but fails on the real grant.
+    const shared = { allocate: (async (_day, need) => {
+        if (need <= 0) return { allocated: 0, granted: 0 };
+        throw Error("connection reset");
+    }) as Allocate, release: (async () => {}) as Release };
+    const run = scriptRun(await guardFor(bothBudgets(own, shared, (_m, detail) => reports.push(detail))));
+    await assert.rejects(run.spend(), { code: "AI_ACCOUNTING" });
+    assert.equal(run.counter.sends, 0);
+    assert.equal((await own.allocate("", 0)).allocated, 0);
+    assert.deepEqual(reports, []);
+});
+
+test("a failed hand-back is reported once, never retried, and its money stays counted", async () => {
+    const reports: Record<string, unknown>[] = [];
+    let ownReleases = 0, ownUsed = 0;
+    const own = { allocate: (async (_day, need) => {
+        if (need <= 0) return { allocated: ownUsed, granted: 0 };
+        ownUsed += need; return { allocated: ownUsed, granted: need };
+    }) as Allocate, release: (async () => { ownReleases++; throw Error("disk full"); }) as Release };
+    const shared = sharedRow();
+    shared.days.set("2026-12-26", 30 * UNITS); // the shared day is used up
+    const both = bothBudgets(own, shared, (_m, detail) => reports.push(detail));
+    assert.deepEqual(await both.allocate("2026-12-26", 0.1 * UNITS, 30 * UNITS), { allocated: 30 * UNITS, granted: 0 });
+    assert.equal(ownReleases, 1);
+    assert.equal(ownUsed, 0.1 * UNITS);
+    assert.equal(reports.length, 1);
+    assert.equal(reports[0]!.budget, "own");
+    assert.equal(reports[0]!.usd, 0.1);
+    // Handing back unused money from both sides says which side failed, after trying both.
+    shared.days.set("2026-12-26", 1 * UNITS);
+    await assert.rejects(both.release("2026-12-26", 0.25 * UNITS), /own budget/);
+    assert.equal(shared.usd("2026-12-26"), 0.75);
+});
+
+test("parallel scoring-run grants from both budgets add up exactly on each side", async () => {
+    const own = ownBudget(ownFile()), shared = sharedRow();
+    const both = bothBudgets(own, shared);
+    const results = await Promise.all(Array.from({ length: 12 }, () => both.allocate("2026-12-26", 0.1 * UNITS, 2 * UNITS)));
+    const granted = results.reduce((sum, result) => sum + result.granted, 0);
+    // Eight 25-cent grants fit a $2 day; the other four are refused on both sides.
+    assert.equal(granted, 2 * UNITS);
+    assert.equal(results.filter(result => result.granted === 0).length, 4);
+    assert.equal(shared.days.get("2026-12-26"), granted);
+    assert.equal((await own.allocate("", 0)).allocated, granted);
+});
+
+test("every script that calls OpenAI imports the spending guard", () => {
     const root = path.resolve(import.meta.dirname, "..", "..");
     const scripts: string[] = [];
     const walk = (directory: string) => {
         for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
             const file = path.join(directory, entry.name);
             if (entry.isDirectory()) walk(file);
-            else if (/\.(m?[jt]s)$/.test(entry.name)) scripts.push(file);
+            else if (/\.(m?[jt]s|cjs)$/.test(entry.name)) scripts.push(file);
         }
     };
     walk(path.join(root, "scripts"));
-    const unguarded = scripts.filter(file => {
-        const text = fs.readFileSync(file, "utf8");
-        return /api\.openai\.com\/v1\/(responses|batches|chat|files)/.test(text) &&
-            !/\b(createScriptRun|aiSpending|reserveBatchItem|createAiSpendingGuard)\b/.test(text);
-    });
-    assert.deepEqual(unguarded.map(file => path.relative(root, file)), []);
+    // Comments can't satisfy the check; any mention of OpenAI's API host counts, however the address is built.
+    const code = (file: string) => fs.readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`])\/\/.*$/gm, "$1");
+    const guarded = /\bimport\b[^;]*\b(createScriptRun|aiSpending|reserveBatchItem|createAiSpendingGuard)\b[^;]*from\s*["'][^"']*\/server\/ai\/(spending|script-spending|text)\.ts["']/;
+    const callers = scripts.filter(file => /api\.openai\.com/.test(code(file)));
+    assert.ok(callers.some(file => file.endsWith("overnight-grade.ts")), "the scan must see overnight-grade.ts, whose address is built from a template");
+    assert.deepEqual(callers.filter(file => !guarded.test(code(file))).map(file => path.relative(root, file)), []);
 });
