@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import type { SavedGrade } from "../../../../shared/collection/saved-grade.ts";
 import { request, type PhotoGradeResult } from "../../api";
-import { MyGrades } from "./MyGrades";
+import { MyGrades, type GradesPlace } from "./MyGrades";
 
 const base = "/api/my-grades";
 
-export function GradeHistory({ onNew, onOpen }: { onNew: () => void; onOpen: (result: PhotoGradeResult, thumbnail: string | null) => void }) {
+export function GradeHistory({ onNew, onOpen, place }: { place: RefObject<GradesPlace>; onNew: () => void; onOpen: (result: PhotoGradeResult, thumbnail: string | null) => void }) {
     const [grades, setGrades] = useState<SavedGrade[]>([]);
     const [error, setError] = useState<string | null>(null);
     const [loading, setLoading] = useState(true);
@@ -16,13 +16,19 @@ export function GradeHistory({ onNew, onOpen }: { onNew: () => void; onOpen: (re
             reason => { if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : "Your grades couldn't be loaded. Please reopen My grades."); }).finally(() => setLoading(false));
         return () => { controller.abort(); opening.current?.abort(); };
     }, []);
-    return <MyGrades grades={grades} loading={loading} error={error} onGradeNew={onNew} onGradeAgain={onNew}
+    // Back from an opened grade returns to where the list was, once its rows are here.
+    useLayoutEffect(() => { if (!loading) window.scrollTo({ top: place.current.top }); }, [loading, place]);
+    return <MyGrades place={place} grades={grades} loading={loading} error={error} onGradeNew={onNew} onGradeAgain={onNew}
         onOpen={async row => {
             opening.current?.abort();
+            const top = window.scrollY;
             const controller = opening.current = new AbortController();
             try {
                 const result = await request<PhotoGradeResult>(base + "/" + row.id, { signal: controller.signal, cache: "no-store" });
-                if (!controller.signal.aborted) onOpen(result, row.thumbnailUrl);
+                if (controller.signal.aborted) return;
+                place.current.top = top;
+                onOpen(result, row.thumbnailUrl);
+                window.scrollTo({ top: 0 });
             } catch { if (!controller.signal.aborted) setError("This grade couldn't be opened."); }
         }}
         onRename={async (row, title) => {

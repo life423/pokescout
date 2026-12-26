@@ -14,17 +14,9 @@ const ICONS: Record<string, ReactNode> = {
     Movers: PAGE_ICONS.movers,
     Account: <><circle cx="12" cy="8.5" r="4" /><path d="M4.5 20c.8-3.8 3.7-5.5 7.5-5.5s6.7 1.7 7.5 5.5" /></>,
 };
-// The title's foil (--foil), as stops an SVG can use.
-const FOIL = [["cyan", 0], ["mint", .22], ["gold", .42], ["pink", .62], ["lavender", .8], ["cyan", 1]] as const;
-
-/** Three lines that turn into an X. The foil lies across the whole icon and the lines are a window onto it; open, they turn cyan. */
+/** Three lines that turn into an X. */
 function MenuIcon() {
-    const id = useId();
-    return <svg className={styles.menuIcon} viewBox="0 0 24 24" aria-hidden="true">
-        <linearGradient id={`${id}foil`} gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="24" y2="4">{FOIL.map(([color, offset]) => <stop key={offset} offset={offset} style={{ stopColor: `var(--foil-${color})` }} />)}</linearGradient>
-        <mask id={`${id}lines`} maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24"><path d="M4 12h16" /><path d="M4 12h16" /><path d="M4 12h16" /></mask>
-        <g mask={`url(#${id}lines)`}><rect width="24" height="24" fill={`url(#${id}foil)`} /><rect className={styles.lit} width="24" height="24" /></g>
-    </svg>;
+    return <svg className={styles.menuIcon} viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16" /><path d="M4 12h16" /><path d="M4 12h16" /></svg>;
 }
 
 /** The phone's bottom bar: the everyday pages, and Menu. Menu makes the bar itself grow upward into one card with the less-used pages
