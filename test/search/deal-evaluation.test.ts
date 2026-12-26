@@ -2048,4 +2048,7 @@ test("a saved case passes, breaks, or is known to fail", () => {
     assert.equal(ask({ ...wrong, knownFailing: true }).outcome, "known failing");
     assert.match(ask({ first: [number(2)] }).faults[0]!, /nobody has judged/);
     assert.match(ask({ inFive: [number(9)] }).faults[0]!, /never compared/);
+    // Pinsir 9/64, December 26: a copy its seller chose "Moderately played" for led a search for lightly played or better.
+    const played = rows.map((details, index) => ({ ...details, ...(!index && { cardCondition: "Moderately played (Very good)" }) }));
+    assert.equal(ask({ criteria: { ...search, condition: "lightly-played-or-better" }, first: [number(2)], copies: played.map(details => ({ details, review: review(details) })) as FindCase["copies"] }).outcome, "passes");
 });
