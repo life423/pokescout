@@ -45,7 +45,7 @@ export class SearchInterrupted extends Error {
 /** Seconds before each try at getting a lost connection back. One that held for STEADY_MS starts them over. */
 const RETRY_AFTER = [0, 1, 2, 4, 8, 8], STEADY_MS = 10_000;
 /** Resolves after `seconds`, once the page is in front: a phone cuts off an app in the background. */
-async function readyToRetry(seconds: number, signal: AbortSignal) {
+async function readyToRetry(seconds: number, signal = new AbortController().signal) {
     const until = (start: (done: () => void) => () => void) => new Promise<void>((resolve, reject) => {
         const finish = () => { stop(); signal.removeEventListener("abort", cancel); resolve(); };
         const cancel = () => { stop(); reject(signal.reason); };
@@ -146,5 +146,13 @@ async function followStream(route: "run" | "run/continue", body: object, handler
 export function stopSearchRun(searchId: string | undefined) {
     if (!searchId) return;
     rememberSearch(null);
-    void fetch("/api/card-search/run/stop", { method: "POST", headers, body: JSON.stringify({ searchId }), keepalive: true }).catch(() => {});
+    void sendStop(searchId);
+}
+/** Keeps trying until the server has answered, since a search nobody stopped goes on spending. */
+async function sendStop(searchId: string) {
+    for (const wait of [0, ...RETRY_AFTER.slice(1), 30]) {
+        if (wait) await readyToRetry(wait);
+        const response = await fetch("/api/card-search/run/stop", { method: "POST", headers, body: JSON.stringify({ searchId }), keepalive: true }).catch(() => null);
+        if (response && response.status < 500) return;
+    }
 }

@@ -8,6 +8,7 @@ import { SHIPPING_DESTINATION_REVISION, SHIPPING_DESTINATION_SAVED } from "../ac
 import { ZipPrompt } from "./ZipPrompt";
 import { useCardPeek } from "./card-peek.ts";
 import { useReadingPlace } from "./reading-place.ts";
+import { tookText } from "./search-time.ts";
 import { choiceText, conditionNames, editionLabels, fieldsFromWords, finishLabels, initialSearch as initial, kindFields, type ChoiceKind, type SearchInput } from "./search-fields.ts";
 import { compareCardNumbers } from "../../../../shared/card-number.ts";
 import { cardName, readSearchWords, wordFields, wordsFor, withWords } from "../../../../shared/search-words.ts";
@@ -124,7 +125,7 @@ export interface SearchGate {
 }
 
 /** A past search to run again: every detail as it was asked, and the auction window when it was for auctions. */
-export interface SearchStart { criteria: CardSearchRequest; auctionHours?: number }
+export interface SearchStart { criteria: CardSearchRequest; auctionHours?: number; /** Only fill the box: its words have to change first. */ hold?: true }
 
 export function CardSearch({ onShippingSettings, gate, startQuery, start, recent = favorites => favorites }: { start?: SearchStart; /** What the start screen shows in place of the favorites, given them to fall back on. */ recent?: (favorites: ReactNode) => ReactNode; onShippingSettings: () => void; gate?: SearchGate; /** A search another page asked for (Movers' "Find a copy to buy"): filled in and run once. */ startQuery?: string }) {
     const [form, setForm] = useState(initial);
@@ -187,6 +188,9 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
     const [openInList, setOpenInList] = useState<{ id: string; request: number } | null>(null);
     const openedFrom = useRef<HTMLElement | null>(null);
     const wasBusy = useRef(false);
+    /** When this page started the search on it, and how long that took. A search picked up again has no start here. */
+    const [startedAt, setStartedAt] = useState<number | null>(null), [tookMs, setTookMs] = useState<number | null>(null), started = useRef<number | null>(null);
+    const startClock = (at: number | null) => { started.current = at; setStartedAt(at); setTookMs(null); };
     const [autoReviewNote, setAutoReviewNote] = useState("");
     const statusPanel = useRef<HTMLDivElement>(null), results = useRef<HTMLDivElement>(null);
     /** The part that is pinned to the top: on a phone, only the panel inside. */
@@ -276,7 +280,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
             for (const key of Object.keys(initial) as (keyof SearchInput)[]) if (key !== "name" && fields[key] !== initial[key]) changedAfterText.current.add(key);
             if (auctionHours) { chooseListingType("auction"); auctionWindow.current = auctionHours; }
         } else setForm(previous => ({ ...previous, name: query }));
-        requestAnimationFrame(() => searchForm.current?.requestSubmit());
+        requestAnimationFrame(() => { if (start?.hold) searchField.current?.focus(); else searchForm.current?.requestSubmit(); });
     }, [start, startQuery, gate?.resumeQuery, gate?.signedOut]);
     useEffect(() => {
         let active = true;
@@ -461,6 +465,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
         const request = new AbortController(); controller.current = request;
         const current = ++seq.current;
         closeKeyboard();
+        startClock(Date.now());
         setBusy(true); setError(""); setLimitNote(""); setSearchStopped(false); setResult(null); setDestinationChanged(false); setCandidatesOpen(false); setShownCandidates(6);
         let body = { ...input, year: selection?.plan.year ?? 0, name: input.name.trim(), number: input.number.trim(), set: input.set.trim() };
         let preparationId = selection?.plan.preparationId;
@@ -672,6 +677,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
         void fetchSearchCost(searchId).then(cost => { if (active()) setSearchCost(cost); }, () => {});
         setSearchBuild(outcome.build);
         setCanContinue(outcome.canContinue !== false);
+        if (started.current !== null) setTookMs(Date.now() - started.current);
         setCompletion(outcome.status); setAutoReviewNote(outcome.note); setDealEvaluation(outcome.evaluation);
         const fields = fieldsFor(outcome.criteria);
         setResultCriteria({ ...fields, year: outcome.criteria.year ?? 0 });
@@ -682,6 +688,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
         if (!resumeId || busy) return;
         const current = ++seq.current, request = new AbortController();
         controller.current = request;
+        startClock(null);
         setBusy(true); setError(""); setPhase("searching");
         try {
             await executeRun("run/continue", { searchId: resumeId }, { ...initial, year: 0 } as unknown as CardSearchRequest, request, current, (data, criteria) => {
@@ -702,6 +709,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
         const saved = workflow.current;
         if (!saved || busy || destinationChanged) return;
         controller.current?.abort(); const request = new AbortController(); controller.current = request; const current = ++seq.current;
+        startClock(null);
         setBusy(true); setCompletion(null); setSearchCost(null); setError(""); setAutoReviewNote(""); setSearchStopped(false); setPrintingGroups([]);
         if (usesGradedQueue(saved.criteria)) setDealEvaluation(null);
         try { await executeRun("run/continue", { searchId: saved.data.searchId, ...(selected && { selected: selected.key }) }, saved.criteria, request, current); }
@@ -871,7 +879,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
     const statusBlock = <>
         <div ref={statusPanel} data-state={busy ? "running" : displayedCompletion ?? undefined} className={busy ? styles.progressShell : styles.completionPanel} {...(!busy && { role: "status", "aria-live": "polite", "aria-atomic": true })}>
             {busy ? <SearchProgress graded={graded} stage={phase} found={result?.searched ?? 0} {...work}
-                photos={checkedPhotos} listings={pricedListings} spots={spots} hasPicks={showingProgressPicks} onStop={cancel} onOpen={openCopy} />
+                photos={checkedPhotos} listings={pricedListings} spots={spots} hasPicks={showingProgressPicks} startedAt={startedAt} onStop={cancel} onOpen={openCopy} />
                 : result && displayedCompletion && freshResults ? <>
                     <div className={styles.summaryCard}>
                         {selectedArt && <StockPhoto {...selectedArt} where="find" alt="" />}
@@ -881,7 +889,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
                     <div className={styles.summaryText}>
                         <strong>{displayedCompletion === "complete" ? "Deal comparison complete" : displayedCompletion === "limited" ? "Search budget reached" : displayedCompletion === "needs-selection" ? "Choose a version to continue" : displayedCompletion === "partial" ? recommendations.length ? "Search finished" : "No recommendation from this search" : displayedCompletion === "no-listings" ? "No listings found" : "No recommendation from this search"}</strong>
                         {displayedCompletion === "complete" && recommendations[0]?.listing.total != null && <p className={styles.summaryBest}>Best deal {money(recommendations[0].listing.total)} with shipping</p>}
-                        <p>{result.searched.toLocaleString("en-US")} listings read. {photoChecked.toLocaleString("en-US")} checked in the seller photos.</p>
+                        <p>{result.searched.toLocaleString("en-US")} listings read{tookMs !== null && ` in ${tookText(tookMs)}`}. {photoChecked.toLocaleString("en-US")} checked in the seller photos.{recommendations.length > 0 && notWorthOpening > 0 && ` ${notWorthOpening.toLocaleString("en-US")} left unopened: their price, delivery or title couldn’t beat these copies.`}{neverOpened > notWorthOpening && ` ${(neverOpened - notWorthOpening).toLocaleString("en-US")} not checked.`}</p>
                     </div>
                     {gate?.admin && <div className={styles.summaryAdmin}><span>Search details <em>Admin only</em></span>
                         <p>{result.detailChecks} detail checks{searchCost !== null && ` · ${searchCostText(searchCost.costUsd)}${searchCost.ebayCalls !== null ? ` · ${searchCost.ebayCalls.toLocaleString("en-US")} eBay ${searchCost.ebayCalls === 1 ? "call" : "calls"}` : ""}`}{searchBuild && ` · Build ${searchBuild}`}</p></div>}

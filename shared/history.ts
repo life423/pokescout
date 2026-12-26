@@ -34,6 +34,8 @@ export interface HistoryEntry {
         /** `bestCents` is left out of what the app is sent once its listing may no longer be shown (listingsShown). */
         | { kind: "find"; bestCents: number | null; copies: number }
         | { kind: "auctions"; auctions: number; windowHours: number }
+        /** A Find search that ended without an answer. */
+        | { kind: "unfinished" }
         /** Pokescout's own price leads the page; it needs one condition or grade. */
         | { kind: "value"; pokescoutCents: number | null; tcgplayerCents: number | null; estimateCents: number | null }
         | { kind: "flip"; flips: number; bestProfitCents: number | null }
@@ -64,6 +66,8 @@ export type PastSearch =
     | { kind: "find"; criteria: CardSearchRequest; searched: number; complete: boolean; copies: PastCopy[] }
     /** Bids move by the minute, so an auction search keeps what was asked and how many there were, never the auctions. */
     | { kind: "auctions"; criteria: CardSearchRequest; catalogId: string | null; windowHours: number; auctions: number; complete: boolean }
+    /** `reason` is what the page said. `refused`: its words weren't understood, so they are to be changed before trying again. */
+    | { kind: "unfinished"; criteria: CardSearchRequest; reason: string; refused?: true }
     | { kind: "value"; value: Pick<CardValue, "printing" | "target" | "estimate" | "conditions" | "sold" | "pokescout" | "checkedAt"> & Pick<CardPrices, "tcgplayer"> }
     | { kind: "flip"; query: string; market: FlipMarket };
 /** eBay's API terms (section 8.1(c)) don't allow showing a listing from data more than six hours old. */
