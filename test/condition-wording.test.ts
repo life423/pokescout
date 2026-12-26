@@ -30,13 +30,22 @@ test("Near mint or better leaves room for photos that show Mint", () => {
         assert.equal(agreesWithSeller(label, condition), agrees, `${label} | ${condition}`);
 });
 
-test("only a seller who says Heavily played or Damaged sets a ceiling, and a mixed title counts as its better word", () => {
+test("a seller who calls the copy played or damaged sets a ceiling, and a mixed title counts as its better word", () => {
     for (const [title, label, ceiling] of [["Pichu 12/111 HP", null, "heavily-played"], ["Pichu 12/111", "Heavily played (Poor)", "heavily-played"], ["Pichu 12/111 LP", "Heavily played (Poor)", "heavily-played"],
         ["Pichu 12/111 Damaged", "Ungraded", "damaged"], ["Pichu 12/111 DMG", null, "damaged"], ["Pichu 12/111 HP/DMG", null, "heavily-played"],
         ["Pichu 12/111 MP/HP", null, "moderately-played"], ["Pichu 12/111 MP-HP", "Heavily played (Poor)", "moderately-played"], ["Pichu HP/MP", "Ungraded", "moderately-played"],
-        ["Pichu Moderately Played/Damaged", null, "moderately-played"], ["Pichu LP/MP/HP", null, null], ["Pichu 12/111 HP, not MP", null, "heavily-played"], ["Pichu 30 HP MP", null, null], ["Pichu LP/DMG", null, null], ["Pichu 30 HP", null, null], ["Pichu 12/111 Neo Genesis 2000 HP", null, "heavily-played"], ["1999 HP Pikachu 40 HP", null, "heavily-played"], ["Pichu 120HP", null, null], ["Pichu 12/111 Heavy Played", null, "heavily-played"], ["Pichu 12/111 not damaged", null, null], ["Pichu, damaged case", null, null],
-        ["Pichu 12/111 MP", "Moderately played (Very good)", null], ["Pichu 12/111 Holo", "Near mint or better", null], ["Pichu 12/111 HP, not NM", null, "heavily-played"]] as const)
+        ["Pichu Moderately Played/Damaged", null, "moderately-played"], ["Pichu LP/MP/HP", null, "lightly-played"], ["Pichu 12/111 HP, not MP", null, "heavily-played"], ["Pichu 30 HP MP", null, "moderately-played"], ["Pichu LP/DMG", null, "lightly-played"], ["Pichu 30 HP", null, null], ["Pichu 12/111 Neo Genesis 2000 HP", null, "heavily-played"], ["1999 HP Pikachu 40 HP", null, "heavily-played"], ["Pichu 120HP", null, null], ["Pichu 12/111 Heavy Played", null, "heavily-played"], ["Pichu 12/111 not damaged", null, null], ["Pichu, damaged case", null, null],
+        ["Pichu 12/111 MP", "Moderately played (Very good)", "moderately-played"], ["Pichu 12/111 Holo", "Near mint or better", null], ["Pichu 12/111 HP, not NM", null, "heavily-played"]] as const)
         assert.equal(sellerCeiling(title, label), ceiling, `${title} | ${label}`);
+});
+
+test("a seller's \"lightly played\" holds a copy to that, in the title or eBay's condition field, and a word that leaves room sets nothing", () => {
+    // Koga's Beedrill 9/132, December 26: a $22 copy titled "LP" with two photos was shown as near mint and led over a clean $35 one.
+    const nearMint = "Near mint or better", lp = "Lightly played (Excellent)";
+    for (const [title, label] of [["Koga's Beedrill 9/132 Holo Gym Challenge Unlimited 2000 Pokemon LP", nearMint], ["Pichu 12/111 LP+", null], ["Pichu lightly-played", null], ["Pichu light play", null], ["Pichu 12/111", lp],
+        ["Pichu 12/111 NM", lp], ["Pichu 12/111 LP", lp], ["Pichu 12/111 LP/MP", "Moderately played (Very good)"], ["Pichu 60 HP LP", null]] as const) assert.equal(sellerCeiling(title, label), "lightly-played", `${title} | ${label}`);
+    for (const [title, label] of [["Pichu NM/LP", null], ["Pichu LP-NM", lp], ["Pichu LP or better", null], ["Pichu LP+ or Better", null], ["Pichu not LP", null], ["Pichu Excellent", null], ["Pichu may have wear, see photos", nearMint],
+        ["Pichu no creases, sold as is", null], ["Pichu never played", null], ["Pichu World Championship card played by the winner", null], ["Pichu, pick NM LP MP HP", null]] as const) assert.equal(sellerCeiling(title, label), null, `${title} | ${label}`);
 });
 
 test("the seller's ceiling lowers a grade, never raises one, and applies once", () => {
@@ -45,11 +54,21 @@ test("the seller's ceiling lowers a grade, never raises one, and applies once", 
     assert.deepEqual(lowered, { condition: "heavily-played", grade: 4, cgcGrade: 4.5, summary: "Clean corners. The seller calls it heavily played, so it isn’t shown as better than that." });
     assert.equal(withinSellerCeiling(lowered, "Pichu HP"), lowered);
     assert.deepEqual([withinSellerCeiling(grade("near-mint", 7), "Pichu Damaged")].map(row => [row.condition, row.grade, row.cgcGrade]), [["damaged", 3, 3]]);
+    assert.deepEqual([withinSellerCeiling(grade("near-mint", 9), "Pichu LP")].map(row => [row.condition, row.grade, row.cgcGrade]), [["lightly-played", 6, 6.5]]);
     const mixed = withinSellerCeiling(grade("near-mint", 8), "Dark Charizard 4/82 MP/HP");
     assert.deepEqual(mixed, { condition: "moderately-played", grade: 5, cgcGrade: 5.5, summary: "Clean corners. The seller calls it moderately played at best, so it isn’t shown as better than that." });
     assert.equal(withinSellerCeiling(mixed, "Dark Charizard 4/82 MP/HP"), mixed);
-    for (const [assessment, title] of [[grade("heavily-played", 4), "Pichu MP/HP"], [grade("damaged", 2), "Pichu MP/HP"], [grade("moderately-played", 5), "Pichu MP/HP"], [grade("damaged", 2), "Pichu HP"], [grade("heavily-played", 3), "Pichu NM"], [grade("near-mint", 7), "Pichu LP"], [grade(null, null), "Pichu HP"]] as const)
+    for (const [assessment, title] of [[grade("heavily-played", 4), "Pichu MP/HP"], [grade("damaged", 2), "Pichu MP/HP"], [grade("moderately-played", 5), "Pichu MP/HP"], [grade("damaged", 2), "Pichu HP"], [grade("heavily-played", 3), "Pichu NM"], [grade("lightly-played", 6), "Pichu LP"], [grade("moderately-played", 5), "Pichu LP"], [grade("near-mint", 7), "Pichu NM/LP"], [grade(null, null), "Pichu HP"]] as const)
         assert.equal(withinSellerCeiling(assessment, title), assessment, title);
+});
+
+test("a copy is shown as the lower of its seller's word and what its photos show", () => {
+    const photos = { "near-mint": [8, 8.5], "lightly-played": [6, 6.5], "moderately-played": [4, 4.5] } as const;
+    for (const [seller, seen, shown] of [["LP", "near-mint", "lightly-played"], ["LP", "moderately-played", "moderately-played"], ["MP", "near-mint", "moderately-played"], ["MP", "lightly-played", "moderately-played"],
+        ["NM", "lightly-played", "lightly-played"], ["NM", "moderately-played", "moderately-played"], ["NM", "near-mint", "near-mint"]] as const) for (const inTitle of [true, false]) {
+        const [grade, cgcGrade] = photos[seen], label = { NM: "Near mint or better", LP: "Lightly played (Excellent)", MP: "Moderately played (Very good)" }[seller];
+        assert.equal(withinSellerCeiling({ condition: seen, grade, cgcGrade, summary: "" }, inTitle ? `Pichu 12/111 ${seller}` : "Pichu 12/111", inTitle ? null : label).condition, shown, `${seller}, photos ${seen}`);
+    }
 });
 
 type Condition = Parameters<typeof agreeingNotes>[0]["condition"];

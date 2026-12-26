@@ -601,6 +601,7 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                 const offers = pool.flatMap(row => rawOffer(row.review, row.details.seller?.username) ?? []);
                 return rankRaw(offers, deps.rawBands ?? [], pool.length, deps.rawReferences).map(item => rows.get(item.id)!);
             };
+            let aiOrder: string[] = [];
             const choose = async (pool: Candidate[]) => {
                 if (deterministic) {
                     const picks: DealRecommendation[] = ranked(pool).slice(0, 5).map((row, i) => ({
@@ -648,6 +649,8 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                     prompt: JSON.stringify({ criteria, currency: "USD", priceBasis: "current item plus quoted destination shipping before tax",
                         candidates: offers }) }, signal);
                 signal?.throwIfAborted();
+                const chosen = (output as { picks?: { listingId?: unknown }[] } | null)?.picks;
+                aiOrder = Array.isArray(chosen) ? chosen.map(pick => String(pick?.listingId)) : [];
                 return recommendations(output, pool, criteria);
             };
             // Second opinion: the stronger model re-grades the copies closest to the best value
@@ -997,8 +1000,8 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                 });
             }
             result.omittedAlternativeCount = selected.omittedAlternatives + redundant.size;
-            // What each compared copy cost and was graded, so a cheaper copy that wasn't picked can be explained later.
-            if (criteria.grader === "raw") console.info("final-comparison", JSON.stringify({ searchId, copies: pool.map(row => ({ id: row.details.id, total: row.review.refreshedTerms!.total,
+            // What each compared copy cost and was graded, and the order the comparing AI gave, so a cheaper copy that wasn't picked can be explained later.
+            if (criteria.grader === "raw") console.info("final-comparison", JSON.stringify({ searchId, aiOrder, copies: pool.map(row => ({ id: row.details.id, total: row.review.refreshedTerms!.total,
                 psa: gradeOf(row), cgc: cgcGradeOf(row), ...(row.review.backBorderRisk && { backEdge: "hard to see" }),
                 pick: result.recommendations.findIndex(pick => pick.listingId === row.details.id) + 1 || undefined })) }));
             result.status = result.recommendations.length ? "complete" : "insufficient-evidence";

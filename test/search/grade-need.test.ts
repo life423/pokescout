@@ -9,11 +9,19 @@ const graded = (dollars: number, level: Rival["level"]): Rival => ({ cents: doll
 const cheapWorn = Array.from({ length: 6 }, (_, i) => graded(70 + i, 1));
 
 test("a title sets how good a copy could be, and eBay's own condition field never counts as a promise", () => {
-    assert.deepEqual(["NM", "", "LP", "MP", "HP", "Damaged"].map(word => copy(word, 50).best), [3, 2, 2, 2, 1, 0]);
+    assert.deepEqual(["NM", "", "LP", "MP", "HP", "Damaged"].map(word => copy(word, 50).best), [3, 2, 2, 1, 1, 0]);
     assert.equal(copy("", 50).claimed, false);
     assert.equal(copy("NM", 50).claimed, true);
     assert.equal(copy("LP/NM", 50).claimed, false);
     assert.equal(copy("Damaged", 50).lastResort, true);
+});
+
+test("a copy held to its seller's lightly played is no miss, unless its photos show it worse", () => {
+    const clean = prospect({ title: "Pichu 12/111 Neo Genesis LP", condition: "" }, 5000, any, { conditionAssessment: { grade: 8 } } as Parameters<typeof prospect>[3]);
+    assert.deepEqual([clean.best, clean.claimed], [2, false]);
+    assert.equal(missed(clean, graded(50, 2)), null, "so it doesn't end the look at the others early");
+    assert.equal(missed(clean, graded(50, 1)), true);
+    assert.equal(missed(copy("", 50), graded(50, 2)), false);
 });
 
 test("a clean copy matters at any price until a clean one costs no more", () => {

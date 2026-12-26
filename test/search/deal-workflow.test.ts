@@ -656,8 +656,8 @@ test("a copy whose seller's words keep it out of the search costs no photo check
     const asked = regraded(f, f.rows.map(() => ["near-mint", 8]), criteria);
     const outcome = await runDealWorkflow(f.data, criteria, f.services, f.events, new AbortController().signal, { workers: 1 });
     assert.equal(outcome.status, "complete");
-    assert.deepEqual(asked, [f.rows[0]!.id, f.rows[3]!.id], "a copy called played is still graded, last");
-    assert.deepEqual(f.calls.filter(call => call.id === f.rows[1]!.id || call.id === f.rows[2]!.id), []);
+    assert.deepEqual(asked, [f.rows[0]!.id]);
+    assert.deepEqual(f.calls.filter(call => call.id && call.id !== f.rows[0]!.id), [], "nor one called played, which is never shown as near mint");
     const all = harness(Array.from({ length: 2 }, () => card())), any = exact(card());
     all.rows.forEach((row, i) => { row.price = row.total = 20 + 10 * i; }); all.rows[1]!.title += " DMG";
     assert.equal(regraded(all, [["near-mint", 8], ["damaged", 2]], any).length, 0);
@@ -716,8 +716,8 @@ test("a Near Mint search grades the copies sold as near mint, then stops when th
 
 test("copies sold as worse than the search asks for are graded only when too few others fit, and never one with named damage", async () => {
     for (const enough of [true, false]) {
-        const f = harness(Array.from({ length: 12 }, () => card())), criteria = { ...exact(card()), condition: "near-mint" as const };
-        f.rows.forEach((row, i) => { row.price = row.total = 100 + i; if (i < 6) row.title += " MP"; });
+        const f = harness(Array.from({ length: 12 }, () => card())), criteria = { ...exact(card()), condition: "lightly-played-or-better" as const };
+        f.rows.forEach((row, i) => { row.price = row.total = 100 + i; if (i < 6) row.title += " creased"; });
         f.rows[0]!.title = "Card with tape on back";
         const asked = regraded(f, f.rows.map((_, i) => enough || i < 6 ? ["near-mint", 8] : ["moderately-played", 4]), criteria);
         await runDealWorkflow(f.data, criteria, f.services, f.events, new AbortController().signal);
