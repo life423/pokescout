@@ -239,11 +239,11 @@ test("Every auction row stands for what it shows: archiving or deleting it takes
     const put = async (row, label, done, ids, state_) => {
         await row.click();
         await page.getByRole("button", { name: `${label} Haunter` }).filter({ visible: true }).click();
-        await page.getByText(`Haunter ${done}`).waitFor();
+        await page.getByText(`Haunter ${done}`, { exact: true }).waitFor();
         await rows.first().waitFor();
         assert.deepEqual(state.bodies["/api/history"], { ids: ids.map(uuid), put: state_ });
     };
-    await put(rows.filter({ hasText: /Up to \$20(?!0)/ }).filter({ hasText: "within 12 hours" }), "Archive", "archived", [21, 22], "archived");
+    await put(rows.filter({ hasText: /Up to \$20(?!0)/ }).filter({ hasText: "within 12 hours" }), "Archive", "archived, 2 searches", [21, 22], "archived");
     assert.equal(await rows.count(), 3);
     await put(like("within 10 hours"), "Delete", "deleted", [24], "deleted");
     // One saved without its time window opens too.
@@ -433,7 +433,7 @@ for (const width of [390, 2560]) test(`One card's deals and price are one page, 
     assert.deepEqual(state.calls.slice(asked).filter(call => call.includes("recheck")), []);
     // Archiving the card takes both of its lookups.
     await page.getByRole("button", { name: "Archive Charizard" }).filter({ visible: true }).last().click();
-    await page.getByText("Charizard archived").waitFor();
+    await page.getByText("Charizard archived, 2 searches", { exact: true }).waitFor();
     await page.waitForTimeout(100);
     assert.deepEqual(state.bodies["/api/history"], { ids: [uuid(12), uuid(1)], put: "archived" });
     await page.getByRole("button", { name: /^Archived\W*1\b/ }).waitFor();
