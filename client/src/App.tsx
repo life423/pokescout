@@ -48,8 +48,8 @@ const PAGES = [
 const VIEWS = ["search", "value", "flip", "movers", "grade", "auctions", "history", "account", "admin", "training"] as const;
 type View = typeof VIEWS[number];
 /** What Check value looks up on opening: the search text, and the exact printing when Movers sent it. */
-type ValueStart = Pick<EntryState, "value" | "card" | "printing" | "target">;
-const savedValue = (): ValueStart => { const { value, card, printing, target } = entryState(); return { value, card, printing, target }; };
+type ValueStart = Pick<EntryState, "value" | "card" | "printing" | "target" | "salesLater">;
+const savedValue = (): ValueStart => { const { value, card, printing, target, salesLater } = entryState(); return { value, card, printing, target, salesLater }; };
 const savedView = () => VIEWS.find(view => view === entryState().view);
 function takePendingSearch(): string | null {
     try { const value = sessionStorage.getItem(PENDING_SEARCH); sessionStorage.removeItem(PENDING_SEARCH); return value; }
@@ -96,25 +96,25 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
         openPage("search");
     }
     /** Opens a page as a step Back can undo. `value` and the rest are what Check value should look up; `flip` is a search for Flip to run. */
-    function openPage(next: View, { value, card, printing, target }: ValueStart = {}, flip?: string) {
+    function openPage(next: View, { value, card, printing, target, salesLater }: ValueStart = {}, flip?: string) {
         // The start screen is already one step behind a card typed there.
         if (next === "value" && next === view && !value && entryState().lookedUp) { window.history.back(); return; }
         const url = new URL(window.location.href), leavesFlip = next === "flip" && next === view && url.searchParams.has("q"), leavesRecent = next === "history" && next === view && Boolean(entryState().past?.stepped);
         for (const name of ["view", "q", "card"]) url.searchParams.delete(name);
         if (flip) { url.searchParams.set("view", "flip"); url.searchParams.set("q", flip); }
         // A card opened from Check value's own start screen is a step too, so Back returns to that screen.
-        if (next !== view || leavesFlip || leavesRecent || value && value !== valueSearch.value) pushEntry(url, { view: next, value, card, printing, target, movers: undefined, past: undefined, gradeView: undefined, gradeArchive: undefined, lookedUp: undefined });
-        else if (value !== valueSearch.value) window.history.replaceState({ ...entryState(), value, card, printing, target }, "", url);
+        if (next !== view || leavesFlip || leavesRecent || value && value !== valueSearch.value) pushEntry(url, { view: next, value, card, printing, target, salesLater, movers: undefined, past: undefined, gradeView: undefined, gradeArchive: undefined, lookedUp: undefined });
+        else if (value !== valueSearch.value) window.history.replaceState({ ...entryState(), value, card, printing, target, salesLater }, "", url);
         if (next === "value" && next === view && !value) setValueStart(count => count + 1);
         if (leavesFlip) setFlipStart(count => count + 1);
         if (leavesRecent) setHistoryStart(count => count + 1);
         if (next !== view) { places.current[view] = window.scrollY; returning.current = next === "search" || next === "grade"; }
-        setValueSearch({ value, card, printing, target }); setView(next);
+        setValueSearch({ value, card, printing, target, salesLater }); setView(next);
         window.scrollTo({ top: 0 });
     }
     /** Opens one past search or grade from Find's start screen, one step from it, so Back returns there. */
     function openRecent(entry: HistoryEntry) {
-        pushEntry(window.location.pathname, { view: "history", past: { open: entry, stepped: true, from: "find" }, value: undefined, card: undefined, printing: undefined, target: undefined, movers: undefined, gradeView: undefined, gradeArchive: undefined, lookedUp: undefined });
+        pushEntry(window.location.pathname, { view: "history", past: { open: entry, stepped: true, from: "find" }, value: undefined, card: undefined, printing: undefined, target: undefined, salesLater: undefined, movers: undefined, gradeView: undefined, gradeArchive: undefined, lookedUp: undefined });
         places.current[view] = window.scrollY;
         setView("history");
         window.scrollTo({ top: 0 });
@@ -238,11 +238,11 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
                 {(page === "grade" || graderOpened) && <div hidden={page !== "grade"}><PageBoundary><PhotoGrader active={page === "grade"} /></PageBoundary></div>}
                 {/* Keyed by page, so leaving a broken page and coming back tries it again. */}
                 <PageBoundary key={page}>
-                {page === "value" && <ValueLookup key={`${valueStart} ${valueSearch.value ?? ""}`} initialQuery={valueSearch.value} initialCard={valueSearch.card}
+                {page === "value" && <ValueLookup key={`${valueStart} ${valueSearch.value ?? ""}`} initialQuery={valueSearch.value} initialCard={valueSearch.card} initialSalesLater={valueSearch.salesLater}
                     initialFound={valueSearch.printing && valueSearch.target && { printing: valueSearch.printing, target: valueSearch.target }}
                     start={<MoversPreview onOpen={showValue} onSeeAll={() => openPage("movers")} />} />}
                 {page === "flip" && <FlipPage key={flipStart} />}
-                {page === "movers" && <MoversPage onCheckValue={showValue} onSearch={query => openPage("value", { value: query })}
+                {page === "movers" && <MoversPage onCheckValue={showValue} onSearch={query => openPage("value", { value: query, salesLater: true })}
                     onFindCard={row => findFrom({ query: valueQuery(row) })} />}
                 {page === "history" && <HistoryPage key={historyStart} flips={canFlip} actions={{
                     find: again => findFrom({ again }),

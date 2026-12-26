@@ -8,7 +8,8 @@ import { writeJsonAtomic } from "../lib/atomic-json.ts";
 import { withFileLease } from "../lib/file-lease.ts";
 import { createKeyedLock } from "../lib/keyed-lock.ts";
 import { getBudgetContext, type ProviderContext } from "../lib/provider-context.ts";
-import { recordProviderUsage } from "../lib/provider-usage.ts";
+import { pkmnPricesCreditsLeft, recordProviderUsage } from "../lib/provider-usage.ts";
+import { PricingProviderError } from "./errors.ts";
 import { requireLiveProvider } from "../lib/saved-provider-evidence.ts";
 import type { PricingResearchUsage } from "../../shared/pricing-usage.ts";
 
@@ -78,6 +79,8 @@ function request(path: string): { requestHash: string; endpoint: Endpoint } {
 // request can cost is its page size. Every scope (one lookup, one search, one script run) has a hard cap: a
 // request that could take the scope past it is refused before it is sent, so no lookup can run away.
 export const DEFAULT_CREDIT_CAP = 200;
+/** Kept unspent by lookups that may use only today's allowance: requests already on their way aren't in the last count of what's left. */
+export const DAILY_MARGIN = 100;
 const PAGE_DEFAULTS: [RegExp, string, number, number][] = [
     [/\/listings\/[a-z]+$/, "limit", 20, 20],
     [/\/(?:prices\/history|sales\/volume)$/, "limit", 30, 365],
@@ -144,8 +147,8 @@ function summarize(ledger: Ledger): PricingResearchUsage {
 // This local namespace is derived from the configured key, not a provider
 // account identity. Key rotation/independent replicas need shared authority;
 // neither a calendar change nor a process restart resets this search ledger.
-export function createPriceResearchBudget({ directory, now = Date.now, providerKey, observeProviderUsage = recordProviderUsage, logUse = use => console.info("price-credits", JSON.stringify(use)) }: {
-    directory: string; now?: () => number; providerKey?: string; observeProviderUsage?: typeof recordProviderUsage; logUse?: (use: Record<string, unknown>) => void;
+export function createPriceResearchBudget({ directory, now = Date.now, providerKey, observeProviderUsage = recordProviderUsage, creditsLeft = pkmnPricesCreditsLeft, logUse = use => console.info("price-credits", JSON.stringify(use)) }: {
+    directory: string; now?: () => number; providerKey?: string; observeProviderUsage?: typeof recordProviderUsage; creditsLeft?: typeof pkmnPricesCreditsLeft; logUse?: (use: Record<string, unknown>) => void;
 }) {
     const locked = createKeyedLock();
     const fileFor = (id: string) => path.join(directory, `${hash(id)}.json`);
@@ -192,6 +195,11 @@ export function createPriceResearchBudget({ directory, now = Date.now, providerK
                 reservedAt: new Date(now()).toISOString(), completedAt: null, state: "PENDING", status: null, headers: {}, rows: null, worstCase: worstCaseCredits(path),
                 feature: context.feature ?? "other", ...(script && { script }) };
             const cap = context.creditCap ?? Infinity;
+            // PKMNPrices goes on into prepaid credits without a word once the day's are gone, so the stop has to be here.
+            if (context.dailyCreditsOnly) {
+                const left = await creditsLeft().catch(() => null);
+                if (left !== null && left - attempt.worstCase! < DAILY_MARGIN) throw new PricingProviderError("Today's price credits are used up.", "CREDITS");
+            }
             await edit(id, async ledger => {
                 signal?.throwIfAborted();
                 const used = ledger.attempts.reduce((sum, value) => sum + spent(value), 0);

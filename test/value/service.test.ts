@@ -44,6 +44,28 @@ test("a card value from recorded responses, graded: no title reads are asked", a
     assert.deepEqual(value.notes, []);
 });
 
+test("a Movers lookup buys no sales until asked, and shows them at once when they are saved", async () => {
+    const source = fakeListings(2, "2026-12-18"), detail = fixture("charizard-base-detail.json"), saved = memory();
+    let pages = 0, clock = Date.parse("2026-12-18T12:00:00Z");
+    const get = async (path: string) => path.includes("/listings/ebay?") ? (pages++, source.get(path)) : detail;
+    const store = createSalesStore({ get, store: saved, now: () => clock, keep: async () => true });
+    const deps = { get, sales: store, read: (async sales => ({ reads: new Map(sales.map(sale => [sale.id, { condition: "NM", confidence: 1, graded: false, lot: false, altered: false, edition: null }] as const)), failed: false })) as typeof readTitles, label: async () => null, log: async () => {} };
+    const request = { catalogId: "pkmnprices-12927", target: { kind: "raw", condition: "NM" } as const, today: "2026-12-18" };
+    const first = await valueCard({ ...request, deeper: true, salesLater: true }, undefined, deps);
+    assert.equal(pages, 0);
+    assert.equal(first.salesWaiting, true);
+    assert.deepEqual([first.sales.length, first.estimate.price, first.tcgplayer.length], [0, null, 5]);
+    const asked = await valueCard(request, undefined, deps), bought = pages;
+    assert.ok(bought > 0 && asked.sales.length > 0 && !asked.salesWaiting);
+    const again = await valueCard({ ...request, deeper: true, salesLater: true }, undefined, deps);
+    assert.equal(pages, bought);
+    assert.deepEqual([again.salesWaiting, again.sales.length], [undefined, asked.sales.length]);
+    // Bringing yesterday's sales up to date costs credits, so that waits for a press too.
+    clock += 24 * 3_600_000;
+    assert.equal((await valueCard({ ...request, salesLater: true }, undefined, deps)).salesWaiting, true);
+    assert.equal(pages, bought);
+});
+
 test("a new card's titles are read while its later sales pages load, with the same calls and the same value", async () => {
     const source = fakeListings(2, "2026-12-18"), detail = fixture("charizard-base-detail.json"), saved = memory();
     const events: string[] = [], calls: number[] = [];

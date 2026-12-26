@@ -91,7 +91,7 @@ function scoped<T>(signal: AbortSignal | undefined, feature: CreditFeature, cred
     // A lookup inside another (finding a card's printings) spends under the outer one's cap.
     if (getProviderContext().creditCap !== undefined) return withPriceResearchSignal(signal, work);
     const searchId = randomUUID();
-    return withProviderContext({ searchId, creditCap, feature }, () => withAiUsageContext({ searchId }, () => withPriceResearchSignal(signal, work)));
+    return withProviderContext({ searchId, creditCap, dailyCreditsOnly: true, feature }, () => withAiUsageContext({ searchId }, () => withPriceResearchSignal(signal, work)));
 }
 const cardId = (catalogId: string) => {
     const match = /^pkmnprices-(\d{1,10})$/.exec(catalogId);
@@ -101,7 +101,8 @@ const cardId = (catalogId: string) => {
 
 export interface ValueRequest { onPrimary?: (value: CardValue) => void; catalogId: string; finish?: Finish; firstEdition?: boolean; target: ValueTarget; today?: string;
     /** Reads further back when the chosen condition has few sales (DEEPER). */ deeper?: boolean;
-    /** Reads the next older sales first (OLDER). */ older?: boolean }
+    /** Reads the next older sales first (OLDER). */ older?: boolean;
+    /** Buys no sales: the whole answer when they are saved and current, else TCGplayer's prices alone (`salesWaiting`). */ salesLater?: boolean }
 
 export interface ValueDeps { get: typeof pkmnPricesGet; sales: ReturnType<typeof createSalesStore>; read: typeof readTitles; label: PhotoLabel; log: LogWrongEdition; creditsLeft: typeof pkmnPricesCreditsLeft }
 const LIVE: ValueDeps = { get: pkmnPricesGet, sales: salesStore, read: readTitles, label: labelCatalogPhoto, log: logWrongEdition, creditsLeft: pkmnPricesCreditsLeft };
@@ -119,6 +120,13 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
         const finish = request.finish ?? (finishes.length === 1 ? finishes[0] : undefined);
         if (!finish) throw new ValueInputError("Choose the card's finish: holo, reverse holo or non-holo.");
         const printing = printingFrom(detail, finish, request.firstEdition);
+        // A card with a 1st Edition is read without a printing filter, so the sales PKMNPrices left unlabeled come too (printing.ts sorts them).
+        const query = { cardId: id, variant: hasFirstEdition(detail, finish) ? null : printing.variant, target: request.target };
+        if (request.salesLater && !await store.current(query)) {
+            printing.image = await photoForPrinting(printing, printing.edition, { signal, label, log, backup: backupFor(get) });
+            return { printing, target: request.target, estimate: { price: null, estimated: false, basis: "", salesUsed: 0, inCondition: 0, windowDays: null, scale: null }, sales: [],
+                tcgplayer: parseConditionPrices(detail, printing.variant), conditions: [], mix: {}, checkedAt: new Date().toISOString(), notes: [], salesWaiting: true };
+        }
         const band = standalone && request.target.kind === "raw" && request.target.condition !== "any"
             ? request.target.condition : undefined;
         const graphDay = request.today ?? new Date().toISOString().slice(0, 10);
@@ -136,8 +144,6 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
                 opinion = justTcgSource(detail.tcg_player_id, signal);
             } catch { /* An unavailable spending lease disables the optional quote. */ }
         }
-        // A card with a 1st Edition is read without a printing filter, so the sales PKMNPrices left unlabeled come too (printing.ts sorts them).
-        const unfiltered = hasFirstEdition(detail, finish);
         // A new card's sales arrive a page at a time: each full batch of titles is read while the next pages load.
         // The batches stay the size they'd be with every sale in hand, so there are no extra calls.
         const pages = () => {
@@ -159,7 +165,6 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
             };
         };
         const newest = pages();
-        const query = { cardId: id, variant: unfiltered ? null : printing.variant, target: request.target };
         let { sales, complete, first, rows } = await store.load(query, newest.onSales);
         signal?.throwIfAborted();
         const salesDone = performance.now();
@@ -228,7 +233,7 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
             return sales.length > held;
         };
         if (request.older && rows !== undefined && rows < OLDER.most) await readOlder(Math.min(rows + OLDER.step, OLDER.most));
-        else if (request.deeper && band) while (!failed && rows !== undefined && Math.max(rows, sales.length) < DEEPER.most) {
+        else if (request.deeper && !request.salesLater && band) while (!failed && rows !== undefined && Math.max(rows, sales.length) < DEEPER.most) {
             const used = estimateValue(judged().checked, request.target, today, reads).salesUsed;
             if (used >= DEEPER.enough) break;
             // Twenty more pages take several seconds: the page gets what is in hand first, and our own price once they are read.

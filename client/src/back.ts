@@ -12,7 +12,7 @@ import type { MoversQuery } from "./components/movers/api.ts";
 /** `value` and `card`: what Check value looks up on opening; `printing` is the exact one, already found. `movers`: the list Movers was showing.
  * `past`: what History was showing. `gradeView`: My grades, or a grade opened from it. `gradeArchive`: My grades was showing its archive, a step of its own. `lookedUp`: a card typed or scanned over Check value's start screen, which is one step back.
  * `top`: how far down the page was when a step was taken from it. */
-export interface EntryState { depth?: number; view?: string; value?: string; card?: ListedCard; printing?: PrintingOption; target?: ValueTarget; movers?: MoversQuery; past?: HistoryPlace; gradeView?: "history" | "saved"; gradeArchive?: true; lookedUp?: boolean; top?: number }
+export interface EntryState { depth?: number; view?: string; value?: string; card?: ListedCard; printing?: PrintingOption; target?: ValueTarget; /** Movers' search box asked, so the card's eBay sales wait for a press. */ salesLater?: boolean; movers?: MoversQuery; past?: HistoryPlace; gradeView?: "history" | "saved"; gradeArchive?: true; lookedUp?: boolean; top?: number }
 const layers: { current: () => void; shown: () => boolean }[] = [];
 export const entryState = (): EntryState => (window.history.state ?? {}) as EntryState;
 
