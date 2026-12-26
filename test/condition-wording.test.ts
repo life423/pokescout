@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { agreeingNotes, agreesWithSeller, sellerCeiling, sellerConditionClass, withinSellerCeiling, withoutConditionSpecifics, withoutConditionWording } from "../shared/condition-wording.ts";
+import { agreeingNotes, agreesWithSeller, listedAsDamaged, sellerCeiling, sellerConditionClass, sellerWarningText, withinSellerCeiling, withoutConditionSpecifics, withoutConditionWording } from "../shared/condition-wording.ts";
 
 test("condition words leave the title, card identity stays", () => {
     assert.equal(withoutConditionWording("Charizard ex 199/165 151 NM/M Pack Fresh"), "Charizard ex 199/165 151");
@@ -8,6 +8,7 @@ test("condition words leave the title, card identity stays", () => {
     assert.equal(withoutConditionWording("Lugia 9/111 Neo Genesis PSA 10 GEM MINT"), "Lugia 9/111 Neo Genesis PSA 10");
     assert.equal(withoutConditionWording("Umbreon VMAX 215/203 Near Mint+ Great Condition"), "Umbreon VMAX 215/203");
     assert.equal(withoutConditionWording("Blastoise 2/102 Heavily Played (HP), Damaged"), "Blastoise 2/102 (),");
+    assert.equal(withoutConditionWording("Blastoise 2/102 100 HP Base Set 1999 HP"), "Blastoise 2/102 100 HP Base Set 1999");
 });
 
 test("condition item specifics are dropped, others stay", () => {
@@ -33,7 +34,7 @@ test("only a seller who says Heavily played or Damaged sets a ceiling, and a mix
     for (const [title, label, ceiling] of [["Pichu 12/111 HP", null, "heavily-played"], ["Pichu 12/111", "Heavily played (Poor)", "heavily-played"], ["Pichu 12/111 LP", "Heavily played (Poor)", "heavily-played"],
         ["Pichu 12/111 Damaged", "Ungraded", "damaged"], ["Pichu 12/111 DMG", null, "damaged"], ["Pichu 12/111 HP/DMG", null, "heavily-played"],
         ["Pichu 12/111 MP/HP", null, "moderately-played"], ["Pichu 12/111 MP-HP", "Heavily played (Poor)", "moderately-played"], ["Pichu HP/MP", "Ungraded", "moderately-played"],
-        ["Pichu Moderately Played/Damaged", null, "moderately-played"], ["Pichu LP/MP/HP", null, null], ["Pichu 12/111 HP, not MP", null, "heavily-played"], ["Pichu 30 HP MP", null, null], ["Pichu LP/DMG", null, null], ["Pichu 30 HP", null, null], ["Pichu 12/111 not damaged", null, null], ["Pichu, damaged case", null, null],
+        ["Pichu Moderately Played/Damaged", null, "moderately-played"], ["Pichu LP/MP/HP", null, null], ["Pichu 12/111 HP, not MP", null, "heavily-played"], ["Pichu 30 HP MP", null, null], ["Pichu LP/DMG", null, null], ["Pichu 30 HP", null, null], ["Pichu 12/111 Neo Genesis 2000 HP", null, "heavily-played"], ["1999 HP Pikachu 40 HP", null, "heavily-played"], ["Pichu 120HP", null, null], ["Pichu 12/111 Heavy Played", null, "heavily-played"], ["Pichu 12/111 not damaged", null, null], ["Pichu, damaged case", null, null],
         ["Pichu 12/111 MP", "Moderately played (Very good)", null], ["Pichu 12/111 Holo", "Near mint or better", null], ["Pichu 12/111 HP, not NM", null, "heavily-played"]] as const)
         assert.equal(sellerCeiling(title, label), ceiling, `${title} | ${label}`);
 });
@@ -75,4 +76,23 @@ test("the notes behind a grade never sum the card up as another condition", () =
         ["damaged", "The seller calls it heavily played, so it isn’t shown as better than that."],
     ];
     for (const [condition, summary] of kept) assert.equal(agreeingNotes({ condition, grade: 5, summary, findings: [] }).summary, summary);
+});
+
+test("asking beside a DM means a message, and other words in the title don't", () => {
+    for (const title of ["Pinsir 9/64 DM for scans", "Pinsir 9/64 DM for more", "Pinsir 9/64 DM with offers", "Pinsir 9/64 DM any questions"]) assert.equal(listedAsDamaged(title), false, title);
+    for (const title of ["Pinsir 9/64 DM Free Shipping", "Pinsir 9/64 DM See Photos", "Pinsir 9/64 DM - See Photos"]) assert.equal(listedAsDamaged(title), true, title);
+});
+
+test("DM in a title means damaged, unless it asks for a message", () => {
+    // Kangaskhan 21/64 and Hitmonchan 7/102, December 26: both copies said DM, and one was graded like any other.
+    for (const title of ["Kangaskhan (21) Unlimited [JU - 21/64] DM", "Raichu 14/102 DM Base Set Pokemon", "Moltres (12)-12/62-Fossil-DM-Holo Rare", "Pinsir (9) [Unlimited Holofoil DM - Jungle 09/64]", "Kabutops (24) Unlimited [FO - 24/62]DM", "Kangaskhan (21, DM-Flake/Edge) - Jungle"]) {
+        assert.equal(listedAsDamaged(title), true, title);
+        assert.equal(sellerCeiling(title), "damaged", title);
+        assert.equal(sellerWarningText(title), "Seller’s title says “DM” (damaged).");
+        assert.doesNotMatch(withoutConditionWording(title), /\bDM\b/);
+    }
+    assert.equal(sellerCeiling("Jumpluff 7/111 HP/DM"), "heavily-played");
+    for (const title of ["Pichu 12/111 NM DM me with offers", "Pichu 12/111 DM for photos", "Pichu 12/111 dm", "PICHU 12/111 DM ME WITH OFFERS", "Pichu 12/111 please DM", "Pichu 12/111 DM’s open",
+        "Pichu 12/111 SEND DM", "Pichu 12/111 DM OPEN", "Pichu 12/111 DM: OFFERS WELCOME", "Pichu 12/111 DM-ME FOR PHOTOS", "Pichu Neo Genesis DM Holo",
+        "Reshiram GX 11/70 Dragon Majesty | DM", "Reshiram GX DM 11/70"]) assert.equal(listedAsDamaged(title), false, title);
 });

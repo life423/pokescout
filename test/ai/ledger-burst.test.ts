@@ -157,6 +157,18 @@ test("learning photo checks leave the final comparison room inside the same 25 c
     assert.equal(summary.capUsd, 0.25);
 });
 
+test("an auction search that spent 9 cents on photo checks still has room for a stronger grade, inside its 25 cents", async () => {
+    const guard = createAiSpendingGuard({ directory: path.join(isolatedDataDir, randomUUID()), holdWaitMs: 0 }), auction = { ...context(), rawSearch: true };
+    await guard.configure({ paused: false, perSearchCapUsd: null });
+    const checks = { ...body, max_output_tokens: 178_000 }, strong = { ...body, max_output_tokens: 226_000 };
+    await guard.reserve(checks, auction, "review", undefined, 1000);
+    await assert.rejects(guard.reserve(strong, auction, "verify", undefined, 1000), { code: "AI_BUDGET" });
+    await guard.reserve(strong, auction, "best-deal", undefined, 1000);
+    const { committedUsd, capUsd } = await guard.summary(auction.searchId);
+    assert.ok(committedUsd > 0.20 && committedUsd <= 0.235, String(committedUsd));
+    assert.equal(capUsd, 0.25);
+});
+
 test("an ungraded Find search may use a dollar, keeps five cents for its comparison, and lends that limit to nothing else", async () => {
     const directory = path.join(isolatedDataDir, randomUUID());
     const open = () => createAiSpendingGuard({ directory, holdWaitMs: 0 });

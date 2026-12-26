@@ -19,6 +19,8 @@ export interface ProviderContext {
     heldCalls?: number;
     /** Most PKMNPrices credits this scope may spend (see pricing/research-budget.ts). */
     creditCap?: number;
+    /** Spends only today's PKMNPrices allowance, never the prepaid credits behind it. */
+    dailyCreditsOnly?: boolean;
     /** What the credits are for. The outermost scope names it: a flip search that asks for a card's value is still a flip search. */
     feature?: CreditFeature;
 }
@@ -38,6 +40,6 @@ export function getProviderContext(): ProviderContext {
 // Watched searches keep separate discovery IDs but share the initiating
 // search's provider allowances, including nested per-listing work.
 export function getBudgetContext(): ProviderContext {
-    const { searchId, listingId, watchBudgetId, creditCap, feature } = getProviderContext();
-    return { searchId: watchBudgetId ?? searchId, listingId, creditCap, feature };
+    const { searchId, listingId, watchBudgetId, creditCap, dailyCreditsOnly, feature } = getProviderContext();
+    return { searchId: watchBudgetId ?? searchId, listingId, creditCap, dailyCreditsOnly, feature };
 }

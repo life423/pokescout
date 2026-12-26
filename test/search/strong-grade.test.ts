@@ -24,7 +24,7 @@ const checked = (assessment = reading("near-mint", 7, "minor", 2, 1)): ListingRe
 const says = (title: string, cardCondition: string | null = null, conditionNotes: string[] = []) => ({ title: "Pikachu 58/102 Base Set " + title, cardCondition, conditionNotes });
 
 /** A strong grader for copies that show the searched number. */
-const gradeWith = (deps: Parameters<typeof createStrongGrader>[0]) => createStrongGrader({ number: async () => "58/102", whole: async () => ({ front: [], back: [] }), ...deps });
+const gradeWith = (deps: Parameters<typeof createStrongGrader>[0]) => createStrongGrader({ marks: async () => ({ number: "58/102", hp: null }), whole: async () => ({ front: [], back: [] }), ...deps });
 
 test("the strong grade replaces the first one, up or down, and settles the searched condition again", () => {
     const outside = normalizeSavedCondition(criteria("near-mint"), checked(reading("lightly-played", 6, "moderate", 2, 1)));
@@ -290,7 +290,7 @@ test("an older set's own mark tells its reverse holo from the ordinary card and 
     // Pikachu 74/112, December 26: three of four picks for the reverse holo were ordinary cards.
     const listed = { ...checked(), observations: [{ field: "finish", value: "reverse-holo", source: "photo", photoIndex: 1, evidence: "Foil pattern across card", relation: "supports" }] } as ListingReview;
     const run = async (reverse: boolean | null, { number = "74/112", set = "FireRed & LeafGreen", finish = "reverse-holo", finishes = ["reverse-holo", "non-holo"] } = {}) => {
-        const looked: string[] = [], result = await createStrongGrader({ number: async () => number, read: async () => ({ criteria: { ...criteria(), number, set, finish: finish as "holo" }, review: { ...listed, observations: listed.observations.map(item => ({ ...item, value: finish })), resolvedIdentity: listed.resolvedIdentity?.filter(item => !["number", "set"].includes(item.field)) } }), save: async (_id, _criteria, value) => value,
+        const looked: string[] = [], result = await createStrongGrader({ marks: async () => ({ number: number, hp: null }), read: async () => ({ criteria: { ...criteria(), number, set, finish: finish as "holo" }, review: { ...listed, observations: listed.observations.map(item => ({ ...item, value: finish })), resolvedIdentity: listed.resolvedIdentity?.filter(item => !["number", "set"].includes(item.field)) } }), save: async (_id, _criteria, value) => value,
             images: (async (urls: string[]) => urls.map(url => ({ url, dataUrl: url }))) as never, printing: async () => ({ set, finishes }) as never,
             foil: async () => { looked.push("foil"); return null; }, plain: async () => { looked.push("plain"); return true; }, mark: async (_url, mark) => { looked.push(mark); return reverse; },
             grade: (async () => ({ status: "graded", card: { name: "Pikachu", number, set: null }, assessment: reading("lightly-played", 6, "moderate") })) as never })(searchId, listed.listingId, signal);
@@ -312,11 +312,41 @@ test("the listing's first photo is asked for the mark too when the notes name on
         resolvedIdentity: base.resolvedIdentity?.filter(item => !["number", "set"].includes(item.field)),
         observations: [{ field: "finish", value: "reverse-holo", source: "photo", photoIndex: 2, evidence: "Foil", relation: "supports" }] } as ListingReview;
     const number = "74/112", set = "FireRed & LeafGreen";
-    const result = await createStrongGrader({ number: async () => number, read: async () => ({ criteria: { ...criteria(), number, set, finish: "reverse-holo" }, review: listed }), save: async (_id, _criteria, value) => value,
+    const result = await createStrongGrader({ marks: async () => ({ number: number, hp: null }), read: async () => ({ criteria: { ...criteria(), number, set, finish: "reverse-holo" }, review: listed }), save: async (_id, _criteria, value) => value,
         images: (async (urls: string[]) => urls.map(url => ({ url, dataUrl: url }))) as never, printing: async () => ({ set, finishes: ["reverse-holo", "non-holo"] }) as never,
         mark: async url => { asked.push(url); return url === "first.jpg"; },
         grade: (async () => ({ status: "graded", card: { name: "Pikachu", number, set: null }, assessment: reading("lightly-played", 6, "moderate") })) as never })(searchId, listed.listingId, signal);
     assert.deepEqual([asked, result!.strongGrade], [["second.jpg", "first.jpg"], true]);
+});
+
+test("a copy with another HP than the searched card is another card, though its blurred number was guessed right", async () => {
+    // Mewtwo 10/102, December 26: a 2016 reprint with 130 HP led an auction search. All three looks "read" 10/102 from a blur.
+    const run = async (title: string, read: Record<string, number | null>, { number = null as string | null, hp = 60, blurred = false, corner = "corner.jpg", enlarged = "58/102" as string | null } = {}) => {
+        const base = checked(), feet = ["expansion-symbol", "copyright-line"];
+        const listed = { ...base, listingSnapshot: { ...base.listingSnapshot, title }, photos: [...base.photos, { index: 3, url: corner }], reviewedPhotoCount: 3,
+            observations: [{ field: "number", value: "58/102", source: "photo", photoIndex: 3, evidence: "58/102", relation: "supports" }],
+            ...(blurred && { printingAssessment: { ...base.printingAssessment, observations: [...(base.printingAssessment?.observations ?? []).filter(item => !feet.includes(item.feature)), ...feet.map(feature => ({ feature, value: "unreadable", photoIndices: [1], evidence: "Too blurred." }))] } }) } as unknown as ListingReview;
+        const result = await createStrongGrader({ read: async () => ({ criteria: criteria(), review: listed }), save: async (_id, _criteria, value) => value,
+            images: (async (urls: string[]) => urls.map(url => ({ url, dataUrl: url }))) as never, marks: async url => ({ number: enlarged, hp: read[url] ?? null }),
+            printing: async () => ({ set: "Base Set", finishes: ["non-holo"], ...(hp && { hp }) }) as never,
+            grade: (async () => ({ status: "graded", card: { name: "Pikachu", number, set: null }, assessment: reading("lightly-played", 6, "moderate") })) as never })(searchId, listed.listingId, signal);
+        return result && (result.identityTriage === "rejected" ? result.summary : "kept");
+    };
+    assert.equal(await run("Pikachu 58/102 Base Set 130 HP", { "front.jpg": 130 }), "The card in the photo has 130 HP, and this card has 60.");
+    assert.equal(await run("Pikachu 58/102 Base Set HP 130", { "front.jpg": 130 }), "The card in the photo has 130 HP, and this card has 60.");
+    assert.equal(await run("Pikachu 58/102 Base Set", { "front.jpg": 130 }), null, "one reading alone leaves it unproven");
+    assert.equal(await run("Pikachu 58/102 Base Set", { "front.jpg": 120, "corner.jpg": 130 }, { enlarged: null }), null, "two readings that differ prove nothing");
+    assert.equal(await run("Pikachu 58/102 Base Set", { "front.jpg": 130, "corner.jpg": 130 }, { enlarged: null }), "The card in the photo has 130 HP, and this card has 60.");
+    assert.equal(await run("Pikachu 58/102 Base Set", { "front.jpg": 130, "corner.jpg": 130 }, { enlarged: null, corner: "front.jpg" }), null, "the same photo listed twice is one reading");
+    assert.equal(await run("Pikachu 58/102 Base Set 130 HP", { "front.jpg": 60 }), "kept", "a careless title says nothing against the card");
+    assert.equal(await run("Pikachu 58/102 Base Set 130 HP", {}), "kept");
+    assert.equal(await run("Pikachu 58/102 Base Set 130 HP", { "front.jpg": 130 }, { hp: 0 }), "kept", "the catalog has no HP for it");
+    assert.equal(await run("Pikachu 58/102 Base Set 130 HP", { "front.jpg": 130 }, { number: "58/102" }), "kept", "the grader read the number without the title");
+    // Terapagos ex 170/142, December 26: a gold copy with other artwork, blurred, passed on its title's number.
+    assert.equal(await run("Pikachu 58/102 Base Set", {}, { blurred: true, enlarged: null }), null);
+    assert.equal(await run("Pikachu 58/102 Base Set", {}, { blurred: true }), "kept", "enlarged, the number can be read");
+    assert.equal(await run("Pikachu 58/102 Base Set", {}, { blurred: true, enlarged: "58" }), null, "a bare 58 can be another card's");
+    assert.equal(await run("Pikachu 58/102 Base Set", {}, { enlarged: null }), "kept", "only the number is hidden");
 });
 
 test("a copy whose printed number isn't the searched one is another card, whatever the seller and the first check say", async () => {
@@ -327,7 +357,7 @@ test("a copy whose printed number isn't the searched one is another card, whatev
         const looked: string[] = [];
         const result = await createStrongGrader({ read: async () => ({ criteria: criteria(), review: listed }), save: async (_id, _criteria, value) => value,
             images: (async (urls: string[]) => urls.map(url => ({ url, dataUrl: url }))) as never,
-            number: async url => { looked.push(url); return enlarged[url] ?? null; }, printing: async (_name, number) => number === noSuchCard ? undefined : { set: "Base Set", finishes: ["non-holo"] } as never,
+            marks: async url => { looked.push(url); return { number: enlarged[url] ?? null, hp: null }; }, printing: async (_name, number) => number === noSuchCard ? undefined : { set: "Base Set", finishes: ["non-holo"] } as never,
             grade: (async () => ({ status: "graded", card: { name: "Pikachu", number: read, set: null }, assessment: reading("lightly-played", 6, "moderate") })) as never })(searchId, listed.listingId, signal);
         if (!result) return { looked, right: null };
         return { looked, right: confirmedCard(result!, criteria()), graded: result!.strongGrade === true, triage: result!.identityTriage, summary: result!.summary, number: result!.observations[0]!.value };
@@ -366,7 +396,7 @@ test("a graded copy is graded again from all its photos when asked, once", async
     const close = [3, 4].map(index => ({ index, url: `close-${index}.jpg` })), first = { ...checked(), photos: [...checked().photos, ...close], reviewedPhotoCount: 4 };
     let saved: ListingReview = first;
     const sent: string[][] = [];
-    const deps = (answers: ConditionAssessment[]) => ({ number: async () => "58/102", read: async () => ({ criteria: criteria(), review: saved }), save: async (_id: string, _criteria: unknown, value: ListingReview) => saved = value,
+    const deps = (answers: ConditionAssessment[]) => ({ marks: async () => ({ number: "58/102", hp: null }), read: async () => ({ criteria: criteria(), review: saved }), save: async (_id: string, _criteria: unknown, value: ListingReview) => saved = value,
         images: (async (urls: string[]) => urls.map(url => ({ url, dataUrl: url }))) as never,
         grade: (async (images: string[]) => { sent.push(images); return { status: "graded", card: { name: "Pikachu", number: "58/102", set: null }, assessment: answers.shift() ?? assert.fail() }; }) as never });
     const four = reading("moderately-played", 4, "moderate"), creased = reading("damaged", 3);
@@ -388,7 +418,7 @@ test("a search near its cost limit looks at as many of the best deal's photos as
     const first: ListingReview = { ...checked(), photos: [...checked().photos, ...[3, 4, 5, 6].map(index => ({ index, url: `close-${index}.jpg` }))], reviewedPhotoCount: 6, strongGrade: true, strongGradePhotos: [2, 1] };
     const run = async (affordable: number) => {
         const sent: number[] = [];
-        const result = await createStrongGrader({ number: async () => "58/102", read: async () => ({ criteria: criteria(), review: first }), save: async (_id, _criteria, value) => value,
+        const result = await createStrongGrader({ marks: async () => ({ number: "58/102", hp: null }), read: async () => ({ criteria: criteria(), review: first }), save: async (_id, _criteria, value) => value,
             images: (async (urls: string[]) => urls.map(url => ({ url, dataUrl: url }))) as never,
             grade: (async (images: string[]) => {
                 sent.push(images.length);

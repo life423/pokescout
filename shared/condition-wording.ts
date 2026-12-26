@@ -8,9 +8,9 @@ const CONDITION_WORDS = new RegExp([
     String.raw`\bmint\b\s*\+?`,
     String.raw`\b(?:lightly|moderately|heavily)\s+played\b`,
     String.raw`\bplayed\b`,
-    String.raw`\b(?:lp|mp|dmg)\b\s*\+?`,
-    // HP is also hit points ("80 HP"); only a standalone HP is a condition word.
-    String.raw`(?<!\d\s?)\bhp\b`,
+    String.raw`\b(?:lp|mp|dmg|dm)\b\s*\+?`,
+    // HP is also hit points ("80 HP"), which have two or three digits. After a year it is a condition word.
+    String.raw`(?<!(?<!\/)\b\d{2,3}\s?)\bhp\b`,
     String.raw`\b(?:excellent|exc|very\s+good|vg|poor|damaged|pack\s+fresh)\b`,
     String.raw`\b(?:great|good|nice|perfect)\s+(?:condition|shape)\b`,
 ].join("|"), "gi");
@@ -26,10 +26,18 @@ export function withoutConditionSpecifics(aspects: Record<string, string>): Reco
 }
 
 type ConditionClass = "mint" | "near-mint" | "lightly-played" | "moderately-played" | "heavily-played" | "damaged";
+/** Card shops also write "DM" for damaged: in capitals, right after the card number or on its own at the end or before a dash or bracket.
+ * With a word of asking beside it, it means a message. Dragon Majesty shortens to it too. */
+const DM = /(?:(?<=[\d\])]\s*)\bDM\b|\bDM\b(?=\s*(?:$|[-–,/|)\]])))/g, DRAGON_MAJESTY = /dragon majesty|\d\s*\/\s*70\b/i;
+const ASKED_BEFORE = /\b(?:please|pls|just|or|can|send|open|offers?|via|by|my|a|me|to|ask|contact)\s+$/i;
+const ASKED_AFTER = /^\s*(?:[:'’?!]|[-–,]?\s*(?:me|us|for|to|with|if|before|offers?|your|any|open|welcome|and|or|questions?|deals?|info|details|prices?|trades?|now|first|please|pls)\b)/i;
+/** The title with a "DM" that means damaged written as "DMG". */
+export const spellOutDamaged = (title: string) => DRAGON_MAJESTY.test(title) ? title
+    : title.replace(DM, (word, at: number) => ASKED_BEFORE.test(title.slice(0, at)) || ASKED_AFTER.test(title.slice(at + word.length)) ? word : "DMG");
 /** A seller's explicit condition label is a conflict check, never a grade.
  * Only inspect the listing title and condition field, not boilerplate guides. */
 export function listedAsDamaged(title: string, condition?: string | null): boolean {
-    return [title, condition ?? ""].some(text => text.split(/[.!?;|]|\b(?:but|however)\b/i).some(part => {
+    return [title, condition ?? ""].some(text => spellOutDamaged(text).split(/[.!?;|]|\b(?:but|however)\b/i).some(part => {
         const clause = part.replace(/\b(?:damaged|dmg)\s+(?:sleeve|case|holder|slab|toploader|packaging|box)\b/gi, "")
             .replace(/\b(?:sleeve|case|holder|slab|toploader|packaging|box)\s+(?:is\s+)?damaged\b/gi, "");
         return /\b(?:damaged|dmg)\b/i.test(clause) &&
@@ -37,11 +45,11 @@ export function listedAsDamaged(title: string, condition?: string | null): boole
     }));
 }
 
-/** The seller's own word for heavy play. "80 HP" is hit points, not a condition. */
+/** The seller's own word for heavy play. "80 HP" is hit points, not a condition, but "1999 HP" is a year and a condition. */
 export function heavyPlayWord(value: string): string | undefined {
-    const text = value.replace(/(?<!\/)\b\d+\s*hp\b|\bhp\s*\d+\b/gi, "")
-        .replace(/\b(?:not|no|without)\s+(?:heavily[ -]played|heavy play|hp)\b/gi, "");
-    return /\b(?:heavily[ -]played|heavy play|hp)\b/i.exec(text)?.[0];
+    const text = value.replace(/(?<!\/)\b\d{2,3}\s*hp\b|\bhp\s*\d{2,3}\b/gi, "")
+        .replace(/\b(?:not|no|without)\s+(?:heavily[ -]played|heavy play(?:ed)?|hp)\b/gi, "");
+    return /\b(?:heavily[ -]played|heavy play(?:ed)?|hp)\b/i.exec(text)?.[0];
 }
 
 /** Buyer-facing warning. Do not convert the seller's words into a photo grade. */
@@ -53,8 +61,8 @@ export function sellerWarningText(title: string, label?: string | null): string 
     const condition = label?.trim() ?? "";
     if (listedAsDamaged(condition)) return `Seller’s condition is “${condition}”.`;
     if (listedAsDamaged(title)) {
-        const dmg = /\bdmg\b/i.test(title);
-        return dmg ? "Seller’s title says “DMG” (damaged)." : "Seller’s title says “Damaged”.";
+        const short = /\bdmg\b/i.exec(title)?.[0].toUpperCase() ?? (spellOutDamaged(title) === title ? null : "DM");
+        return short ? `Seller’s title says “${short}” (damaged).` : "Seller’s title says “Damaged”.";
     }
     if (heavyPlayWord(condition)) return `Seller’s condition is “${condition}”.`;
     const word = heavyPlayWord(title);
