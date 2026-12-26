@@ -52,7 +52,7 @@
 .menu > button[aria-checked="true"]::after { content: "✓"; margin-left: auto; padding-left: 16px; color: var(--dir); }
 /* Phone headline: the period is underlined and opens a picker. */
 /* Sized to the screen so the headline stays on one line. */
-.sentence { margin: 0; font-size: min(1.9375rem, 6.6cqi); line-height: 1.22; letter-spacing: -.025em; font-weight: 850; font-stretch: 90%; }
+.sentence { margin: 0; font-size: min(1.9375rem, 6.6cqi / var(--text-zoom, 1)); line-height: 1.22; letter-spacing: -.025em; font-weight: 850; font-stretch: 90%; }
 .inlinePick { display: inline-flex; align-items: center; gap: 4px; padding: 6px 0; text-decoration: underline dotted; text-decoration-thickness: 2px; text-underline-offset: 6px;
     text-decoration-color: var(--text-muted); white-space: nowrap; }
 .direction { color: var(--dir); }

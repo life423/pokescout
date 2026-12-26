@@ -106,12 +106,12 @@ p.questions { padding-left: 0; }
 .pick[data-slab] .photoFrame img { object-fit: contain; }
 .noPhoto { display: grid; justify-items: center; gap: var(--space-2); padding: var(--space-2); color: var(--text-muted); font-size: var(--text-sm); line-height: 1.35; }
 .pickCondition { grid-area: condition; min-width: 0; }
-.pickCondition .conditionHeadline { margin: 0; font-size: min(var(--text-lg), 12cqi); line-height: 1.2; letter-spacing: -.015em; }
+.pickCondition .conditionHeadline { margin: 0; font-size: min(var(--text-lg), 12cqi / var(--text-zoom, 1)); line-height: 1.2; letter-spacing: -.015em; }
 .pickCondition .aiCondition { margin: 0; gap: var(--space-2) var(--space-4); }
 .pickCondition .aiCondition dt { font-size: var(--text-sm); }
 .pickCost { grid-area: cost; align-self: start; min-width: 0; }
 .pickCost > :not(.visuallyHidden) { display: block; margin: 0; text-align: left; }
-.pickCost .total { font-size: min(var(--text-xl), 12cqi); font-weight: 800; line-height: 1.15; }
+.pickCost .total { font-size: min(var(--text-xl), 12cqi / var(--text-zoom, 1)); font-weight: 800; line-height: 1.15; }
 .pickCost .breakdown { margin-top: var(--space-1); }
 .pickCost :is(.breakdown, .tax) { font-size: var(--text-sm); line-height: 1.4; }
 .pickNotes { grid-area: notes; min-width: 0; }
@@ -127,15 +127,15 @@ p.questions { padding-left: 0; }
 /* One button. The two ways to look closer are plain words on one line under it, each still a full 44px to tap. */
 .pickActions { grid-area: actions; display: flex; flex-wrap: wrap; gap: var(--space-1) 0; min-width: 0; margin-bottom: calc(-1 * var(--space-2)); }
 .pick > .pickActions { margin-top: var(--space-3); }
-.pickActions .primaryLink, .pickActions .ebayLink { flex: 1 0 100%; min-height: 52px; margin: 0; font-size: min(var(--text-md), 8cqi); }
-.pickActions :is(.detailsButton, .askButton, .textButton) { flex: 1 1 auto; min-height: var(--tap); padding: var(--space-1) var(--space-2); border: 0; border-radius: var(--radius-control); background: none; color: var(--text-soft); font-size: min(var(--text-sm), 7cqi); font-weight: 600; text-align: center; white-space: nowrap; }
+.pickActions .primaryLink, .pickActions .ebayLink { flex: 1 0 100%; min-height: 52px; margin: 0; font-size: min(var(--text-md), 8cqi / var(--text-zoom, 1)); }
+.pickActions :is(.detailsButton, .askButton, .textButton) { flex: 1 1 auto; min-height: var(--tap); padding: var(--space-1) var(--space-2); border: 0; border-radius: var(--radius-control); background: none; color: var(--text-soft); font-size: min(var(--text-sm), 7cqi / var(--text-zoom, 1)); font-weight: 600; text-align: center; white-space: nowrap; }
 .pickActions :is(.detailsButton, .askButton, .textButton):hover { color: var(--text); text-decoration: underline; text-underline-offset: 4px; }
 .pickActions .detailsButton { gap: var(--space-2); }
 .detailsButton svg { flex: none; }
 .best .primaryLink { border: 0; background: linear-gradient(105deg, var(--ocean-action), var(--ocean-action-end)); }
 .best .primaryLink:hover { filter: brightness(1.08); }
 /* The largest text on a phone: one thing under another. */
-@container pick (max-width: 17rem) { .pick { grid-template-columns: minmax(0, 1fr); grid-template-areas: "badge" "photo" "condition" "cost" "notes" "why" "actions"; } .pick .photoButton { max-width: 11rem; } }
+@container pick (max-width: 17rem) or style(--large-text: 1) { .pick { grid-template-columns: minmax(0, 1fr); grid-template-areas: "badge" "photo" "condition" "cost" "notes" "why" "actions"; } .pick .photoButton { max-width: 11rem; } }
 @container pick (min-width: 38rem) {
     .pick { grid-template-columns: 10rem minmax(0, 1fr) auto; grid-template-rows: auto auto auto auto minmax(min-content, 1fr); gap: var(--space-3) var(--space-5); padding: var(--space-5);
         grid-template-areas: "photo badge cost" "photo condition cost" "photo notes notes" "photo why why" "photo actions actions"; }
@@ -321,7 +321,7 @@ p.questions { padding-left: 0; }
 .card[data-expanded="true"] .price { grid-area: price; display: flex; align-items: stretch; padding: 0; border: 0; }
 .card[data-expanded="true"] :is(.totalLabel, .breakdown, .tax) { text-align: left; }
 .card[data-expanded="true"] .dealBadge { align-self: flex-start; }
-.card[data-expanded="true"] .total { font-size: min(2.5rem, 14cqi); font-weight: 800; line-height: 1.15; }
+.card[data-expanded="true"] .total { font-size: min(2.5rem, 14cqi / var(--text-zoom, 1)); font-weight: 800; line-height: 1.15; }
 .card[data-expanded="true"] .tax { margin: 0 0 var(--space-4); }
 .card[data-expanded="true"] :is(.ebayLink, .primaryLink) { min-height: 52px; margin: 0; }
 .detailInfo { grid-area: details; display: flex; flex-direction: column; gap: var(--space-5); min-width: 0; }
@@ -398,9 +398,9 @@ p.questions { padding-left: 0; }
     .rank { grid-area: thumb; align-self: start; z-index: 1; width: 22px; height: 22px; margin: -5px 0 0 -5px; font-size: var(--text-xs); }
     .rowName { align-self: start; flex-direction: column; align-items: flex-start; gap: 6px; }
 }
-@container row (max-width: 17rem) {
+@container row (max-width: 17rem) or style(--large-text: 1) {
     .rowButton { grid-template: "thumb name chevron" auto "thumb price chevron" 1fr "notes notes notes" auto / 44px minmax(0, 1fr) 18px; }
     .rank { display: none; }
-    .rowName strong, .rowPrice strong { font-size: min(var(--text-md), 10cqi); }
+    .rowName strong, .rowPrice strong { font-size: min(var(--text-md), 10cqi / var(--text-zoom, 1)); }
     .rowPrice { align-items: flex-start; }
 }
