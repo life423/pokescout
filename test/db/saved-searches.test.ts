@@ -10,7 +10,7 @@ import { pastSearches } from "../../server/history/store.ts";
 const password = process.env.POKESCOUT_PRACTICE_SQL;
 const open = (database: string) => new sql.ConnectionPool({ server: "127.0.0.1", port: 11433, user: "sa", password, database, options: { trustServerCertificate: true } }).connect();
 
-test("the database's list says what each auction and unfinished search asked for, and reads no other search to do it", { skip: !password && "needs a practice SQL Server" }, async () => {
+test("the database's list says what each auction and unfinished search asked for, and reads no other search to do it", { skip: !password && "needs a practice SQL Server" }, async t => {
     const master = await open("master");
     await master.request().batch("IF DB_ID('practice_searches') IS NOT NULL BEGIN ALTER DATABASE practice_searches SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE practice_searches; END; CREATE DATABASE practice_searches");
     const live = await open("practice_searches");
@@ -25,5 +25,11 @@ test("the database's list says what each auction and unfinished search asked for
         await live.request().query("UPDATE dbo.saved_searches SET result_gz=0x00 WHERE entry_json LIKE '%\"kind\":\"find\",\"bestCents\"%'");
         const rows = await store.list("me");
         assert.deepEqual(rows.map(row => [row.result.kind, row.limits, row.same !== undefined]), [["find", undefined, false], ["unfinished", "Up to $20", false], ["auctions", "Up to $20", true]]);
+        // A damaged search keeps its line, a damaged line is left out, and neither is deleted.
+        const logged = t.mock.method(console, "error", () => {});
+        await live.request().query("UPDATE dbo.saved_searches SET result_gz=0x00 WHERE entry_json LIKE '%auctions%'; UPDATE dbo.saved_searches SET entry_json='{\"id\":1}' WHERE entry_json LIKE '%unfinished%'");
+        assert.deepEqual((await store.list("me")).map(row => [row.result.kind, row.limits]), [["find", undefined], ["auctions", undefined]]);
+        assert.equal(logged.mock.callCount(), 2);
+        assert.equal((await live.request().query("SELECT COUNT(*) AS n FROM dbo.saved_searches")).recordset[0].n, 3);
     } finally { await live.close(); await master.close(); }
 });

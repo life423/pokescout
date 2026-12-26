@@ -21,6 +21,15 @@ export interface HistoryQuery { kind?: Exclude<HistoryKind, "grade">; before?: s
 
 const searchText = ({ name, detail }: HistoryEntry) => `${name} ${detail}`.toLowerCase().slice(0, 400);
 
+/** One entry for the list. A damaged one never takes the others with it: it is left out and stays saved. One whose search alone is damaged keeps its line. */
+function listed(id: string, entry: () => HistoryEntry, search: () => PastSearch | null): HistoryEntry[] {
+    const damaged = (what: string, error: unknown) => console.error(`A saved search's ${what} can't be read (${id}):`, error instanceof Error ? error.name : "unknown");
+    let line: HistoryEntry;
+    try { line = entry(); if (!line.id || !line.result.kind || typeof line.at !== "string" || typeof line.name !== "string" || typeof line.detail !== "string") throw new TypeError("Incomplete"); }
+    catch (error) { damaged("line", error); return []; }
+    try { return [withAsked(line, search())]; } catch (error) { damaged("details", error); return [line]; }
+}
+
 // The same lock a seller purge takes, so a copy can't be saved behind a purge that is already running.
 const LOCK = `SET XACT_ABORT ON; BEGIN TRANSACTION;
     DECLARE @status int;
@@ -91,7 +100,7 @@ export function pastSearches(directory = DIRECTORY, settings = dbSettings(), con
         /** Newest first. */
         async list(owner: string, { kind, before, limit = PAGE, only, skip = [] }: HistoryQuery = {}): Promise<HistoryEntry[]> {
             if (only && !only.length) return [];
-            if (!settings) return (await local(file(owner))).map(row => withAsked(row.entry, row.search))
+            if (!settings) return (await local(file(owner))).flatMap(row => listed(row?.entry?.id, () => row.entry, () => row.search))
                 .filter(entry => (!only || only.includes(entry.id)) && !skip.includes(entry.id) && (!kind || entry.kind === kind) && (!before || entry.at < before))
                 .sort((a, b) => b.at.localeCompare(a.at)).slice(0, limit);
             const query = (await request(owner)).input("limit", sql.Int, limit);
@@ -99,9 +108,10 @@ export function pastSearches(directory = DIRECTORY, settings = dbSettings(), con
             if (before) query.input("before", sql.DateTime2(3), new Date(before));
             if (only) query.input("only", sql.NVarChar(sql.MAX), JSON.stringify(only));
             if (skip.length) query.input("skip", sql.NVarChar(sql.MAX), JSON.stringify(skip));
-            const listed = (name: string) => `(SELECT CONVERT(uniqueidentifier,value) FROM OPENJSON(@${name}))`;
-            const rows = await query.query<{ entry_json: string; asked: Buffer | null }>(`SELECT TOP (@limit) entry_json, CASE WHEN entry_json LIKE '%"result":{"kind":"auctions"%' OR entry_json LIKE '%"result":{"kind":"unfinished"%' THEN result_gz END AS asked FROM dbo.saved_searches WHERE owner_id=@owner${kind ? " AND kind=@kind" : ""}${before ? " AND searched_at<@before" : ""}${only ? ` AND search_id IN ${listed("only")}` : ""}${skip.length ? ` AND search_id NOT IN ${listed("skip")}` : ""} ORDER BY searched_at DESC`);
-            return Promise.all(rows.recordset.map(async row => withAsked(JSON.parse(row.entry_json), row.asked && JSON.parse((await unpack(row.asked)).toString("utf8")))));
+            const among = (name: string) => `(SELECT CONVERT(uniqueidentifier,value) FROM OPENJSON(@${name}))`;
+            const rows = await query.query<{ search_id: string; entry_json: string; asked: Buffer | null }>(`SELECT TOP (@limit) search_id, entry_json, CASE WHEN entry_json LIKE '%"result":{"kind":"auctions"%' OR entry_json LIKE '%"result":{"kind":"unfinished"%' THEN result_gz END AS asked FROM dbo.saved_searches WHERE owner_id=@owner${kind ? " AND kind=@kind" : ""}${before ? " AND searched_at<@before" : ""}${only ? ` AND search_id IN ${among("only")}` : ""}${skip.length ? ` AND search_id NOT IN ${among("skip")}` : ""} ORDER BY searched_at DESC`);
+            const asked = await Promise.all(rows.recordset.map(row => row.asked && unpack(row.asked).catch(() => null)));
+            return rows.recordset.flatMap((row, index) => listed(row.search_id, () => JSON.parse(row.entry_json), () => row.asked && JSON.parse(asked[index]!.toString("utf8"))));
         },
         async get(owner: string, id: string): Promise<PastSearchDetails | null> {
             if (!settings) {
