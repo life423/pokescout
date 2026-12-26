@@ -1,4 +1,4 @@
--- Recent cards a person archived or deleted. A deleted one is hidden at once, and leaves the live tables 30 days later
+-- Recent cards a person archived or deleted. A deleted one is only hidden for now
 -- (server/history/put-away.ts). An archived one stays until it is put back or deleted.
 CREATE TABLE dbo.history_put_away (
     owner_id char(64) NOT NULL,

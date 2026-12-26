@@ -249,7 +249,7 @@ test("archived ones leave the list for the archive, a search still finds them, a
     } finally { app.close(); }
 });
 
-test("a deleted one stays for 30 days, then leaves the live site; archived ones never do", async () => {
+test("erasing takes only what was deleted more than 30 days ago, never an archived one", async () => {
     let time = Date.parse("2026-12-23T18:00:00Z");
     const marks = putAway(await temp(), undefined, undefined, () => time), store = pastSearches(await temp(), undefined, undefined, soon, marks);
     for (const n of [1, 2, 3]) await store.save("me", flip(n));

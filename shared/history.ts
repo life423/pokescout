@@ -62,7 +62,7 @@ export interface PastSearchDetails {
     listingsExpired: boolean;
 }
 
-/** Archived ones wait in the archive. Deleted ones are hidden, and leave the live site 30 days later. */
+/** Archived ones wait in the archive. Deleted ones are hidden. */
 export type PutAway = "archived" | "deleted";
 export interface HistoryPage {
     entries: HistoryEntry[];

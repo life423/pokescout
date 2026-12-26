@@ -9,16 +9,14 @@ import { getPool } from "../db/pool.ts";
 import { writeJsonAtomic } from "../lib/atomic-json.ts";
 import { withFileLease } from "../lib/file-lease.ts";
 import { DATA_DIR } from "../lib/paths.ts";
-import { trackSharedWork } from "../lib/shared-work.ts";
 
-// Which past searches and grades each person archived or deleted, in Recent cards and in My grades alike. Deleting only hides one, so Undo always works and the
-// copy on the D drive has time to catch up. It leaves the live site 30 days later.
+// Which past searches and grades each person archived or deleted, in Recent cards and in My grades alike. Deleting only hides one, so Undo always works.
+// Nothing runs eraseExpired yet: first it must check that the D drive has a copy of each row it would erase.
 
 export const ownerKey = (id: string) => createHash("sha256").update(id).digest("hex");
 /** Beside the past searches, where there is no database. */
 const DIRECTORY = path.join(DATA_DIR, "past-searches", "put-away");
 export const KEPT_DELETED_MS = 30 * 24 * 60 * 60_000;
-const DAY_MS = 24 * 60 * 60_000;
 
 export async function historyDatabase(settings: NonNullable<ReturnType<typeof dbSettings>>): Promise<sql.ConnectionPool> {
     if (!await startDatabase()) throw new Error("Search history is offline");
@@ -91,19 +89,10 @@ export function putAway(directory = DIRECTORY, settings = dbSettings(), connect 
 }
 export type PutAwayStore = ReturnType<typeof putAway>;
 
-/** Takes what was deleted more than 30 days ago off the live site. */
+/** Takes what was deleted more than 30 days ago off the live site. Not scheduled yet (see the top). */
 export async function eraseExpired(marks: Pick<PutAwayStore, "expired" | "clear">, stores: readonly { erase: (key: string, ids: readonly string[]) => Promise<void> }[]): Promise<void> {
     for (const [key, ids] of await marks.expired()) {
         for (const store of stores) await store.erase(key, ids);
         await marks.clear(key, ids);
     }
-}
-/** Once at the start and then daily. */
-export function scheduleErasing(signal: AbortSignal, ...work: Parameters<typeof eraseExpired>): void {
-    const run = () => void trackSharedWork(eraseExpired(...work)).catch(error => { console.error("Deleted history could not be cleared:", error instanceof Error ? error.message : error); });
-    if (signal.aborted) return;
-    run();
-    const timer = setInterval(run, DAY_MS);
-    timer.unref();
-    signal.addEventListener("abort", () => clearInterval(timer), { once: true });
 }
