@@ -147,8 +147,8 @@ test("control outlines and signal colors reach 3:1 against the surfaces they sit
     }
 });
 
-test("the phone's dock reads from its brightest corner down to the tabs", () => {
-    for (const [text, background, floor] of [["text", "dock-high", 4.5], ["text-muted", "dock-high", 4.5], ["text-soft", "dock-high", 4.5], ["error-text", "dock-mid", 4.5], ["text", "dock-bar", 4.5], ["dock-tab", "dock-bar", 4.5], ["primary", "dock-bar", 4.5]] as [string, Paint, number][])
+test("the phone's dock reads on its open sheet and on the tabs under it", () => {
+    for (const [text, background, floor] of [["text", "dock-sheet", 4.5], ["text-soft", "dock-sheet", 4.5], ["dock-tab", "dock-sheet", 4.5], ["text", "bg", 4.5], ["dock-tab", "bg", 4.5]] as [string, Paint, number][])
         assert.ok(wcag(text, background) >= floor, `--${text} on --${background}: WCAG ${wcag(text, background).toFixed(2)}`);
     // Closed, there is no box: the tabs stay readable over the brightest thing that can scroll under them, a white card picture.
     // Browsers blend see-through layers in display values, not linear light.
