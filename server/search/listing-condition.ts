@@ -287,6 +287,11 @@ export function conditionFromFindings(findings: ConditionAssessment["findings"])
     if (new Set(wear.map(item => item.area)).size > 1 || wear.some(item => item.area === "edges" && affirmative(item.detail, /\bwhiten\w*\b/i))) return "lightly-played";
     return wear.length || findings.some(item => item.severity === "trace") ? "near-mint" : "mint";
 }
+/** Near mint starts at a 7 and mint at a 9, in Find and on the Grade page alike. Heavier wear keeps its own name. */
+export function conditionForGrade<T extends ConditionAssessment["condition"]>(condition: T, grade: number): T | "mint" | "near-mint" | "lightly-played" {
+    if (!["mint", "near-mint", "lightly-played"].includes(condition as string)) return condition;
+    return grade >= 9 ? "mint" : grade >= 7 ? "near-mint" : "lightly-played";
+}
 function withinFindings(reading: ConditionAssessment, usage: "grade" | "search"): ConditionAssessment {
     if (typeof reading.grade !== "number" && reading.condition !== "mint" && !reading.findings.some(observedCrease)) return reading;
     // A face-level wear note may be the only description of a defect. Apply
@@ -306,8 +311,7 @@ function withinFindings(reading: ConditionAssessment, usage: "grade" | "search")
             return { ...reading, condition: null, grade: null, confidence: "low",
                 ...(Object.hasOwn(reading, "cgcGrade") && { cgcGrade: null }) };
         }
-        if (grade >= 7) condition = grade >= 9 ? "mint" : "near-mint";
-        else if (condition === "near-mint" || condition === "mint") condition = "lightly-played";
+        condition = conditionForGrade(condition, grade);
     }
     if (condition === "mint" && (!reading.coverage.front || !reading.coverage.back || !reading.coverage.surface ||
         !["corners", "edges"].every(area => reading.findings.some(item => item.area === area && item.severity !== "unassessable")) ||

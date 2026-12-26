@@ -587,3 +587,17 @@ test("one area holds the grade back only when its wear is the worst and more tha
     assert.equal(limitingArea(areas("unassessable", null, "none-visible", null)), null);
     assert.equal(limitingArea([]), null);
 });
+
+test("a grade and its condition agree as they do in Find: 7 and up is near mint, below 7 is not", () => {
+    const seen = (area: string, photo: number, severity = "none-visible", detail = `Clean ${area}.`) => ({ area, detail, photoIndices: [photo], severity });
+    const result = (grade: number, condition: string, edges: ReturnType<typeof seen>) => {
+        const { psa, condition: shown } = photoGradeResult("id", answer({ conditionAssessment: assessment({ grade, cgcGrade: grade, condition,
+            findings: [seen("front", 1), seen("back", 2), seen("surface", 1), seen("corners", 2), edges] }) }), ["front", "back"]);
+        return [psa, shown];
+    };
+    const whitening = seen("edges", 2, "minor", "Light whitening on the back top edge.");
+    // A saved grade showed PSA 8 beside Lightly Played, December 25.
+    assert.deepEqual(result(8, "lightly-played", whitening), [8, "NM"]);
+    assert.deepEqual(result(6, "near-mint", whitening), [6, "LP"]);
+    assert.deepEqual(result(8, "moderately-played", seen("edges", 2, "moderate", "Chipping along the back edge.")), [4, "MP"], "heavier wear keeps its name");
+});

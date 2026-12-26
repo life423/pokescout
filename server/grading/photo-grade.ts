@@ -1,6 +1,6 @@
 import { MAX_NOTES_LENGTH } from "../../shared/scanner/grade-notes.ts";
 import { parseCaptureHints, type CaptureHint } from "../../shared/scanner/capture-bundle.ts";
-import { CONDITION_LIMITS, FINE_SEVERITIES, DUAL_GRADE_CONDITION_INSTRUCTIONS, DUAL_GRADE_CONDITION_SCHEMA, validateConditionAssessment, validDualGradeConditionShape, observedCrease, possibleFolds, unresolvedPhotoFold } from "../search/listing-condition.ts";
+import { CONDITION_LIMITS, conditionForGrade, FINE_SEVERITIES, DUAL_GRADE_CONDITION_INSTRUCTIONS, DUAL_GRADE_CONDITION_SCHEMA, validateConditionAssessment, validDualGradeConditionShape, observedCrease, possibleFolds, unresolvedPhotoFold } from "../search/listing-condition.ts";
 import { gradeStore as defaultGradeStore, sha256, type GradeReceipt, type GradeRequest, type GradeStore } from "../ai/grade-store.ts";
 import { runUserPhotoGrade, GRADE_MODEL } from "../ai/text.ts";
 import { MAX_CLOSE_UPS, PHOTO_PROBLEMS, areaNotes, conditionCode, wearSummary, HOLDER_KINDS, WHOLE_PHOTO, type CardBox, type HolderKind, type PhotoGradeResult, type PhotoProblem, type PhotoRole } from "../../shared/photo-grade.ts";
@@ -312,7 +312,7 @@ export function photoGradeResult(id: string, output: unknown, roles: PhotoRole[]
     const areas = areaNotes(assessment.findings);
     return {
         id, status: "graded", retake: null,
-        card, condition: conditionCode(assessment.condition), psa: assessment.grade, cgc: assessment.cgcGrade ?? null,
+        card, condition: conditionCode(conditionForGrade(assessment.condition, assessment.grade!)), psa: assessment.grade, cgc: assessment.cgcGrade ?? null,
         confidence: assessment.confidence, summary: wearSummary(areas, assessment.findings.some(observedCrease)), areas,
     };
 }
