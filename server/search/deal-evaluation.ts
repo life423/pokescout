@@ -286,7 +286,11 @@ function overpricedLeader(first: Candidate, pool: Candidate[], criteria: Require
     const worth = (row: Candidate) => centsOf(row) / LEAD_PREMIUM ** level(row);
     const fair = sound.filter(row => level(row) < level(leader) && worth(row) < worth(leader));
     const clean = fair.filter(row => level(row) >= 2);
-    return (clean.length ? clean : fair).sort(byPrice(worth))[0] ?? nearMint[0];
+    // Level on their sellers' words, the better looking one may ask what the photos alone would allow, and no more.
+    const looks = (row: Candidate) => inPhotos(row).grade!, looksLevel = (row: Candidate) => gradeLevel(looks(row));
+    const most = (row: Candidate) => Math.round(centsOf(row) * (looksLevel(row) < looksLevel(first) ? LEAD_PREMIUM ** (looksLevel(first) - looksLevel(row)) : GRADE_PREMIUM ** (looks(first) - looks(row))));
+    const tied = () => sound.filter(row => moreWornInPhotos(row, first) && looks(row) < looks(first) && (looksLevel(first) === 3 || looksLevel(row) < looksLevel(first)) && (strong(row) || !strong(first)) && most(row) < centsOf(first)).sort(byPrice(most))[0];
+    return (clean.length ? clean : fair).sort(byPrice(worth))[0] ?? nearMint[0] ?? tied();
 }
 
 /** Called only on the same pool that passed the regular eligibility checks. */
