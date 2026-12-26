@@ -24,7 +24,7 @@ import { MoversPreview } from "./components/movers/MoversPreview.tsx";
 import { FlipPage } from "./components/flips/FlipPage.tsx";
 import { FLIP_SHOWN } from "./components/flips/shown.ts";
 import { PageBoundary } from "./components/common/PageBoundary";
-import { valueQuery } from "./components/movers/format.ts";
+import { findQuery, valueQuery } from "./components/movers/format.ts";
 import type { HistoryEntry } from "../../shared/history.ts";
 import type { MoverRow } from "../../shared/movers/types.ts";
 import { TrainingReview } from "./components/grade/TrainingReview";
@@ -247,7 +247,7 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
                     start={<MoversPreview onOpen={showValue} onSeeAll={() => openPage("movers")} />} />}
                 {page === "flip" && <FlipPage key={flipStart} />}
                 {page === "movers" && <MoversPage onCheckValue={showValue} onSearch={query => openPage("value", { value: query, salesLater: true })}
-                    onFindCard={row => findFrom({ query: valueQuery(row) })} />}
+                    onFindCard={row => findFrom({ query: findQuery(row) })} />}
                 {page === "history" && <HistoryPage key={historyStart} flips={canFlip} actions={{
                     find: again => findFrom({ again }),
                     value: start => openPage("value", start),
