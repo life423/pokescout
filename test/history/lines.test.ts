@@ -59,6 +59,12 @@ test("a search for any condition shares a line with its card's newest price out 
     assert.deepEqual(ids([value(1, near, 1), find(2, "Fossil · 5/62", 2), find(3, any, 3)]), [[1, 3], [2]]);
 });
 
+test("the same auction search run again is one line, showing the newest, and joins nothing else", () => {
+    const auctions = (n: number, detail: string, hours: number): HistoryEntry => ({ ...find(n, detail, hours, "Mew ex"), result: { kind: "auctions", auctions: 0, windowHours: 12 } }), mew = "151 · 232/091";
+    const joined = lines([value(1, `${mew} · Near Mint`, 1, "Mew ex"), auctions(2, mew, 2), auctions(3, mew, 3), find(4, mew, 4, "Mew ex"), auctions(5, `${mew} · PSA 10`, 5)]);
+    assert.deepEqual(joined.map(line => line.ids?.map(id => Number(id.slice(-4))) ?? [Number(line.id.slice(-4))]), [[1, 4], [2, 3], [5]]);
+});
+
 const copy = (n: number): PastCopy => ({ itemId: `v1|${n}|0`, title: `Copy ${n}`, url: `https://www.ebay.com/itm/${n}`, imageUrl: null, condition: "near-mint", psa: 8, cgc: 8, slab: null, totalCents: 68_900 });
 const saved = (entry: HistoryEntry): SavedSearch => ({ entry, search: entry.kind === "find" ? { kind: "find", criteria: { name: entry.name }, searched: 9, complete: true, copies: [] } : { kind: "value", value: {} as never },
     copies: entry.kind === "find" ? [1, 2].map(n => ({ seller: sellerKey({ username: "alice" })!, readAt: entry.at, copy: copy(n) })) : [] });
