@@ -187,7 +187,17 @@ test("an ungraded search shows its best copy so far, keeps it when stopped, and 
                     return { x: card.left + card.width / 2 - own.left - own.width / 2, y: card.top + card.height / 2 - own.top - own.height / 2 };
                 }).then(handle => handle.jsonValue());
                 assert.ok(Math.abs(from.x) < 4 && Math.abs(from.y) < 6, `the card leaves its own photo, off by ${from.x}, ${from.y}`);
-                await page.locator("[data-flight]").waitFor({ state: "detached" });
+                // Leaving for another page mid-flight takes the card along; it is on its stack on the way back.
+                const left = await page.evaluate(async () => {
+                    const root = document.getElementById("root"), y = scrollY, flying = document.querySelectorAll("[data-flight]").length;
+                    root.hidden = true;
+                    await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done))));
+                    const after = document.querySelectorAll("[data-flight]").length;
+                    root.hidden = false; scrollTo(0, y);
+                    return { flying, after, placed: document.querySelectorAll('[data-spots] [data-copy]').length };
+                });
+                assert.deepEqual([left.flying, left.after], [1, 0], "nothing flies over another page");
+                assert.ok(left.placed > 1, "and the copy is on its stack");
             }
             const reading = (await first.boundingBox()).y;
             await send([reviewed(1, 3), { type: "outcome", outcome: { status: "complete", note: "", criteria, reviews, groups: [], evaluation: { ...evaluation(stays ? [0, 1, 3] : [1, 0, 3]), marketComparisons: recorded } } }]);

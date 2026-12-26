@@ -55,7 +55,7 @@ export function useLandings(copies: Copy[], spots: number, section: RefObject<HT
         };
         const { top, height } = goal.frame;
         if (top > innerHeight - 40 || top + height < 40) { land(false); return; }
-        return launch(copy, goal, start, waiting.length > 1, () => land(true));
+        return launch(section.current!, copy, goal, start, waiting.length > MAX_WAITING, land);
     }, [flight]);
 
     useLayoutEffect(() => {
@@ -93,7 +93,7 @@ function takeoff(section: HTMLElement, id: string): { box: Box; own: boolean } |
 }
 
 /** Flies a picture of the copy over the page, in one path from the row to its stack. It scrolls with the page. Returns how to call it off. */
-function launch(copy: Copy, { box, frame, slips, fades }: Goal, start: ReturnType<typeof takeoff>, hurry: boolean, landed: () => void) {
+function launch(section: HTMLElement, copy: Copy, { box, frame, slips, fades }: Goal, start: ReturnType<typeof takeoff>, hurry: boolean, landed: (seen: boolean) => void) {
     const card = document.createElement("img");
     card.alt = ""; card.dataset.flight = keyOf(copy); card.src = copy.image; card.srcset = `${copy.image} 170w, ${largerPhoto(copy.image)} 375w`; card.sizes = "140px"; card.referrerPolicy = "no-referrer";
     card.onerror = () => fallBack(card, copy.image);
@@ -112,10 +112,15 @@ function launch(copy: Copy, { box, frame, slips, fades }: Goal, start: ReturnTyp
         { transform: pose(box, fades ? .94 : 1), opacity: fades ? 0 : 1 },
     ], { duration: Math.min(820, 340 + far * .6) * (hurry ? .6 : 1), id: "card-landing", fill: "forwards" });
     let down = false;
+    const clear = () => { flight.onfinish = null; card.remove(); watch.disconnect(); document.removeEventListener("visibilitychange", hide); };
+    // Another page or another tab: nothing may fly on over it, and the cards behind it can't wait for a flight nobody sees.
+    const hide = () => { clear(); if (!down) { down = true; landed(false); } };
+    const watch = new ResizeObserver(() => { if (!section.offsetWidth) hide(); });
+    watch.observe(section); document.addEventListener("visibilitychange", hide);
     flight.onfinish = () => {
-        down = true; landed();
+        down = true; landed(true);
         // The stack's own picture is under it by now.
-        card.animate({ opacity: [fades ? 0 : 1, 0] }, { duration: slips ? 40 : 140, fill: "forwards" }).onfinish = () => card.remove();
+        card.animate({ opacity: [fades ? 0 : 1, 0] }, { duration: slips ? 40 : 140, fill: "forwards" }).onfinish = clear;
     };
-    return () => { if (!down) card.remove(); };
+    return () => { if (!down) clear(); };
 }
