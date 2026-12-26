@@ -79,6 +79,18 @@ test("a flaw found up close holds the 8 or lowers the grade, and is shown first"
     } finally { app.close(); }
 });
 
+test("one nick in two photos is listed once, and an unreadable corner isn't called clean", async () => {
+    const near = look({ side: "back", x: .12, y: .86, place: "Back, blue border at the bottom left", question: null, ask: "Take a close-up of that corner" });
+    const app = await server({ looks: [], note: [near], finals: [count => graded(9, 9.5, { closeLooks: sees(count, { 1: { sees: "unclear" }, 3: { sees: "flaw", found: "Small white nick" }, 4: { sees: "flaw", found: "White nick on corner curve" } }) })] });
+    try {
+        const { body: { id } } = await app.post("", {}), { body: { looks } } = await app.post(`/${id}/looks`, {});
+        const { body: { looks: extra } } = await app.post(`/${id}/note`, { note: "white on the corner", about: null });
+        const sent = progress({ notes: { "anything-else": "white on the corner" }, followUps: { "anything-else": extra }, photos: added([...CORNERS, extra[0].id]) });
+        const { mint } = (await app.post(`/${id}/final`, { looks, progress: sent })).body;
+        assert.deepEqual(mint.findings.map((item: any) => [item.place, item.wear]), [["Back, bottom left corner", true], ["Two back corners", false]]);
+    } finally { app.close(); }
+});
+
 test("a note is answered with the photos that would show it, and reaches the final look as a report", async () => {
     const app = await server({ finals: [count => graded(9, 9.5, { closeLooks: sees(count) })] });
     try {
