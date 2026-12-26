@@ -71,9 +71,15 @@ export function printingFrom(detail: unknown, finish: Finish, firstEdition = fal
 //  - a graph series: the card record and that range's rows.
 export const CREDIT_CAPS = { value: 121, prices: 2, find: 100 } as const;
 /** On a busy card the newest 120 sales can be a week's, with hardly any in the chosen condition. A Check value lookup then reads
- * older ones, `step` rows at a time, until the condition has `enough` sales or `most` rows are held. Each row costs a credit
- * once, so it stops while today's credits are still above `reserve`. */
-export const DEEPER = { enough: 20, step: 40, most: 500, reserve: 5_000 } as const;
+ * older ones until the condition has `enough` sales or `most` rows are held: each time as many rows as the ones in hand say it
+ * takes, from `step` to `longest`, because every extra round is seconds of waiting. Each row costs a credit once, so it stops
+ * while today's credits are still above `reserve`. */
+export const DEEPER = { enough: 20, step: 40, longest: 200, most: 500, reserve: 5_000 } as const;
+/** How many more rows to read when `used` of the newest `rows` count. With none yet, as many again. */
+export function deeperStep(rows: number, used: number): number {
+    const wanted = used ? (DEEPER.enough - used) * rows / used : rows;
+    return Math.min(DEEPER.longest, Math.max(DEEPER.step, Math.ceil(wanted / 20) * 20));
+}
 /** What one press of "Load older sales" reads, and the most rows a card's list is ever read to. */
 export const OLDER = { step: 100, most: 1_000 } as const;
 /** Why a real sale of this very card can be out of the price and still worth listing. */
@@ -134,21 +140,31 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
         const unfiltered = hasFirstEdition(detail, finish);
         // A new card's sales arrive a page at a time: each full batch of titles is read while the next pages load.
         // The batches stay the size they'd be with every sale in hand, so there are no extra calls.
-        const waiting: SoldSale[] = [], early = new Set<number>(), started: ReturnType<typeof read>[] = [];
+        const pages = () => {
+            const waiting: SoldSale[] = [], early = new Set<number>(), started: ReturnType<typeof read>[] = [];
+            return {
+                onSales(page: SoldSale[]) {
+                    for (const sale of needsRead(page, printing, request.target)) if (!early.has(sale.id)) { early.add(sale.id); waiting.push(sale); }
+                    while (waiting.length >= READ_BATCH) {
+                        const batch = read(waiting.splice(0, READ_BATCH), signal, { cardId: id, fresh: true });
+                        batch.catch(() => {});
+                        started.push(batch);
+                    }
+                },
+                /** The reads begun so far and one of the sales they leave out. */
+                finish(asked: readonly SoldSale[], fresh: boolean) {
+                    const begun = new Set([...early].filter(saleId => !waiting.some(sale => sale.id === saleId)));
+                    return Promise.all([...started, read(asked.filter(sale => !begun.has(sale.id)), signal, { cardId: id, fresh })]);
+                },
+            };
+        };
+        const newest = pages();
         const query = { cardId: id, variant: unfiltered ? null : printing.variant, target: request.target };
-        let { sales, complete, first, rows } = await store.load(query, page => {
-            for (const sale of needsRead(page, printing, request.target)) if (!early.has(sale.id)) { early.add(sale.id); waiting.push(sale); }
-            while (waiting.length >= READ_BATCH) {
-                const batch = read(waiting.splice(0, READ_BATCH), signal, { cardId: id, fresh: true });
-                batch.catch(() => {});
-                started.push(batch);
-            }
-        });
+        let { sales, complete, first, rows } = await store.load(query, newest.onSales);
         signal?.throwIfAborted();
         const salesDone = performance.now();
         let asked = needsRead(sales, printing, request.target);
-        const begun = new Set([...early].filter(saleId => !waiting.some(sale => sale.id === saleId)));
-        const answers = await Promise.all([...started, read(asked.filter(sale => !begun.has(sale.id)), signal, { cardId: id, fresh: first })]);
+        const answers = await newest.finish(asked, first === true);
         const reads = new Map(answers.flatMap(answer => [...answer.reads]));
         signal?.throwIfAborted();
         const today = request.today ?? new Date().toISOString().slice(0, 10);
@@ -195,9 +211,9 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
         const readOlder = async (most: number): Promise<boolean> => {
             const left = await creditsLeft().catch(() => null);
             if (left === null || left < DEEPER.reserve) return false;
-            const held = sales.length;
+            const held = sales.length, next = pages();
             // The sales in hand still price the card when older ones can't be read.
-            const older = await store.load(query, undefined, most).catch(error => {
+            const older = await store.load(query, next.onSales, most).catch(error => {
                 signal?.throwIfAborted();
                 console.error("Older sales could not be read:", error instanceof Error ? error.message : error);
                 return null;
@@ -205,14 +221,16 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
             if (!older) return false;
             ({ sales, complete, rows } = older);
             asked = needsRead(sales, printing, request.target);
-            const answer = await read(asked.filter(sale => !reads.has(sale.id)), signal, { cardId: id, fresh: true });
-            for (const [saleId, value] of answer.reads) reads.set(saleId, value);
+            const answers = await next.finish(asked.filter(sale => !reads.has(sale.id)), true);
+            for (const answer of answers) for (const [saleId, value] of answer.reads) reads.set(saleId, value);
             signal?.throwIfAborted();
-            failed = answer.failed;
+            failed = answers.some(answer => answer.failed);
             return sales.length > held;
         };
         if (request.older && rows !== undefined && rows < OLDER.most) await readOlder(Math.min(rows + OLDER.step, OLDER.most));
-        else if (request.deeper && band) while (!failed && rows !== undefined && Math.max(rows, sales.length) < DEEPER.most && estimateValue(judged().checked, request.target, today, reads).salesUsed < DEEPER.enough) {
+        else if (request.deeper && band) while (!failed && rows !== undefined && Math.max(rows, sales.length) < DEEPER.most) {
+            const used = estimateValue(judged().checked, request.target, today, reads).salesUsed;
+            if (used >= DEEPER.enough) break;
             // Twenty more pages take several seconds: the page gets what is in hand first, and our own price once they are read.
             if (!shown && request.onPrimary) {
                 const { result } = answer();
@@ -220,7 +238,8 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
                 request.onPrimary(result);
                 shown = true;
             }
-            if (!await readOlder(Math.min(rows + DEEPER.step, DEEPER.most))) break;
+            // A saved list ahead of its cursor is catching up on sales it holds, so it goes a short step at a time.
+            if (!await readOlder(Math.min(rows + (sales.length > rows ? DEEPER.step : deeperStep(rows, used)), DEEPER.most))) break;
         }
         const titlesDone = performance.now();
         printing.image = await photo;
@@ -519,12 +538,37 @@ async function findTypedCard(input: string, signal: AbortSignal | undefined, dep
             const originals = await deps.printings({ name: criteria.name, number: criteria.number, totalMissing: true }, signal);
             options = [...originals.filter(option => !explicit || optionEdition(option) === explicit), ...options];
         }
+        const notes: string[] = [];
+        if (plan.year == null && !options.length && criteria.set && !/\bpromos?\b/i.test(criteria.set)) {
+            const near = await nearbyCards(criteria, input, signal, deps.printings);
+            options = near.options.filter(option => (!explicit || optionEdition(option) === explicit)
+                && (!criteria.finish || criteria.finish === "any" || option.finish === criteria.finish));
+            if (options.length && near.note) notes.push(near.note);
+        }
         const band = valueConditionForFilter(criteria.condition);
         const target: ValueTarget | null = criteria.grader && criteria.grader !== "raw" && criteria.grade ? { kind: "graded", grader: criteria.grader, grade: criteria.grade, qualifier: null }
             : band ? { kind: "raw", condition: band } : null;
         console.info("value-timing-ms", JSON.stringify({ printings: Math.round(performance.now() - catalogDone) }));
-        return { input: plan.input, options, target, notes: plan.notes.filter(note => note.startsWith("Read “")), truncated: Boolean(plan.truncated) };
+        return { input: plan.input, options, target, notes: [...plan.notes.filter(note => note.startsWith("Read “")), ...notes], truncated: Boolean(plan.truncated) };
     });
+}
+
+/** "Neo" and "Gym" name a series, not a set: "umbreon neo" is in Neo Discovery. */
+const SERIES: [RegExp, string[]][] = [[/\bneo\b(?!\s+(?:genesis|discovery|revelation|destiny)\b)/i, ["Neo Genesis", "Neo Discovery", "Neo Revelation", "Neo Destiny"]],
+    [/\bgym\b(?!\s+(?:heroes|challenge)\b)/i, ["Gym Heroes", "Gym Challenge"]]];
+/** When nothing matches: the card in every set of a typed series, then, for a number the set doesn't have on that card, the
+ * card's real ones there ("charizard 5/102 base" is 4/102). The note says which number was wrong. */
+async function nearbyCards({ name, number, set }: { name: string; number?: string; set?: string }, input: string, signal: AbortSignal | undefined, printings: typeof printingOptions): Promise<{ options: PrintingOption[]; note?: string }> {
+    const series = SERIES.find(([typed]) => typed.test(input))?.[1];
+    if (series) {
+        const options = (await Promise.all(series.map(each => printings({ name, number: number || null, set: each }, signal)))).flat();
+        const found = options.filter((option, index) => series.includes(option.set) && options.findIndex(other => other.catalogId === option.catalogId && other.finish === option.finish && other.firstEdition === option.firstEdition) === index);
+        if (found.length) return { options: found };
+    }
+    if (!number || !set) return { options: [] };
+    const options = await printings({ name, number: null, set }, signal);
+    const one = new Set(options.map(option => option.catalogId)).size === 1;
+    return { options, note: `${set} has no ${name} ${number}. ${one ? `It’s ${options[0]!.number}.` : "These are the ones it has."}` };
 }
 
 /** The exact card a price list named, by TCGplayer id, so nothing is read from text and no AI is used. Its printing comes

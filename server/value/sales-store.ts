@@ -180,7 +180,7 @@ export function createSalesStore({ get = pkmnPricesGet as Get, store = cacheStor
     }
     /** The card's sales, newest first: from the store when fresh, else topped up with only the new ones. A card is read
      * from scratch only the first time, or when it had no sales at all (that read costs nothing). `onSales` gets the sales
-     * of a read from scratch page by page, so work on them can start before the last page is in. `maxRows` past the usual
+     * of a read from scratch, and older ones, page by page, so work on them can start before the last page is in. `maxRows` past the usual
      * limit goes on into older sales, buying only the pages not held yet. */
     async function load(query: SalesQuery, onSales?: (sales: SoldSale[]) => void, maxRows = rowLimit(query)): Promise<StoredSales> {
         const key = storeKey(query);
@@ -216,6 +216,7 @@ export function createSalesStore({ get = pkmnPricesGet as Get, store = cacheStor
                 const complete = !body.pagination?.has_more;
                 if (!complete && (typeof following !== "string" || !following || following === boundary.cursor)) break;
                 const added = parsed(body.data.filter(object), query.variant);
+                onSales?.(added);
                 const pending = new Set(next.unmirrored ?? next.sales.map(sale => sale.id));
                 for (const sale of added) pending.add(sale.id);
                 next = { ...next, complete, sales: merge(next.sales, added), unmirrored: [...pending],
