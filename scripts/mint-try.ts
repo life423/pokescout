@@ -13,17 +13,28 @@ for (const name of Object.keys(process.env)) if (/SQL|STORAGE/i.test(name)) dele
 const dir = process.env.POKEMON_FLIPPER_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "mint-try-"));
 process.env.POKEMON_FLIPPER_STORAGE = "file";
 
+fs.writeFileSync(path.join(dir, "ai-spending.json"), JSON.stringify({ version: 1, paused: false, perSearchCapUsd: null }));
+
 const { default: express } = await import("express");
 const { photoGradeRoutes } = await import("../server/grading/routes.ts");
 const { savedGrades } = await import("../server/grading/saved-grades.ts");
 const { createTrainingData } = await import("../server/grading/training-data.ts");
 const { storageBackend } = await import("../server/storage/config.ts");
 if (storageBackend() !== "file") throw new Error("The live database is still on. Stopped before spending anything.");
+// Its own prepaid budget, in place of the live one: no call starts once this much has been set aside.
+const { aiSpending, createAiSpendingGuard } = await import("../server/ai/spending.ts");
+const CAP = 0.9e9;
+let allocated = 0;
+Object.assign(aiSpending, createAiSpendingGuard({ directory: dir, allocate: async (_day, need) => {
+    if (process.env.MINT_TRY_DEBUG) console.log("need", need / 1e9);
+    const granted = need > 0 && allocated + need <= CAP ? Math.min(Math.max(need, 0.25e9), CAP - allocated) : 0;
+    return { allocated: allocated += granted, granted };
+}, release: async (_day, amount) => { allocated -= amount; } }));
 const fake = process.env.MINT_TRY_FAKE ? await import("../test/fixtures/mint-app.ts") : null;
 
 const app = express();
 app.use(express.json({ limit: "34mb" }));
-app.use("/", photoGradeRoutes({ required: () => false, training: createTrainingData({ directory: path.join(dir, "training") }), history: savedGrades(path.join(dir, "history"), null as never),
+app.use("/", photoGradeRoutes({ required: () => false, daily: async () => ({ committedUsd: 0, limitUsd: 1 }), training: createTrainingData({ directory: path.join(dir, "training") }), history: savedGrades(path.join(dir, "history"), null as never),
     ...fake && { grade: (async () => { throw new Error("fake"); }) as never } }));
 const server = app.listen(0, "127.0.0.1");
 await once(server, "listening");
@@ -57,6 +68,8 @@ try {
 } catch (error) { log.error = String(error); console.error(error); process.exitCode = 1; }
 finally {
     save();
-    const spent = path.join(dir); console.log("Files:", spent);
+    const { calls, spentUsd } = Object.values((JSON.parse(fs.readFileSync(path.join(dir, "ai-spending-v2.json"), "utf8")) as any).searches ?? {}).reduce((sum: any, item: any) => ({ calls: [...sum.calls, item], spentUsd: sum.spentUsd + (item.spentUsd ?? 0) }), { calls: [], spentUsd: 0 }) as any;
+    console.log("Spent:", spentUsd, JSON.stringify(calls).slice(0, 3000));
+    console.log("Files:", dir);
     server.close(); fakeApp?.close();
 }
