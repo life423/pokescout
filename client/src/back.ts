@@ -10,8 +10,8 @@ import type { MoversQuery } from "./components/movers/api.ts";
 // `layers`, and the Android app asks here first, so its Back button closes the top one before it changes page.
 
 /** `value` and `card`: what Check value looks up on opening; `printing` is the exact one, already found. `movers`: the list Movers was showing.
- * `past`: what History was showing. `gradeView`: My grades, or a grade opened from it. */
-export interface EntryState { depth?: number; view?: string; value?: string; card?: ListedCard; printing?: PrintingOption; target?: ValueTarget; movers?: MoversQuery; past?: HistoryPlace; gradeView?: "history" | "saved" }
+ * `past`: what History was showing. `gradeView`: My grades, or a grade opened from it. `lookedUp`: a card typed or scanned over Check value's start screen, which is one step back. */
+export interface EntryState { depth?: number; view?: string; value?: string; card?: ListedCard; printing?: PrintingOption; target?: ValueTarget; movers?: MoversQuery; past?: HistoryPlace; gradeView?: "history" | "saved"; lookedUp?: boolean }
 const layers: { current: () => void; shown: () => boolean }[] = [];
 export const entryState = (): EntryState => (window.history.state ?? {}) as EntryState;
 

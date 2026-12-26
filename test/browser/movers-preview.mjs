@@ -28,6 +28,7 @@ async function openApp(t, { width, movers, touch = width < 1000, hold = false })
                 set: "EX Hidden Legends", number: `${i + 1}/101`, printing: "Holofoil", price: 1234.5 - i, previousPrice: 1000, changePct: sign * (40 - i), changeUsd: sign * 234.5, sales7d: 9, sales30d: 30 }));
             return route.fulfill({ json: { status: state.movers === "pending" ? "pending" : "ready", generatedAt: state.movers === "pending" ? null : "2026-12-23T13:10:00Z", window: query.window, direction: query.direction, minPrice: 20, rows } });
         }
+        if (url.pathname === "/api/value/scan") return route.fulfill({ status: 503, json: { error: "Scanning is unavailable right now." } });
         if (url.pathname === "/api/value/find") { state.finds.push(route.request().postDataJSON()); return route.fulfill({ json: { input: "card", options: [], target: null, notes: [], truncated: false } }); }
         if (url.pathname.startsWith("/api/")) return route.fulfill({ json: { mode: "off", zip: "12345", signInRequired: true, isAdmin: true, flips: true, searches: null, available: true,
             account: { email: "tester@example.com", name: "Tester", picture: null }, unlimited: true } });
@@ -79,6 +80,38 @@ test("on a phone, Movers opens from Check value's start screen and leaves once a
     await tabs.getByRole("button", { name: "Value" }).click();
     await rows.first().waitFor();
     assert.equal(await box.inputValue(), "");
+    const depth = () => page.evaluate(() => history.state.depth ?? 0), start = await depth();
+
+    // Back from a scan, still on the page, shows the start screen. Its photo is gone, so Forward has nothing to show and stays there.
+    const jpeg = await page.evaluate(() => { const canvas = document.createElement("canvas"); canvas.width = 63; canvas.height = 88; return canvas.toDataURL("image/jpeg").split(",")[1]; });
+    await page.locator('input[type="file"]').first().setInputFiles({ name: "card.jpg", mimeType: "image/jpeg", buffer: Buffer.from(jpeg, "base64") });
+    await preview.waitFor({ state: "detached" });
+    assert.equal(await depth(), start + 1);
+    await page.goBack();
+    await rows.first().waitFor();
+    await page.evaluate(() => history.forward());
+    await page.waitForTimeout(300);
+    assert.deepEqual([await depth(), await rows.first().isVisible()], [start, true]);
+
+    // Back from a typed card returns to the start screen too, one step however many cards were typed.
+    for (const card of ["Jirachi", "Mewtwo"]) { await box.fill(card); await box.press("Enter"); await page.waitForFunction(card => history.state.value === card, card); }
+    await preview.waitFor({ state: "detached" });
+    assert.equal(await depth(), start + 1);
+    // Another page and back looks up the last one again.
+    await tabs.getByRole("button", { name: "Find" }).click();
+    await page.waitForFunction(() => document.title.endsWith("Find a card"));
+    const asked = state.finds.length;
+    assert.equal(await page.evaluate(() => window.__pokescoutBack()), true);
+    await page.waitForFunction(() => document.querySelector("#value-title")?.closest("section").querySelector("textarea, input[type=search]")?.value === "Mewtwo");
+    await page.waitForTimeout(200);
+    assert.deepEqual([state.finds.length, state.finds.at(-1).input ?? state.finds.at(-1).text ?? state.finds.at(-1).query], [asked + 1, "Mewtwo"]);
+    assert.equal(await page.evaluate(() => window.__pokescoutBack()), true);
+    await rows.first().waitFor();
+    assert.deepEqual([await box.inputValue(), await depth()], ["", start]);
+    await page.goForward();
+    await preview.waitFor({ state: "detached" });
+    await page.goBack();
+    await rows.first().waitFor();
     // The menu has Movers too.
     await page.getByRole("button", { name: /^(open |close )?menu$/i }).click();
     await page.getByRole("button", { name: "Movers", exact: true }).click();
