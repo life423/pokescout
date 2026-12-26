@@ -178,6 +178,16 @@ test("an ungraded search shows its best copy so far, keeps it when stopped, and 
             const moved = (await first.boundingBox()).y - reading;
             assert.ok(Math.abs(moved) <= 2, `the best pick stays put at ${width}, moved ${moved}`);
             await room.evaluate(node => node.remove());
+            if (width < 640) {
+                await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
+                const cut = await page.evaluate(() => [...document.querySelectorAll("strong, h4")].filter(node => node.offsetWidth && !node.closest("[inert]") && /^\$|Cards to beat/.test(node.textContent))
+                    .filter(node => { const range = document.createRange(); range.selectNodeContents(node); const { left, right } = range.getBoundingClientRect(); return left < 0 || right > innerWidth - 16; }).map(node => node.textContent));
+                assert.deepEqual(cut, [], "prices run off the screen");
+                const wide = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+                if (process.env.POKESCOUT_SHOTS) await page.screenshot({ fullPage: true, path: `${process.env.POKESCOUT_SHOTS}/finished-large-${width}.png` });
+                await page.evaluate(() => { document.documentElement.style.fontSize = ""; });
+                assert.ok(wide <= 0, `the results are ${wide} px too wide at twice the text size`);
+            }
             // A 100% seller comes with how few buyers that is, on the closed card.
             await card.getByText("newer · 100% positive · 5 feedback").waitFor();
             // Sales in other conditions don't set the price shown for a Near Mint pick.
