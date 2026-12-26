@@ -10,6 +10,7 @@ import { aiSpendingFailure, SearchCostLimitError } from "../../ai/spending.ts";
 import { ebayRateLimited, EbayAuthenticationError } from "../../ebay/api.ts";
 import { ebayBudgetFailure } from "../../ebay/daily-budget.ts";
 import { searchCapReached } from "../../ebay/search-budget.ts";
+import { badCase, caseWarning, sellerHolderIssue } from "../../ebay/holder.ts";
 import { OFFER_QUOTE_MAX_AGE_MS } from "../../ebay/listings.ts";
 import { configuredShippingZip, withShippingDestination } from "../../ebay/shipping-destination.ts";
 import { withProviderContext } from "../../lib/provider-context.ts";
@@ -56,9 +57,11 @@ export async function runGradedSelection(data: CardSearchResponse, input: CardSe
     function enqueue(rows: SearchListing[]) {
         for (const row of rows) {
             if ((row.gradedQuote || row.detailStatus !== "summary") && !meetsSellerFeedbackFloor(row)) continue;
-            const product = titleNamesOtherProduct(row, criteria);
+            const product = titleNamesOtherProduct(row, criteria), titleCase = sellerHolderIssue([row.title]);
             if (product) {
                 emit({ type: "screened", id: row.id, reason: `The title names ${product}, a different product.` });
+            } else if (badCase(titleCase)) {
+                emit({ type: "screened", id: row.id, reason: caseWarning(titleCase!) });
             } else if (services.check) {
                 unchecked.push(row);
                 if (sellerSuggestsOtherPrinting(row, criteria)) doubtful.add(row.id);

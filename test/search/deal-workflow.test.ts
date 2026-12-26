@@ -232,6 +232,23 @@ test("a last-minute comparison rejection refills the top three without re-readin
     assert.deepEqual(result.evaluation?.recommendations.map(p => p.total), [400, 425, 450]);
 });
 
+test("a copy whose title says the case is cracked costs nothing and the next good one takes its place", async () => {
+    const f = gradedFixture([400, 410, 420, 430]);
+    f.data.candidates[0]!.title = "Charizard PSA 9 cracked slab";
+    const result = await runDealWorkflow(f.data, f.target, f.services, f.events, new AbortController().signal);
+    assert.deepEqual(result.evaluation?.recommendations.map(p => p.total), [410, 420, 430]);
+    assert.ok(!f.visited.includes(f.ids[0]!));
+});
+
+test("bad cases only mean fewer picks", async () => {
+    const f = gradedFixture([400, 410, 420]);
+    f.data.candidates[0]!.title = "Charizard PSA 9 cracked slab";
+    f.data.candidates[1]!.title = "Charizard PSA 9 case has heavy scratches";
+    const result = await runDealWorkflow(f.data, f.target, f.services, f.events, new AbortController().signal);
+    assert.deepEqual(result.evaluation?.recommendations.map(p => p.total), [420]);
+    assert.deepEqual(f.visited, f.ids.slice(2));
+});
+
 test("only a fresh item price can skip a quote, even when the summary includes expensive delivery", async () => {
     const f = gradedFixture([400, 420, 410, 710, 750]);
     for (const [i, row] of f.data.candidates.entries()) Object.assign(row, { price: [400, 420, 410, 710, null][i],

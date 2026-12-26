@@ -16,7 +16,7 @@
 .pin[data-lead] { color: var(--text); } .pin[data-lead] img { box-shadow: 0 0 0 2px var(--link); }
 
 .terms dl { display: grid; gap: 8px; margin: 0; } .terms dl > div { display: flex; gap: 12px; }
-.terms dt { flex: 0 0 5rem; color: var(--quiet-action); } .terms dd { margin: 0; color: var(--text); }
+.terms dt { flex: 0 0 5rem; color: var(--quiet-action); } .terms dd { margin: 0; color: var(--text); } .terms dd[data-warning] { color: var(--warning); }
 /* Above the button that covers the whole spot. */
 .terms a { position: relative; z-index: 14; display: inline-flex; align-items: center; gap: 4px; min-height: var(--tap); margin-top: 10px; padding: 0 16px; border-radius: var(--radius-control); box-shadow: inset 0 0 0 1px var(--border-control); color: var(--link); font-weight: 650; text-decoration: none; }
 .terms a:hover { box-shadow: inset 0 0 0 1px var(--link); } .terms a:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }

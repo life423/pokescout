@@ -3,9 +3,9 @@ import type { SearchListing } from "../../../../shared/card-search.ts";
 import type { RecentSales } from "../../../../shared/search-pipeline.ts";
 import { money, type Copy } from "./cards-to-beat.ts";
 
-export interface CopyTerms { url: string; shipping: number | null; feedback: number | null; feedbackScore: number | null; arrives?: SearchListing["arrives"]; returnDays?: number }
-export const copyTerms = ({ url, shipping, seller, arrives, returnDays }: SearchListing): CopyTerms | undefined =>
-    /^https:\/\/www\.ebay\.com\/itm\/\d+$/.test(url) ? { url, shipping, feedback: seller?.feedbackPercentage ?? null, feedbackScore: seller?.feedbackScore ?? null, arrives, returnDays } : undefined;
+export interface CopyTerms { url: string; shipping: number | null; feedback: number | null; feedbackScore: number | null; arrives?: SearchListing["arrives"]; returnDays?: number; /** The seller reports a mark on the plastic case. */ caseWarning?: string }
+export const copyTerms = ({ url, shipping, seller, arrives, returnDays }: SearchListing, caseWarning?: string): CopyTerms | undefined =>
+    /^https:\/\/www\.ebay\.com\/itm\/\d+$/.test(url) ? { url, shipping, feedback: seller?.feedbackPercentage ?? null, feedbackScore: seller?.feedbackScore ?? null, arrives, returnDays, ...(caseWarning && { caseWarning }) } : undefined;
 
 /** Copies on the line at most, the leader first. */
 const PINS = 3;
