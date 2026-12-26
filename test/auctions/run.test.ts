@@ -58,7 +58,7 @@ const last = (events: AuctionEvent[]) => events.at(-1)!;
 test("auctions that pass the photo checks come back with a prediction from their condition's recent sales", async () => {
     const { deps, calls } = fakes([details(1, 0.6), details(2, 2.2, { shipping: null })]);
     const events = await run(deps);
-    assert.deepEqual(events[0], { type: "started", searchId: SEARCH, found: 2 });
+    assert.deepEqual(events[0], { type: "started", searchId: SEARCH, found: 2, at: NOW.toISOString() });
     assert.deepEqual(events[1], { type: "market", market: { label: "Near Mint", price: 318, salesUsed: 41, windowDays: 180, others: [{ label: "Lightly Played", price: 262 }] } });
     const shown = auctions(events).sort((a, b) => a.endTime.localeCompare(b.endTime));
     assert.equal(shown.length, 2);
@@ -87,7 +87,7 @@ test("Buy It Now listings get no paid check; titles naming another card or langu
     const { deps, calls } = fakes([details(1, 1, { title: "Blastoise 2/102 Base Set" }), details(2, 1, { title: "Dark Charizard 4/82 Japanese" }),
         details(3, 1, { buyingOption: "FIXED_PRICE" } as Partial<ListingDetails>), details(4, 1)]);
     const events = await run(deps);
-    assert.deepEqual(events[0], { type: "started", searchId: SEARCH, found: 3 });
+    assert.deepEqual(events[0], { type: "started", searchId: SEARCH, found: 3, at: NOW.toISOString() });
     assert.equal(calls.reviews.filter(call => call.startsWith("initial"))[0], `initial:${idOf(4)}`);
     assert.ok(!calls.reviews.some(call => call.endsWith(idOf(3))));
 });
@@ -120,11 +120,15 @@ test("a failed price lookup only leaves predictions out", async () => {
 
 test("nothing ending in the window: one more call says when the next one ends", async () => {
     let call = 0;
+    // Sooner auctions for another card, another language and a listing that only mentions the card are not announced.
+    const later = [details(6, 11, { title: "Dark Charizard 21/82 Team Rocket" }), details(7, 12, { title: "Dark Charizard 4/82 Japanese" }),
+        details(8, 13, { title: "Dark Charizard 4/82 Topps sticker" }), details(9, 14.25)];
     const { deps, calls } = fakes([], {
         async browse(parameters) {
             calls.browse.push(parameters);
-            return call++ === 0 ? { itemSummaries: [] } : { itemSummaries: [{ itemId: idOf(9), buyingOptions: ["AUCTION"], itemEndDate: at(14.25) }] };
+            return { itemSummaries: call++ === 0 ? [] : later.map(row => ({ itemId: row.id, title: row.title, buyingOptions: ["AUCTION"], itemEndDate: row.endTime! })) };
         },
+        async summary(id) { return later.find(row => row.id === id) ?? null; },
     });
     const events = await run(deps);
     assert.deepEqual(last(events), { type: "done", shown: 0, checked: 0, nextEndTime: at(14.25), stopped: null });
@@ -151,7 +155,7 @@ test("at most 16 auctions are photo-checked, the soonest ones", async () => {
     const rows = Array.from({ length: 30 }, (_, i) => details(i + 1, 9.5 - i * 0.25));
     const { deps, calls } = fakes(rows);
     const events = await run(deps);
-    assert.deepEqual(events[0], { type: "started", searchId: SEARCH, found: 16 });
+    assert.deepEqual(events[0], { type: "started", searchId: SEARCH, found: 16, at: NOW.toISOString() });
     const checked = new Set(calls.reviews.map(call => call.split(":").slice(1).join(":")));
     assert.ok(checked.has(idOf(30)) && !checked.has(idOf(1)), "the soonest-ending auctions are the ones checked");
 });
@@ -231,4 +235,23 @@ test("a search cut short counts what it never got to as left", async () => {
     const coverage = events.find(event => event.type === "coverage") as Extract<AuctionEvent, { type: "coverage" }>;
     assert.equal(coverage.checked.length + coverage.left, 20);
     assert.equal((last(events) as Extract<AuctionEvent, { type: "done" }>).stopped, "ebay-limit");
+});
+
+test("a check that failed is still left to do, so the next search takes it up again", async () => {
+    const rows = [details(1, 1), details(2, 2)];
+    const { deps } = fakes(rows, { async review(input) { if (input.listingId === idOf(1)) throw new Error("photo timeout"); return review(input.listingId); } });
+    const events = await run(deps);
+    assert.deepEqual(events.find(event => event.type === "coverage"), { type: "coverage", checked: [idOf(2)], left: 1 });
+    const again = await run(fakes(rows).deps, { ...request, skip: [idOf(2)] });
+    assert.deepEqual(auctions(again).map(row => row.id), [idOf(1)]);
+});
+
+test("checking more sends today's bids for the auctions already on the page", async () => {
+    const { deps, calls } = fakes([details(1, 1, { bids: 12, auctionBids: { currentBid: 201, minimumBid: 203.5 } as never }), details(2, 2)]);
+    const events = await run(deps, { ...request, skip: [idOf(1)] });
+    assert.deepEqual(events.find(event => event.type === "bids"), { type: "bids", bids: [{ id: idOf(1), endTime: at(1), currentBid: 201, bids: 12, nextBid: 203.5,
+        quoteAt: NOW.toISOString(), bidCountKnown: true, hasCurrentBid: true, nextSource: "listing" }] });
+    assert.equal(calls.browse.length, 1);
+    assert.ok(!calls.reviews.some(call => call.endsWith(idOf(1))));
+    assert.ok(!(await run(fakes([details(1, 1)]).deps)).some(event => event.type === "bids"), "a first search has none to send");
 });

@@ -34,6 +34,17 @@ export function coveredDays(value: CardValue, windowDays: number | null | undefi
     return Number.isFinite(days) ? Math.min(windowDays, Math.max(1, days)) : null;
 }
 
+/** What a read of a listing says about its bidding, and when it was read. */
+export function bidEvidence(details: ListingDetails): Pick<AuctionEvidence, "quoteAt" | "bidCountKnown" | "hasCurrentBid" | "nextSource"> {
+    const minimum = details.auctionBids?.minimumBid, nativeBid = details.auctionBids?.currentBid;
+    const hasCurrentBid = typeof nativeBid === "number" && Number.isFinite(nativeBid) && nativeBid > 0;
+    return {
+        quoteAt: details.retrievedAt ?? null, bidCountKnown: observedBidCount(details) !== null, hasCurrentBid,
+        nextSource: typeof minimum === "number" && Number.isFinite(minimum) && minimum > 0 ? "listing"
+            : hasCurrentBid ? "calculated" : "unknown",
+    };
+}
+
 /** Project only facts the current run already has. The photo assessment
  * may say Mint while the sales lookup uses the broader NM category. */
 export function auctionEvidence(details: ListingDetails, review: ListingReview, criteria: Required<CardSearchRequest>,
@@ -50,16 +61,10 @@ export function auctionEvidence(details: ListingDetails, review: ListingReview, 
     const supported = band && band.price && band.price > 0 && Number.isFinite(band.price) && band.estimated === false &&
         Number.isInteger(band.salesUsed) && band.salesUsed >= ESTIMATED_BELOW;
     const windowDays = value && band ? coveredDays(value, band.windowDays) : null;
-    const minimum = details.auctionBids?.minimumBid;
-    const nativeBid = details.auctionBids?.currentBid;
-    const hasCurrentBid = typeof nativeBid === "number" && Number.isFinite(nativeBid) && nativeBid > 0;
-    const bidCountKnown = observedBidCount(details) !== null;
     return {
         photoCondition: raw ? review.conditionAssessment?.condition ?? null : null,
         sellerCondition: raw ? sellerLabel(details.cardCondition) : null,
-        quoteAt: details.retrievedAt ?? null, bidCountKnown, hasCurrentBid,
-        nextSource: typeof minimum === "number" && Number.isFinite(minimum) && minimum > 0 ? "listing"
-            : hasCurrentBid ? "calculated" : "unknown",
+        ...bidEvidence(details),
         forecast: !value ? "unavailable" : !matches || !sameGrade ? "printing" : supported && !windowDays || !band && !raw ? "unavailable"
             : supported ? "supported" : "insufficient",
         salesUsed: band?.salesUsed ?? null, windowDays,

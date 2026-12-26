@@ -77,7 +77,7 @@ test("next bid increments at boundaries, explicit minimum, opening and unknown b
 
 test("started count survives changing slots, tied auctions sort consistently and partial stops stay visible",()=>{
     const start: AuctionRunState={status:"finding",request:null,total:0,checked:0,market:undefined,auctions:[],nextEndTime:null,stopped:null,error:null};
-    let s=reduceAuctionEvent(start,{type:"started",searchId:"test",found:15});
+    let s=reduceAuctionEvent(start,{type:"started",searchId:"test",found:15,at:"2026-12-21T00:00:00Z"});
     s=reduceAuctionEvent(s,{type:"checking",total:11,done:8});
     for(const id of ["b","a"])s=reduceAuctionEvent(s,{type:"auction",auction:auctionCard({...base,id},raw("moderately-played"),criteria,market())!});
     s=reduceAuctionEvent(s,{type:"done",checked:7,shown:2,nextEndTime:null,stopped:"spending-limit"});
