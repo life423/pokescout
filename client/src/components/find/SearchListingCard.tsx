@@ -555,15 +555,16 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
     const freeShipping = listing.shipping === 0, tax = <span className={styles.tax}>Before tax</span>;
     const ebayLink = href && <a className={topPick ? styles.primaryLink : styles.ebayLink} href={href} target="_blank" rel="noopener noreferrer">View on eBay <span aria-hidden="true">↗</span></a>;
     // The closed card gives only the reasons to buy; condition and grade stay beside the photo, and wear is told in the opened listing.
+    // One reason reads by itself, so only a list of them shows a heading.
     const why = explained && topPick && explained.reasons.length > 0 && <section className={styles.why} aria-labelledby={`${headlineId}-why`}>
-        <h4 id={`${headlineId}-why`} className={styles.whyHeading}>Why this pick</h4>
+        <h4 id={`${headlineId}-why`} className={explained.reasons.length > 1 ? styles.whyHeading : styles.visuallyHidden}>Why this pick</h4>
         <p className={styles.visuallyHidden}>{explained.verdict}.</p>
         <ul className={styles.reasons}>{explained.reasons.map(reason => <li key={reason}><StatusIcon tone="deal" />{reason}</li>)}</ul>
     </section>;
     const asPick = (topPick || leading) && !expanded;
-    const detailsLink = <button ref={asPick ? rowToggle : undefined} type="button" className={styles.detailsButton} aria-expanded={expanded} aria-controls={panelId} onClick={toggle}>View listing details
+    const detailsLink = <button ref={asPick ? rowToggle : undefined} type="button" className={styles.detailsButton} aria-expanded={expanded} aria-controls={panelId} onClick={toggle}>Listing details
         <svg aria-hidden="true" width="14" height="14" viewBox="0 0 20 20"><path d="m5 8 5 5 5-5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" fill="none" /></svg></button>;
-    const askLink = canAsk && <button type="button" className={styles.askButton} onClick={askAboutCopy}>Ask about this copy</button>;
+    const askLink = canAsk && <button type="button" className={styles.askButton} onClick={askAboutCopy}>Ask a question</button>;
     const stopLink = review?.loading && <button type="button" className={styles.textButton} onClick={review.onStop}>Stop search</button>;
     return <article ref={cardElement} id={onClose ? undefined : listingDomId(listing.id)} tabIndex={-1} onKeyDown={event => {
         // An enlarged photo and a panel around the card close themselves.

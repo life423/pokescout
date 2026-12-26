@@ -211,6 +211,10 @@ test("an ungraded search shows its best copy so far, keeps it when stopped, and 
             await results.getByText("What was checked").click();
             await results.getByText("We left 5 listings unopened. Going by the price, delivery and title, they couldn’t beat the copies here.").waitFor();
             assert.equal(await heading.count(), 0);
+            // The pick has one button. The two quieter ways to look closer share one line, each tall enough to tap.
+            const [details, question] = await Promise.all(["Listing details", "Ask a question"].map(name => card.first().getByRole("button", { name, exact: true }).boundingBox()));
+            assert.ok(Math.abs(details.y - question.y) <= 1 && details.x + details.width <= question.x, `they share a line at ${width}`);
+            assert.ok(Math.min(details.height, question.height) >= 44, `they can be tapped at ${width}`);
             await page.evaluate(() => window.scrollTo(0, 0));
             await shot("finished");
             process.env.POKESCOUT_SHOTS && await card.first().screenshot({ path: `${process.env.POKESCOUT_SHOTS}/pick-${width}.png` });

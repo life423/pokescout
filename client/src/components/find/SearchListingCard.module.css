@@ -124,11 +124,12 @@ p.questions { padding-left: 0; }
 .reasons { display: grid; gap: var(--space-1); margin: 0; padding: 0; color: var(--text-soft); font-size: var(--text-sm); font-weight: 500; line-height: 1.45; list-style: none; }
 .reasons li { display: flex; gap: var(--space-2); }
 .reasons svg { flex: none; margin-top: .15em; color: var(--deal); }
-/* The one filled button, then the two quieter ways to look closer. */
-.pickActions { grid-area: actions; display: flex; flex-wrap: wrap; gap: var(--space-2); min-width: 0; }
+/* One button. The two ways to look closer are plain words on one line under it, each still a full 44px to tap. */
+.pickActions { grid-area: actions; display: flex; flex-wrap: wrap; gap: var(--space-1) 0; min-width: 0; margin-bottom: calc(-1 * var(--space-2)); }
+.pick > .pickActions { margin-top: var(--space-3); }
 .pickActions .primaryLink, .pickActions .ebayLink { flex: 1 0 100%; min-height: 52px; margin: 0; font-size: min(var(--text-md), 8cqi); }
-.pickActions :is(.detailsButton, .askButton, .textButton) { flex: 1 1 auto; min-height: var(--tap); padding: var(--space-1) var(--space-3); border: 1px solid var(--border-control); border-radius: var(--radius-control); background: none; color: var(--text-soft); font-size: min(var(--text-sm), 7cqi); font-weight: 600; text-align: center; }
-.pickActions :is(.detailsButton, .askButton, .textButton):hover { border-color: var(--border-selected); color: var(--text); text-decoration: none; }
+.pickActions :is(.detailsButton, .askButton, .textButton) { flex: 1 1 auto; min-height: var(--tap); padding: var(--space-1) var(--space-2); border: 0; border-radius: var(--radius-control); background: none; color: var(--text-soft); font-size: min(var(--text-sm), 7cqi); font-weight: 600; text-align: center; white-space: nowrap; }
+.pickActions :is(.detailsButton, .askButton, .textButton):hover { color: var(--text); text-decoration: underline; text-underline-offset: 4px; }
 .pickActions .detailsButton { gap: var(--space-2); }
 .detailsButton svg { flex: none; }
 .best .primaryLink { border: 0; background: linear-gradient(105deg, var(--ocean-action), var(--ocean-action-end)); }
@@ -141,8 +142,9 @@ p.questions { padding-left: 0; }
     .pick > :is(.pickNotes, .why, .pickActions) { margin-top: 0; }
     .pickCondition .conditionHeadline { font-size: 1.5rem; }
     .pickCost > :not(.visuallyHidden) { text-align: right; }
-    .pickActions { align-self: end; padding-top: var(--space-1); }
+    .pickActions { align-self: end; align-items: center; gap: var(--space-2); margin-bottom: 0; padding-top: var(--space-1); }
     .pickActions .primaryLink, .pickActions .ebayLink { flex: 1 1 12rem; }
+    .pickActions :is(.detailsButton, .askButton, .textButton) { flex: 0 0 auto; padding-inline: var(--space-3); }
 }
 @container pick (min-width: 52rem) {
     .pick { grid-template-columns: 11.5rem minmax(20rem, 1fr) 17rem; grid-template-rows: auto auto auto minmax(min-content, 1fr);
@@ -150,8 +152,9 @@ p.questions { padding-left: 0; }
     .pickCondition .conditionHeadline { font-size: var(--text-xl); }
     .pickCost > :not(.visuallyHidden) { text-align: left; }
     .pickCost, .pickActions { padding-left: var(--space-5); }
-    .pickActions { align-self: start; align-content: start; padding-top: 0; }
-    .pickActions > :is(a, button) { flex: 1 0 100%; }
+    .pickActions { align-self: start; align-content: start; gap: var(--space-1) 0; padding-top: 0; }
+    .pickActions > a { flex: 1 0 100%; }
+    .pickActions > button:is(.detailsButton, .askButton, .textButton) { flex: 1 1 auto; padding-inline: var(--space-1); }
     .pick::before { content: ""; grid-area: 1 / 3 / -1 / 4; border-left: 1px solid var(--border); pointer-events: none; }
 }
 @container pick (min-width: 72rem) { .pick { grid-template-columns: 13.5rem minmax(0, 1fr) 20rem; gap: var(--space-3) var(--space-6); } }

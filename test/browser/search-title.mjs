@@ -162,12 +162,12 @@ test("the search box keeps an identified card's full title without changing the 
         // Closed, it gives only the reasons to buy; its wear is told once it opens.
         assert.equal(await pick.getByRole("region", { name: "Why this pick" }).getByRole("listitem").innerText(), "The only copy that passed every check");
         assert.equal(await pick.getByText(/edge wear/i).filter({ visible: true }).count(), 0, `no wear on the closed card at ${width}`);
-        // It opens from its title and closes back to it.
-        await pick.getByRole("button", { name: "Charizard 4/102", exact: true }).press("Enter");
+        // It opens from its details link and closes back to it.
+        await pick.getByRole("button", { name: "Listing details", exact: true }).press("Enter");
         await page.locator('article[data-expanded="true"]').waitFor();
         await page.getByText("Edge wear.", { exact: true }).waitFor();
         await page.keyboard.press("Escape");
-        await page.waitForFunction(() => document.activeElement?.textContent === "Charizard 4/102" && document.activeElement.closest('article[data-expanded="false"]'));
+        await page.waitForFunction(() => document.activeElement?.textContent.trim() === "Listing details" && document.activeElement.closest('article[data-expanded="false"]'));
         await box.focus();
         // An edit makes it a new search again.
         await box.press("End"); await page.keyboard.type(" near mint");
