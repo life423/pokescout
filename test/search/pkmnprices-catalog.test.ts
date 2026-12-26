@@ -328,3 +328,12 @@ test("a gold star is found without its Delta Species label, and without the Star
     assert.ok(!namesCatalogCard("Umbreon Star", { name: "Umbreon", set: "POP Series 5", formOptional: true }));
     assert.ok(!namesCatalogCard("Gardevoir ex (Delta Species)", { name: "Gardevoir ex" }));
 });
+
+test("a card only ever printed in foil keeps one finish when a stray plain price is listed", async () => {
+    const finishes = async (name: string) => {
+        const f = fixture({ briefs: [card({ name })], detail: { ...card({ name }), prices: [{ variant: "Holofoil", market_price: 12 }, { variant: "Normal", market_price: 3 }] } });
+        return (await resolvePkmnPricesCatalog({ name, number: "10/102", set: "Base Set" }, undefined, f))?.candidates[0]?.finishes;
+    };
+    assert.deepEqual(await finishes("Milotic ex"), ["holo"]);
+    assert.deepEqual(await finishes("Milotic"), ["holo", "non-holo"], "an ordinary card is still asked about");
+});

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { isExpansionName, isModernSet, setsAgree } from "../../shared/sets.ts";
+import { isExpansionName, isModernSet, sellerSetName, setKey, setsAgree } from "../../shared/sets.ts";
 import { conflicts } from "../../server/search/identity-values.ts";
 
 test("a set matches however sellers write it, and never another set", () => {
@@ -15,6 +15,17 @@ test("a set matches however sellers write it, and never another set", () => {
         ["EX Dragon", "Dragon Frontiers"], ["Black & White", "Plasma Storm"], ["Aquapolis", "Expedition Base Set"], ["Platinum", "Arceus"]] as const)
         assert.equal(conflicts("set", written, catalog), true, `${written}, ${catalog}`);
     assert.equal(isExpansionName("Deoxys"), false, "alone it is a card");
+});
+
+test("a set typed with its era in front is that set in the catalog and in the eBay query", () => {
+    // Milotic ex 96/106, December 25: "EX Emerald" matched no catalog set, so the search stopped before it began.
+    for (const [written, catalog] of [["EX Emerald", "Emerald"], ["EX Team Rocket Returns", "Team Rocket Returns"], ["EX Ruby and Sapphire", "Ruby & Sapphire"], ["Diamond & Pearl Stormfront", "Stormfront"],
+        ["DP Majestic Dawn", "Majestic Dawn"], ["Platinum Arceus", "Arceus"], ["HGSS Undaunted", "Undaunted"], ["BW Plasma Storm", "Plasma Storm"], ["Black & White Base Set", "Black & White"]] as const) {
+        assert.equal(setKey(written), setKey(catalog), written);
+        assert.equal(sellerSetName(written), catalog, "a word sellers leave out would hide their listings");
+    }
+    assert.notEqual(setKey("EX Dragon Frontiers"), setKey("EX Dragon"));
+    assert.notEqual(setKey("Platinum"), setKey("Platinum Arceus"));
 });
 
 test("sets from the XY era on are modern, however the catalog writes them", () => {
