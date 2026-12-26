@@ -42,7 +42,7 @@ async function open(t, { width = 390, touch = true, signedOut = false, broken = 
     await page.evaluate(async signedOut => {
         const { React, createRoot, CardSearch } = await import("/test/browser/raw-fixture.jsx");
         createRoot(document.getElementById("root")).render(React.createElement(CardSearch, { onShippingSettings() {},
-            ...(signedOut && { gate: { signedOut: true, onSignInNeeded() {}, onSearchSent() {}, resumeQuery: null, hint: null } }) }));
+            ...(signedOut && { gate: { signedOut: true, onSignInNeeded() {}, onSearchSent() {}, hint: null } }) }));
     }, signedOut);
     const box = page.locator("#card-name"), panel = page.locator("#search-option-panel");
     await box.waitFor();
