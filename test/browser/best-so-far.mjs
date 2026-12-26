@@ -171,18 +171,42 @@ test("an ungraded search shows its best copy so far, keeps it when stopped, and 
             const reviews = Object.fromEntries([0, 1, 3].map(i => [listings[i].id, { ...entries[i], offerChecked: true }]));
             // Someone who has scrolled down to the results keeps them where they are when the search ends.
             const first = page.locator("li[data-key]").first(), room = await page.addStyleTag({ content: "#root { padding-bottom: 1500px !important; }" });
-            await first.evaluate(node => window.scrollBy({ top: node.getBoundingClientRect().top - innerHeight * .45, behavior: "instant" }));
+            await first.evaluate(node => window.scrollBy({ top: node.getBoundingClientRect().top - innerHeight * .25, behavior: "instant" }));
             await page.waitForTimeout(150);
-            const reading = (await first.boundingBox()).y;
             // With motion on, as on most phones: a card sliding to its new place must not hide how far it moved.
             await page.emulateMedia({ reducedMotion: "no-preference" });
+            if (stays && width === 1440) {
+                // December 26: with the leading copy on the page, cards rose out of their own stacks instead of coming down from the row.
+                await send([reviewed(1, 3)]);
+                const from = await page.waitForFunction(() => {
+                    const flight = document.getAnimations().find(a => a.id === "card-landing" && a.effect.target.dataset.flight), photo = document.querySelector("[data-inspection-row] [data-dealt] img");
+                    if (!flight || !photo) return false;
+                    flight.pause(); flight.currentTime = 0;
+                    const [card, own] = [flight.effect.target, photo].map(node => node.getBoundingClientRect());
+                    flight.play();
+                    return { x: card.left + card.width / 2 - own.left - own.width / 2, y: card.top + card.height / 2 - own.top - own.height / 2 };
+                }).then(handle => handle.jsonValue());
+                assert.ok(Math.abs(from.x) < 4 && Math.abs(from.y) < 6, `the card leaves its own photo, off by ${from.x}, ${from.y}`);
+                await page.locator("[data-flight]").waitFor({ state: "detached" });
+            }
+            const reading = (await first.boundingBox()).y;
             await send([reviewed(1, 3), { type: "outcome", outcome: { status: "complete", note: "", criteria, reviews, groups: [], evaluation: { ...evaluation(stays ? [0, 1, 3] : [1, 0, 3]), marketComparisons: recorded } } }]);
             await results.getByRole("heading", { name: "Your best deals" }).waitFor();
             await card.getByText(stays ? "$55.33" : "$64.99", { exact: true }).first().waitFor();
             await page.waitForTimeout(1200);
             const moved = (await first.boundingBox()).y - reading;
-            assert.ok(Math.abs(moved) <= 2, `the best pick stays put at ${width}, moved ${moved}`);
-            if (stays) { assert.deepEqual(errors, []); return; }
+            assert.ok(Math.abs(moved) <= 2, `the best pick stays put at ${width}${stays ? ", still leading" : ""}, moved ${moved} from ${reading}, page at ${await page.evaluate(() => scrollY)}`);
+            const beat = page.getByRole("region", { name: "Cards to beat" }), [best, under] = await Promise.all([card.first().boundingBox(), beat.boundingBox()]);
+            assert.ok(best.y + best.height <= under.y, "the best pick is still above the other conditions");
+            const down = page.getByRole("button", { name: "See the cheapest in each condition" });
+            assert.equal(await down.count(), width < 640 ? 1 : 0, "only a phone needs a way down to them");
+            if (stays) {
+                if (width < 640) {
+                    await down.click();
+                    await page.waitForFunction(() => { const { top } = document.querySelector('[aria-label="Cards to beat"]').getBoundingClientRect(); return top >= 0 && top < innerHeight / 2; });
+                }
+                assert.deepEqual(errors, []); return;
+            }
             await page.emulateMedia({ reducedMotion: "reduce" });
             await room.evaluate(node => node.remove());
             if (width < 640) {

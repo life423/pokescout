@@ -43,6 +43,7 @@ import { SlabLabel } from "../common/SlabLabel";
 import { Drawer } from "../common/Drawer";
 import { OpenInPlace } from "../common/OpenInPlace";
 import { usePhone } from "../../phone";
+import { reducedMotion } from "../../motion";
 import { AnyCardValue } from "../value/CardValue";
 import { CardValueLookup } from "../value/ScanValue";
 import { pickedPrinting, salesLikePick, type PickedPrinting } from "./pick-price.ts";
@@ -774,6 +775,8 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
     const showingProgressPicks = busy && recommendations.length > 0;
     // An ungraded search shows one copy while it runs: the best one graded so far.
     const earlyBest = showingProgressPicks && form.grader === "raw";
+    /** It keeps its place above Cards to beat when the search ends. */
+    const pickFirst = form.grader === "raw" && recommendations.length > 0;
     // The reveal: when a search finishes with a verified deal, the winner gets one foil pass.
     const topPickId = !busy && completion === "complete" ? recommendations[0]?.listing.id : undefined;
     useEffect(() => {
@@ -890,6 +893,11 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
     // A copy that joins the list while it is open moves to its place there.
     useEffect(() => { if (openInPlace && openId) { openListed(openId); setOpenId(null); } }, [openInPlace, openId]);
     const closeListing = () => setOpenId(null);
+    const showConditions = () => {
+        const spots = results.current?.querySelector<HTMLElement>("[data-spots]");
+        spots?.focus({ preventScroll: true });
+        spots?.scrollIntoView({ behavior: reducedMotion() ? "instant" : "smooth", block: "start" });
+    };
     const closeOnPage = () => { closeListing(); openedFrom.current?.focus({ preventScroll: true }); openedFrom.current?.scrollIntoView({ block: "nearest" }); };
     // The progress panel is pinned to the top during a search, so a listing opens below it.
     const listingTop = busy ? { "--listing-top": `${(progressPanel()?.offsetHeight ?? 0) + 24}px` } as CSSProperties : undefined;
@@ -1023,7 +1031,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
             onBuyNow={() => { chooseListingType("buy-now"); void search(); }} /> :
         <div className={styles.lay} data-rail={showSummary || undefined} style={listingTop}>
         {!showSummary && statusBlock}
-        <div ref={results} className={styles.layMain} data-early={earlyBest || undefined}>
+        <div ref={results} className={styles.layMain} data-early={earlyBest || undefined} data-pick-first={pickFirst || undefined}>
         {choosingPrinting && <section className={`${styles.interpretation} ${styles.printingPicker}`} aria-label="Choose a photographed printing">
             <h3 ref={printingHeading} tabIndex={-1}>Which version are you looking for?</h3>
             <p>Choose a version from the seller photos to compare {graded ? "graded copies and prices" : "condition and price"}.</p>
@@ -1036,7 +1044,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
             leader here from the first verified copy on, under the pinned progress, so nothing jumps when it finishes.
             One that ends early keeps the box, without a crown. */}
         {freshResults && (showingProgressPicks || displayedCompletion && (graded || !pickProvisional)) && recommendations[0] && checkedPhotos.length > 0 && pricedListings.length > 1 &&
-            <div className={styles.finishedSpots} data-spots><CardsToBeat key={endedKey} spots={endedSpots} listings={pricedListings} photos={checkedPhotos} onOpen={openCopy} about={leaderAbout}
+            <div className={styles.finishedSpots} data-spots tabIndex={-1}><CardsToBeat key={endedKey} spots={endedSpots} listings={pricedListings} photos={checkedPhotos} onOpen={openCopy} about={leaderAbout}
                 {...(busy ? { left: stillToCheck, leadingId: earlyBest ? recommendations[0].listing.id : undefined }
                     : { bestId: pickProvisional ? null : recommendations[0].listing.id, unchecked: neverOpened - notWorthOpening, notWorthOpening })} /></div>}
         {!busy && freshResults && (completion === "partial" && canContinue && (graded || !dealEvaluation?.recommendations.length) || searchStopped) && workflow.current && <button type="button" className={`${styles.textButton} ${styles.nextStep}`} onClick={() => void continueWorkflow()}>Finish checking</button>}
@@ -1048,7 +1056,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
         </div>}
         {/* A search that was cut off or stopped keeps what it had, without calling a deal. */}
         {showingStoppedSpots &&
-            <div className={styles.finishedSpots} data-spots><CardsToBeat key={endedKey} spots={endedSpots} listings={pricedListings} photos={checkedPhotos} onOpen={openCopy}
+            <div className={styles.finishedSpots} data-spots tabIndex={-1}><CardsToBeat key={endedKey} spots={endedSpots} listings={pricedListings} photos={checkedPhotos} onOpen={openCopy}
                 left={leftToCheck({ ...work, graded, choosing: true })} /></div>}
         {/* A copy that isn't in the list below opens here, right under the cards it was picked from. */}
         {!phone && openCard && !openInPlace && <div className={styles.openCopy}>
@@ -1058,7 +1066,13 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
             {(changed || destinationChanged || !resultCriteria) && <p className={styles.notice} role="status">{destinationChanged ? "Shipping destination changed." : "Your search details have changed."} Search again for updated results.</p>}
             {result.priceRange && <p className={styles.appliedBudget}>Price range: {priceRangeLabel(result.priceRange)} total · before tax</p>}
             <p className={styles.resultNotice}>{!freshResults ? "These results belong to the previous search. Search again to compare your updated selection." : ranked?.recommendations.length ? graded ? busy ? "These copies passed the label and shipping checks. Prices may change as we check more offers." : "Matching copies are ranked by price with shipping, before tax." : busy ? `Still checking ${stillToCheck.count && stillToCheck.label !== "not checked" ? `${stillToCheck.count} more ${stillToCheck.count === 1 ? "copy" : "copies"}` : "prices"}, so a better one may take its place.` : `Prices include shipping, before tax. We judge condition from the seller’s photos.${searchStopped ? "" : " We rechecked these prices at the end of the search."}` : busy ? "Your best deals appear here once the matching copies are checked." : remaining.length ? "Open a listing to see its seller photos and completed analysis." : graded ? (setAside.length ? "Review the listings set aside below to see why they didn’t qualify." : "No copy of this printing and grade passed every check.") : incompleteRaw ? keptBeforeStop ? "Checking stopped before the best deals were picked. The copies checked so far are above." : "No offer was verified before checking stopped." : result.priceRange ? "No listing matched this card and price range." : "No matching offers passed the photo and price checks."}</p>
+            {phone && !busy && pickFirst && endedSpots.length > 1 && <button type="button" className={`${styles.textButton} ${styles.nextStep} ${styles.toConditions}`} onClick={showConditions}>See the cheapest in each condition <span aria-hidden="true">↓</span></button>}
             {autoReviewNote && <p className={styles.autoReviewNote}>{autoReviewNote}</p>}
+            {!ranked?.recommendations.length && result.mode !== "discovery" && form.finish === "any" && <button type="button" className={`${styles.textButton} ${styles.nextStep}`} onClick={() => focusOption("finish")}>Choose a finish to narrow the comparison</button>}
+            <LiveRanking live={busy && graded} className={styles.otherListings} label={busy || completion !== "complete" ? graded ? "Verified copies" : "Copies that passed" : "Your best deals"}>{recommendations.map(({ listing }, index) => <ListingCard key={listing.id} {...pickCard(index)}
+                compact={index > 0 && !busy && freshResults} rank={index + 1} pickTotal={recommendations[0]?.listing.total ?? null}
+                pickAssessment={reviewStates[recommendations[0]?.listing.id ?? ""]?.result?.conditionAssessment} leading={earlyBest && index === 0}
+                pickEdition={editionOf(reviewStates[recommendations[0]?.listing.id ?? ""]?.result)} reveal={revealId === listing.id} />)}</LiveRanking>
             {/* Keep partial coverage visible even when the completed checks produced picks. */}
             <details className={styles.searchCoverage} hidden={earlyBest}><summary>What was checked</summary>
                 <p>We scanned {result.searched} eBay listings. We use seller photos to check {graded ? "the printing, grading company and label grade" : "the printing and condition"}. We compare matching offers by price with shipping before tax.</p>
@@ -1069,11 +1083,6 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
                 {!busy && deferredCount > 0 && <p>We saw the asking price only for {deferredCount} other {deferredCount === 1 ? "listing" : "listings"}. Shipping and photos were not verified.</p>}
                 {!busy && priceOnlyCount > 0 && <p>We checked prices and shipping for {priceOnlyCount} other {priceOnlyCount === 1 ? "listing" : "listings"} without reviewing the photos.</p>}
             </details>
-            {!ranked?.recommendations.length && result.mode !== "discovery" && form.finish === "any" && <button type="button" className={`${styles.textButton} ${styles.nextStep}`} onClick={() => focusOption("finish")}>Choose a finish to narrow the comparison</button>}
-            <LiveRanking live={busy && graded} className={styles.otherListings} label={busy || completion !== "complete" ? graded ? "Verified copies" : "Copies that passed" : "Your best deals"}>{recommendations.map(({ listing }, index) => <ListingCard key={listing.id} {...pickCard(index)}
-                compact={index > 0 && !busy && freshResults} rank={index + 1} pickTotal={recommendations[0]?.listing.total ?? null}
-                pickAssessment={reviewStates[recommendations[0]?.listing.id ?? ""]?.result?.conditionAssessment} leading={earlyBest && index === 0}
-                pickEdition={editionOf(reviewStates[recommendations[0]?.listing.id ?? ""]?.result)} reveal={revealId === listing.id} />)}</LiveRanking>
             {pickSales.length > 0 && <details className={styles.searchCoverage}>
                 <summary>Recent {graded ? `${slab.grader} ${slab.grade}` : CONDITION_NAMES[bestPick!.condition!]} sales for this printing</summary>
                 <p>{graded ? "Sales are grouped by printing, grading company and grade. Sale prices may exclude shipping." : "Only ungraded sales whose title gives the same condition as the best pick. Sale prices may exclude shipping."}</p>

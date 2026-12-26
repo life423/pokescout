@@ -1,3 +1,4 @@
+import { reducedMotion } from "../../motion.ts";
 import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 
 /** The finished results come in over a few frames. After this long, or once the person touches the page, it is theirs again. */
@@ -24,7 +25,13 @@ export function useReadingPlace(results: RefObject<HTMLElement | null>, pinned: 
             // A new best pick takes the old one's place.
             const node = place.node.dataset.key !== undefined ? list.querySelector<HTMLElement>("li[data-key]") : place.node.isConnected ? place.node : null;
             const moved = node ? node.getBoundingClientRect().top - place.top : 0;
-            if (Math.abs(moved) > 1) window.scrollBy({ top: moved, behavior: "instant" });
+            if (Math.abs(moved) <= 1) return;
+            window.scrollBy({ top: moved, behavior: "instant" });
+            // At the top of the page there is nothing left to scroll: then it glides up into the room the progress left.
+            const left = node!.getBoundingClientRect().top - place.top;
+            if (left >= -1 || scrollY > 0) return;
+            holding.current?.stop();
+            if (!reducedMotion()) list.animate({ translate: [`0 ${-left}px`, "0 0"] }, { duration: 420, easing: "cubic-bezier(.2,.7,.2,1)" });
         };
         const sizes = new ResizeObserver(keep), stop = () => {
             sizes.disconnect(); clearTimeout(timer); held.current = holding.current = null;
@@ -33,7 +40,7 @@ export function useReadingPlace(results: RefObject<HTMLElement | null>, pinned: 
         holding.current = { keep, stop };
         for (const touch of TOUCHES) window.addEventListener(touch, stop, { capture: true, passive: true });
         keep();
-        for (const part of [list, ...list.children]) sizes.observe(part);
+        if (holding.current) for (const part of [list, ...list.children]) sizes.observe(part);
     });
     useEffect(() => () => holding.current?.stop(), []);
 }
