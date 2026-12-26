@@ -546,3 +546,54 @@ test("saying neither face shows a crease is not a crease, and lines across the f
     assert.equal(typeof read("Fine lines cross the foil pattern at the left of the artwork.", "minor").grade, "number");
     assert.equal(read("Several lines cross the artwork and border.", "minor").grade, null, "lines that may be folds still need another look");
 });
+
+test("[critical:photoCrease] every wording of no crease is read as none, and a real crease beside it still counts", () => {
+    const finding = (area: string, detail: string, severity = "none-visible", photo = 1) => ({ area, detail, severity, photoIndices: [photo] });
+    const read = (surface: string, severity = "trace", summary = "Light edge wear.") => validateConditionAssessment({ grade: 7, cgcGrade: 7.5, condition: "near-mint", confidence: "medium", summary,
+        coverage: { front: true, back: true, surface: true }, findings: [finding("front", "The front is clean."), finding("back", "The back is clean.", "none-visible", 2),
+            finding("corners", "Sharp corners."), finding("edges", "A small nick on the right edge.", "minor"), finding("surface", surface, severity)] }, 2);
+    for (const text of [
+        // Abra 43/102, December 26: this 7 became Damaged.
+        "A short hairline near the top front edge appears in similar views, but neither shows a definite crease.",
+        // The other wordings in 32,826 saved sentences.
+        "A diagonal line reaches the upper-left front border, but neither view establishes a crease.",
+        "Short pale lines extend inward from the top and bottom borders, but neither is clear enough to confirm a crease.",
+        "Thin lines across the front text and near the back's right border are visible from one angle each, but neither establishes a crease.",
+        "Faint holo lines and a short line on the back's left border are each seen from one angle; neither establishes a crease.",
+        "A tiny spot near the upper-left and a faint line on the ball show at one angle, but neither establishes a dent or crease.",
+        "Two fine lines on the right foil border are visible from one angle, but neither clearly shows a break or fold.",
+        "Two short pale lines extend inward from the left border, but neither is confirmed as a crease.",
+        "The corners look well preserved, and neither photo establishes a crease or definite holo scratching.",
+        "Several faint lines appear on the back in one view, but neither face shows a confirmed scratch or crease.",
+        "A faint line in the foil is visible from one angle only, with no confirmed scratch or crease.",
+        "Neither face shows a convincing scratch, scuff, dent or crease in the supplied lighting.",
+        "A horizontal line continues past the card, consistent with an image artifact rather than a card crease.",
+        // The same in words not seen yet, and for other bends in the card.
+        "A thin line shows in one photo, but it doesn't establish a crease.", "A pale mark that isn’t a dent.", "Neither a crease nor a dent is visible.",
+        "None of the views confirms a bend.", "A faint line, but nothing suggests a fold.", "The mark looks like a reflection instead of an indentation.",
+        "Neither of the close-ups reveals a wrinkle.", "Neither view shows a dent."]) {
+        assert.equal(read(text).grade, 7, text);
+        assert.equal(read("The surface is clean.", "none-visible", text).grade, 7, `summary: ${text}`);
+    }
+    for (const text of [
+        "The diagonal crease visibly breaks the finish on the lower back, while neither front view confirms holo scratches.",
+        "Apart from the front border crease, neither face shows clear scratching or scuffing.",
+        "Apart from where the crease meets the front right edge, neither face shows obvious edge chipping.",
+        "A short crease runs inward from the right edge and stops at the card edge rather than continuing into the background.",
+        "The crease is visible on both faces and stops at the card edge rather than continuing into the background.",
+        "A dent rather than a crease sits below the picture.", "The crease on the back isn't visible from the front.",
+        "Neither corner is clean, and the lower left one is creased.", "Neither side has wear beyond the crease.", "Neither photo is sharp, a crease crosses the corner.",
+        "The crease visibly breaks the back printing; no separate holo scratches are confirmed.", "The front upper-left corner is creased; the other corners show no obvious major damage.",
+        "Neither view shows a scratch, but a crease crosses the lower border."])
+        assert.deepEqual([read(text, "major").grade, read(text, "minor").condition], [3, "damaged"], text);
+    for (const text of ["Neither view rules out a crease.", "Neither photo shows a scratch, but a possible crease crosses the border."])
+        assert.equal(read(text).grade, null, text);
+});
+
+test("a denied scratch, chip or whitening is not wear, and damage in the same sentence is", () => {
+    const read = (area: string, detail: string) => findingsCeiling([{ area, detail, severity: "minor", photoIndices: [1] }] as never);
+    assert.equal(read("surface", "Faint lines on the holo, but neither view shows a holo scratch."), 8);
+    assert.equal(read("back", "Neither photo shows paper loss or heavy whitening."), 10);
+    assert.equal(read("surface", "Scratches cross the holo, while neither view shows paper loss."), 6);
+    assert.equal(read("back", "Large paper loss across the logo, but neither photo shows a definite crease."), 4);
+});
