@@ -187,8 +187,8 @@ export function PhotoGrader({ active = true }: { active?: boolean }) {
     function reset() {
         abort.current?.abort();
         // Starting over leaves My grades and the saved grade behind, so Back doesn't walk through them again.
-        const { gradeView } = entryState();
-        if (gradeView) window.history.go(gradeView === "saved" ? -2 : -1);
+        const { gradeView, gradeArchive } = entryState();
+        if (gradeView) window.history.go((gradeView === "saved" ? -2 : -1) - (gradeArchive ? 1 : 0));
         setShots({}); setRejected(undefined); setUnresolved(undefined); setNotes(""); setPreview(null); setCamera(null); setError(null); setResult(null); setFirst(null); setSent(null); setSaved(false); setPhase("setup");
     }
     async function grade(current: Shots) {
