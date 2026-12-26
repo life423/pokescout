@@ -12,9 +12,18 @@ export type PhotoProblem = typeof PHOTO_PROBLEMS[number];
 export type PhotoRole = "front" | "back" | "close-up";
 export const MAX_CLOSE_UPS = 10;
 
+/** What the card was photographed in. A slab, or a hard holder, hides the corners and edges a 9 depends on. */
+export const HOLDER_KINDS = ["none", "sleeve", "hard", "slab"] as const;
+export type HolderKind = typeof HOLDER_KINDS[number];
+/** Where the card sits in its photo, from 0 to 1. */
+export interface CardBox { x: number; y: number; width: number; height: number }
+export const WHOLE_PHOTO: CardBox = { x: 0, y: 0, width: 1, height: 1 };
+
 export const CONDITION_CODES = ["NM", "LP", "MP", "HP", "DMG"] as const;
 export type ConditionCode = typeof CONDITION_CODES[number];
 export const CONDITION_NAMES: Record<ConditionCode, string> = { NM: "Near Mint", LP: "Lightly Played", MP: "Moderately Played", HP: "Heavily Played", DMG: "Damaged" };
+/** "Mint" is only said of a card that earned a 9 or 10 in the closer look. */
+export const conditionName = (result: Pick<PhotoGradeResult, "condition" | "psa" | "mint">) => result.mint && (result.psa ?? 0) >= 9 ? "Mint" : result.condition && CONDITION_NAMES[result.condition];
 
 export const GRADE_AREAS = ["corners", "edges", "surface", "centering"] as const;
 export type GradeArea = typeof GRADE_AREAS[number];
@@ -26,9 +35,12 @@ export interface PhotoGradeAllowance { unlimited: boolean; gradesLeft: number; g
 export interface PhotoGradeResult {
     noteAnswers?: import("./scanner/grade-notes.ts").NoteAnswer[];
     savedToGrades?: boolean;
+    holder?: HolderKind;
+    boxes?: Record<"front" | "back", CardBox>;
+    /** What the closer look found, once it has finished. */
+    mint?: import("./mint-check.ts").MintOutcome;
     id: string;
-    /** "lamp": the card could be a 10, and the two lamp photos decide it. No grade is given yet and nothing is charged. */
-    status: "graded" | "retake" | "ungradable" | "lamp";
+    status: "graded" | "retake" | "ungradable";
     /** Present when the photos cannot be graded: what was wrong, and which photo (numbered from 1 in the order sent) to retake. */
     retake: { problems: PhotoProblem[]; advice: string; photo: number; role: PhotoRole } | null;
     card: { name: string | null; number: string | null; set: string | null } | null;
@@ -46,10 +58,6 @@ export interface PhotoGradeResult {
     costUsd: number | null;
     allowance: PhotoGradeAllowance | null;
 }
-
-/** What to do when the photos earn a 10 without the lamp photos: ask for them, or grade without them (9 at most). */
-export const LAMP_CHOICES = ["ask", "skip"] as const;
-export type LampChoice = typeof LAMP_CHOICES[number];
 
 export interface PhotoGradeCorrection { psa: number | null; cgc: number | null; condition: ConditionCode | null; note: string }
 

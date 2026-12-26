@@ -16,10 +16,14 @@ export interface SavedGrade {
     psa: number | null;
     cgc: number | null;
     condition: ConditionCode | null;
+    /** As shown, e.g. "Near Mint", or "Mint" once a closer look earned it. */
+    conditionName?: string | null;
     /** A small front photo, served by the app (never a data URL in the list). */
     thumbnailUrl: string | null;
     notes: string | null;
     answers: NoteAnswer[];
+    /** Set on one its owner archived. */
+    archived?: true;
 }
 
 export const GRADE_SORTS = ["newest", "highest", "name"] as const;

@@ -12,14 +12,19 @@ import { isAdmin, isUnlimited } from "../accounts/unlimited.ts";
 import { createVpnCheck } from "../accounts/vpn-check.ts";
 import { cookieValue, DEVICE_COOKIE } from "../accounts/cookies.ts";
 import type { Account } from "../accounts/users.ts";
-import { LAMP_CHOICES, parseCorrection, type LampChoice, type PhotoGradeAllowance, type PhotoGradeResult } from "../../shared/photo-grade.ts";
-import { createPhotoGrader, parsePhotos, photoGradeResult, PhotoGradeInputError, validPhotoGradeOutput, withLampRule, type CardPhotos } from "./photo-grade.ts";
-import { sha256 } from "../ai/grade-store.ts";
+import { parseCorrection, type PhotoGradeAllowance, type PhotoGradeResult } from "../../shared/photo-grade.ts";
+import { createPhotoGrader, parsePhotos, photoGradeResult, PAGE_ASK, pageFacts, PhotoGradeInputError, validPhotoGradeOutput, type CardPhotos } from "./photo-grade.ts";
+import { capGrade, couldBeMint, FIRST_LOOK_TOP, offersMintCheck, type MintLook } from "../../shared/mint-check.ts";
+import { chooseLooks, finalPhotos, mintResult, parseMintCheck, parseNote, readMintNote, takeFinalLook, type MintRun } from "./mint-check.ts";
+import { runMintCheck } from "../ai/text.ts";
 import { createTrainingData, type TrainingData } from "./training-data.ts";
 
 // POST   /api/photo-grade                     grade one card from a front photo, a back and up to 10 close-ups
 // GET    /api/photo-grade/allowance           photo grades left for this account
 // POST   /api/photo-grade/:id/correction      the owner's correction of a saved grade
+// POST   /api/photo-grade/:id/looks           what else a card that could be mint needs shown (mint-check.ts)
+// POST   /api/photo-grade/:id/note            the photos that would show what the owner typed
+// POST   /api/photo-grade/:id/final           the final look, which may change the grade
 //
 // Every graded set of photos is kept as training data (training-data.ts); the terms
 // and privacy policy tell users so.
@@ -28,33 +33,36 @@ import { createTrainingData, type TrainingData } from "./training-data.ts";
 // one search from their allowance on a pack of photo grades (10 by default), and is
 // charged only for a delivered grade: a retake request or a repeat of the same photos is free.
 //
-// A 10 needs two photos lit by a lamp from the side. Without them the page is asked for them first, free;
-// the grade is charged once, when it is delivered with the lamp photos or without them (9 at most).
+// The first photos earn an 8 at most (Andrew, 2026-12-25). A 9 or a 10 comes only from the closer look, which belongs
+// to the grade it started from: it is never charged as another one.
 
 interface Dependencies {
     grade: ReturnType<typeof createPhotoGrader>;
     balance: Pick<BalanceStore, "photoGradeStatus" | "chargePhotoGrade">;
     training: TrainingData;
-    history: Pick<ReturnType<typeof savedGrades>, "save">;
+    history: Pick<ReturnType<typeof savedGrades>, "save" | "get" | "update">;
+    mint: MintRun;
     required: () => boolean;
     daily: () => Promise<{ committedUsd: number; limitUsd: number }>;
     vpn: (ip: string | null | undefined) => Promise<boolean>;
     cost: (gradeId: string) => Promise<number>;
 }
 
-const MAX_WAITING = 1000;
+/** AI calls one grade's closer look may make: its questions, a few notes, and a final look repeated for photos that were skipped or unclear. */
+const MINT_CALLS = 20, MAX_TRACKED = 1000;
+/** Room in the day's shared budget for the largest single call of a closer look. */
+const MINT_CALL_USD = 0.35;
 const NEXT_FREE = "Your next free search, worth a new pack of photo grades, is ready at midnight Central.";
 
 export function photoGradeRoutes(overrides: Partial<Dependencies> = {}) {
     const deps: Dependencies = {
-        grade: createPhotoGrader(), history: savedGrades(), balance: createBalanceStore(), training: createTrainingData(),
+        grade: createPhotoGrader({ ask: PAGE_ASK }), mint: runMintCheck, history: savedGrades(), balance: createBalanceStore(), training: createTrainingData(),
         required: () => true, daily: aiSpending.sharedDailyBudget, vpn: createVpnCheck(),
         cost: async gradeId => (await aiSpending.summary(gradeId)).committedUsd, ...overrides,
     };
     const router = Router();
-    // Grades waiting for the lamp photos. The answer is already stored, so finishing without them reads as a repeat:
-    // this is how that grade is still charged once and keeps its own id. Lost on a restart, when it is simply free.
-    const waiting = new Map<string, { id: string; savedForTraining: boolean }>();
+    /** Closer-look calls by grade, so one grade can't be used for endless free AI. A restart only gives some back. */
+    const mintCalls = new Map<string, number>();
     const who = (req: Request, res: Response) => {
         const account = res.locals.account as Account | undefined;
         const required = deps.required();
@@ -82,7 +90,6 @@ export function photoGradeRoutes(overrides: Partial<Dependencies> = {}) {
         let photos: CardPhotos;
         try { photos = parsePhotos(req.body?.photos); }
         catch (error) { res.status(400).json({ error: error instanceof PhotoGradeInputError ? error.message : "Add a photo of the front of the card." }); return; }
-        const lamp: LampChoice | null = LAMP_CHOICES.find(choice => choice === req.body?.lamp) ?? null;
         const abort = new AbortController();
         res.once("close", () => { if (!res.writableFinished) abort.abort(); });
         try {
@@ -105,19 +112,15 @@ export function photoGradeRoutes(overrides: Partial<Dependencies> = {}) {
                     freeAllowed = !vpnBlocked;
                 }
             }
-            const freshId = randomUUID();
-            const run = await withAiUsageContext({ searchId: freshId }, () => deps.grade(photos, abort.signal));
-            const waitingKey = sha256(JSON.stringify([user.id, photos])), held = run.reused ? waiting.get(waitingKey) : undefined;
-            const id = held?.id ?? freshId;
-            const full = photoGradeResult(id, run.output, photos.roles), shown = withLampRule(full, photos.capture, lamp);
-            const reused = run.reused && !held;
-            if (shown.status !== "lamp") waiting.delete(waitingKey);
+            const id = randomUUID();
+            const run = await withAiUsageContext({ searchId: id }, () => deps.grade(photos, abort.signal));
+            const full = photoGradeResult(id, run.output, photos.roles), shown = firstLook(id, run.output, photos), reused = run.reused;
             if (shown.status === "graded" && !reused && !user.unlimited) {
                 try { await deps.balance.chargePhotoGrade(user.id, id, { ...user.origin, freeAllowed }); }
                 catch (error) { if (!(error instanceof NoSearchesLeftError)) throw error; /* Another tab spent the last one first; this grade stands. */ }
             }
             // Every answered grade is kept, retakes included (they teach the photo check). A repeat of the same photos is already kept.
-            let savedForTraining = held?.savedForTraining ?? false;
+            let savedForTraining = false;
             const validAnswer = validPhotoGradeOutput(run.output, photos.images.length);
             if (!run.reused && validAnswer) {
                 try {
@@ -125,10 +128,6 @@ export function photoGradeRoutes(overrides: Partial<Dependencies> = {}) {
                         summary: { status: full.status, psa: full.psa, cgc: full.cgc, condition: full.condition, card: full.card } });
                     savedForTraining = true;
                 } catch { console.error("A photo grade could not be saved for training."); }
-            }
-            if (shown.status === "lamp" && !run.reused) {
-                if (waiting.size >= MAX_WAITING) waiting.delete(waiting.keys().next().value!);
-                waiting.set(waitingKey, { id, savedForTraining });
             }
             const result: PhotoGradeResult = { ...shown, reused, savedForTraining,
                 costUsd: user.admin ? (reused ? 0 : await deps.cost(id).catch(() => null)) : null,
@@ -151,15 +150,7 @@ export function photoGradeRoutes(overrides: Partial<Dependencies> = {}) {
             }
             res.json(result);
         } catch (error) {
-            if (abort.signal.aborted) return;
-            const spending = aiSpendingFailure(error);
-            if (spending) {
-                console.error("Photo grade refused:", spending.code, spending.message);
-                const budget = spending.code === "AI_BUDGET";
-                res.status(budget ? 402 : 503).json({ code: spending.code, error: budget ? spending.message
-                    : "Grading is unavailable right now. Try again in a few minutes; you weren't charged." });
-                return;
-            }
+            if (abort.signal.aborted || refusedSpending(res, error)) return;
             console.error("Photo grade failed:", error instanceof Error ? error.message : error);
             res.status(502).json({ error: "The grader didn't answer. Try again in a moment; you weren't charged." });
         }
@@ -176,5 +167,88 @@ export function photoGradeRoutes(overrides: Partial<Dependencies> = {}) {
         } catch { res.status(404).json({ error: "This grade wasn't saved, so it can't be corrected." }); }
     });
 
+    /** One step of a closer look: the grade must be this account's, on a card that could be mint, with the photos it was graded from. */
+    const closerLook = (step: (context: { req: Request; user: ReturnType<typeof who>; id: string; photos: CardPhotos; output: unknown; run: MintRun; signal: AbortSignal }) => Promise<object>) => async (req: Request, res: Response) => {
+        const user = who(req, res), id = String(req.params.id).toLowerCase();
+        if (user.signedOut) { res.status(401).json({ error: "Sign in to continue.", code: "SIGN_IN_REQUIRED" }); return; }
+        const abort = new AbortController();
+        res.once("close", () => { if (!res.writableFinished) abort.abort(); });
+        try {
+            const photos = parsePhotos(req.body?.photos);
+            if (!await ownsGrade(user, id)) { res.status(404).json({ error: "This grade can't be checked further. Grade the card again to start over." }); return; }
+            const { committedUsd, limitUsd } = await deps.daily();
+            if (committedUsd + MINT_CALL_USD > limitUsd) { res.status(402).json({ reason: "budget", error: "Today's AI budget is used up. The closer look resumes at midnight Central." }); return; }
+            const run: MintRun = async (...ask) => {
+                const calls = mintCalls.get(id) ?? 0;
+                if (calls >= MINT_CALLS) throw new PhotoGradeInputError("This card has had all its closer looks. Grade it again to start over.");
+                if (!mintCalls.has(id) && mintCalls.size >= MAX_TRACKED) mintCalls.delete(mintCalls.keys().next().value!);
+                mintCalls.set(id, calls + 1);
+                return deps.mint(...ask);
+            };
+            const reply = await withAiUsageContext({ searchId: id }, async () => {
+                // The first look's answer is stored under these exact photos, so this reads it back for free.
+                const { output } = await deps.grade(photos, abort.signal);
+                if (!offersMintCheck(firstLook(id, output, photos))) throw new PhotoGradeInputError("This card doesn't need a closer look.");
+                return step({ req, user, id, photos, output, run, signal: abort.signal });
+            });
+            res.json(reply);
+        } catch (error) {
+            if (abort.signal.aborted) return;
+            if (error instanceof PhotoGradeInputError) { res.status(400).json({ error: error.message }); return; }
+            if (refusedSpending(res, error)) return;
+            console.error("Mint check failed:", error instanceof Error ? error.message : error);
+            res.status(502).json({ error: "That didn't go through. Try again in a moment; your photos are still here." });
+        }
+    };
+    async function ownsGrade(user: ReturnType<typeof who>, id: string) {
+        if (!user.account) return true; // This installation has no accounts.
+        const saved = await deps.history.get(user.id, id).catch(() => undefined);
+        return saved ? couldBeMint(saved.result) || !!saved.result.mint : (await deps.training.read(id).catch(() => null))?.accountId === user.id;
+    }
+
+    router.post("/:id/looks", closerLook(async ({ photos, output, run, signal }) => ({ looks: await chooseLooks(run, photos, output, signal) })));
+    router.post("/:id/note", closerLook(async ({ req, photos, output, run, signal }) => {
+        const { about } = req.body as { about?: { id?: unknown; place?: unknown; side?: unknown; question?: unknown } | null };
+        const short = (value: unknown) => typeof value === "string" ? value.slice(0, 90) : "";
+        const look = about && typeof about.id === "string" && /^[a-z0-9-]{1,60}$/.test(about.id)
+            ? { id: about.id, place: short(about.place), side: about.side === "back" ? "back" : "front", question: short(about.question) || undefined } as MintLook : null;
+        return { looks: await readMintNote(run, photos, output, parseNote(req.body.note), look, signal) };
+    }));
+    router.post("/:id/final", closerLook(async ({ req, user, id, photos, output, run, signal }) => {
+        const sent = parseMintCheck(req.body, photos, output), answer = await takeFinalLook(run, photos, sent, signal);
+        const first = { ...firstLook(id, output, photos), noteAnswers: photos.notes ? cleanNoteAnswers((output as { noteAnswers?: unknown }).noteAnswers) : [] };
+        const shown = mintResult(first, answer, photos, sent), { images, roles } = finalPhotos(photos, sent), kept = await deps.training.read(id).catch(() => null);
+        const result: PhotoGradeResult = { ...shown, reused: false, savedForTraining: kept?.accountId === user.id, savedToGrades: false,
+            costUsd: user.admin ? await deps.cost(id).catch(() => null) : null, allowance: null };
+        // Every photo someone takes to grade a card is kept, these too, as their own record beside the first look's.
+        try {
+            await deps.training.save({ id: randomUUID(), closerLookOf: id, accountId: user.id, model: GRADE_MODEL, images, roles, output: { ...answer as object, answers: sent.progress.answers, notes: sent.progress.notes },
+                summary: { status: shown.status, psa: shown.psa, cgc: shown.cgc, condition: shown.condition, card: shown.card } });
+        } catch { console.error("A closer look could not be saved for training."); }
+        if (user.account) {
+            try { await deps.history.update(user.id, id, result); result.savedToGrades = true; }
+            catch { console.error("Could not update a personal grade."); }
+        }
+        void auditGrade(() => gradeRow(user.id, result, photos.notes ?? null, images, answer));
+        return result;
+    }));
+
     return router;
+}
+
+/** What the first photos show: both grades held to an 8, with what the card is in and where it sits in each photo. */
+function firstLook(id: string, output: unknown, photos: CardPhotos) {
+    const result = photoGradeResult(id, output, photos.roles);
+    return result.status === "graded" ? { ...capGrade(result, FIRST_LOOK_TOP), ...pageFacts(output) } : result;
+}
+
+/** Answers a request the AI budget or its safety checks refused. False when the error was something else. */
+function refusedSpending(res: Response, error: unknown): boolean {
+    const spending = aiSpendingFailure(error);
+    if (!spending) return false;
+    console.error("Photo grade refused:", spending.code, spending.message);
+    const budget = spending.code === "AI_BUDGET";
+    res.status(budget ? 402 : 503).json({ code: spending.code, error: budget ? spending.message
+        : "Grading is unavailable right now. Try again in a few minutes; you weren't charged." });
+    return true;
 }

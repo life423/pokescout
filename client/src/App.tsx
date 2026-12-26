@@ -81,11 +81,13 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
     });
     /** Opens a page as a step Back can undo. `value` and the rest are what Check value should look up; `flip` is a search for Flip to run. */
     function openPage(next: View, { value, card, printing, target }: ValueStart = {}, flip?: string) {
+        // The start screen is already one step behind a card typed there.
+        if (next === "value" && next === view && !value && entryState().lookedUp) { window.history.back(); return; }
         const url = new URL(window.location.href), leavesFlip = next === "flip" && next === view && url.searchParams.has("q"), leavesRecent = next === "history" && next === view && Boolean(entryState().past?.stepped);
         for (const name of ["view", "q", "card"]) url.searchParams.delete(name);
         if (flip) { url.searchParams.set("view", "flip"); url.searchParams.set("q", flip); }
         // A card opened from Check value's own start screen is a step too, so Back returns to that screen.
-        if (next !== view || leavesFlip || leavesRecent || value && value !== valueSearch.value) pushEntry(url, { view: next, value, card, printing, target, movers: undefined, past: undefined, gradeView: undefined });
+        if (next !== view || leavesFlip || leavesRecent || value && value !== valueSearch.value) pushEntry(url, { view: next, value, card, printing, target, movers: undefined, past: undefined, gradeView: undefined, gradeArchive: undefined, lookedUp: undefined });
         else if (value !== valueSearch.value) window.history.replaceState({ ...entryState(), value, card, printing, target }, "", url);
         if (next === "value" && next === view && !value) setValueStart(count => count + 1);
         if (leavesFlip) setFlipStart(count => count + 1);
@@ -95,7 +97,7 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
     }
     /** Opens one past search or grade from Find's start screen, one step from it, so Back returns there. */
     function openRecent(entry: HistoryEntry) {
-        pushEntry(window.location.pathname, { view: "history", past: { open: entry, stepped: true, from: "find" }, value: undefined, card: undefined, printing: undefined, target: undefined, movers: undefined, gradeView: undefined });
+        pushEntry(window.location.pathname, { view: "history", past: { open: entry, stepped: true, from: "find" }, value: undefined, card: undefined, printing: undefined, target: undefined, movers: undefined, gradeView: undefined, gradeArchive: undefined, lookedUp: undefined });
         setView("history");
         window.scrollTo({ top: 0 });
     }

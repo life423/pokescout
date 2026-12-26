@@ -5,6 +5,7 @@ import { EmptyPhoto } from "../common/EmptyPhoto.tsx";
 import { useStockPhoto } from "../common/StockPhoto.tsx";
 import { GradePhoto } from "../collection/GradePhoto.tsx";
 import { useNearScreen } from "../common/useNearScreen.ts";
+import { ArchivedTag } from "../put-away/usePutAway.tsx";
 import { loadPicture } from "./load.ts";
 import { KINDS, rowText, timeText } from "./words.ts";
 import styles from "./History.module.css";
@@ -29,11 +30,11 @@ export function KindTag({ kind, long = false }: { kind: HistoryKind; long?: bool
     return <span className={styles.kind} data-kind={kind}><svg viewBox="0 0 24 24" aria-hidden="true">{PAGE_ICONS[KINDS[kind].icon]}</svg>{long ? KINDS[kind].long : KINDS[kind].short}</span>;
 }
 /** One past search or grade in a list. */
-export function EntryRow({ entry, current = false, onOpen }: { entry: HistoryEntry; current?: boolean; onOpen: () => void }) {
+export function EntryRow({ entry, current = false, archived = false, onOpen }: { entry: HistoryEntry; current?: boolean; /** Says so, among ones that aren't. */ archived?: boolean; onOpen: () => void }) {
     const { figure, note, line } = rowText(entry);
     return <button type="button" className={styles.row} data-kind={entry.kind} data-entry={entry.id} aria-current={current || undefined} onClick={onOpen}>
         <EntryPhoto entry={entry} className={styles.thumb} />
-        <span className={styles.what}><KindTag kind={entry.kind} /><strong>{entry.name}</strong><span>{line}</span></span>
-        <span className={styles.result}><strong>{figure}</strong><span>{note}</span><time dateTime={entry.at}>{timeText(entry.at)}</time></span>
+        <span className={styles.what}><span className={styles.tags}><KindTag kind={entry.kind} />{archived && <ArchivedTag />}</span><strong>{entry.name}</strong><span>{line}</span></span>
+        <span className={styles.result} data-covered><strong>{figure}</strong><span>{note}</span><time dateTime={entry.at}>{timeText(entry.at)}</time></span>
     </button>;
 }

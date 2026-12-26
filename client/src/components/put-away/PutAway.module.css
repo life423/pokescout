@@ -1,0 +1,54 @@
+/* Archiving and deleting cards in a list. A touch screen slides the card aside; a mouse gets the same two choices on top of it. */
+.swipe { position: relative; list-style: none; }
+.front { position: relative; z-index: 1; touch-action: pan-y pinch-zoom; transition: transform 260ms var(--ease-out); }
+.swipe[data-moving] .front { transition: none; }
+/* A menu opened from a card lies over the cards after it. */
+.swipe:has([aria-expanded="true"]) { z-index: 3; }
+.actions { position: absolute; inset: 0 0 0 auto; width: 172px; opacity: 0; transition: opacity 160ms; }
+.pair { display: flex; gap: var(--space-2); height: 100%; }
+.pair button { flex: 1; display: grid; place-content: center; justify-items: center; gap: 6px; min-width: 0; padding: 0; border: 1px solid var(--border-control); border-radius: var(--radius-card); background: var(--surface-hover); color: var(--text); font: inherit; font-size: .8125rem; font-weight: 650; cursor: pointer; }
+.pair button[data-danger] { border-color: var(--error); background: color-mix(in oklab, var(--error) 24%, var(--surface-panel)); color: var(--error-text); }
+.pair svg, .archived svg, .tag svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.pair button:focus-visible, .archived:focus-visible, .message button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.swipe:is([data-open], [data-moving], :has([data-put-buttons] :focus-visible)) .actions { opacity: 1; }
+.swipe:is([data-open], :has([data-put-buttons] :focus-visible)) .front { transform: translateX(-180px); }
+
+@media (hover: hover) and (pointer: fine) {
+    .swipe .front { transform: none !important; }
+    .actions { z-index: 2; inset: 50% var(--put-right, 12px) auto auto; width: auto; translate: 0 -50%; pointer-events: none; }
+    .pair button { position: relative; flex: none; width: 44px; height: 44px; border-radius: 12px; background: var(--surface); }
+    .pair button[data-danger] { border-color: var(--border-control); background: var(--surface); }
+    .pair button:hover { background: var(--surface-raised); }
+    .pair button[data-danger]:hover { border-color: var(--error); }
+    .pair button span { position: absolute; bottom: calc(100% + 6px); padding: 4px 10px; border-radius: 8px; background: var(--text); color: var(--bg); white-space: nowrap; opacity: 0; pointer-events: none; }
+    .pair button:is(:hover, :focus-visible) span { opacity: 1; }
+    .swipe:is(:hover, :has(:focus-visible)) .actions { opacity: 1; pointer-events: auto; }
+    .swipe:is(:hover, :has(:focus-visible)):has([data-put-buttons]) [data-covered] { visibility: hidden; }
+}
+
+/* On a phone the button sits at the far end, or on its own line where the title leaves no room. */
+.title { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-3); flex-wrap: wrap; min-height: 44px; }
+.archived { display: inline-flex; align-items: center; gap: var(--space-2); min-height: 44px; padding: 0 14px; border: 1px solid var(--border-control); border-radius: var(--radius-pill); background: var(--surface-panel); color: var(--text); font: inherit; font-size: var(--text-sm); font-weight: 650; white-space: nowrap; cursor: pointer; transition: background-color 300ms, border-color 300ms; }
+.archived b { display: grid; place-items: center; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 11px; background: var(--surface-hover); font-size: .8125rem; font-weight: 750; font-variant-numeric: tabular-nums; transition: background-color 300ms; }
+/* Green says it's done, as on Grade's photo steps. It lasts two seconds. */
+.archived[data-lit] { border-color: var(--chosen); background: var(--chosen-fill); animation: landed 320ms var(--ease-out); }
+.archived[data-lit] b { background: var(--chosen); color: var(--bg); }
+@keyframes landed { 40% { scale: 1.08; } }
+@media (hover: hover) { .archived:not([data-lit]):hover { background: var(--surface-hover); } }
+@media (min-width: 40.0625rem) { .title { justify-content: flex-start; gap: var(--space-4); } }
+@media (max-width: 23.4rem) { .title { column-gap: var(--space-2); } .archived { gap: 6px; padding: 0 10px; font-size: .8125rem; } .archived svg { width: 18px; height: 18px; } }
+.tag { display: inline-flex; align-items: center; gap: 4px; color: var(--text-soft); font-size: var(--text-xs); font-weight: 650; }
+.tag svg { width: 14px; height: 14px; stroke-width: 2; }
+
+.ghost { position: fixed !important; z-index: 40; margin: 0; transform-origin: 0 0; transition: none; border-radius: var(--radius-card); background: var(--surface-panel); box-shadow: 0 16px 40px var(--scrim); pointer-events: none; }
+
+/* Over the phone's bar; under the list on anything wider. */
+.messages { position: fixed; z-index: 28; left: var(--space-4); right: var(--space-4); bottom: calc(86px + env(safe-area-inset-bottom)); pointer-events: none; }
+.message { display: flex; align-items: center; gap: 2px; min-height: 56px; padding: 6px 6px 6px var(--space-4); border: 1px solid var(--border-control); border-radius: 16px; background: var(--surface-hover); box-shadow: 0 16px 40px var(--scrim); color: var(--text); font-size: var(--text-sm); font-weight: 600; pointer-events: auto; animation: rise 260ms var(--ease-out); }
+.message p { flex: 1; display: -webkit-box; overflow: hidden; min-width: 0; margin: 0; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
+.message button { flex: none; min-height: 44px; padding: 0 10px; border: 0; border-radius: 10px; background: none; color: var(--link); font: inherit; font-weight: 700; cursor: pointer; }
+@media (hover: hover) { .message button:hover { background: var(--surface-raised); } }
+@keyframes rise { from { opacity: 0; translate: 0 16px; } }
+@media (min-width: 40.0625rem) { .messages { left: max(var(--space-4), var(--page-left)); right: auto; bottom: 32px; width: min(460px, calc(100vw - 32px)); } }
+@media (prefers-reduced-motion: reduce) { .front, .actions, .archived, .archived b { transition: none; } .message, .archived[data-lit] { animation: none; } }
+@media (forced-colors: active) { .archived[data-lit] { outline: 2px solid Highlight; } }

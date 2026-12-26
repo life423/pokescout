@@ -2,10 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { buildBundle, canFinishEarly, captureReducer, initialCapture, readyToSend, resumeCapture, stepIndex, type CaptureAction, type CaptureState } from "../../shared/scanner/capture-session.ts";
 import { validateCaptureBundle } from "../../shared/scanner/capture-bundle.ts";
-import { LAMP_PLAN } from "../../shared/scanner/capture-plan.ts";
+import { lookStep } from "../../client/src/components/grade/mint/look-step.ts";
+import { LAMP_LOOKS } from "../../shared/mint-check.ts";
 import { shot } from "./fixtures.ts";
 
 const run = (state: CaptureState, ...actions: CaptureAction[]) => actions.reduce(captureReducer, state);
+const LAMP_PLAN = LAMP_LOOKS.map(lookStep);
 const AT = "2026-12-20T22:00:00.000Z";
 
 test("stationary duplicate is refused before a second face can become ready, in either order", () => {

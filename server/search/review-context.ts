@@ -154,7 +154,7 @@ export async function readReviewContext(searchId: string, listingId: string): Pr
     return { criteria: saved.criteria, review: normalizeSavedCondition(saved.criteria, saved.review), ...(saved.photoEvidence && { photoEvidence: saved.photoEvidence }) };
 }
 
-/** Apply today's consistency safeguards and the seller's "Heavily played" or "Damaged" to retained photo findings
+/** Apply today's consistency safeguards and the seller's "Heavily played" or "Damaged" (or a mix such as "MP/HP") to retained photo findings
  * without buying a new reading or allowing an old condition filter to remain eligible. */
 export function normalizeSavedCondition(criteria: CardSearchRequest, review: ListingReview): ListingReview {
     const parsed = parseCardSearch(criteria);

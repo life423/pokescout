@@ -16,7 +16,7 @@ import styles from "./GuidedCapture.module.css";
  * what there is. Checks run on the phone and only ever advise. Hands back a CaptureBundle and
  * makes no network calls.
  */
-export function GuidedCapture({ holder = "none", holo = false, startAt, shots, grade, steps, onSend, onCancel }: {
+export function GuidedCapture({ holder = "none", holo = false, startAt, shots, grade, steps, onSend, onCancel, onSkip }: {
     holder?: Holder; holo?: boolean;
     /** Open the camera at this step instead of the holder question (the Grade page's photo guide). */
     startAt?: ShotKind;
@@ -26,6 +26,8 @@ export function GuidedCapture({ holder = "none", holo = false, startAt, shots, g
     /** Walk only these steps and hand the photos straight back: the page shows them, so there is no review here. */
     steps?: readonly CaptureStep[];
     onSend: (bundle: CaptureBundle) => void; onCancel: (shots: CaptureState["shots"]) => void;
+    /** With `steps`: every one of them was skipped. */
+    onSkip?: () => void;
 }) {
     const [state, dispatch] = useReducer(captureReducer, undefined, () => startAt
         ? resumeCapture({ holder, holo, startAt, shots, at: new Date().toISOString(), reviewAfterFaces: !!grade, replace: grade?.replace, steps }) : initialCapture(holder, holo));
@@ -35,7 +37,7 @@ export function GuidedCapture({ holder = "none", holo = false, startAt, shots, g
     const dialog = useRef<HTMLDivElement>(null);
     const finished = !!steps && state.screen === "review";
     const handBack = useRef(onCancel);
-    handBack.current = onCancel;
+    handBack.current = shots => onSkip && !Object.keys(shots).length ? onSkip() : onCancel(shots);
     useEffect(() => { if (finished) handBack.current(state.shots); }, [finished, state.shots]);
 
     // Escape and the close button: from a step, back (keeping every photo); from setup or review, close.

@@ -81,13 +81,19 @@ export function agreesWithSeller(label: string | null | undefined, condition: st
 }
 
 type Graded = { condition: ConditionClass | null; grade: number | null; cgcGrade?: number | null; summary: string };
-/** Best first, so a mixed title such as "HP/DMG" or "MP/HP" counts as the better of its words. */
-const BETTER_CLAIM = /\b(?:near[ -]?mint|nm|mint|excellent|lightly[ -]played|lp|moderately[ -]played|mp)\b/i;
+/** A mixed title counts as the better of its words: "HP/DMG" as heavily played, "MP/HP" as moderately played. Any better word sets no limit. */
+const BETTER_CLAIM = /\b(?:near[ -]?mint|nm|mint|excellent|lightly[ -]played|lp)\b/i, MODERATE_CLAIM = /\b(?:moderately[ -]played|mp)\b/i;
+/** The highest PSA and CGC grades the photo rules allow a copy in each condition. */
+const CEILING_GRADES = { "moderately-played": [5, 5.5], "heavily-played": [4, 4.5], damaged: [3, 3] } as const;
+type SellerCeiling = keyof typeof CEILING_GRADES;
+const WORST_FIRST: (ConditionClass | null)[] = ["damaged", "heavily-played", "moderately-played"];
 const NO_CLAIM = /\b(?:not|no|non|isn'?t|never)\s+(?:quite\s+)?(?:near[ -]?mint|nm|mint|lp|mp)\b/gi;
-/** The worst class a seller's own words leave open: "Heavily played" or "Damaged", from the condition field or the title. */
-export function sellerCeiling(title: string, label?: string | null): "heavily-played" | "damaged" | null {
+/** The best class left open by a seller who says "Heavily played" or "Damaged", in the condition field or the title. */
+export function sellerCeiling(title: string, label?: string | null): SellerCeiling | null {
     const field = label ?? "", texts = [field, title].filter(text => heavyPlayWord(text) || listedAsDamaged(text));
-    if (!texts.length || texts.some(text => BETTER_CLAIM.test(text.replace(NO_CLAIM, "")))) return null;
+    const claims = texts.map(text => text.replace(NO_CLAIM, ""));
+    if (!texts.length || claims.some(text => BETTER_CLAIM.test(text))) return null;
+    if (claims.some(text => MODERATE_CLAIM.test(text))) return "moderately-played";
     return texts.some(text => heavyPlayWord(text)) ? "heavily-played" : "damaged";
 }
 
@@ -123,12 +129,11 @@ export function agreeingNotes<T extends Graded & { findings: { detail: string }[
 export function withinSellerCeiling<T extends Graded>(assessment: T, title: string, label?: string | null): T {
     const ceiling = assessment.condition && assessment.grade !== null ? sellerCeiling(title, label) : null;
     if (!ceiling) return assessment;
-    // The highest grades the photo rules allow a heavily played and a creased card.
-    const [psa, cgc] = ceiling === "damaged" ? [3, 3] : [4, 4.5];
-    const lower = ceiling === "damaged" || assessment.condition !== "damaged" ? ceiling : "damaged";
+    const [psa, cgc] = CEILING_GRADES[ceiling], shown = WORST_FIRST.indexOf(assessment.condition);
+    const lower = shown >= 0 && shown < WORST_FIRST.indexOf(ceiling) ? assessment.condition : ceiling;
     const cgcGrade = typeof assessment.cgcGrade === "number" ? Math.min(assessment.cgcGrade, cgc) : assessment.cgcGrade;
     if (lower === assessment.condition && assessment.grade! <= psa && cgcGrade === assessment.cgcGrade) return assessment;
-    const reason = `The seller calls it ${ceiling.replace("-", " ")}, so it isn’t shown as better than that.`;
+    const reason = `The seller calls it ${ceiling.replace("-", " ")}${ceiling === "moderately-played" ? " at best" : ""}, so it isn’t shown as better than that.`;
     return { ...assessment, condition: lower, grade: Math.min(assessment.grade!, psa), ...(cgcGrade !== undefined && { cgcGrade }),
         summary: assessment.summary.includes(reason) ? assessment.summary : `${assessment.summary} ${reason}`.trim() };
 }
