@@ -1,3 +1,5 @@
+import { isModernSet } from "../../shared/sets.ts";
+import { downside, priceForWorth, type Kind } from "./likely-worth.ts";
 import { rankRaw, type RawOffer, type SaleBand } from "./raw-rank.ts";
 import { titleCondition } from "../value/condition.ts";
 import { trackMarket } from "../value/market-calibration.ts";
@@ -297,6 +299,28 @@ function overpricedLeader(first: Candidate, pool: Candidate[], criteria: Require
     return (clean.length ? clean : fair).sort(byPrice(worth))[0] ?? closer;
 }
 
+const forWorth = (row: Candidate, modern: boolean) => {
+    const held = row.review.conditionAssessment!, photos = inPhotos(row);
+    return priceForWorth(centsOf(row), photos.grade!, held === photos || held.condition === "mint" || held.condition === photos.condition && held.grade === photos.grade ? null : held.condition as Kind, modern);
+};
+export const mostOf = (row: Candidate) => { const held = row.review.conditionAssessment!, photos = inPhotos(row);
+    return held === photos || held.condition === "mint" || held.condition === photos.condition && held.grade === photos.grade ? null : held.condition as Kind; };
+function closeCalls(sorted: Candidate[], modern: boolean): Candidate[] {
+    const out: Candidate[] = [], left = [...sorted], scores = sorted.map(row => forWorth(row, modern)), nm = Number((globalThis as any).NM) || scores[Math.floor((scores.length - 1) / 2)]!;
+    while (left.length) {
+        const line = forWorth(left[0]!, modern) * 1.12, risk = (row: Candidate) => downside(centsOf(row), nm, inPhotos(row).grade!, mostOf(row), modern);
+        const next = left.filter(row => forWorth(row, modern) <= line).sort((a, b) => risk(a) - risk(b) || centsOf(a) - centsOf(b))[0]!;
+        out.push(next); left.splice(left.indexOf(next), 1);
+    }
+    return out;
+}
+/** The strongly graded copies, the best deal for their likely worth first. */
+export function byWorth(pool: Candidate[], criteria: Required<CardSearchRequest>): Candidate[] {
+    return criteria.grader !== "raw" ? [] : pool.filter(row => row.review.strongGrade && gradeOf(row) >= 4 && !row.review.backBorderRisk && conditionOrder[row.review.conditionAssessment!.condition!] >= conditionOrder["moderately-played"] &&
+        (row.details.seller?.feedbackPercentage ?? 0) >= MIN_SELLER_FEEDBACK && !row.review.conditionAssessment!.findings.some(f => f.severity === "major"))
+        .sort((a, b) => forWorth(a, isModernSet(criteria.set)) - forWorth(b, isModernSet(criteria.set)) || centsOf(a) - centsOf(b) || a.details.id.localeCompare(b.details.id));
+}
+
 /** The best buy among the clean copies, lightly played or better, and the best among the worn ones, moderately played: both are good
  * ways to buy the card, so the five hold both. A worn copy is one only while it costs less than every clean one.
  * Shining Gyarados 65/64, December 26: a near mint copy and a worn one at half its price were both worth showing. */
@@ -520,6 +544,10 @@ export function recommendations(value: unknown, candidates: Candidate[], criteri
         }));
         remaining.sort((a, b) => a.beatenBy - b.beatenBy || byQuality(a.row, b.row));
         for (const { row } of remaining) place(row);
+    }
+    if (process.env.LW) {
+        const deal = process.env.LWTIE ? closeCalls(byWorth(candidates, criteria), isModernSet(criteria.set)) : byWorth(candidates, criteria);
+        if (deal.length) ordered.splice(0, ordered.length, ...[...deal, ...candidates.filter(row => !deal.includes(row)).sort((a, b) => forWorth(a, isModernSet(criteria.set)) - forWorth(b, isModernSet(criteria.set)))].slice(0, count).map(pickOf));
     }
     // The first pick stays first. A best buy that is missing takes the last place another copy holds.
     const kept = bestOfBothKinds(candidates.find(row => row.details.id === ordered[0]!.listingId)!, candidates, criteria);
