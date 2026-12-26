@@ -281,10 +281,12 @@ export function catalogQueries(card: CardQuery): CardQuery[] {
     if (!set && words.length) {
         const cleaned = words.join(" ");
         if (cleaned.toLowerCase() !== name.toLowerCase()) tries.push({ name: cleaned, number, set: null });
+        // Its form stays with the name: a "Charizard VMAX" is never an ordinary Charizard. An "EX" may be the set's ("Rayquaza EX Dragon").
+        const shortest = Math.max(1, words.findIndex(word => /^(?:gx|v|vmax|vstar)$/i.test(word)) + 1);
         // Short names first: most card names are one or two words, and the rest is the set.
-        for (let split = 1; split < words.length && tries.length < 4; split++)
+        for (let split = shortest; split < words.length && tries.length < 4; split++)
             tries.push({ name: words.slice(0, split).join(" "), number, set: words.slice(split).join(" ") });
-        if (words.length > 1 && tries.length < 4) tries.push({ name: words[0]!, number, set: null });
+        if (words.length > shortest && tries.length < 4) tries.push({ name: words.slice(0, shortest).join(" "), number, set: null });
     }
     const seen = new Set<string>();
     return tries.filter(query => { const key = JSON.stringify([query.name.toLowerCase(), query.number, query.set?.toLowerCase() ?? null]); if (seen.has(key)) return false; seen.add(key); return true; }).slice(0, 4);
@@ -580,7 +582,9 @@ export async function printingOptions(card: CardQuery, signal?: AbortSignal, res
         }
         const undated = numberedPromo(card) ? { ...card, name: card.name.replace(NOISE, " ").replace(/\s+/g, " ").trim() || card.name } : card;
         for (const query of catalogQueries(undated)) {
-            const found = await resolve({ name: query.name, ...(query.number && { number: query.number }), ...(query.set && { set: query.set }) }, signal);
+            const found = await resolve({ name: query.name, ...(query.number && { number: query.number }), ...(query.set && { set: query.set }),
+                // With its set and full number typed, "Umbreon 17/17" doesn't need the "Star".
+                ...(query.set && query.number?.includes("/") && { formOptional: true }) }, signal);
             // The catalog matches loosely: every word asked for ("charizard ex" in "151") must be in the card's name or set.
             const candidates = (found?.candidates ?? []).filter(choice => setNames(`${choice.name} ${choice.set}`, `${query.name.replace(NOISE, " ")} ${query.set ?? ""}`));
             if (candidates.length) return await options(candidates);

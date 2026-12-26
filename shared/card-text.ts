@@ -14,6 +14,11 @@ export const CARD_NICKNAMES: readonly { nickname: string; card: string }[] = [
     { nickname: "lugia alt art", card: "Lugia V 186/195 Silver Tempest" },
     { nickname: "giratina alt art", card: "Giratina V 186/196 Lost Origin" },
     { nickname: "sylveon alt art", card: "Sylveon VMAX 212/203 Evolving Skies" },
+    { nickname: "bubble mew", card: "Mew ex 232/091 Paldean Fates" },
+    { nickname: "van gogh pikachu", card: "Pikachu with Grey Felt Hat 085" },
+    { nickname: "pikachu van gogh", card: "Pikachu with Grey Felt Hat 085" },
+    { nickname: "latias latios alt art", card: "Latias & Latios GX 170/181 Team Up" },
+    { nickname: "latias and latios alt art", card: "Latias & Latios GX 170/181 Team Up" },
 ];
 // Short words that stand for longer ones.
 const WORDS: readonly [RegExp, string][] = [
@@ -38,6 +43,9 @@ const letters = (text: string) => text.normalize("NFKD").replace(/[̀-ͯ]/g, "")
 const SPECIES = POKEMON_NAMES.filter(name => !/\s/.test(name)).map(name => ({ name, key: letters(name) })).filter(item => item.key.length >= 4);
 const KNOWN = new Set(SPECIES.map(item => item.key));
 export const DASHED_CARD_FORM = /[-\u2010-\u2015](?:ex|gx|vmax|vstar|v|break|legend|lv\.?x)\b/i;
+
+const ANY_SPECIES = new Map(POKEMON_NAMES.map(name => [letters(name), name]));
+const GOLD_STAR = /\bgold[\s-]*stars?\b|\s*[★☆⭐]/i;
 
 /** Edit distance with swaps of neighbors (Damerau), stopping early past `limit`. */
 export function editDistance(a: string, b: string, limit = 3): number {
@@ -99,6 +107,14 @@ export function tidyCardText(input: string): TidiedCardText {
         notes.push(`Read “${word}” as ${fixed}.`);
         return fixed;
     });
+    // Collectors say "gold star"; the catalogs file the card as "Umbreon Star". Left as typed, the words were dropped and an ordinary card came back.
+    const star = GOLD_STAR.exec(text)?.[0].trim(), typed = star && text.match(/[\p{L}'’.-]+/gu)?.find(word => ANY_SPECIES.has(letters(word)));
+    if (typed) {
+        const pokemon = ANY_SPECIES.get(letters(typed))!;
+        text = text.replace(GOLD_STAR, " ").replace(/\s+/g, " ").trim();
+        if (!text.toLowerCase().includes(`${typed.toLowerCase()} star`)) text = text.replace(typed, `${pokemon} Star`);
+        notes.push(`Read “${star}” as ${pokemon} Star.`);
+    }
     return { text, notes };
 }
 

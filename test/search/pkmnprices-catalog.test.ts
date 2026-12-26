@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { pkmnCatalogImage, resolvePkmnPricesCatalog } from "../../server/search/catalog/pkmnprices-catalog.ts";
+import { namesCatalogCard, pkmnCatalogImage, resolvePkmnPricesCatalog } from "../../server/search/catalog/pkmnprices-catalog.ts";
 import { askDayObservation, summarizeAsks, type AskSummary } from "../../server/value/ask-day.ts";
 import { pricedPrinting } from "../../server/search/catalog/priced-printing.ts";
 import { parseCardSearch } from "../../server/search/card-search.ts";
@@ -302,4 +302,26 @@ test("an EX or GX left off or hyphenated still finds the one card with that set 
     const porygon = shelf([]);
     await resolvePkmnPricesCatalog({ name: "Porygon-Z", number: "6/100", set: "Stormfront" }, undefined, porygon);
     assert.deepEqual(porygon.names, ["Porygon-Z"]);
+});
+
+test("a one-digit lettered number is looked up again the way the catalog writes it", async () => {
+    const espeon = card({ name: "Espeon", number: "H09", total_set_number: "H32", set: { id: 1, name: "Aquapolis" } });
+    const f = fixture({ detail: { ...espeon, prices: [{ variant: "Holofoil", market_price: 12 }] }, set: { ...set, name: "Aquapolis" } }), asked: (string | null)[] = [];
+    const get = async (path: string) => {
+        const number = new URL(path, "https://api.pkmnprices.com/v1").searchParams.get("number");
+        if (!path.startsWith("/cards?")) return f.get(path);
+        asked.push(number);
+        return page(number === "H09" ? [espeon] : []);
+    };
+    const result = await resolvePkmnPricesCatalog({ name: "Espeon", number: "H9/H32", set: "Aquapolis" }, undefined, { get });
+    assert.equal(result?.candidates[0]?.number, "H09/H32");
+    assert.deepEqual(asked, ["H9", "H09"]);
+});
+
+test("a gold star is found without its Delta Species label, and without the Star when its set and full number are typed", () => {
+    assert.ok(namesCatalogCard("Charizard Star (Delta Species)", { name: "Charizard Star" }));
+    assert.ok(namesCatalogCard("Charizard Star (Delta Species)", { name: "Charizard", number: "100/101", set: "Dragon Frontiers", formOptional: true }));
+    assert.ok(namesCatalogCard("Umbreon Star", { name: "Umbreon", number: "17/17", set: "POP Series 5", formOptional: true }));
+    assert.ok(!namesCatalogCard("Umbreon Star", { name: "Umbreon", set: "POP Series 5", formOptional: true }));
+    assert.ok(!namesCatalogCard("Gardevoir ex (Delta Species)", { name: "Gardevoir ex" }));
 });

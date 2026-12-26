@@ -827,3 +827,9 @@ test("a set's own EX is not taken for the card's, and a real ex is never looked 
     assert.deepEqual(await search(typed, typed), { asked: [typed], found: 1, shown: typed });
     assert.deepEqual(await search("Jirachi EX Unknown Set", ""), { asked: ["Jirachi EX Unknown Set"], found: 0, shown: "Jirachi EX Unknown Set" });
 });
+
+test("the last name tried keeps the card's form", () => {
+    assert.equal(catalogQueries({ name: "Charizard VMAX shiny gold" }).at(-1)!.name, "Charizard VMAX");
+    assert.ok(!catalogQueries({ name: "Charizard VMAX shiny" }).some(query => query.name === "Charizard"));
+    assert.ok(catalogQueries({ name: "Rayquaza EX Dragon" }).some(query => query.name === "Rayquaza" && query.set === "EX Dragon"));
+});
