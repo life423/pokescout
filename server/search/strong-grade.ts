@@ -217,7 +217,7 @@ const FOIL_PHOTOS = 2;
 function frontUrls(review: ListingReview, field: "number" | "finish", photos: readonly number[]): string[] {
     const cited = review.observations.filter(item => item.source === "photo" && item.field === field).map(item => item.photoIndex);
     const fronts = review.conditionAssessment?.findings.filter(item => item.area === "front").flatMap(item => item.photoIndices) ?? [];
-    return [...new Set([photos[0], ...cited, ...fronts])].flatMap(index => review.photos.find(photo => photo.index === index)?.url ?? []);
+    return [...new Set([photos[0], ...cited, ...fronts].flatMap(index => review.photos.find(photo => photo.index === index)?.url ?? []))];
 }
 /** Whether the number printed on a copy is the searched card's. The full check reads the photos together with the seller's title
  * and can repeat a wrong number from it: an ordinary Jolteon 20/64 sold as the holo 4/64 became the best deal. The strong grader
@@ -280,8 +280,11 @@ export function createStrongGrader(overrides: Partial<typeof live> = {}, everyPh
             const wanted = saved.criteria.number ?? saved.review.resolvedCriteria?.number;
             const otherHp = async (hps: number[], number: string) => {
                 const card = await deps.printing(saved.criteria.name, number, signal).catch(() => { signal.throwIfAborted(); return undefined; });
-                const others = card?.hp ? hps.filter(hp => hp !== card.hp) : [];
-                return others.length * 2 <= hps.length ? null : { read: others[0]!, printed: card!.hp!, sure: others.length > 1 || titleHp(saved.review.listingSnapshot?.title ?? "") === others[0] };
+                const others = card?.hp ? hps.filter(hp => hp !== card.hp) : [], said = titleHp(saved.review.listingSnapshot?.title ?? "");
+                if (others.length * 2 <= hps.length) return null;
+                // Two readings that differ from each other prove nothing.
+                const proven = others.find((hp, i) => hp === said || others.indexOf(hp) !== i);
+                return { read: proven ?? others[0]!, printed: card!.hp!, sure: proven !== undefined };
             };
             if (wanted && normalizeCardNumber(wanted)?.number != null) {
                 const plain = (number: string) => promoNumber(number, saved.criteria.set ?? saved.review.resolvedCriteria?.set ?? "");
@@ -298,7 +301,7 @@ export function createStrongGrader(overrides: Partial<typeof live> = {}, everyPh
                 }
                 if (printed || !numbers.length) console.info("strong-grade-number", { searchId, listingId, wanted, numbers, enlarged, printed, agrees });
                 // The number looks right only in an enlarged photo, which can be a guess. Another HP than the card's says it is another card, when
-                // the title or a second photo has it too. A single reading of it leaves the copy unproven.
+                // the title or a second photo has the same. A single reading of it leaves the copy unproven.
                 const strange = agrees && !numbers.length && hps.length ? await otherHp(hps, wanted) : null;
                 if (strange) {
                     console.info("strong-grade-hp", { searchId, listingId, wanted, ...strange });
@@ -307,8 +310,11 @@ export function createStrongGrader(overrides: Partial<typeof live> = {}, everyPh
                 }
                 // The catalog's one finish or set stood in for what the photos or the seller say. That holds only with a number read without the title.
                 const assumed = saved.review.observations.some(item => item.supersededByCatalog) ||
-                    saved.review.resolvedIdentity?.some(item => item.field === "set" && item.source === "catalog" && item.sellerCorrections.length > 0) || blurredFoot(saved.review);
+                    saved.review.resolvedIdentity?.some(item => item.field === "set" && item.source === "catalog" && item.sellerCorrections.length > 0);
                 if (assumed && !numbers.length && !enlarged?.length) return ungraded("number-unread");
+                // Beside a blurred symbol, a bare 58 isn't the 58/102 the title names either.
+                const whole = (number: string) => normalizeCardNumber(wanted)?.total == null || normalizeCardNumber(number)?.total != null;
+                if (blurredFoot(saved.review) && ![...numbers, ...enlarged ?? []].some(whole)) return ungraded("number-unread");
                 if (!agrees && printed) return await deps.save(searchId, saved.criteria, anotherCard(saved.review, "number", printed, `The number printed on this card is ${printed}.`));
             }
             // The same card is often sold as a holo and as a reverse holo, or as an ordinary card and a reverse holo, and the full check can mix them up.

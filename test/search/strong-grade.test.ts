@@ -281,9 +281,9 @@ test("the listing's first photo is asked for the mark too when the notes name on
 
 test("a copy with another HP than the searched card is another card, though its blurred number was guessed right", async () => {
     // Mewtwo 10/102, December 26: a 2016 reprint with 130 HP led an auction search. All three looks "read" 10/102 from a blur.
-    const run = async (title: string, read: Record<string, number | null>, { number = null as string | null, hp = 60, blurred = false, enlarged = "58/102" as string | null } = {}) => {
+    const run = async (title: string, read: Record<string, number | null>, { number = null as string | null, hp = 60, blurred = false, corner = "corner.jpg", enlarged = "58/102" as string | null } = {}) => {
         const base = checked(), feet = ["expansion-symbol", "copyright-line"];
-        const listed = { ...base, listingSnapshot: { ...base.listingSnapshot, title }, photos: [...base.photos, { index: 3, url: "corner.jpg" }], reviewedPhotoCount: 3,
+        const listed = { ...base, listingSnapshot: { ...base.listingSnapshot, title }, photos: [...base.photos, { index: 3, url: corner }], reviewedPhotoCount: 3,
             observations: [{ field: "number", value: "58/102", source: "photo", photoIndex: 3, evidence: "58/102", relation: "supports" }],
             ...(blurred && { printingAssessment: { ...base.printingAssessment, observations: [...(base.printingAssessment?.observations ?? []).filter(item => !feet.includes(item.feature)), ...feet.map(feature => ({ feature, value: "unreadable", photoIndices: [1], evidence: "Too blurred." }))] } }) } as unknown as ListingReview;
         const result = await createStrongGrader({ read: async () => ({ criteria: criteria(), review: listed }), save: async (_id, _criteria, value) => value,
@@ -295,6 +295,9 @@ test("a copy with another HP than the searched card is another card, though its 
     assert.equal(await run("Pikachu 58/102 Base Set 130 HP", { "front.jpg": 130 }), "The card in the photo has 130 HP, and this card has 60.");
     assert.equal(await run("Pikachu 58/102 Base Set HP 130", { "front.jpg": 130 }), "The card in the photo has 130 HP, and this card has 60.");
     assert.equal(await run("Pikachu 58/102 Base Set", { "front.jpg": 130 }), null, "one reading alone leaves it unproven");
+    assert.equal(await run("Pikachu 58/102 Base Set", { "front.jpg": 120, "corner.jpg": 130 }, { enlarged: null }), null, "two readings that differ prove nothing");
+    assert.equal(await run("Pikachu 58/102 Base Set", { "front.jpg": 130, "corner.jpg": 130 }, { enlarged: null }), "The card in the photo has 130 HP, and this card has 60.");
+    assert.equal(await run("Pikachu 58/102 Base Set", { "front.jpg": 130, "corner.jpg": 130 }, { enlarged: null, corner: "front.jpg" }), null, "the same photo listed twice is one reading");
     assert.equal(await run("Pikachu 58/102 Base Set 130 HP", { "front.jpg": 60 }), "kept", "a careless title says nothing against the card");
     assert.equal(await run("Pikachu 58/102 Base Set 130 HP", {}), "kept");
     assert.equal(await run("Pikachu 58/102 Base Set 130 HP", { "front.jpg": 130 }, { hp: 0 }), "kept", "the catalog has no HP for it");
@@ -302,6 +305,7 @@ test("a copy with another HP than the searched card is another card, though its 
     // Terapagos ex 170/142, December 26: a gold copy with other artwork, blurred, passed on its title's number.
     assert.equal(await run("Pikachu 58/102 Base Set", {}, { blurred: true, enlarged: null }), null);
     assert.equal(await run("Pikachu 58/102 Base Set", {}, { blurred: true }), "kept", "enlarged, the number can be read");
+    assert.equal(await run("Pikachu 58/102 Base Set", {}, { blurred: true, enlarged: "58" }), null, "a bare 58 can be another card's");
     assert.equal(await run("Pikachu 58/102 Base Set", {}, { enlarged: null }), "kept", "only the number is hidden");
 });
 
