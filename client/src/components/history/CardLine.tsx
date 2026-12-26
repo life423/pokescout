@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { listingsShown, type HistoryEntry, type PastSearch } from "../../../../shared/history.ts";
 import { targetLabel } from "../../../../shared/market-value.ts";
 import { CONDITION_NAMES } from "../../../../shared/photo-grade.ts";
+import { PHOTO_GRADES_SHOWN } from "../../../../shared/photo-grades.ts";
 import { PAGE_ICONS } from "../../page-icons.tsx";
 import { StatusIcon } from "../common/StatusIcon.tsx";
 import { ConditionReport } from "../find/ConditionReport.tsx";
@@ -94,7 +95,7 @@ function Deals({ entry, search: { criteria, copies }, actions, onLeft }: { entry
         {deals.left.length > 0 && <Section title={dealCount(deals.left.length)} note={deals.read ? "checked just now" : `from ${at}`}>
             {deals.best && <Best {...deals.left[0]!} />}
             {rows.length > 0 && <ul className={styles.rows}>{rows.map(({ copy, change }) => <li key={copy.itemId}><Opens>
-                <summary><CopyPhoto url={copy.imageUrl} /><span><b>{nameOf(copy)}</b>{!copy.slab && copy.psa !== null && <small>PSA {copy.psa}, our photo grade</small>}{change !== 0 && <small data-moved>{changeText(change)}</small>}</span><strong>{price(copy.totalCents)}</strong><Down /></summary>
+                <summary><CopyPhoto url={copy.imageUrl} /><span><b>{nameOf(copy)}</b>{PHOTO_GRADES_SHOWN && !copy.slab && copy.psa !== null && <small>PSA {copy.psa}, our photo grade</small>}{change !== 0 && <small data-moved>{changeText(change)}</small>}</span><strong>{price(copy.totalCents)}</strong><Down /></summary>
                 {open => <div>{open && <Evidence copy={copy} />}<p>{copy.title}</p><p>With shipping, before tax.</p><EbayLink quiet url={copy.url} label={`View on eBay: ${nameOf(copy)}, ${price(copy.totalCents)}`} /></div>}</Opens></li>)}</ul>}
         </Section>}
     </>;
@@ -110,7 +111,7 @@ const CopyPhoto = ({ url }: { url: string | null }) => url ? <img src={url} alt=
 
 const hasEvidence = ({ photos, notes }: Copy) => Boolean(photos?.length || notes);
 /** The seller's photos and what our check found in them, as the search showed them. */
-function Evidence({ copy: { title, photos = [], notes } }: { copy: Copy }) {
+function Evidence({ copy: { title, condition, photos = [], notes } }: { copy: Copy }) {
     const [view, setView] = useState("all"), [asked, setAsked] = useState<{ url: string; requestId: number } | null>(null);
     const urls = photos.map(({ url }) => url), area = notes?.areas.find(row => row.area === view && row.photos.length);
     const gallery = useRef<HTMLDivElement>(null);
@@ -120,7 +121,7 @@ function Evidence({ copy: { title, photos = [], notes } }: { copy: Copy }) {
             views={[{ key: "all", label: "All", urls }, ...area ? [{ key: area.area, label: area.area[0]!.toUpperCase() + area.area.slice(1), urls: area.photos.map(place => urls[place]!) }] : []]} /></div>}
         {notes && <div>
             {notes.warning && <p className={styles.warning}><StatusIcon tone="warning" />{notes.warning}</p>}
-            {notes.summary && <ConditionReport summary={notes.summary} areas={notes.areas} shown={view} onShow={({ area, photos: [first] }) => {
+            {notes.summary && <ConditionReport condition={condition} summary={notes.summary} areas={notes.areas} shown={view} onShow={({ area, photos: [first] }) => {
                 if (first === undefined) return;
                 setView(area); setAsked(last => ({ url: urls[first]!, requestId: (last?.requestId ?? 0) + 1 }));
                 gallery.current?.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
@@ -133,7 +134,7 @@ function Best({ copy, change }: DealsNow["left"][number]) {
     return <div className={styles.best}>
         <span className={styles.badge}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8l4.500 4L12 5l4.500 7L21 8l-2 11H5L3 8Z" /></svg>Best pick</span>
         <CopyPhoto url={copy.imageUrl} />
-        <div><b>{nameOf(copy)}</b>{!copy.slab && copy.psa !== null && <span className={styles.grades} aria-label="Our photo grade"><i>PSA {copy.psa}</i>{copy.cgc !== null && <i>CGC {copy.cgc}</i>}</span>}
+        <div><b>{nameOf(copy)}</b>{PHOTO_GRADES_SHOWN && !copy.slab && copy.psa !== null && <span className={styles.grades} aria-label="Our photo grade"><i>PSA {copy.psa}</i>{copy.cgc !== null && <i>CGC {copy.cgc}</i>}</span>}
             <strong>{price(copy.totalCents)}</strong><small>with shipping, before tax</small>{change !== 0 && <small data-moved>{changeText(change)}</small>}</div>
         <a href={copy.url} target="_blank" rel="noopener noreferrer" aria-label={`View on eBay: best pick, ${price(copy.totalCents)}`}>View on eBay</a>
         {hasEvidence(copy) && <Opens className={styles.evidence}><summary><span>Photos and condition</span><Down /></summary>{open => open && <Evidence copy={copy} />}</Opens>}

@@ -1,6 +1,7 @@
 /* My grades: a compact list on phones, a table from 760px of space. Holo foil tokens only. */
 .page { container-type: inline-size; display: grid; gap: var(--space-4); }
-.head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-3); }
+.head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: var(--space-3); }
+.head > div { flex: 1 1 9rem; }
 .title { margin: 0; font-size: var(--text-xl); line-height: 1.1; font-weight: 800; }
 @container (min-width: 960px) { .title { font-size: var(--text-hero); } }
 .back { display: inline-flex; align-items: center; gap: var(--space-2); min-height: 44px; margin: -10px 0 0 -6px; padding: 0 var(--space-3) 0 0; border: 0; background: none; color: var(--link); font-weight: 650; cursor: pointer; }
@@ -62,10 +63,26 @@
     .slot .psa { visibility: visible !important; }
 }
 
+/* Without the PSA and CGC numbers. */
+.card[data-plain] :is(.name, .metaSmall, .metaWide) { overflow-wrap: anywhere; white-space: normal; }
+.main { display: contents; }
+/* The condition sits beside the card's name, or under it when the text is large. */
+.card[data-plain] .main { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-1) var(--space-2); min-width: 0; }
+.card[data-plain] .open { flex: 1 1 4rem; }
+.card[data-plain] .rename { flex: 1 1 100%; }
+.card[data-plain] .row { grid-template-columns: 44px minmax(0, 1fr) 44px; column-gap: var(--space-2); }
+.state { width: min-content; min-width: 4.5rem; color: var(--grade); font-size: var(--text-sm); font-weight: 750; line-height: 1.2; text-align: right; }
+@container (min-width: 760px) {
+    .card[data-plain] :is(.row, .thead) { grid-template-columns: 44px minmax(0, 3fr) minmax(0, 2fr) 120px 44px; column-gap: var(--space-3); }
+    .card[data-plain] .thead span { text-align: left; }
+    .card[data-plain] .main { display: contents; }
+    .state { display: none; }
+}
+
 .rename { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-width: 0; grid-column: 2 / -2; }
 .rename input { flex: 1 1 160px; min-width: 0; min-height: 44px; padding: 0 var(--space-3); border: 1px solid var(--border-control); border-radius: 10px; background: var(--surface); }
 .fieldError { flex-basis: 100%; color: var(--error-text); font-size: var(--text-xs); }
-.row:has(.rename) :is(.psa, .cgc, .cell) { display: none; }
+.row:has(.rename) :is(.psa, .state, .cgc, .cell) { display: none; }
 
 .menuWrap { position: relative; }
 .more { display: grid; place-items: center; width: 44px; height: 44px; border: 0; border-radius: 10px; background: transparent; color: var(--text-soft); cursor: pointer; }

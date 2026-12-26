@@ -4,6 +4,7 @@
 // said changes a grade by itself: one final look at every photo, answer and note decides.
 
 import type { PhotoGradeResult } from "./photo-grade.ts";
+import { PHOTO_GRADES_SHOWN } from "./photo-grades.ts";
 
 /** Of 204 cards with a known grade, all 74 mint ones we graded came out at 8 or better, and none of our 7s was mint. */
 export const COULD_BE_MINT_FROM = 8;
@@ -59,7 +60,7 @@ export function backCorners(box: { x: number; y: number; width: number; height: 
 /** The two photos that can earn a 10, asked for last and only when nothing else stood in the way of one. */
 export const LAMP_LOOKS: readonly MintLook[] = (["left", "right"] as const).map((side, index) => ({
     id: `lamp-${side}`, side: "front", at: { x: .5, y: .5 }, zoom: 1, place: `Lamp on the ${side}`, frame: "card", lamp: true,
-    how: index ? "The same photo with the light from the other side." : "Low light shows hairlines that flat light hides. Only a 10 needs it.",
+    how: index ? "The same photo with the light from the other side." : "Low light shows hairlines that flat light hides."  + (PHOTO_GRADES_SHOWN ? " Only a 10 needs it." : ""),
     take: index ? "Leave the card where it is and move the lamp to the right." : "Put one lamp low on the left and turn off the others." }));
 
 /** The most an AI may add for one card, and for one note. The first is room for an unusual card, not a target. */

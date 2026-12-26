@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { chromium } from "playwright-core";
 import { fixtureServer } from "./fixture-server.mjs";
+import { PHOTO_GRADES_SHOWN } from "../../shared/photo-grades.ts";
 
 test("Find filters fit without sideways scrolling and keep the selections reachable", async t => {
     const server = await fixtureServer(t);
@@ -552,11 +553,10 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
             const margin = x => page.screenshot({ clip: { x, y, width: 220, height: 8 }, animations: "disabled" });
             assert.ok((await margin(4)).equals(await margin(width - 240)), "a result painted a stripe in the left margin");
         }
-        await page.getByText("Our photo grade", { exact: true }).first().waitFor({ timeout: 3000 });
-        await page.getByText("PSA 5", { exact: true }).first().waitFor({ timeout: 3000 });
-        await page.getByText("CGC 5.5", { exact: true }).first().waitFor({ timeout: 3000 });
+        if (PHOTO_GRADES_SHOWN) for (const text of ["Our photo grade", "PSA 5", "CGC 5.5"]) await page.getByText(text, { exact: true }).first().waitFor({ timeout: 3000 });
+        else assert.equal(await page.locator("main").getByText(/\b(?:PSA|CGC) ?\d|photo grade/i).count(), 0, "an ungraded copy shows its condition only");
         assert.equal(await page.getByText(/about a PSA/i).count(), 0);
-        const row = page.getByRole("button", { name: /^Copy 2:.*PSA 4.*CGC 4\.5/ });
+        const row = page.getByRole("button", { name: PHOTO_GRADES_SHOWN ? /^Copy 2:.*PSA 4.*CGC 4\.5/ : /^Copy 2:(?!.*(?:PSA|CGC))/ });
         await row.waitFor({ timeout: 3000 });
         const best = page.locator("main article[data-why]").first();
         assert.ok((await row.boundingBox()).y >= (await best.boundingBox()).y + (await best.boundingBox()).height - 1);
@@ -598,7 +598,7 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
         const chip = page.locator("form button[data-kind=condition]");
         await chip.click({ timeout: 3000 });
         const panel = page.locator("#search-option-panel");
-        await panel.getByText(/PSA 9–10/).waitFor({ timeout: 3000 });
+        await panel.getByText(PHOTO_GRADES_SHOWN ? /PSA 9–10/ : "Like new").waitFor({ timeout: 3000 });
         if (process.env.POKESCOUT_UI_AUDIT === "1") await panel.screenshot({ path: "output/raw-choices-" + width + ".png" });
         for (const name of ["Mint", "Near mint", "Mint or near mint", "Any but damaged"]) {
             const option = panel.getByRole("button", { name, exact: true });

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { bestCards, cardFlips } from "../../../../shared/calculators/market.ts";
 import type { HistoryEntry, PastSearch } from "../../../../shared/history.ts";
 import { conditionName } from "../../../../shared/photo-grade.ts";
+import { PHOTO_GRADES_SHOWN } from "../../../../shared/photo-grades.ts";
 import type { EntryState } from "../../back.ts";
 import type { SearchStart } from "../find/CardSearch.tsx";
 import { GradeReasons } from "../grade/PhotoGrader.tsx";
@@ -103,8 +104,8 @@ function Flip({ entry, search: { query, market }, expired, actions }: { entry: H
 function Grade({ entry, result, actions }: { entry: HistoryEntry; result: Extract<Opened, { kind: "grade" }>["result"]; actions: HistoryActions }) {
     const card = result.card?.name ? [result.card.name, result.card.set, result.card.number].filter(Boolean).join(" ") : null;
     return <>
-        <Checked at={entry.at} verb="Graded" action={card ? "Check its value" : "Grade a card"} onAction={() => card ? actions.value({ value: card }) : actions.grade()}>Not an official PSA or CGC grade.</Checked>
-        <Facts items={[["PSA", result.psa !== null && String(result.psa)], ["CGC", result.cgc !== null && String(result.cgc)], ["Condition", conditionName(result)]]} />
+        <Checked at={entry.at} verb="Graded" action={card ? "Check its value" : "Grade a card"} onAction={() => card ? actions.value({ value: card }) : actions.grade()}>{PHOTO_GRADES_SHOWN && "Not an official PSA or CGC grade."}</Checked>
+        <Facts items={[...PHOTO_GRADES_SHOWN ? [["PSA", result.psa !== null && String(result.psa)], ["CGC", result.cgc !== null && String(result.cgc)]] as [string, string | false][] : [], ["Condition", conditionName(result)]]} />
         <GradeReasons result={result} />
     </>;
 }

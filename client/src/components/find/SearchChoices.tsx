@@ -5,6 +5,7 @@ import { isVerifiedCatalogPhoto, editionsOf, isAppImage, isTwoEditionSet, type P
 import type { PhotoGap, PhotoStandIn } from "../../../../shared/catalog-photo-gap.ts";
 import { labelGrades, type RawConditionFilter } from "../../../../shared/card-search.ts";
 import { conditionNames, editionLabels, finishLabels, type ChoiceKind, type SearchInput } from "./search-fields.ts";
+import { PHOTO_GRADES_SHOWN } from "../../../../shared/photo-grades.ts";
 import type { SetPick } from "../../../../shared/card-sets.ts";
 import { ListingTypeSwitch, type ListingType } from "../auctions/ListingTypeSwitch";
 import { ChoiceCard, type Spot } from "./ChoiceCard";
@@ -17,7 +18,7 @@ import styles from "./SearchChoices.module.css";
 type Finish = keyof typeof finishLabels;
 const FINISHES = Object.keys(finishLabels) as Finish[];
 const finishNotes: Record<Finish, string> = { holo: "Shiny picture", "reverse-holo": "Shiny border", "non-holo": "No shine" };
-const WEAR: [RawConditionFilter, string][] = [["mint", "PSA 9–10 look"], ["near-mint", "PSA 7+ look"], ["lightly-played", "Small wear"], ["moderately-played", "Clear wear"], ["heavily-played", "Rough"], ["damaged", "Creased, torn"]];
+const WEAR: [RawConditionFilter, string][] = [["mint", PHOTO_GRADES_SHOWN ? "PSA 9–10 look" : "Like new"], ["near-mint", PHOTO_GRADES_SHOWN ? "PSA 7+ look" : "Tiny flaws"], ["lightly-played", "Small wear"], ["moderately-played", "Clear wear"], ["heavily-played", "Rough"], ["damaged", "Creased, torn"]];
 const AMOUNTS = ["50", "100", "200", "300", "500", "1000"];
 
 /** The picture's lower right edge, where a Shadowless card is bare. A 1st Edition Base Set scan shows the same edge. */

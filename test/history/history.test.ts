@@ -1,3 +1,4 @@
+import { PHOTO_GRADES_SHOWN } from "../../shared/photo-grades.ts";
 import "../fixtures/isolated-data.ts";
 import assert from "node:assert/strict";
 import { once } from "node:events";
@@ -246,10 +247,10 @@ test("the list joins searches and grades by date, filters, and belongs only to i
         assert.deepEqual(await kinds("?q=UMBREON%20evolving"), ["grade"]);
         assert.deepEqual(await kinds("?q=100%25"), []);
         assert.deepEqual(await kinds("?q=gengar%20near%20mint"), ["value"]);
-        assert.deepEqual(await kinds("?q=psa%209"), ["grade"]);
+        assert.deepEqual(await kinds(PHOTO_GRADES_SHOWN ? "?q=psa%209" : "?q=umbreon%20near%20mint"), ["grade"]);
         assert.deepEqual(await kinds("?q=psa%209&kind=flip"), []);
         const { cards } = (await app.call("/api/history/cards")).body;
-        assert.deepEqual(cards.map(({ kinds, name, set, states }: any) => [kinds[0], name, set, states]), [["value", "Gengar ex", "30th Celebration", ["Near mint"]], ["grade", "Umbreon VMAX", "Evolving Skies", ["PSA 9", "CGC 9.5"]], ["flip", "Delta Reign", "Delta Reign", []]]);
+        assert.deepEqual(cards.map(({ kinds, name, set, states }: any) => [kinds[0], name, set, states]), [["value", "Gengar ex", "30th Celebration", ["Near mint"]], ["grade", "Umbreon VMAX", "Evolving Skies", PHOTO_GRADES_SHOWN ? ["PSA 9", "CGC 9.5"] : ["Near mint"]], ["flip", "Delta Reign", "Delta Reign", []]]);
         assert.equal((await app.call("/api/history/" + uuid(1))).body.search.market.cards[0].listings.length, 2);
         assert.equal((await app.call("/api/history/nope")).status, 404);
         app.as("someone-else");

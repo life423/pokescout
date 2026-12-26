@@ -1,3 +1,4 @@
+import { PHOTO_GRADES_SHOWN } from "../../shared/photo-grades.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { cardLine, displayName, filterGrades, renameTitle, type SavedGrade } from "../../shared/collection/saved-grade.ts";
@@ -62,8 +63,8 @@ test("grade notes: chips add a line once, and grader answers are cleaned", () =>
 test("a search of grades reads their grade and condition too", () => {
     const grades = [grade("1", "", 8, "2026-12-20T10:00:00Z", { cgc: 8.5, condition: "NM", card: { name: "Charizard", number: "4/102", set: "Base Set" } }), grade("2", "", 6, "2026-12-21T10:00:00Z", { cgc: 6, condition: "LP", card: { name: "Charizard", number: "4/130", set: "Base Set 2" } })];
     const found = (query: string) => filterGrades(grades, query, "newest").map(({ id }) => id);
-    assert.deepEqual(found("charizard psa 8"), ["1"]);
-    assert.deepEqual(found("cgc 8.5 near mint"), ["1"]);
+    assert.deepEqual(found(PHOTO_GRADES_SHOWN ? "charizard psa 8" : "charizard near mint"), ["1"]);
+    assert.deepEqual(found(PHOTO_GRADES_SHOWN ? "cgc 8.5 near mint" : "near mint"), ["1"]);
     assert.deepEqual(found("lp"), ["2"]);
     assert.deepEqual(found("charizard base set"), ["1"], "Base Set isn't Base Set 2");
     assert.deepEqual(found("base set 2"), ["2"]);

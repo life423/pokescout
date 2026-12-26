@@ -1,3 +1,4 @@
+import { PHOTO_GRADES_SHOWN } from "../../shared/photo-grades.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createListingChat } from "../../server/search/listing-chat.ts";
@@ -23,10 +24,12 @@ const input = { listingId: details.id, searchId: "00000000-0000-4000-8000-000000
 test("listing chat answers only from trusted saved evidence with bounded photo citations", async () => {
     let calls = 0;
     const ask = createListingChat({ context: async () => ({ criteria, review: report }), details: async () => details,
-        read: async request => { calls++; const prompt = JSON.parse(request.prompt); assert.equal(prompt.analysis.condition.grade, 8);
+        read: async request => { calls++; const prompt = JSON.parse(request.prompt); assert.equal(prompt.analysis.condition.grade, PHOTO_GRADES_SHOWN ? 8 : undefined); assert.equal(prompt.analysis.condition.condition, "near-mint");
+            assert.equal(/Never give it a PSA grade/.test(request.instructions), !PHOTO_GRADES_SHOWN);
             assert.equal(prompt.analysis.condition.findings[0].photoIndices[0], 2); assert.equal(getAiUsageContext().listingId, details.id);
             assert.match(request.instructions, /not fresh visual inspection/); return { answer: "Minor whitening along the back edge lowers the photo estimate to 8.", photoIndices: [2] }; } });
     const result = await ask(input);
+    assert.equal(result.answer, PHOTO_GRADES_SHOWN ? "Minor whitening along the back edge lowers the photo estimate to 8." : "Minor whitening along the back edge lowers its condition.");
     assert.equal(calls, 1); assert.deepEqual(result.photoIndices, [2]); assert.equal(result.sourceFingerprint, report.sourceFingerprint);
     await assert.rejects(ask({ ...input, report: { grade: 10 } }), /Ask a question/);
     await assert.rejects(ask({ ...input, question: "x".repeat(1201) }), /Ask a question/);
@@ -43,7 +46,7 @@ test("graded follow-ups use the full saved label and edition line", async () => 
         review: { ...report, slabLabel, conditionAssessment: undefined } }), details: async () => details,
         read: async request => {
             assert.deepEqual(JSON.parse(request.prompt).analysis.slabLabel, slabLabel);
-            assert.match(request.instructions, /complete saved label transcription/);
+            assert.match(request.instructions, /complete saved label transcription/); assert.doesNotMatch(request.instructions, /Never give it a PSA grade/);
             return { answer: "The PSA label shows MINT 9.", photoIndices: [] };
         } });
     await ask({ ...input, question: "What does the label say?" });

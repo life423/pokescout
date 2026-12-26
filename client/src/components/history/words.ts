@@ -1,4 +1,5 @@
 import { listingsShown, type HistoryEntry, type HistoryKind } from "../../../../shared/history.ts";
+import { PHOTO_GRADES_SHOWN } from "../../../../shared/photo-grades.ts";
 
 /** What the page is called everywhere: its title, the menu, the top bar and the way back from an opened one. */
 export const HISTORY_NAME = "Recent cards";
@@ -44,7 +45,7 @@ export function rowText({ result, detail, at, also }: HistoryEntry, left?: Left,
         }
         case "flip": return result.bestProfitCents === null || !result.flips ? { figure: "0 flips", note: "", line: detail || "Nothing met your goals" }
             : { figure: `+${price(result.bestProfitCents)}`, note: "best flip", line: [detail, `${count(result.flips, "flip")} found`].filter(Boolean).join(" · ") };
-        case "grade": return { figure: `PSA ${result.psa ?? "–"}`, note: `CGC ${result.cgc ?? "–"}`, line: detail };
+        case "grade": return !PHOTO_GRADES_SHOWN ? { figure: result.condition ?? "Graded", note: "", line: detail } : { figure: `PSA ${result.psa ?? "–"}`, note: `CGC ${result.cgc ?? "–"}`, line: detail };
     }
 }
 /** The price a value check leads with, and whose it is. */

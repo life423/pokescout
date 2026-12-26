@@ -5,6 +5,7 @@ import { agreeingNotes, SELLER_CREASE, sellerDamageWarning, withinSellerCeiling,
 import { observe, type Observation } from "../db/observations.ts";
 import { finalistForecast, rememberPaidPage, type VerifiedPeer } from "../value/market-evidence.ts";
 import { droppedFinalists } from "../db/search-audit.ts";
+import { PHOTO_GRADES_SHOWN } from "../../shared/photo-grades.ts";
 import type { CardSearchRequest } from "../../shared/card-search.ts";
 import { photosShowNoStamp, type ListingReview } from "../../shared/listing-review.ts";
 import { conditionOrder, dealCriteriaKey, dealEvidenceKey, supportedReview, unresolvedRefreshReasons,
@@ -185,10 +186,12 @@ export function forListing(review: ListingReview, details: ListingDetails): List
     return held === seen ? review : { ...review, conditionAssessment: held, ...(capped !== seen && { photoAssessment: review.photoAssessment ?? seen }) };
 }
 const dollars = (value: number) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(value);
+const conditionText = (candidate: Candidate) => candidate.review.conditionAssessment!.condition!.replace(/-/g, " ");
 function qualityLabel(candidate: Candidate): string {
+    if (!PHOTO_GRADES_SHOWN) return conditionText(candidate);
     return `our photo grade ${rawGradeText(candidate)}, ${candidate.review.conditionAssessment!.condition!.replace(/-/g, " ")}`;
 }
-const gradeAndPrice = (candidate: Candidate, total: number) => `Our photo grade is ${rawGradeText(candidate)}, ${candidate.review.conditionAssessment!.condition!.replace(/-/g, " ")}, at ${dollars(total)} delivered.`;
+const gradeAndPrice = (candidate: Candidate, total: number) => !PHOTO_GRADES_SHOWN ? `Its condition is ${conditionText(candidate)}, at ${dollars(total)} delivered.` : `Our photo grade is ${rawGradeText(candidate)}, ${candidate.review.conditionAssessment!.condition!.replace(/-/g, " ")}, at ${dollars(total)} delivered.`;
 /** "PSA 8". Older saved checks gave one grade out of 10 for no company. Always said with "our photo grade": PSA never saw the card. */
 const rawGradeText = (candidate: Candidate) => { const { grade } = candidate.review.conditionAssessment!; return Object.hasOwn(candidate.review.conditionAssessment!, "cgcGrade") ? `PSA ${grade}` : `${grade}/10`; };
 const cgcGradeOf = (candidate: Candidate): number | null => {
@@ -372,17 +375,20 @@ function buyingAdvantage(candidate: Candidate, comparison: Candidate, findingInd
     const gradeTradeoff = cgc !== null && otherCgc !== null && cgc < otherCgc
         ? `, but lower for CGC (${cgc} versus ${otherCgc})` : "";
     const cgcTradeoff = grade < otherGrade ? `, but lower for PSA (${grade} versus ${otherGrade})` : "";
-    const quality = grade > otherGrade ? `Our photo grade is higher (${ours} versus ${theirs})${gradeTradeoff}`
+    const lessWearText = lessWear && (finding!.area === "centering" ? "Better supported centering" : `Less visible ${{ edges: "edge", corners: "corner", front: "front", back: "back", surface: "surface" }[finding!.area]} wear`);
+    const quality = !PHOTO_GRADES_SHOWN ? higherCondition ? `A better condition (${conditionText(candidate)} versus ${conditionText(comparison)})`
+        : grade > otherGrade || higherCgc ? "Cleaner in its photos" : lessWear ? lessWearText : grade === otherGrade && sameCondition ? `The same condition (${conditionText(candidate)})` : null
+        : grade > otherGrade ? `Our photo grade is higher (${ours} versus ${theirs})${gradeTradeoff}`
         : higherCgc ? `Our photo grade is higher (CGC ${cgc} versus CGC ${otherCgc})${cgcTradeoff}` : higherCondition
         ? `A better assessed condition (${condition.replace(/-/g, " ")} versus ${otherCondition!.replace(/-/g, " ")})`
-        : lessWear ? `${finding!.area === "centering" ? "Better supported centering" : `Less visible ${{ edges: "edge", corners: "corner", front: "front", back: "back", surface: "surface" }[finding!.area]} wear`} at the same photo grade (${ours})`
+        : lessWear ? `${lessWearText} at the same photo grade (${ours})`
         : grade === otherGrade && sameCondition ? `The same photo grade (${ours})` : null;
     const improvement = grade > otherGrade || higherCgc || higherCondition || lessWear;
     if (total > otherTotal && !improvement || total === otherTotal && !improvement && !(grade === otherGrade && sameCondition))
         throw new DealEvaluationError("The saved comparison did not explain a supported buying advantage.");
     const price = total === otherTotal ? `at the same ${dollars(total)} total as` : `for ${dollars(Math.abs(total - otherTotal))} ${total < otherTotal ? "less" : "more"} than`;
     return quality ? `${quality} ${price} ${reference}.` :
-        `${dollars(otherTotal - total)} less than ${reference}, with ${qualityLabel(candidate)} versus ${qualityLabel(comparison)}.`;
+        !PHOTO_GRADES_SHOWN && sameCondition ? `${dollars(otherTotal - total)} less than ${reference}.` : `${dollars(otherTotal - total)} less than ${reference}, with ${qualityLabel(candidate)} versus ${qualityLabel(comparison)}.`;
 }
 function usableConditionText(value: string | undefined): string | null {
     const detail = value?.trim().replace(/[.!?]+$/, "");

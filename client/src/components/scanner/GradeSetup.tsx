@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { PHOTO_GRADES_SHOWN } from "../../../../shared/photo-grades.ts";
 import type { ShotKind } from "../../../../shared/scanner/capture-plan.ts";
 import { PhotoGuide } from "./PhotoGuide.tsx";
 import { GradeNotes } from "./GradeNotes.tsx";
@@ -40,7 +41,7 @@ export function GradeSetup({ photos, camera, notes, onNotes, onStep, onStart, on
         <div className={styles.head}>
             <div>
                 <h1 className={styles.title}><span>Grade</span> a card</h1>
-                <p className={styles.lead}>Photograph your card for its PSA and CGC grades, its condition, what's holding it back, and what it's worth.</p>
+                <p className={styles.lead}>Photograph your card {PHOTO_GRADES_SHOWN ? "for its PSA and CGC grades, its condition" : "to see its condition"}, what's holding it back, and what it's worth.</p>
             </div>
             {myGrades}
         </div>

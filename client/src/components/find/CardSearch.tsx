@@ -49,6 +49,7 @@ import { editionOf, SearchListingCard as ListingCard, type ReviewState, type Rev
 import { explainPicks, type PickExplanation } from "./pick-explanation.ts";
 import { listingChatReady, selectedReference, interpretationText, photoCheckNote, checkCounts, cardTitle, splitTitle } from "./search-workflow";
 import { applyListingSnapshot, excludedReview, rankOffers, type PrintingGroup, type RecentSales, type ReviewEntry, type WorkflowStatus } from "../../../../shared/search-pipeline.ts";
+import { PHOTO_GRADES_SHOWN } from "../../../../shared/photo-grades.ts";
 import { usesGradedQueue } from "../../../../shared/graded-queue.ts";
 import { pendingSearch, rememberSearch, resumeLabel, SearchInterrupted, stopSearchRun, streamSearchRun, type SearchRunHandlers } from "./search-run.ts";
 import { type CardSearchRequest, type CardSearchResponse, type SearchListing } from "../../../../shared/card-search.ts";
@@ -1093,7 +1094,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
         <Drawer wide open={phone && openCard !== null} onClose={closeListing} title="Listing details">
             {phone && openCard && <ListingCard key={openCard.listing.id} {...openCard} framed onRefineSearch={field => { closeListing(); refineSearch(field); }} onClose={closeListing} />}
         </Drawer>
-        <details className={styles.searchCoverage}><summary>{graded ? "About graded cards" : "About our photo grades"}</summary>{graded ? <p>We read the grading company and grade from the same label, then check the card, set, number, edition and finish. We compare matching copies by price plus shipping. A certificate number is optional. Photos cannot prove authenticity.</p> : <p>Pokescout grades each card from the seller's photos. These are not PSA or CGC grades, and they don't authenticate the card, and hidden wear can affect the actual condition. Certified slab grades are shown separately. Recommended copies receive automatic identity and condition checks before the final deal comparison.</p>}</details>
+        <details className={styles.searchCoverage}><summary>{graded ? "About graded cards" : PHOTO_GRADES_SHOWN ? "About our photo grades" : "About our condition checks"}</summary>{graded ? <p>We read the grading company and grade from the same label, then check the card, set, number, edition and finish. We compare matching copies by price plus shipping. A certificate number is optional. Photos cannot prove authenticity.</p> : <p>{PHOTO_GRADES_SHOWN ? "Pokescout grades each card from the seller's photos. These are not PSA or CGC grades, and they don't" : "Pokescout checks each card's condition from the seller's photos. That doesn't"} authenticate the card, and hidden wear can affect the actual condition. Certified slab grades are shown separately. Recommended copies receive automatic identity and condition checks before the final deal comparison.</p>}</details>
         <p className={styles.footnote}>Independent collector’s tool. Not affiliated with Pokémon or eBay. Searching never buys or bids on anything.</p>
     </section>;
 }

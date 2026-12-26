@@ -3,6 +3,7 @@
 // API behind it are Codex's (server/db); see docs/claude/my-grades.md.
 
 import { CONDITION_NAMES, type ConditionCode } from "../photo-grade.ts";
+import { PHOTO_GRADES_SHOWN } from "../photo-grades.ts";
 import { fitsSaved, readSaved, stateName, type SavedCard } from "../saved-words.ts";
 import type { NoteAnswer } from "../scanner/grade-notes.ts";
 
@@ -27,7 +28,7 @@ export interface SavedGrade {
 
 export const GRADE_SORTS = ["newest", "highest", "name"] as const;
 export type GradeSort = typeof GRADE_SORTS[number];
-export const SORT_LABELS: Record<GradeSort, string> = { newest: "Newest first", highest: "Highest grade", name: "Card name" };
+export const SORT_LABELS: Record<GradeSort, string> = { newest: "Newest first", highest: PHOTO_GRADES_SHOWN ? "Highest grade" : "Best condition", name: "Card name" };
 export const MAX_TITLE_LENGTH = 80;
 
 export function displayName(grade: SavedGrade): string {
@@ -37,9 +38,11 @@ export function cardLine(grade: SavedGrade): string {
     return [grade.card?.set, grade.card?.number].filter(Boolean).join(" · ");
 }
 
+/** A grade's condition as the page names it. */
+export const gradeCondition = ({ condition, conditionName }: Pick<SavedGrade, "condition" | "conditionName">) => conditionName ?? (condition ? CONDITION_NAMES[condition] : null);
 /** A grade as its search box knows it. */
 export const savedGrade = ({ title, card, psa, cgc, condition, conditionName, thumbnailUrl }: SavedGrade): SavedCard => ({ name: card?.name ?? "", ...(title && { title }), set: card?.set ?? "", more: card?.number ?? "", image: thumbnailUrl,
-    states: [psa !== null && `PSA ${psa}`, cgc !== null && `CGC ${cgc}`, stateName(conditionName ?? (condition ? CONDITION_NAMES[condition] : ""))].filter(state => typeof state === "string") });
+    states: [PHOTO_GRADES_SHOWN && psa !== null && `PSA ${psa}`, PHOTO_GRADES_SHOWN && cgc !== null && `CGC ${cgc}`, stateName(gradeCondition({ condition, conditionName }) ?? "")].filter(state => typeof state === "string") });
 
 /** Search by name, title, set, number, grade or condition, then sort. Ties keep the newest first. */
 export function filterGrades(grades: readonly SavedGrade[], query: string, sort: GradeSort): SavedGrade[] {

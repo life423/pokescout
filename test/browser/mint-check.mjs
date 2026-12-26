@@ -10,6 +10,7 @@ import test from "node:test";
 import { chromium } from "playwright-core";
 import { first, graded, look, mintApp, sees } from "../fixtures/mint-app.ts";
 import { fixtureServer } from "./fixture-server.mjs";
+import { PHOTO_GRADES_SHOWN } from "../../shared/photo-grades.ts";
 
 const { MINT_OUT: out, MINT_PHOTOS: photos, MINT_CARD: card = "blastoise" } = process.env;
 const SIZES = [[360, 740], [390, 844], [820, 1180], [1440, 900], [1920, 960], [2560, 1300]].filter(([width]) => process.env.MINT_WIDTH ? width === Number(process.env.MINT_WIDTH) : [390, 1440].includes(width));
@@ -126,7 +127,10 @@ async function walk(t, [width, height], name, setup, steps) {
         async pick(answer) { await button(answer).click(); await page.waitForTimeout(350); },
         async nothingElse() { await see("Anything else you've noticed?"); await button("Nothing to add").click(); },
         async type(text) { if (width < 1100) await button("Type what you see").click(); await page.getByRole("textbox").fill(text); },
-        async psa(value) { assert.equal(await page.locator("[data-grade-desk] strong").first().textContent(), String(value)); } };
+        async psa(value) {
+            assert.equal(await page.locator("[data-grade-desk] strong").first().textContent(), PHOTO_GRADES_SHOWN ? String(value) : value >= 9 ? "Mint" : value === 8 ? "Near Mint" : "Lightly Played");
+            if (!PHOTO_GRADES_SHOWN) assert.equal(await page.locator("[data-grade-desk]").getByText(/(?:PSA|CGC) ?\d|\ba (?:9|10)\b/).count(), 0, "no company's grade shows");
+        } };
     await steps(api);
     assert.deepEqual(errors, []);
 }
@@ -139,20 +143,23 @@ for (const size of SIZES) {
             await button("Check if it's mint").click(); await corners({ pictures: true }); await see(LINE); await shot("2-question"); await pick("No");
             await at("Lamp on the left"); await shot("3-lamp"); await skip(); await at("Lamp on the right"); await skip();
             await see("Anything else you've noticed?"); await shot("4-anything-else"); state.slow = 1200; await nothingElse();
-            await see("Taking the final look…"); await shot("5-final-look"); await see("It earned a 9"); await psa(9); await shot("6-nine", true); state.slow = 0;
+            await see("Taking the final look…"); await shot("5-final-look"); await see(PHOTO_GRADES_SHOWN ? "It earned a 9" : "It's mint"); await psa(9); await shot("6-nine", true); state.slow = 0;
             assert.ok(await page.locator("[data-grade-desk] p").getByText("Mint", { exact: true }).isVisible());
-            await button("Add the lamp photos").click(); await at("Lamp on the left"); await add("lamp-left"); await at("Lamp on the right"); await add("lamp-right");
-            await see("It's mint"); await psa(10); await shot("7-ten", true);
+            // The lamp photos only tell a 10 from a 9, so they aren't offered again while the numbers are hidden.
+            if (PHOTO_GRADES_SHOWN) {
+                await button("Add the lamp photos").click(); await at("Lamp on the left"); await add("lamp-left"); await at("Lamp on the right"); await add("lamp-right");
+                await see("It's mint"); await psa(10); await shot("7-ten", true);
+            } else assert.equal(await button("Add the lamp photos").count(), 0);
             assert.equal(await page.getByText("could be mint").count(), 0);
             // My grades holds one grade, the one it ended with, and Back returns to the full result.
             await button("View my grades").click(); await see("My grades"); await page.goBack(); await see("It's mint");
-            assert.equal(app.charges(), 1); assert.deepEqual(state.calls, ["grade", "looks", "final", "final"]);
+            assert.equal(app.charges(), 1); assert.deepEqual(state.calls, ["grade", "looks", "final", ...PHOTO_GRADES_SHOWN ? ["final"] : []]);
         }));
     test(`${size[0]}: a nick, a blurry photo, a note and a dropped connection`, t => walk(t, size, "nick", { answer: seen(), finals: [count => graded(9, 9.5, { closeLooks: sees(count, NICK) }), count => graded(6, 6.5, { closeLooks: sees(count, NICK) }, "White on the back corners.")] },
         async ({ page, state, phone, button, see, at, shot, grade, add, skip, corners, pick, type, nothingElse, psa }) => {
             await grade(); state.offline = true; await button("Check if it's mint").click(); await corners();
             await see("The questions didn't load"); await shot("1-questions-error"); await button("Try again").click(); await see(LINE);
-            await button("Stop, keep PSA 8").click(); await button("Keep checking").waitFor(); await shot("2-stopped", true); await button("Keep checking").click();
+            await button(PHOTO_GRADES_SHOWN ? "Stop, keep PSA 8" : "Stop, keep near mint").click(); await button("Keep checking").waitFor(); await shot("2-stopped", true); await button("Keep checking").click();
             await see(LINE); await pick("Not sure"); if (!phone) await shot("3-close-up"); await add("blurry"); await see("This one came out blurry"); await shot("4-blurry"); await button(phone ? "Take it again" : "Choose another photo").waitFor();
             if (phone) { await button("Take it again").click(); await page.locator("video").waitFor(); await button("Back").first().click(); } else await button("Back").first().click();
             if (!phone) await button("Back").first().click();
@@ -161,17 +168,17 @@ for (const size of SIZES) {
             await at("Take one in bright sun"); await shot("7-sun"); await add("sun");
             await at("Lamp on the left"); await skip(); await at("Lamp on the right"); await skip(); await see("Anything else you've noticed?"); state.offline = true; await nothingElse();
             await see("The final look didn't finish"); await shot("8-final-error"); await button("Try again").click();
-            await see("It stays at 8"); await psa(8); await shot("9-stays", true); assert.equal(await page.getByText("could be mint").count(), 0);
+            await see(PHOTO_GRADES_SHOWN ? "It stays at 8" : "It stays near mint"); await psa(8); await shot("9-stays", true); assert.equal(await page.getByText("could be mint").count(), 0);
         }));
     test(`${size[0]}: a skipped corner keeps the 8 until it is added, and worse wear lowers it`, t => walk(t, size, "skipped", { looks: [], answer: seen({ conditionAssessment: graded(8, 8.5).conditionAssessment }),
         finals: [count => graded(9, 9.5, { closeLooks: sees(count) }), count => graded(6, 6.5, { closeLooks: sees(count, NICK) }, "White on the back corners.")] },
         async ({ page, button, see, at, shot, grade, add, corners, nothingElse, psa }) => {
             await grade(); await button("Check if it's mint").click(); await corners({ skipped: CORNERS[2] }); await nothingElse();
-            await see("Your grade stays the same"); await psa(8); await shot("1-skipped", true);
+            await see(PHOTO_GRADES_SHOWN ? "Your grade stays the same" : "Its condition stays the same"); await psa(8); await shot("1-skipped", true);
             await button("Keep checking").click(); await at(CORNERS[2]); await add("bottom-right");
             await see("Not mint"); await psa(6); await shot("2-not-mint", true); assert.equal(await page.getByText("could be mint").count(), 0);
         }));
 }
 test("a graded card in its case gets no closer look and keeps an 8 at most", t => walk(t, [390, 844], "case", { answer: seen({ holder: "slab" }) }, async ({ page, grade, psa, shot }) => {
-    await grade(); await psa(8); await page.getByText(/an 8 is the most these photos can show/).waitFor(); await shot("1", true); assert.equal(await page.getByText("could be mint").count(), 0);
+    await grade(); await psa(8); await page.getByText(PHOTO_GRADES_SHOWN ? /an 8 is the most these photos can show/ : /near mint is the most these photos can show/).waitFor(); await shot("1", true); assert.equal(await page.getByText("could be mint").count(), 0);
 }));
