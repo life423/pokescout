@@ -6,6 +6,7 @@ import { fitsSaved, readSaved, savedEntry } from "../../shared/saved-words.ts";
 import { current, lines as joined } from "../../server/history/lines.ts";
 import { withAsked } from "../../server/history/record.ts";
 import { fixtureServer } from "./fixture-server.mjs";
+import { cutText } from "./cut-text.mjs";
 import { PHOTO_GRADES_SHOWN } from "../../shared/photo-grades.ts";
 const WHY = PHOTO_GRADES_SHOWN ? "Why this grade" : "Why this condition";
 
@@ -158,6 +159,7 @@ test("On a phone, every old search and grade opens as it was saved, and none of 
         assert.ok(await overflow() <= 0, `${name} scrolls sideways`);
         await page.evaluate(() => { document.documentElement.style.fontSize = "32px"; });
         assert.ok(await overflow() <= 0, `${name} scrolls sideways at the largest text`);
+        if (name === "Charizard") assert.deepEqual(await page.locator("section:visible").evaluateAll(cutText), [], "words are cut or split at the largest text");
         if (name === "Gengar") {
             await page.getByText(says, { exact: true }).click();
             await page.getByRole("rowheader", { name: "Lightly Played" }).waitFor();

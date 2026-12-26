@@ -1,5 +1,5 @@
 /* My grades: a compact list on phones, a table from 760px of space. Holo foil tokens only. */
-.page { container-type: inline-size; display: grid; gap: var(--space-4); }
+.page { container-type: inline-size; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
 .head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: var(--space-3); }
 .head > div { flex: 1 1 9rem; }
 .title { margin: 0; font-size: var(--text-xl); line-height: 1.1; font-weight: 800; }
@@ -13,7 +13,7 @@
 
 .tools { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--space-2); margin-bottom: var(--space-3); }
 .finder { flex: 1 1 20rem; min-width: 0; }
-.sort { min-height: 44px; padding: 0 var(--space-3); border: 1px solid var(--border-control); border-radius: 10px; background: var(--surface-panel); font-weight: 600; }
+.sort { max-width: 100%; min-height: 44px; padding: 0 var(--space-3); border: 1px solid var(--border-control); border-radius: 10px; background: var(--surface-panel); font-weight: 600; }
 .primary, .secondary, .danger, .primarySmall, .quiet { min-height: 44px; padding: 0 var(--space-4); border-radius: 10px; font-weight: 700; font-size: var(--text-sm); cursor: pointer; }
 .primary, .primarySmall { border: 0; background: var(--primary); color: var(--on-primary); }
 .primary { min-height: 52px; font-size: var(--text-md); }
@@ -64,16 +64,21 @@
 }
 
 /* Without the PSA and CGC numbers. */
-.card[data-plain] :is(.name, .metaSmall, .metaWide) { overflow-wrap: anywhere; white-space: normal; }
+.card[data-plain] :is(.name, .metaSmall, .metaWide) { overflow: visible; white-space: normal; line-height: 1.3; }
 .main { display: contents; }
 /* The condition sits beside the card's name, or under it when the text is large. */
-.card[data-plain] .main { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-1) var(--space-2); min-width: 0; }
-.card[data-plain] .open { flex: 1 1 4rem; }
+.card[data-plain] .main { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-1) var(--space-2); flex: 1 1 0; min-width: min-content; }
+.card[data-plain] .open { flex: 999 1 4rem; min-width: min-content; }
 .card[data-plain] .rename { flex: 1 1 100%; }
-.card[data-plain] .row { grid-template-columns: 44px minmax(0, 1fr) 44px; column-gap: var(--space-2); }
-.state { width: min-content; min-width: 4.5rem; color: var(--grade); font-size: var(--text-sm); font-weight: 750; line-height: 1.2; text-align: right; }
+/* No word is ever split: when the longest one needs the whole width, the picture and menu get lines of their own. */
+.card[data-plain] .row { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-2); }
+.card[data-plain] :is(.thumb, .check) { flex: none; }
+.card[data-plain] .menuWrap { margin-left: auto; }
+.state { flex: 1 0 min-content; min-width: 4.5rem; color: var(--grade); font-size: var(--text-sm); font-weight: 750; line-height: 1.2; text-align: right; }
 @container (min-width: 760px) {
-    .card[data-plain] :is(.row, .thead) { grid-template-columns: 44px minmax(0, 3fr) minmax(0, 2fr) 120px 44px; column-gap: var(--space-3); }
+    .card[data-plain] :is(.row, .thead) { grid-template-columns: 44px minmax(0, 3fr) minmax(0, 2fr) 120px 44px; gap: var(--space-3); }
+    .card[data-plain] .row { display: grid; }
+    .card[data-plain] .open { min-width: 0; }
     .card[data-plain] .thead span { text-align: left; }
     .card[data-plain] .main { display: contents; }
     .state { display: none; }
