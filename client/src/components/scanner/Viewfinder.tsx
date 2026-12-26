@@ -159,15 +159,15 @@ export function Viewfinder({ state, dispatch, camera, onRetryCamera, reference, 
     return <div className={styles.screen}>
         <header className={styles.top}>
             <button type="button" className={styles.round} onClick={onBack} aria-label={state.reviewed ? "Back to your photos" : "Back"}><BackIcon /></button>
-            <p className={styles.title} aria-live="polite">{step.title} · {index + 1} of {state.plan.length}</p>
+            <p className={styles.title} aria-live="polite">{step.title}{state.plan.length > 1 && ` · ${index + 1} of ${state.plan.length}`}</p>
             {canFinishEarly(state) ? <button type="button" className={styles.done} onClick={() => dispatch({ type: "finish" })}>Done</button> : <span className={styles.spacer} />}
         </header>
-        <ol className={styles.rail} aria-label="Progress">
+        {state.plan.length > 1 && <ol className={styles.rail} aria-label="Progress">
             {state.plan.map((item, at) => {
                 const status = state.shots[item.kind] ? "done" : state.skipped.includes(item.kind) ? "skipped" : at === index ? "current" : "todo";
                 return <li key={item.kind} data-status={status}><span className={styles.srOnly}>{item.shortLabel}: {status === "todo" ? "not yet" : status}</span></li>;
             })}
-        </ol>
+        </ol>}
         <div className={styles.viewfinder} ref={box} data-dragging={dragging || undefined}
             onDragOver={event => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)}
             onDrop={event => { event.preventDefault(); setDragging(false); void pick(imageFiles(event.dataTransfer.files)); }}>

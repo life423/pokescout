@@ -4,7 +4,7 @@ import { Router, type NextFunction, type Request, type Response } from "express"
 import sql from "mssql";
 import sharp from "sharp";
 import { renameTitle, type SavedGrade } from "../../shared/collection/saved-grade.ts";
-import type { PhotoGradeResult } from "../../shared/photo-grade.ts";
+import { conditionName, type PhotoGradeResult } from "../../shared/photo-grade.ts";
 import { dbSettings } from "../db/config.ts";
 import { startDatabase } from "../db/index.ts";
 import { getPool } from "../db/pool.ts";
@@ -17,7 +17,7 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 type Row = { id: string; gradedAt: string; title: string | null; notes: string | null; result: PhotoGradeResult; thumbnail?: string };
 const summary = ({ id, gradedAt, title, notes, result, thumbnail }: Row): SavedGrade => ({
     id, gradedAt, title, notes, card: result.card, psa: result.psa, cgc: result.cgc,
-    condition: result.condition, answers: result.noteAnswers ?? [],
+    condition: result.condition, conditionName: conditionName(result) || null, answers: result.noteAnswers ?? [],
     thumbnailUrl: thumbnail ? "/api/my-grades/" + id + "/thumbnail" : null,
 });
 
@@ -57,6 +57,13 @@ export function savedGrades(directory = path.join(DATA_DIR, "my-grades"), settin
             await (await query(owner)).input("id", sql.UniqueIdentifier, row.id).input("notes", sql.NVarChar(500), notes)
                 .input("result", sql.NVarChar(sql.MAX), JSON.stringify(row.result)).input("photo", sql.VarBinary(sql.MAX), photo)
                 .query("INSERT dbo.photo_grades_saved(owner_id,grade_id,graded_at,notes,result_json,thumbnail) VALUES(@owner,@id,SYSUTCDATETIME(),@notes,@result,@photo)");
+        },
+        /** A closer look changed a grade already saved. */
+        async update(owner: string, id: string, result: PhotoGradeResult) {
+            const kept = { ...result, costUsd: null, allowance: null, savedToGrades: true };
+            if (!settings) return update(owner, rows => rows.map(row => row.id === id ? { ...row, result: kept } : row));
+            await (await query(owner)).input("id", sql.UniqueIdentifier, id).input("result", sql.NVarChar(sql.MAX), JSON.stringify(kept))
+                .query("UPDATE dbo.photo_grades_saved SET result_json=@result WHERE owner_id=@owner AND grade_id=@id");
         },
         list: async (owner: string) => (await read(owner)).map(summary),
         get: async (owner: string, id: string) => (await read(owner, id))[0],

@@ -137,7 +137,7 @@ function Row({ grade, away, tagged, selecting, checked, menuOpen, renaming, busy
     onRename: (title: string | null) => void; onGradeAgain: () => void;
 }) {
     const name = displayName(grade), line = cardLine(grade);
-    const condition = grade.condition ? CONDITION_NAMES[grade.condition] : "–";
+    const condition = grade.conditionName ?? (grade.condition ? CONDITION_NAMES[grade.condition] : "–");
     const put = (to: "archived" | "deleted" | null) => { onMenu(false); away.act([item(grade)], to); }, archived = away.stateOf(grade) === "archived";
     return <SwipeRow item={item(grade)} away={away} disabled={selecting || renaming} className={styles.slot}><div className={styles.row} data-checked={checked || undefined}>
         {selecting ? <label className={styles.check}><input type="checkbox" checked={checked} onChange={onToggle} /><span className={styles.visuallyHidden}>Select {name}</span></label>

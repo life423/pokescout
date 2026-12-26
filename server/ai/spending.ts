@@ -38,7 +38,7 @@ export class SearchCostLimitError extends AiSearchAllowanceError {
 
 // Preparation and the resulting listing search share one ledger entry.
 // All ceilings are cumulative, including outstanding reservations.
-export type SearchSpendStage = "prepare" | "review" | "verify" | "best-deal" | "compare" | "chat" | "grade" | "value" | "titles";
+export type SearchSpendStage = "prepare" | "review" | "verify" | "best-deal" | "compare" | "chat" | "grade" | "mint" | "value" | "titles";
 export const STAGE_CEILINGS = {
     prepare: 0.01,
     review: 0.20,
@@ -49,6 +49,9 @@ export const STAGE_CEILINGS = {
     chat: 0.25,
     // One in-person photo grade (its own ledger entry): 2 to 3 cents in practice, but up to about 15 is set aside first.
     grade: 0.20,
+    // The closer look at a card that could be mint, all its calls together: about 5 cents in practice, but its last one
+    // reads up to two dozen photos and sets aside up to 30 cents first.
+    mint: 0.75,
     // Check value's one photo read of a card: a few hundredths of a cent in practice.
     value: 0.02,
     // Check value's reads of sold-listing titles a lookup: about two thousandths of a cent a title, each read once ever.
@@ -126,7 +129,7 @@ export function aiTier(): AiTier {
  * An explicitly configured Flex run keeps its usual fallback behavior. */
 export function requestTier(context: AiUsageContext, stage?: SearchSpendStage): AiTier {
     const tier = aiTier();
-    return tier === "fast" && (stage === "grade" || context.rawSearch && (stage === "review" || stage === "verify" || stage === "best-deal" || stage === "compare")) ? "standard" : tier;
+    return tier === "fast" && (stage === "grade" || stage === "mint" || context.rawSearch && (stage === "review" || stage === "verify" || stage === "best-deal" || stage === "compare")) ? "standard" : tier;
 }
 // "batch" is OpenAI's Batch API (overnight pre-grading): half the standard price.
 const TIER_PRICE: Record<string, number> = { flex: 0.5, batch: 0.5, priority: 2, fast: 2 };
@@ -464,7 +467,7 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now,
         },
         async reserve(body: unknown, context: AiUsageContext, stage?: SearchSpendStage, signal?: AbortSignal, countedInputTokens?: number | null, waitForHolds = true): Promise<AiReservation> {
             signal?.throwIfAborted();
-            const estimate = estimateRequestUsd(body, stage === "grade" ? requestTier(context, stage) : aiTier());
+            const estimate = estimateRequestUsd(body, stage === "grade" || stage === "mint" ? requestTier(context, stage) : aiTier());
             const deadline = Date.now() + (waitForHolds ? holdWaitMs : 0);
             let checkedDay: string | undefined;
             for (;;) {

@@ -17,7 +17,7 @@ export const SHOT_KINDS = [
     "lamp-left", "lamp-right",
 ] as const;
 export type ShotKind = typeof SHOT_KINDS[number];
-/** The front again, twice, with one lamp low at the side. Asked for only before a 10, never in the normal guide. */
+/** The front again, twice, with one lamp low at the side. Asked for only in the closer look, before a 10. */
 export const LAMP_KINDS = ["lamp-left", "lamp-right"] as const satisfies readonly ShotKind[];
 export const isLamp = (kind: string) => (LAMP_KINDS as readonly string[]).includes(kind);
 
@@ -71,12 +71,6 @@ export function capturePlan({ holder, holo }: PlanOptions): CaptureStep[] {
     if (holo) steps.push({ kind: "tilt", title: "Tilt", shortLabel: "Tilt", tip: "Tilt the card slowly toward a light until the shine crosses the picture.", guide: "card", required: false, autoCapture: false });
     return steps;
 }
-
-/** The two photos that can earn a 10. Neither takes itself: the lamp has to be in place first. */
-export const LAMP_PLAN: readonly CaptureStep[] = [
-    { kind: "lamp-left", title: "Lamp on the left", shortLabel: "Left lamp", tip: "Put one lamp low on the left and turn off other lights. Hold the phone straight above the card.", guide: "card", required: false, autoCapture: false },
-    { kind: "lamp-right", title: "Lamp on the right", shortLabel: "Right lamp", tip: "Keep the card where it is and move the lamp to the right.", guide: "card", required: false, autoCapture: false },
-];
 
 /** The first step with no photo and not skipped, or null when every step is settled. */
 export function nextStep(plan: readonly CaptureStep[], taken: ReadonlySet<ShotKind>, skipped: ReadonlySet<ShotKind>): CaptureStep | null {

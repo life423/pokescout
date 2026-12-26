@@ -1,6 +1,7 @@
 import type { ShippingZip } from "../../shared/shipping-zip.ts";
 import type { ListedCard } from "../../shared/movers/types.ts";
 import type { CardPrices, CardValue, ValueTarget, DailyPrice, DailyVolume } from "../../shared/market-value.ts";
+import type { MintLook, MintProgress } from "../../shared/mint-check.ts";
 import type { PhotoGradeResult, PhotoGradeAllowance, PhotoGradeCorrection } from "../../shared/photo-grade.ts";
 export type { PhotoGradeResult, PhotoGradeAllowance, PhotoGradeCorrection };
 import type { SniperJob, SniperMode, SniperQuote } from "../../shared/sniper.ts";
@@ -144,10 +145,16 @@ export async function fetchImage(url: string, signal?: AbortSignal): Promise<Blo
 }
 
 /** Grade one card from the user's own photos: a front, an optional back and close-ups. The photos are kept as training data. */
-export function gradeCardPhotos(photos: { front: string; back: string; notes?: string | null; closeUps?: string[];
-    capture?: import("../../shared/scanner/capture-bundle.ts").CaptureHint[] }, lamp: import("../../shared/photo-grade.ts").LampChoice, signal?: AbortSignal): Promise<PhotoGradeResult> {
-    return request("/api/photo-grade", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ photos, lamp }), signal, cache: "no-store" });
+export interface GradePhotos { front: string; back: string; notes?: string | null; closeUps?: string[]; capture?: import("../../shared/scanner/capture-bundle.ts").CaptureHint[] }
+export function gradeCardPhotos(photos: GradePhotos, signal?: AbortSignal): Promise<PhotoGradeResult> {
+    return request("/api/photo-grade", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ photos }), signal, cache: "no-store" });
 }
+/** The closer look at a card that could be mint. Every step sends the photos the grade came from, because the server keeps none in reach of this page. */
+const mintStep = <T>(id: string, step: string, body: object, signal?: AbortSignal) => request<T>(`/api/photo-grade/${encodeURIComponent(id)}/${step}`,
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal, cache: "no-store" });
+export const fetchMintLooks = (id: string, photos: GradePhotos, signal?: AbortSignal) => mintStep<{ looks: MintLook[] }>(id, "looks", { photos }, signal);
+export const sendMintNote = (id: string, photos: GradePhotos, note: string, about: MintLook | null, signal?: AbortSignal) => mintStep<{ looks: MintLook[] }>(id, "note", { photos, note, about }, signal);
+export const takeFinalMintLook = (id: string, photos: GradePhotos, looks: readonly MintLook[], progress: MintProgress, signal?: AbortSignal) => mintStep<PhotoGradeResult>(id, "final", { photos, looks, progress }, signal);
 export function fetchPhotoGradeAllowance(signal?: AbortSignal): Promise<PhotoGradeAllowance> {
     return request("/api/photo-grade/allowance", { signal, cache: "no-store" });
 }

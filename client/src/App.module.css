@@ -62,6 +62,8 @@
 /* Find a card widens once there is room for its summary rail; the other pages keep their own width. */
 @media (min-width: 73.75rem) { .shell:is([data-page="search"], [data-page="value"], [data-page="flip"], [data-page="movers"], [data-page="auctions"], [data-page="history"]) .main { max-width: 82.5rem; } }
 @media (min-width: 118.75rem) { .shell:is([data-page="search"], [data-page="value"], [data-page="flip"], [data-page="movers"], [data-page="auctions"], [data-page="history"]) .main { max-width: 117.5rem; padding-inline: 64px; } }
+/* A new grade is an inspection desk from edge to edge: both sides of the card large, its grade beside them. */
+@media (min-width: 1100px) and (min-aspect-ratio: 1 / 1) { .shell[data-page="grade"] .main:has([data-grade-desk]) { max-width: none; padding: var(--space-4) 1.5rem var(--space-7); } }
 /* Tablets: Recent cards, in words, beside the menu button. */
 .corner { display: flex; align-items: center; gap: var(--space-1); }
 .recent { min-height: var(--tap); padding: 0 10px; border: 0; border-radius: var(--radius-control); background: none; color: var(--quiet-action); font-size: var(--text-sm); font-weight: 500; white-space: nowrap; cursor: pointer; }

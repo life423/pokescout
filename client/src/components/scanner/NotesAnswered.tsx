@@ -16,10 +16,10 @@ export function NotesAnswered({ answers }: { answers: readonly NoteAnswer[] }) {
 }
 
 /** The end of every result: start fresh, or see every saved grade. */
-export function GradeResultActions({ onAgain, onMyGrades, saved = true }: { onAgain: () => void; onMyGrades: () => void; saved?: boolean }) {
+export function GradeResultActions({ onAgain, onMyGrades, saved = true, main = true }: { /** False while something else on the screen holds the one filled button. */ main?: boolean; onAgain: () => void; onMyGrades: () => void; saved?: boolean }) {
     return <div className={styles.resultActions}>
         <div className={styles.buttons}>
-            <button type="button" className={styles.primary} onClick={onAgain}>Grade another card</button>
+            <button type="button" className={main ? styles.primary : styles.secondary} onClick={onAgain}>Grade another card</button>
             <button type="button" className={styles.secondary} onClick={onMyGrades}>View my grades</button>
         </div>
         {saved && <p className={styles.saved} role="status">Saved to My grades.</p>}
