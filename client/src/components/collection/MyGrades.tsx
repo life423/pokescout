@@ -19,10 +19,13 @@ export interface GradesPlace { top: number; query: string; sort: GradeSort; grad
  * Archive, Delete) and Select for several at once. Archiving or deleting one does the same in Recent
  * cards, and a message offers Undo. The page owns loading and renaming; this calls back.
  */
-export function MyGrades({ grades, loading = false, error = null, onOpen, onRename, onPutAway, onGradeAgain, onGradeNew, place }: {
+export function MyGrades({ grades, loading = false, error = null, failed = false, onRetry, onOpen, onRename, onPutAway, onGradeAgain, onGradeNew, place }: {
     grades: readonly SavedGrade[];
     loading?: boolean;
     error?: string | null;
+    /** The grades didn't come in. Any already here stay in view. */
+    failed?: boolean;
+    onRetry?: () => void;
     onOpen: (grade: SavedGrade) => void;
     onRename: (grade: SavedGrade, title: string | null) => Promise<void> | void;
     /** Saves what was archived, deleted or put back; Recent cards' own way when left out. */
@@ -92,8 +95,14 @@ export function MyGrades({ grades, loading = false, error = null, onOpen, onRena
                 <button type="button" className={styles.danger} disabled={!selected.size} onClick={() => putAway("deleted")}>Delete</button>
             </div>}
             {error && <p className={styles.error} role="alert">{error}</p>}
+            {failed && grades.length > 0 && <p className={styles.error} role="alert">Your newest grades didn't load. <button type="button" className={styles.secondary} onClick={onRetry}>Try again</button></p>}
             {actionError && <p className={styles.error} role="alert">{actionError}</p>}
             {loading && !grades.length ? <ul className={styles.rows} aria-label="Loading your grades">{[0, 1, 2].map(index => <li key={index} className={styles.skeleton} />)}</ul>
+                : failed && !grades.length ? <div className={styles.empty} role="alert">
+                    <p className={styles.emptyTitle}>Your grades didn't load</p>
+                    <p>They're still saved. Check your connection and try again.</p>
+                    <button type="button" className={styles.primary} onClick={onRetry}>Try again</button>
+                </div>
                 : archive && !mine.length ? <p className={styles.none}>Nothing archived. Grades you archive wait here.</p>
                 : !kept.length ? <div className={styles.empty}>
                     <p className={styles.emptyTitle}>No grades yet</p>
