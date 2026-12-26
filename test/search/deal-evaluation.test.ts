@@ -1957,6 +1957,19 @@ test("the best deal is the copy that costs least for what a copy in its own cond
     assert.equal(await lead([[90, 8, "LP"], [50, 8]], worth), id(2), "a copy its seller calls lightly played is worth what those sell for");
 });
 
+test("a copy its seller calls played is no pick in a near mint search while there are others", async () => {
+    // Wigglytuff 16/64, December 26: an (MP) copy at $17.99, graded 7, led a near mint search over one at $26.
+    const run = async (titles: string[]) => {
+        const rows = titles.map((title, i) => ({ ...listing(i + 1, 18 + 8 * i), title: `${listing(1, 1).title} ${title}` }));
+        const near = { ...criteria, condition: "near-mint" as const }, f: ReturnType<typeof fixture> = fixture(rows, rows.map(() => 8), {
+            context: async (_search: string, listingId: string) => ({ criteria: near, review: f.reviews.get(listingId)! }),
+            select: async (asked: { prompt: string }) => ({ picks: rows.filter(row => asked.prompt.includes(row.id)).map(row => pick(row.id)) }) });
+        return (await f.evaluate({ ...request(rows.map(row => row.id)), criteria: near })).recommendations.map(row => row.listingId);
+    };
+    assert.deepEqual(await run(["(MP)", ""]), [id(2)]);
+    assert.deepEqual(await run(["(MP)"]), [id(1)], "alone it is still shown");
+});
+
 test("among near mint copies a higher grade leads for at most 15% more per grade", async () => {
     const lead = async (prices: number[], grades: number[], strong: number[] = []) => {
         const rows = prices.map((price, i) => listing(i + 1, price)), f = fixture(rows, grades, { select: async () => ({ picks: rows.map(row => pick(row.id)) }) });

@@ -9,7 +9,7 @@ const graded = (dollars: number, level: Rival["level"]): Rival => ({ cents: doll
 const cheapWorn = Array.from({ length: 6 }, (_, i) => graded(70 + i, 1));
 
 test("a title sets how good a copy could be, and eBay's own condition field never counts as a promise", () => {
-    assert.deepEqual(["NM", "", "LP", "MP", "HP", "Damaged"].map(word => copy(word, 50).best), [3, 3, 2, 2, 1, 0], "one that says nothing may still be clean, though nothing promises it");
+    assert.deepEqual(["NM", "", "LP", "MP", "HP", "Damaged"].map(word => copy(word, 50).best), [3, 3, 2, 1, 1, 0], "one that says nothing may still be clean, though nothing promises it");
     assert.equal(copy("", 50).claimed, false);
     assert.equal(copy("NM", 50).claimed, true);
     assert.equal(copy("LP/NM", 50).claimed, false);
@@ -26,7 +26,7 @@ test("an unlabelled copy with a low first grade can only be a played pick or fil
     const first = (grade: number, title = "", criteria: Parameters<typeof prospect>[2] = any) => prospect({ title: `Pichu 12/111 Neo Genesis ${title}`, condition: "" }, 6000, criteria,
         { conditionAssessment: { grade } } as Parameters<typeof prospect>[3]);
     assert.deepEqual([3, 4, 5, 7].map(grade => [first(grade).best, first(grade).lastResort]), [[0, true], [1, false], [3, false], [3, false]], "of 182 with a first grade of 5 or more, 47 came to 7 or better");
-    assert.equal(first(5, "MP").best, 2, "unless its own seller calls it played");
+    assert.deepEqual([first(5, "MP").best, first(7, "MP").best, first(7, "LP").best], [1, 1, 2], "but no better than its own seller calls it");
     assert.deepEqual([first(3, "NM").best, first(3, "NM").lastResort], [3, false], "the seller's title outweighs the first grade");
     assert.equal(byProspect(first(2, "", nearMint), { ...first(5, "", nearMint), cents: 9000 }, nearMint) > 0, true, "a search for clean copies grades it after the others");
     const sevens = Array.from({ length: 5 }, () => graded(70, 3));
@@ -164,4 +164,12 @@ test("what the card sells for in each condition decides which copies could still
     assert.deepEqual([maybe(80), maybe(95), maybe(340), maybe(360)].map(row => settled(row, cheapWorn, 0, true, steep)), [false, false, false, true]);
     assert.equal(settled(maybe(175), cheapWorn, 0, true, { MP: 8_000 }), false, "with one condition known, the usual premium places the others");
     assert.ok(priceForGrade(9_000, 7, steep) < priceForGrade(4_000, 4, steep) && priceForGrade(9_000, 7, flat) > priceForGrade(4_000, 4, flat), "and which one is shown as leading meanwhile");
+});
+
+test("a copy sold as played is graded in a search for clean ones only while none is found", () => {
+    const played = (criteria: Parameters<typeof prospect>[2]) => settled(prospect({ title: "Wigglytuff 16/64 (MP)", condition: "" }, 1799, criteria), [graded(26, 3)]);
+    assert.equal(played(nearMint), true);
+    assert.equal(played({ condition: "lightly-played-or-better" }), true);
+    assert.equal(played(any), false);
+    assert.equal(settled(copy("LP", 18, nearMint), []), false);
 });

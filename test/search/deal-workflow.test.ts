@@ -656,7 +656,7 @@ test("a copy whose seller's words keep it out of the search costs no photo check
     const asked = regraded(f, f.rows.map(() => ["near-mint", 8]), criteria);
     const outcome = await runDealWorkflow(f.data, criteria, f.services, f.events, new AbortController().signal, { workers: 1 });
     assert.equal(outcome.status, "complete");
-    assert.deepEqual(asked, [f.rows[0]!.id, f.rows[3]!.id], "a copy called played is still graded, last");
+    assert.deepEqual(asked, [f.rows[0]!.id], "nor is one called played graded once a clean one is found");
     assert.deepEqual(f.calls.filter(call => call.id === f.rows[1]!.id || call.id === f.rows[2]!.id), []);
     const all = harness(Array.from({ length: 2 }, () => card())), any = exact(card());
     all.rows.forEach((row, i) => { row.price = row.total = 20 + 10 * i; }); all.rows[1]!.title += " DMG";

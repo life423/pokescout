@@ -53,6 +53,8 @@ export interface Prospect {
     claimed: boolean;
     /** The seller says it is worse than the search asks for, so it is graded only when little else is left. */
     lastResort: boolean;
+    /** What its seller calls it doesn't fit this search, so it would be shown only if nothing else does. */
+    unlikely?: boolean;
     /** Its full check found it played, in a search for clean copies: it takes its turn after the others, and nothing else changes. */
     late?: boolean;
     /** Its seller's words keep it out of this search whatever its photos show, so nothing is spent on it. */
@@ -79,6 +81,12 @@ export const onlyOneCondition = (criteria: Pick<CardSearchRequest, "condition">)
 
 const CLEAN_ONLY: string[] = ["mint", "near-mint", "mint-or-near-mint"];
 
+/** The best condition the seller's words allow: 3 when they say near mint or nothing. */
+function levelSaid(title: string, condition?: string | null): Level {
+    const said = sellerCondition(title, condition);
+    return said === null ? 3 : said === "LP" ? 2 : said === "MP" ? 1 : 0;
+}
+
 /** What a copy could turn out to be, from its title and, once there is one, its full check. */
 export function prospect(listing: Pick<SearchListing, "title" | "condition" | "images">, cents: number, criteria: Pick<CardSearchRequest, "condition" | "set">, review?: ListingReview): Prospect {
     const { title, condition } = listing, lastResort = sellerSaysOutside(title, condition, criteria);
@@ -98,17 +106,19 @@ export function prospect(listing: Pick<SearchListing, "title" | "condition" | "i
         const claimed = sellerSaysWithin(title, condition, criteria), clean = CLEAN_ONLY.includes(criteria.condition!);
         // For a clean copy the full check says which of the others are worth a look, and which are only that when little else is left.
         const hopeful = clean && !claimed && looksClean, played = clean && !claimed && first != null && first <= PLAYED_GRADE;
-        return { cents, best: 3, claimed, lastResort, late: played, longShot: !claimed && !hopeful, rivals: PICKS_WANTED };
+        const worse = clean && Boolean(sellerPlayWords(title, condition));
+        return { cents, best: 3, claimed, lastResort: lastResort || worse, unlikely: lastResort || worse, late: played, longShot: !claimed && !hopeful, rivals: PICKS_WANTED };
     }
     if (ceiling) return { cents, best: ceiling === "damaged" ? 0 : 1, claimed: false, lastResort: lastResort || ceiling === "damaged", longShot: false, rivals: 1 };
-    const claimed = sellerSaysWithin(title, condition, { condition: "near-mint" });
+    // A copy is priced as its seller calls it when that is worse, so it can't turn out better than that.
+    const claimed = sellerSaysWithin(title, condition, { condition: "near-mint" }), said = levelSaid(title, condition);
     if (!claimed && first && first <= PLAYED_GRADE) {
         const worn = first <= WORN_GRADE;
-        return { cents, best: worn ? 0 : 1, claimed, lastResort: lastResort || worn, longShot: false, rivals: 1 };
+        return { cents, best: worn ? 0 : Math.min(1, said) as Level, claimed, lastResort: lastResort || worn, longShot: false, rivals: 1 };
     }
     const unproven = !claimed && first == null && assessment?.grade !== null && !sellerPlayWords(title, condition);
-    return { cents, best: claimed || looksClean || (first ?? 0) >= 7 || unproven ? 3 : 2, unproven, claimed, lastResort, longShot: false,
-        promising: !claimed && gradeLevel(first ?? 0) >= 2, hoped: !claimed && looksClean && first! < 7, rivals: 1 };
+    return { cents, best: Math.min(said, claimed || looksClean || (first ?? 0) >= 7 || unproven ? 3 : 2) as Level, unproven, claimed, lastResort, unlikely: lastResort, longShot: false,
+        promising: !claimed && gradeLevel(first ?? 0) >= 2 && said >= 2, hoped: !claimed && looksClean && first! < 7, rivals: 1 };
 }
 
 /** The best it can be said to promise. */
@@ -120,12 +130,6 @@ export const mayBeClean = (copy: Prospect) => copy.best === 3 && !copy.unproven 
 /** Whether a graded copy counts toward the dry streak: true for a miss, false for a find, null when its title already said what to expect. */
 export function missed(copy: Prospect, graded: Rival): boolean | null {
     return copy.claimed || copy.lastResort || copy.best < 2 ? null : (graded.level ?? -1) < promise(copy);
-}
-
-/** The best condition the seller's words allow: 3 when they say near mint or nothing. */
-function levelSaid(title: string, condition?: string | null): Level {
-    const said = sellerCondition(title, condition);
-    return said === null ? 3 : said === "LP" ? 2 : said === "MP" ? 1 : 0;
 }
 
 /** A strongly graded copy as the others have to beat it. It can be picked at its grade, but one whose own seller calls it worse
@@ -173,7 +177,7 @@ export function settled(copy: Prospect, graded: Iterable<Rival>, dry = 0, fill =
     // A long run of misses says this copy probably misses too. Where such misses can still be picks, it matters if it costs less than those found.
     // One that may well be clean is judged on its own.
     if (!copy.claimed && !hopeful && dry >= (copy.longShot || fair >= PICKS_WANTED ? DRY_STREAK : 2 * DRY_STREAK) && (copy.longShot || !usual || cheaper >= 1)) return true;
-    if (copy.lastResort) return !fill || shown >= PICKS_WANTED;
+    if (copy.lastResort) return !fill || shown >= (copy.unlikely ? 1 : PICKS_WANTED);
     return (!fill || fair >= PICKS_WANTED) && better >= copy.rivals;
 }
 

@@ -687,7 +687,12 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
             // unchecked ones rise into the front: the front is ranked again until its copies are
             // all re-graded. The picks are then chosen, and any unchecked pick is re-graded too.
             const checked = new Set<string>(), verifiedReviews: ListingReview[] = [];
-            let pool = candidates;
+            // A copy sold as played is no near mint pick while there are others, whatever its photos show.
+            const fitting = criteria.grader !== "raw" ? candidates : candidates.filter(row => {
+                const code = pricedCondition(row.review, row.details.title, row.details.cardCondition);
+                return !code || fitsAs(row, code, criteria);
+            });
+            let pool = fitting.length ? fitting : candidates;
             // Measurement overrides; the defaults are the December 18 decision.
             const frontCount = !STRONGER_VERIFY ? 0 : Number(process.env.POKESCOUT_VERIFY_FRONT) || VERIFY_FRONT_COUNT, maxCopies = Number(process.env.POKESCOUT_VERIFY_MAX) || VERIFY_MAX_COPIES;
             const front = () => [...pool].map(candidate => ({ candidate, beaten: strongerOffers(candidate, pool, criteria, frontCount).length }))
