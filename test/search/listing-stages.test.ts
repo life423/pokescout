@@ -1174,7 +1174,7 @@ test("a holder observation uses the label call and keeps its source photo on rep
         base.images(swap ? [urls[1]!, urls[0]!, ...urls.slice(2)] : urls) });
     const first = await reviewer(target);
     assert.equal(first.eligibleForComparison, true);
-    assert.equal(first.slabLabel?.holderWarning, "Photo 2 shows wear on the front of the holder that obscures the card. Check the photos.");
+    assert.equal(first.slabLabel?.holderWarning, "Photo 2 shows wear on the holder that obscures the card. Check the photos.");
     swap = true;
     cache.accepted.clear();
     assert.match((await reviewer(target)).slabLabel?.holderWarning ?? "", /^Photo 1 shows/);

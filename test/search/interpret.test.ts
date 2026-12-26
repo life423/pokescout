@@ -142,7 +142,7 @@ test("Find uses the requested year exactly once, independent of the model year",
         const years: (number | undefined)[] = [];
         const plan = createSearchPlanner({
             interpret: createSearchInterpreter({ interpret: async () => { calls++; return answer; } }),
-            catalog: async query => { years.push(query.year); return { status: "not-found", candidates: [], truncated: false }; },
+            catalog: async query => { if (!query.formOptional) years.push(query.year); return { status: "not-found", candidates: [], truncated: false }; },
             photoEditions: async choices => choices,
         });
         const result = await plan({ input });

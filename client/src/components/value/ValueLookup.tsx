@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ApiRequestError, findCardForValue, scanCardForValue, type CardFind, type CardScanResult, type PrintingOption } from "../../api";
 import { canScanCards, liveCameraAvailable, photoFromFile, type CardPhoto } from "../../photo-capture.ts";
 import { targetLabel, type ValueTarget } from "../../../../shared/market-value.ts";
+import { entryState, pushEntry } from "../../back.ts";
 import { closeKeyboard } from "../../keyboard.ts";
 import { usePhone } from "../../phone.ts";
 import { SmartSearch } from "../common/SmartSearch.tsx";
@@ -43,6 +44,33 @@ export function ValueLookup({ initialQuery, initialCard, initialFound, start }: 
     // eslint-disable-next-line react-hooks/exhaustive-deps -- run once for the query it opened with
     useEffect(() => { if (initialQuery && !initialFound) void find(initialQuery, initialCard); }, []);
 
+    // A card looked up from the start screen is a step over it, so Back returns there; the next cards take that step's place.
+    // The step names what was typed, so coming back from another page looks it up again. A scan's photo isn't kept, so its step goes on back.
+    function step(value?: string) {
+        const change = { view: "value", value, card: undefined, printing: undefined, target: undefined };
+        if (idle) pushEntry(window.location.href, { ...change, lookedUp: true });
+        else window.history.replaceState({ ...entryState(), ...change }, "");
+    }
+    useEffect(() => {
+        const leaveLostScan = () => {
+            const { lookedUp, value } = entryState();
+            if (!lookedUp || value) return false;
+            window.history.replaceState({ ...entryState(), lookedUp: undefined }, "");
+            window.history.back();
+            return true;
+        };
+        leaveLostScan();
+        const back = () => {
+            if (leaveLostScan()) return;
+            if (entryState().value) return;
+            abort.current?.abort();
+            setTyped(null); setScan(null); setText(""); setCamera(false);
+        };
+        window.addEventListener("popstate", back);
+        return () => window.removeEventListener("popstate", back);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- a new query opens this page afresh
+    }, []);
+
     function restart() {
         abort.current?.abort();
         const controller = new AbortController();
@@ -67,6 +95,7 @@ export function ValueLookup({ initialQuery, initialCard, initialFound, start }: 
     async function read(photo: CardPhoto) {
         setCamera(false);
         setText("");
+        step();
         const controller = restart();
         glideIfOpening(() => { setTyped(null); setScan({ phase: "reading", photo }); });
         const show = (result: CardScanResult) => setScan({ phase: "done", photo, result });
@@ -105,7 +134,7 @@ export function ValueLookup({ initialQuery, initialCard, initialFound, start }: 
         </header>
         <div ref={ways} className={styles.ways} data-scan={scanner ? small ? "small" : "big" : undefined} data-typing={typing || undefined}>
             {scanner && <ScanButton small={small} again={!!scan} onScan={startScan} onMinimize={() => setSmallScan(true)} />}
-            <SmartSearch text={text} onText={setText} section="value" label="Card" conditions editions answered={!!found?.options.length && text.trim() === typed?.text} onSearch={query => { closeKeyboard(); setText(query); void find(query); }}
+            <SmartSearch text={text} onText={setText} section="value" label="Card" conditions editions answered={!!found?.options.length && text.trim() === typed?.text} onSearch={query => { closeKeyboard(); setText(query); if (query.trim()) step(query.trim()); void find(query); }}
                 placeholder={scanner && small ? "Type a card, or scan it" : scanner ? "Or type it: moonbreon" : "Try Blastoise Base Set PSA 9"}>
                 {() => <button type="submit" className={styles.submit} disabled={typed?.phase === "finding"} aria-busy={typed?.phase === "finding" || undefined}>{typed?.phase === "finding" ? "Finding…" : <>Check<span className={styles.wide}> value</span></>}</button>}
             </SmartSearch>

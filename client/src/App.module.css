@@ -62,6 +62,8 @@
 /* Find a card widens once there is room for its summary rail; the other pages keep their own width. */
 @media (min-width: 73.75rem) { .shell:is([data-page="search"], [data-page="value"], [data-page="flip"], [data-page="movers"], [data-page="auctions"], [data-page="history"]) .main { max-width: 82.5rem; } }
 @media (min-width: 118.75rem) { .shell:is([data-page="search"], [data-page="value"], [data-page="flip"], [data-page="movers"], [data-page="auctions"], [data-page="history"]) .main { max-width: 117.5rem; padding-inline: 64px; } }
+/* A new grade is an inspection desk from edge to edge: both sides of the card large, its grade beside them. */
+@media (min-width: 1100px) and (min-aspect-ratio: 1 / 1) { .shell[data-page="grade"] .main:has([data-grade-desk]) { max-width: none; padding: var(--space-4) 1.5rem var(--space-7); } }
 /* Tablets: Recent cards, in words, beside the menu button. */
 .corner { display: flex; align-items: center; gap: var(--space-1); }
 .recent { min-height: var(--tap); padding: 0 10px; border: 0; border-radius: var(--radius-control); background: none; color: var(--quiet-action); font-size: var(--text-sm); font-weight: 500; white-space: nowrap; cursor: pointer; }
@@ -75,25 +77,9 @@
 .signedIn span { color: var(--text-muted); font-size: var(--text-sm); }
 @media (max-width: 40rem) {
     .header { flex-wrap: nowrap; padding: calc(var(--space-3) + env(safe-area-inset-top)) var(--space-4) var(--space-3); }
-    .main { padding-inline: var(--space-4); padding-bottom: calc(var(--space-7) + 72px + env(safe-area-inset-bottom)); }
-    /* Phones: neither bar has a box. The tabs sit straight on the page, in thumb reach, while it blurs and fades into the dark beneath
-       them, and the header's menu is a see-through circle. The fade alone keeps the names readable where blur isn't supported. */
+    .main { padding-inline: var(--space-4); padding-bottom: calc(var(--space-6) + 88px + env(safe-area-inset-bottom)); }
+    /* Phones: the header is only the name, on the page itself. The pages and the menu are in the dock (PhoneDock.module.css). */
     .header { border-bottom-color: transparent; }
-    .corner { position: relative; z-index: 20; }
-    /* The open menu covers the tabs; closed, the corner stays under drawers and prompts. */
-    .corner:has([aria-expanded="true"]) { z-index: 35; }
-    .nav { position: fixed; inset: auto 0 0; z-index: 30; margin: 0; gap: 0; padding: 36px var(--space-2) calc(4px + env(safe-area-inset-bottom)); border-radius: 0; pointer-events: none;
-        background: linear-gradient(transparent, var(--bar-fade-icon) 40px, var(--bar-fade-label) 66px, var(--bg) 104px); }
-    .nav::before { content: ""; position: absolute; inset: 0; z-index: -1; backdrop-filter: blur(10px); mask-image: linear-gradient(transparent, var(--bg) 44px); }
-    /* While typing, the tabs would sit on top of the keyboard and cover what the box suggests. */
-    :global(:root[data-keyboard]) .nav { display: none; }
-    .navIndicator { display: none; }
-    .navButton { flex: 1; min-width: 0; flex-direction: column; justify-content: center; gap: 4px; min-height: 56px; padding: 4px; border-radius: 16px; color: var(--text-soft); font-size: var(--text-xs); pointer-events: auto; }
-    .navButton[aria-current] { color: var(--text); }
-    .navIcon { width: 24px; height: 24px; }
-    .navButton[aria-current] .navIcon { color: var(--primary); }
-    .navLong { display: none; }
-    .navShort { display: inline; }
 }
 
 .signedOut { display: grid; gap: var(--space-4); width: 100%; max-width: 26rem; margin: var(--space-7) auto 0; padding: var(--space-5); border: 1px solid var(--border-control); border-radius: var(--radius-control); background: var(--surface); }

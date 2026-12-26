@@ -23,10 +23,12 @@ export interface TrainingRecord {
     status: string;
     photos: { file: string; role: PhotoRole }[];
     output: unknown;
+    /** The grade a closer look started from. */
+    closerLookOf?: string;
     correction: (PhotoGradeCorrection & { at: string }) | null;
 }
 export interface TrainingEntry {
-    id: string; accountId: string; model: string; images: string[]; roles: PhotoRole[]; output: unknown;
+    id: string; closerLookOf?: string; accountId: string; model: string; images: string[]; roles: PhotoRole[]; output: unknown;
     /** The shown result, for the index: what a training job filters on. */
     summary: { status: string; psa: number | null; cgc: number | null; condition: ConditionCode | null; card: { name: string | null; number: string | null; set: string | null } | null };
 }
@@ -72,9 +74,9 @@ export function createTrainingData({ directory = path.join(DATA_DIR, "training-p
                 photos.push({ file, role: entry.roles[position] });
             }
             await write({ version: 1, id: entry.id.toLowerCase(), accountId: entry.accountId, savedAt: at, model: entry.model,
-                status: entry.summary.status, photos, output: entry.output, correction: null });
+                status: entry.summary.status, photos, output: entry.output, ...(entry.closerLookOf && { closerLookOf: entry.closerLookOf }), correction: null });
             await index({ type: "grade", id: entry.id.toLowerCase(), at, accountId: entry.accountId, model: entry.model,
-                photos: photos.map(photo => photo.role), ...entry.summary });
+                photos: photos.map(photo => photo.role), ...(entry.closerLookOf && { closerLookOf: entry.closerLookOf }), ...entry.summary });
         },
         /** Records the owner's correction. False when the grade was not saved or belongs to someone else. */
         async correct(id: string, accountId: string, correction: PhotoGradeCorrection): Promise<boolean> {
