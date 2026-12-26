@@ -159,6 +159,7 @@ function projectRun(run: AuditRun, elapsedMs: number, revision: number, counts: 
         rows.push({ table: "search_decisions", key: digest(key + item), search, item, seller, data: {
             revision, run: key, rank: rank || null, reason,
             grade: assessment?.grade, cgcGrade: assessment?.cgcGrade, condition: assessment?.condition,
+            ...(assessment && { sellerCondition: listing.condition }),
             ...(step && { grading: gradingRow(step, run.startedAt) }), ...comparedRow(item, sent) } });
     }
     if (metrics.spend) rows[0]!.data.spend = { byCall: metrics.spend.byCall, byDecision: spentOn };

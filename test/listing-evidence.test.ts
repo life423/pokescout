@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { photoEvidenceKey, searchPhotosFitDetails } from "../shared/listing-evidence.ts";
+import { photoEvidenceKey, searchPhotosFitDetails, sellerPhotoUrls } from "../shared/listing-evidence.ts";
 
 const photo = (id: string, size = 500) => `https://i.ebayimg.com/images/g/${id}/s-l${size}.jpg`;
 test("photo identity ignores eBay resizing but preserves replacement, order and removal", () => {
@@ -19,4 +19,11 @@ test("legacy details permit a search subset only when the lead and every supplie
     assert.equal(searchPhotosFitDetails([photo("back"), photo("front")], details), false);
     assert.equal(searchPhotosFitDetails([], details), false);
     assert.equal(searchPhotosFitDetails([], []), true);
+});
+
+test("every photo is shown at full size, also one our check didn't read", () => {
+    // Brock's Ninetales 3/132, December 26: four of 14 photos were left at the 225 pixels of eBay's search results.
+    assert.deepEqual(sellerPhotoUrls([photo("front", 1600), photo("unread", 225), photo("front", 225)]), [photo("front", 1600), photo("unread", 1600)]);
+    const other = "https://i.ebayimg.com/images/g/x/s-l225.jpg?set_id=1";
+    assert.deepEqual(sellerPhotoUrls([other]), [other], "an address with a query keeps its own size");
 });

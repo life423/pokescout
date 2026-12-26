@@ -267,11 +267,12 @@ test("one reviewed current offer qualifies without a below-market valuation", ()
     assert.equal(rankOffers(result([row(1)]), reports, criteria, true, decision(reports, ["1"], criteria)).best?.id, "1");
 });
 test("a pick goes into the person's history with its photos and condition notes", () => {
-    const reports = { "1": checked("1", 29) }, criteria = { name: "Mewtwo" }, listing = { ...row(1), seller: { username: "alice", feedbackPercentage: 100, feedbackScore: 50 } };
+    const reports = { "1": checked("1", 29) }, criteria = { name: "Mewtwo" }, listing = { ...row(1), condition: "Lightly played (Excellent)", seller: { username: "alice", feedbackPercentage: 100, feedbackScore: 50 } };
     const saved = findRecord("fixture", result([listing]), { status: "complete", note: "", reviews: reports, evaluation: decision(reports, ["1"], criteria), groups: [], criteria } as unknown as WorkflowOutcome, new Date())!;
     const [{ copy }] = saved.copies as [{ copy: PastCopy }];
     assert.ok(copy.photos!.some(photo => photo.url === listing.image));
     assert.equal(copy.notes!.summary, reports["1"].result.conditionAssessment!.summary);
+    assert.equal(copy.sellerCondition, "Lightly played (Excellent)");
     assert.doesNotMatch(JSON.stringify(saved), /alice/);
 });
 test("photo-resolved seller mistakes remain eligible but changed corrections invalidate a final decision", () => {
