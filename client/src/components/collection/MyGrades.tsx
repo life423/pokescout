@@ -138,14 +138,16 @@ function Row({ grade, away, tagged, selecting, checked, menuOpen, renaming, busy
                 <span className={styles.metaSmall}>{[grade.condition && condition, dateText(grade.gradedAt, true)].filter(Boolean).join(" · ")}</span>
                 <span className={styles.metaWide}>{grade.title && grade.card?.name ? `${grade.card.name} · ${line}` : line}</span>
             </button>}
-        <span className={styles.psa} data-covered><span className={styles.gradeNum}>{formatGrade(grade.psa)}</span><span className={styles.company}>PSA</span></span>
-        <span className={styles.cgc}><span className={styles.gradeNum}>{formatGrade(grade.cgc)}</span></span>
-        <span className={styles.cell}>{condition}</span>
-        <span className={styles.cell} data-covered>{dateText(grade.gradedAt, false)}</span>
-        {!selecting && <Menu name={name} open={menuOpen} onOpenChange={onMenu} items={[
-            { label: "Open", action: () => { onMenu(false); onOpen(); } }, { label: "Rename", action: onRenameStart },
-            { label: "Grade again", action: onGradeAgain }, { label: archived ? "Put back" : "Archive", action: () => put(archived ? null : "archived") }, { label: "Delete", action: () => put("deleted"), danger: true },
-        ]} />}
+        <div className={styles.side}>
+            <span className={styles.psa} data-covered><span className={styles.gradeNum}>{formatGrade(grade.psa)}</span><span className={styles.company}>PSA</span></span>
+            <span className={styles.cgc}><span className={styles.gradeNum}>{formatGrade(grade.cgc)}</span></span>
+            <span className={styles.cell}>{condition}</span>
+            <span className={styles.cell} data-covered>{dateText(grade.gradedAt, false)}</span>
+            {!selecting && <Menu name={name} open={menuOpen} onOpenChange={onMenu} items={[
+                { label: "Open", action: () => { onMenu(false); onOpen(); } }, { label: "Rename", action: onRenameStart },
+                { label: "Grade again", action: onGradeAgain }, { label: archived ? "Put back" : "Archive", action: () => put(archived ? null : "archived") }, { label: "Delete", action: () => put("deleted"), danger: true },
+            ]} />}
+        </div>
     </div></SwipeRow>;
 }
 

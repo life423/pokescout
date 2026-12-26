@@ -94,7 +94,7 @@ function Deals({ entry, search: { criteria, copies }, actions, onLeft }: { entry
         {deals.left.length > 0 && <Section title={dealCount(deals.left.length)} note={deals.read ? "checked just now" : `from ${at}`}>
             {deals.best && <Best {...deals.left[0]!} />}
             {rows.length > 0 && <ul className={styles.rows}>{rows.map(({ copy, change }) => <li key={copy.itemId}><Opens>
-                <summary><CopyPhoto url={copy.imageUrl} /><span><b>{nameOf(copy)}</b>{!copy.slab && copy.psa !== null && <small>PSA {copy.psa}, our photo grade</small>}{change !== 0 && <small data-moved>{changeText(change)}</small>}</span><strong>{price(copy.totalCents)}</strong><Down /></summary>
+                <summary><CopyPhoto url={copy.imageUrl} /><span><b>{nameOf(copy)}</b>{!copy.slab && copy.psa !== null && <small>PSA {copy.psa}, our photo grade</small>}{change !== 0 && <small data-moved>{changeText(change)}</small>}</span><span className={styles.cost}><strong>{price(copy.totalCents)}</strong><Down /></span></summary>
                 {open => <div>{open && <Evidence copy={copy} />}<p>{copy.title}</p><p>With shipping, before tax.</p><EbayLink quiet url={copy.url} label={`View on eBay: ${nameOf(copy)}, ${price(copy.totalCents)}`} /></div>}</Opens></li>)}</ul>}
         </Section>}
     </>;

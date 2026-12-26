@@ -42,8 +42,10 @@ export function MoverCells({ row, place, direction, window }: { row: MoverRow; p
             <span className={styles.muted} title={detailText(row)}>{detailText(row)}</span>
         </span>
         <Spark values={row.spark} className={styles.colSpark} />
-        <span className={styles.colPrice}>{money(row.price)}<span className={styles.phoneUsd}> {dollars(row.changeUsd)}</span></span>
-        <strong className={styles.colPct}><Arrow direction={direction} size={10} />{percent(row.changePct)}</strong>
+        <span className={styles.priced}>
+            <span className={styles.colPrice}>{money(row.price)}<span className={styles.phoneUsd}> {dollars(row.changeUsd)}</span></span>
+            <strong className={styles.colPct}><Arrow direction={direction} size={10} />{percent(row.changePct)}</strong>
+        </span>
         <span className={styles.colUsd}>{dollars(row.changeUsd)}</span>
         <span className={styles.colSales}>{salesFor(row, window)}</span>
     </>;

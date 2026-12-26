@@ -29,7 +29,7 @@
 /* On a phone the button sits at the far end, or on its own line where the title leaves no room. */
 .title { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-3); flex-wrap: wrap; min-height: 44px; }
 .archived { display: inline-flex; align-items: center; gap: var(--space-2); min-height: 44px; padding: 0 14px; border: 1px solid var(--border-control); border-radius: var(--radius-pill); background: var(--surface-panel); color: var(--text); font: inherit; font-size: var(--text-sm); font-weight: 650; white-space: nowrap; cursor: pointer; transition: background-color 300ms, border-color 300ms; }
-.archived b { display: grid; place-items: center; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 11px; background: var(--surface-hover); font-size: .8125rem; font-weight: 750; font-variant-numeric: tabular-nums; transition: background-color 300ms; }
+.archived b { display: grid; place-items: center; min-width: 22px; min-height: 22px; padding: 0 6px; border-radius: 11px; background: var(--surface-hover); font-size: .8125rem; font-weight: 750; font-variant-numeric: tabular-nums; transition: background-color 300ms; }
 /* Green says it's done, as on Grade's photo steps. It lasts two seconds. */
 .archived[data-lit] { border-color: var(--chosen); background: var(--chosen-fill); animation: landed 320ms var(--ease-out); }
 .archived[data-lit] b { background: var(--chosen); color: var(--bg); }
