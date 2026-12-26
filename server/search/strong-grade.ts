@@ -333,4 +333,6 @@ export function createStrongGrader(overrides: Partial<typeof live> = {}, everyPh
     };
 }
 export const gradeStrongly = createStrongGrader();
-export const gradeEveryPhoto = createStrongGrader({ grade: (images, options) => gradeListingPhotos(images, { ...options, grade: bestDealGrader }) }, true);
+/** The same grade, paid from the last cents a search keeps back from its photo checks. */
+export const gradeFromReserve: typeof gradeListingPhotos = (images, options) => gradeListingPhotos(images, { ...options, grade: bestDealGrader });
+export const gradeEveryPhoto = createStrongGrader({ grade: gradeFromReserve }, true);
