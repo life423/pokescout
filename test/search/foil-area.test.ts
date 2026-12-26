@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import sharp from "sharp";
-import { foilFinish, plainCard, soldInBothFoils, soldPlainOrReverse } from "../../server/search/foil-area.ts";
+import { foilFinish, foilInArtwork, plainCard, soldInBothFoils, soldPlainOrReverse } from "../../server/search/foil-area.ts";
+import { reverseIsOnlyFoil } from "../../shared/sets.ts";
 
 test("only foil seen in one area and not the other names a finish", async () => {
     const photo = `data:image/jpeg;base64,${(await sharp({ create: { width: 500, height: 700, channels: 3, background: "#c33" } }).jpeg().toBuffer()).toString("base64")}`;
@@ -32,4 +33,14 @@ test("only a front that plainly has no pattern is the ordinary card of a pair", 
     assert.equal(soldPlainOrReverse({ set: "151", finishes: ["reverse-holo", "non-holo"] }), true, "TCGdex's name for Scarlet & Violet 151");
     assert.equal(soldPlainOrReverse({ set: "FireRed & LeafGreen", finishes: ["reverse-holo", "non-holo"] }), false);
     assert.equal(soldPlainOrReverse(undefined), false);
+});
+
+test("the foil in the artwork settles a FireRed & LeafGreen pair, whatever the rest of the card looks like", async () => {
+    const photo = `data:image/jpeg;base64,${(await sharp({ create: { width: 500, height: 700, channels: 3, background: "#fd3" } }).jpeg().toBuffer()).toString("base64")}`;
+    const read = (artwork: string, surround: string) => foilInArtwork("front.jpg", undefined, { images: (async () => [{ url: "front.jpg", dataUrl: photo }]) as never, read: (async () => ({ artwork: { seen: "", foil: artwork }, surround: { seen: "", foil: surround } })) as never });
+    for (const surround of ["yes", "no", "unsure"]) assert.deepEqual([await read("yes", surround), await read("no", surround), await read("unsure", surround)], [true, false, null]);
+    for (const set of ["FireRed & LeafGreen", "EX FireRed & LeafGreen"]) assert.deepEqual([18, 74, 103].map(number => reverseIsOnlyFoil(set, number)), [true, true, true]);
+    // Its rares were sold as a holo too, 32 and 104 as a holo in place of a reverse holo.
+    assert.deepEqual([3, 17, 32, 104, 116, null].map(number => reverseIsOnlyFoil("FireRed & LeafGreen", number)), [false, false, false, false, false, false]);
+    assert.equal(reverseIsOnlyFoil("Emerald", 74), false);
 });

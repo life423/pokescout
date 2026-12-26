@@ -89,6 +89,12 @@ export function knownExpansionName(value: string): string | undefined {
     return expansionNames.get(plainText(value).replace(/^pokemon /, "").replace(/\b(sun|sword) and (moon|shield)\b/, "$1 $2"));
 }
 
+/** Whether a card's only foil version is its reverse holo, with the foil in the artwork where other sets put a holo's. That is FireRed & LeafGreen
+ * from 18 to 103, except 32: "holo" in a photo note or a seller's words means the reverse holo there. */
+export function reverseIsOnlyFoil(set: string, number: number | null | undefined): boolean {
+    return setKey(set) === "firered leafgreen" && number != null && number >= 18 && number <= 103 && number !== 32;
+}
+
 /** Whether a catalog set is from the XY era (2013) or later. A set it can't place counts as older. */
 export function isModernSet(name: string): boolean {
     const set = name.trim();

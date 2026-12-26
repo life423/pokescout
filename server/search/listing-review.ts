@@ -40,7 +40,7 @@ import { cents, money } from "../../shared/money.ts";
 import { resolveObservedIdentity, normalizeObservedEdition } from "./catalog/observed-catalog.ts";
 import { labelEdition, psaBaseSetLabel, SLAB_LABEL_INSTRUCTIONS, SLAB_STATUSES, type SlabStatus } from "./graded/label-read.ts";
 import { plainText as norm } from "../../shared/text.ts";
-import { namesAnotherExpansion, promoNumber, titleNamesPromo } from "../../shared/sets.ts";
+import { namesAnotherExpansion, promoNumber, reverseIsOnlyFoil, titleNamesPromo } from "../../shared/sets.ts";
 import { claimsFirstEdition, numberInTitle } from "./listing-title.ts";
 import { conflicts, disagree, explicitBaseSetEdition, normalizedValue, normalizeObservedFinish, same, TITLE_FINISH } from "./identity-values.ts";
 import { baseSlabEvidence, prepareSlabReading, slabAsLabelled, tidySlabAnswer, twoPrintings } from "./graded/slab-evidence.ts";
@@ -522,11 +522,12 @@ function withEarlyPrintUnsettled(reading: Extraction, title: string): Extraction
 }
 
 /** An anniversary logo that the same first look places beside the requested set's own symbol is left to the full check: a Neo Genesis
- * Pichu 12/111 was removed for a logo that isn't on it. */
+ * Pichu 12/111 was removed for a logo that isn't on it. So is a logo on a card it doesn't call an anniversary reprint: a Mewtwo ex 101/109,
+ * which was never reprinted, was removed for the foil in its border. */
 function withLogoUnsettled(reading: Extraction, criteria: Required<CardSearchRequest>): Extraction {
     const printing = reading.printingAssessment, set = normalizedValue("set", criteria.set);
     if (criteria.grader !== "raw" || !printing || !set || isAnniversarySet(set) || anniversaryMarkState(printing) !== "present" ||
-        !printing.observations.some(item => item.feature === "expansion-symbol" && item.value === "present" && (" " + norm(item.evidence) + " ").includes(" " + set + " ") && !/\b(?:no|not|without)\b/i.test(item.evidence))) return reading;
+        printing.release !== "other" && !printing.observations.some(item => item.feature === "expansion-symbol" && item.value === "present" && (" " + norm(item.evidence) + " ").includes(" " + set + " ") && !/\b(?:no|not|without)\b/i.test(item.evidence))) return reading;
     return { ...reading, printingAssessment: { ...printing, release: "unknown", observations: printing.observations.map(item =>
         item.feature === "anniversary-mark" && item.value === "present" ? { ...item, value: "unreadable" as const } : item) } };
 }
@@ -663,7 +664,8 @@ export function reconcileListingReading(reading: Extraction, details: ListingDet
         // The printing gate still decides whether the photos support that release.
         .map(item => requiresBaseSet && item.field === "set" && (psaBaseSetLabel(item.value) || stamped && /^deck exclusives?$/i.test(item.value.trim())) ? { ...item, value: "Base Set" } :
             item.field === "set" && item.source !== "photo" && titleNamesPromo(details.title, item.value, criteria.set) ? { ...item, value: criteria.set } :
-            item.field === "number" ? { ...item, value: promoNumber(item.value, criteria.set) } : item);
+            item.field === "number" ? { ...item, value: promoNumber(item.value, criteria.set) } :
+            item.field === "finish" && normalizeObservedFinish(item.value) === "holo" && reverseIsOnlyFoil(criteria.set, wantedNumber?.number) ? { ...item, value: "reverse-holo" } : item);
     // “Black Star Promo” spans several eras. A photographed promo mark and
     // Wizards copyright on the same front identify the Wizards release.
     if (stated.some(item => item.field === "set" && /^black star promos?$/.test(norm(item.value)))) {
@@ -1138,14 +1140,16 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 return completePrinting(name, number);
             };
             /** The first look reads one small photo. A number it read that no card of this name has, on the wanted card's own total, is a
-             * misreading unless the seller names it too: Alakazam 1/110 read as 3/110, which is Charizard. The full check then reads it again. */
-            const withoutMisreadNumber = async (reading: Extraction): Promise<Extraction> => {
+             * misreading unless the seller names it too: Alakazam 1/110 read as 3/110, which is Charizard. The full check then reads it again.
+             * Its own reading of such a number is dropped only when the first look had read the wanted one: Mewtwo ex 101/109, then 10/109. */
+            const withoutMisreadNumber = async (reading: Extraction, first?: Extraction): Promise<Extraction> => {
+                if (first && !same("number", independentValue(first, "number") ?? "", criteria.number)) return reading;
                 const name = independentValue(reading, "name"), number = independentValue(reading, "number"), read = normalizeCardNumber(number), wanted = normalizeCardNumber(criteria.number);
                 if (graded || receiptOnly || !name || !number || !read?.total || read.total !== wanted?.total || !conflicts("number", number, criteria.number) || !same("name", name, criteria.name) ||
                     numberInTitle(details.title).some(stated => !conflicts("number", stated, number)) || sellerReadings(details, criteria).some(item => item.field === "number" && !conflicts("number", item.value, number))) return reading;
                 const [card, other] = await Promise.all([completePrinting(name, criteria.number), completePrinting(name, number)]).catch(() => { signal?.throwIfAborted(); return []; });
                 if (!card || other || criteria.set && !same("set", card.set, criteria.set)) return reading;
-                console.info("first-look-number-misread", { searchId, listingId, read: number, wanted: criteria.number });
+                console.info(first ? "full-check-number-misread" : "first-look-number-misread", { searchId, listingId, read: number, wanted: criteria.number });
                 return { ...reading, observations: reading.observations.filter(item => item.field !== "number" || item.source !== "photo"),
                     unreadableFields: [...new Set([...reading.unreadableFields ?? [], "number" as const])] };
             };
@@ -1708,6 +1712,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                     if (!again) return finish({ ...priorIdentity, summary: "The full photo assessment could not be validated. Earlier usable evidence was retained.", eligibleForComparison: false }, unknownCondition("Assessment unavailable: the response could not be validated. This is a processing failure, not a condition finding."), "invalid-response", "condition");
                     ({ output, reading } = again);
                 }
+                if (receipt) reading = await withoutMisreadNumber(reading, receipt.extraction);
                 reading = await settleFoil(reading, photos);
                 const firstFinish = receipt && independentValue(receipt.extraction, "finish"), fullFinish = independentValue(reading, "finish");
                 fullCorrectedFinish = Boolean(firstFinish && fullFinish && conflicts("finish", firstFinish, fullFinish));

@@ -14,8 +14,8 @@ import { withProviderContext } from "../lib/provider-context.ts";
 import { lookupFinishPrinting } from "./catalog/catalog.ts";
 import { cautiousAssessment, hiddenInHolder, showsNoSingleCard } from "./cautious-grade.ts";
 import { cornersHidden, withoutCorners } from "./cropped-photos.ts";
-import { type FoilFinish, foilFinish, isFoilFinish, plainCard, soldInBothFoils, soldPlainOrReverse } from "./foil-area.ts";
-import { promoNumber } from "../../shared/sets.ts";
+import { type FoilFinish, foilFinish, foilInArtwork, isFoilFinish, plainCard, soldInBothFoils, soldPlainOrReverse } from "./foil-area.ts";
+import { promoNumber, reverseIsOnlyFoil } from "../../shared/sets.ts";
 import { observedCrease, recommendable } from "./listing-condition.ts";
 import { loadListingImages } from "./listing-images.ts";
 import { printedNumber } from "./printed-number.ts";
@@ -208,7 +208,7 @@ export async function strongLook(review: ListingReview, searchId: string, signal
     return { photos, status: "graded", numbers, assessment: images && await cornersHidden(images) ? withoutCorners(result.assessment) : result.assessment };
 }
 
-const live = { ...look, number: printedNumber, foil: foilFinish, plain: plainCard, printing: lookupFinishPrinting, read: readReviewContext, save: saveReviewContext };
+const live = { ...look, number: printedNumber, foil: foilFinish, artwork: foilInArtwork, plain: plainCard, printing: lookupFinishPrinting, read: readReviewContext, save: saveReviewContext };
 /** How many photos of the front are enlarged to read its number. */
 const NUMBER_PHOTOS = 3;
 /** How many photos of the front are looked at to see where its foil is. */
@@ -272,10 +272,15 @@ export function createStrongGrader(overrides: Partial<typeof live> = {}, everyPh
             const wanted = saved.criteria.number ?? saved.review.resolvedCriteria?.number;
             if (wanted && normalizeCardNumber(wanted)?.number != null) {
                 const plain = (number: string) => promoNumber(number, saved.criteria.set ?? saved.review.resolvedCriteria?.set ?? "");
-                const { agrees, printed, enlarged } = await numberAgrees(saved.review, wanted, numbers.map(plain), photos, async url => {
+                let { agrees, printed, enlarged } = await numberAgrees(saved.review, wanted, numbers.map(plain), photos, async url => {
                     const read = await charged(searchId, listingId, () => deps.number(url, signal));
                     return read && plain(read);
                 });
+                // One enlarged reading alone, of a number that no card of this name has, is a misreading: Mewtwo ex 101/109, dark on dark, as 006/165.
+                if (!agrees && printed && !numbers.length && enlarged?.length === 1 && normalizeCardNumber(printed)?.total != null) {
+                    const [card, other] = await Promise.all([wanted, printed].map(number => deps.printing(saved.criteria.name, number, signal))).catch(() => { signal.throwIfAborted(); return []; });
+                    if (card && !other) { agrees = true; enlarged = []; printed = undefined; }
+                }
                 if (printed || !numbers.length) console.info("strong-grade-number", { searchId, listingId, wanted, numbers, enlarged, printed, agrees });
                 // The catalog's one finish or set stood in for what the photos or the seller say. That holds only with a number read without the title.
                 const assumed = saved.review.observations.some(item => item.supersededByCatalog) ||
@@ -288,9 +293,14 @@ export function createStrongGrader(overrides: Partial<typeof live> = {}, everyPh
             if (wanted && isFoilFinish(finish)) {
                 let seen: FoilFinish | "non-holo" | null = null;
                 try {
-                    const card = await deps.printing(saved.criteria.name, wanted, signal), plainOrReverse = finish === "reverse-holo" && soldPlainOrReverse(card);
+                    const card = await deps.printing(saved.criteria.name, wanted, signal), artwork = finish === "reverse-holo" && Boolean(card && reverseIsOnlyFoil(card.set, normalizeCardNumber(wanted)?.number)),
+                        plainOrReverse = artwork || finish === "reverse-holo" && soldPlainOrReverse(card);
                     if (plainOrReverse || soldInBothFoils(card)) for (const url of frontUrls(saved.review, "finish", photos).slice(0, FOIL_PHOTOS)) {
-                        const plain = plainOrReverse ? await charged(searchId, listingId, () => deps.plain(url, signal)) : null;
+                        const plain = !plainOrReverse ? null : await charged(searchId, listingId, async () => {
+                            if (!artwork) return deps.plain(url, signal);
+                            const foil = await deps.artwork(url, signal);
+                            return foil === null ? null : !foil;
+                        });
                         seen = !plainOrReverse ? await charged(searchId, listingId, () => deps.foil(url, signal)) : plain === null ? null : plain ? "non-holo" : "reverse-holo";
                         if (seen) break;
                     }

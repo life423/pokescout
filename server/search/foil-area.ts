@@ -33,13 +33,24 @@ async function foilViews(photo: Buffer): Promise<string[]> {
 export interface FoilDependencies { images: typeof loadListingImages; read: typeof runVisualStructured }
 const LIVE: FoilDependencies = { images: loadListingImages, read: runVisualStructured };
 
-/** Where the foil of the card in this photo is, or null when the photo doesn't show it plainly. Null says nothing about the card. */
-export async function foilFinish(photoUrl: string, signal?: AbortSignal, { images, read }: FoilDependencies = LIVE): Promise<FoilFinish | null> {
+async function foilAreas(photoUrl: string, signal: AbortSignal | undefined, { images, read }: FoilDependencies) {
     const [photo] = await images([photoUrl], signal);
     const answer = await read({ instructions: INSTRUCTIONS, prompt: "The card front, then its upper and lower part enlarged.", schemaName: "card_foil_area_v1", schema: SCHEMA,
         images: await foilViews(Buffer.from(photo!.dataUrl.split(",")[1]!, "base64")) }, signal, "Check listing photo") as { artwork?: { foil?: unknown }; surround?: { foil?: unknown } } | null;
-    const artwork = answer?.artwork?.foil, surround = answer?.surround?.foil;
+    return { artwork: answer?.artwork?.foil, surround: answer?.surround?.foil };
+}
+
+/** Where the foil of the card in this photo is, or null when the photo doesn't show it plainly. Null says nothing about the card. */
+export async function foilFinish(photoUrl: string, signal?: AbortSignal, deps: FoilDependencies = LIVE): Promise<FoilFinish | null> {
+    const { artwork, surround } = await foilAreas(photoUrl, signal, deps);
     return artwork === "yes" && surround === "no" ? "holo" : artwork === "no" && surround === "yes" ? "reverse-holo" : null;
+}
+
+/** Whether the artwork has foil, or null when the photo doesn't show it plainly. This tells the reverse holos of FireRed & LeafGreen from
+ * the ordinary cards: right for all 13 labelled fronts, where the look for a pattern below failed both ways. */
+export async function foilInArtwork(photoUrl: string, signal?: AbortSignal, deps: FoilDependencies = LIVE): Promise<boolean | null> {
+    const { artwork } = await foilAreas(photoUrl, signal, deps);
+    return artwork === "yes" ? true : artwork === "no" ? false : null;
 }
 
 // An ordinary card and its reverse holo differ only in the foil. A bright scan of a plain Snorlax 143/165 was read as foil and led a
