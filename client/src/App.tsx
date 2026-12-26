@@ -8,6 +8,7 @@ import { CardSearch, type SearchGate, type SearchStart } from "./components/find
 import { SignIn } from "./components/account/SignIn";
 import { AccountMenu, type MenuItem } from "./components/account/AccountMenu";
 import { HistoryPage } from "./components/history/HistoryPage.tsx";
+import { RecentPreview } from "./components/history/RecentPreview.tsx";
 import { HISTORY_NAME } from "./components/history/words.ts";
 import { OPEN_ICONS, PAGE_ICONS } from "./page-icons.tsx";
 import { HeaderLinks } from "./components/common/HeaderLinks";
@@ -20,6 +21,7 @@ import { MoversPreview } from "./components/movers/MoversPreview.tsx";
 import { FlipPage } from "./components/flips/FlipPage.tsx";
 import { PageBoundary } from "./components/common/PageBoundary";
 import { valueQuery } from "./components/movers/format.ts";
+import type { HistoryEntry } from "../../shared/history.ts";
 import type { MoverRow } from "../../shared/movers/types.ts";
 import { TrainingReview } from "./components/grade/TrainingReview";
 import { entryState, pushEntry, type EntryState } from "./back.ts";
@@ -67,6 +69,8 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
     const [valueStart, setValueStart] = useState(0);
     // Flip's own nav button starts that page over too, when a search or card is open on it.
     const [flipStart, setFlipStart] = useState(0);
+    // Recent cards does too, when one of them is open over its list.
+    const [historyStart, setHistoryStart] = useState(0);
     // A card Movers asked Find a card to search for; each one remounts the search and runs it once.
     const [findSearch, setFindSearch] = useState<{ query?: string; again?: SearchStart; at: number } | undefined>();
     const [view, setView] = useState<View>(() => {
@@ -75,15 +79,22 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
     });
     /** Opens a page as a step Back can undo. `value` and the rest are what Check value should look up; `flip` is a search for Flip to run. */
     function openPage(next: View, { value, card, printing, target }: ValueStart = {}, flip?: string) {
-        const url = new URL(window.location.href), leavesFlip = next === "flip" && next === view && url.searchParams.has("q");
+        const url = new URL(window.location.href), leavesFlip = next === "flip" && next === view && url.searchParams.has("q"), leavesRecent = next === "history" && next === view && Boolean(entryState().past?.stepped);
         for (const name of ["view", "q", "card"]) url.searchParams.delete(name);
         if (flip) { url.searchParams.set("view", "flip"); url.searchParams.set("q", flip); }
         // A card opened from Check value's own start screen is a step too, so Back returns to that screen.
-        if (next !== view || leavesFlip || value && value !== valueSearch.value) pushEntry(url, { view: next, value, card, printing, target, movers: undefined, past: undefined, gradeView: undefined });
+        if (next !== view || leavesFlip || leavesRecent || value && value !== valueSearch.value) pushEntry(url, { view: next, value, card, printing, target, movers: undefined, past: undefined, gradeView: undefined });
         else if (value !== valueSearch.value) window.history.replaceState({ ...entryState(), value, card, printing, target }, "", url);
         if (next === "value" && next === view && !value) setValueStart(count => count + 1);
         if (leavesFlip) setFlipStart(count => count + 1);
+        if (leavesRecent) setHistoryStart(count => count + 1);
         setValueSearch({ value, card, printing, target }); setView(next);
+        window.scrollTo({ top: 0 });
+    }
+    /** Opens one past search or grade from Find's start screen, one step from it, so Back returns there. */
+    function openRecent(entry: HistoryEntry) {
+        pushEntry(window.location.pathname, { view: "history", past: { open: entry, stepped: true, from: "find" }, value: undefined, card: undefined, printing: undefined, target: undefined, movers: undefined, gradeView: undefined });
+        setView("history");
         window.scrollTo({ top: 0 });
     }
     useEffect(() => {
@@ -196,7 +207,8 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
             </section>}
             {account && !signedOut && <>
                 {/* Signing in remounts the search so it loads the account's settings. */}
-                <div hidden={page !== "search"}><PageBoundary><CardSearch key={(signedOut ? "signed-out" : "signed-in") + (findSearch ? `-find-${findSearch.at}` : "")} onShippingSettings={() => setSettingsOpen(true)} gate={gate} startQuery={findSearch?.query} start={findSearch?.again} /></PageBoundary></div>
+                <div hidden={page !== "search"}><PageBoundary><CardSearch key={(signedOut ? "signed-out" : "signed-in") + (findSearch ? `-find-${findSearch.at}` : "")} onShippingSettings={() => setSettingsOpen(true)} gate={gate} startQuery={findSearch?.query} start={findSearch?.again}
+                    recent={phone ? favorites => <RecentPreview active={page === "search"} onOpen={openRecent} onSeeAll={() => openPage("history")}>{favorites}</RecentPreview> : undefined} /></PageBoundary></div>
                 {(page === "grade" || graderOpened) && <div hidden={page !== "grade"}><PageBoundary><PhotoGrader active={page === "grade"} /></PageBoundary></div>}
                 {/* Keyed by page, so leaving a broken page and coming back tries it again. */}
                 <PageBoundary key={page}>
@@ -206,7 +218,7 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
                 {page === "flip" && <FlipPage key={flipStart} />}
                 {page === "movers" && <MoversPage onCheckValue={showValue}
                     onFindCard={row => { setFindSearch({ query: valueQuery(row), at: Date.now() }); openPage("search"); }} />}
-                {page === "history" && <HistoryPage flips={canFlip} actions={{
+                {page === "history" && <HistoryPage key={historyStart} flips={canFlip} actions={{
                     find: again => { setFindSearch({ again, at: Date.now() }); openPage("search"); },
                     value: start => openPage("value", start),
                     flip: query => openPage("flip", {}, query),
