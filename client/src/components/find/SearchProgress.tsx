@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
+import { flushSync } from "react-dom";
 import { STAGES, STAGE_INDEX, type SearchStage } from "./search-stages.ts";
 import { ruledOut, type CheckedPhoto, type PricedListing } from "./search-progress-view.ts";
 import { leftToCheck, type Spot } from "./cards-to-beat.ts";
 import { fallBack, largerPhoto } from "./listing-photo.ts";
 import { reducedMotion, useRolling } from "../../motion.ts";
 import { usePhone } from "../../phone.ts";
+import { SizeIcon } from "../common/SizeIcon.tsx";
 import { InspectionLens } from "./InspectionLens.tsx";
 import { CardsToBeat } from "./CardsToBeat.tsx";
 import styles from "./SearchProgress.module.css";
@@ -77,19 +79,20 @@ function useLensPhoto(photos: CheckedPhoto[]) {
     return current ?? next;
 }
 
-/** On a phone, true once the panel has been scrolled off the top. There a slim bar keeps the search in sight, since the panel would hide the copies under it. */
-function useScrolledPast(panel: RefObject<HTMLElement | null>, phone: boolean) {
+/** True once the panel has been scrolled off the top, while watched. Before any copy passes, a phone's panel is too tall to follow, so a slim bar keeps the search in sight. */
+function useScrolledPast(panel: RefObject<HTMLElement | null>, watched: boolean) {
     const [past, setPast] = useState(false);
     useEffect(() => {
-        if (!phone) { setPast(false); return; }
+        if (!watched) { setPast(false); return; }
         const watcher = new IntersectionObserver(([entry]) => setPast(!entry!.isIntersecting && entry!.boundingClientRect.bottom <= 0));
         watcher.observe(panel.current!);
         return () => watcher.disconnect();
-    }, [panel, phone]);
+    }, [panel, watched]);
     return past;
 }
 
-/** hasPicks: copies that passed are already shown below; nothing is called a deal until every listing is checked. */
+/** hasPicks: copies that passed are already shown below; nothing is called a deal until every listing is checked.
+ * On a phone the panel then follows over them in a compact form, and can be minimized into a slim bar for the rest of the search. */
 export function SearchProgress({ graded, stage, found, planned, identified, matched, assessed, photos, listings, spots, hasPicks = false, onStop, onOpen }: {
     graded: boolean; stage: SearchStage; found: number; planned: number; identified: number; matched: number; assessed: number; photos: CheckedPhoto[];
     listings: PricedListing[]; spots: Spot[]; hasPicks?: boolean; onStop: () => void; onOpen?: (id: string) => void;
@@ -101,7 +104,25 @@ export function SearchProgress({ graded, stage, found, planned, identified, matc
         : graded && stage === "searching" && found > 0 ? "Checking prices and shipping" : HEADLINE[stage];
     // Confirming and condition checks run side by side; confirming stays lit until it catches up.
     const stillConfirming = stage === "assessing" && identified < planned;
-    const panel = useRef<HTMLDivElement>(null), past = useScrolledPast(panel, usePhone());
+    const phone = usePhone(), compact = phone && hasPicks;
+    const panel = useRef<HTMLDivElement>(null), past = useScrolledPast(panel, phone && !hasPicks);
+    const [small, setSmall] = useState(false), sizeButton = useRef<HTMLButtonElement>(null);
+    /** The other size takes this one's place. The button for going back gets the focus, and while the panel is pinned the copies under it stay where they are. */
+    const resize = (next: boolean) => {
+        const shell = panel.current!.parentElement!, below = () => shell.getBoundingClientRect().top - parseFloat(getComputedStyle(shell).top), pinned = Math.abs(below()) < 1;
+        const place = window.scrollY - shell.offsetHeight;
+        // Some browsers would also hold the page themselves, sometimes on top of this, so that rests for the change.
+        const page = document.documentElement.style;
+        page.setProperty("overflow-anchor", "none");
+        flushSync(() => { setPreview(null); setSmall(next); });
+        if (pinned) {
+            window.scrollTo({ top: place + shell.offsetHeight, behavior: "instant" });
+            // Barely scrolled past, that would unpin it: then it stays at the top instead.
+            window.scrollBy({ top: Math.max(0, below()), behavior: "instant" });
+        }
+        requestAnimationFrame(() => requestAnimationFrame(() => page.removeProperty("overflow-anchor")));
+        sizeButton.current?.focus({ preventScroll: true });
+    };
     const [preview, setPreview] = useState<{ image: string; original: string; left: number; top: number; note?: string } | null>(null);
     const isSettled = useSettled(photos);
     const sheet = photos.filter(photo => !isSettled(photo)).slice(0, SHEET_SIZE);
@@ -129,23 +150,32 @@ export function SearchProgress({ graded, stage, found, planned, identified, matc
         onMouseEnter: (event: { currentTarget: HTMLElement }) => show(photo, event.currentTarget), onFocus: (event: { currentTarget: HTMLElement }) => show(photo, event.currentTarget),
         onMouseLeave: () => setPreview(null), onBlur: () => setPreview(null) });
     const thumbnail = (photo: CheckedPhoto) => <img src={photo.image} alt="" width={44} height={60} loading="lazy" decoding="async" referrerPolicy="no-referrer" />;
-    return <div ref={panel} className={styles.panel} data-graded={graded || undefined} data-has-picks={hasPicks || undefined}>
-        <p className={styles.visuallyHidden} role="status">{headline}</p>
-        {past && <button type="button" className={styles.slim} aria-label="Back to the search's progress" onClick={() => panel.current!.scrollIntoView({ block: "center", behavior: reducedMotion() ? "instant" : "smooth" })}>
-            <span className={styles.slimText}><b>{graded && current === 2 ? "Check labels" : STAGES[current]!.label}</b>{progressCount && <span className={styles.checkedCount}>{progressCount}</span>}</span>
-            <span className={styles.slimTrack}>{STAGES.map(({ label, color }, index) => graded && index === 3 ? null
-                : <i key={label} className={styles.bar} data-state={index < current && !(index === 2 && stillConfirming) ? "done" : index === current || index === 2 && stillConfirming ? "active" : "next"} style={{ "--stage": color } as CSSProperties} />)}</span>
+    const stageText = (index: number) => graded && index === 2 ? "Check labels" : STAGES[index]!.label;
+    const stageState = (index: number) => index < current && !(index === 2 && stillConfirming) ? "done" : index === current || index === 2 && stillConfirming ? "active" : "next";
+    const shortText = <span className={styles.slimText}><b>{stageText(current)}</b>{progressCount && <span className={styles.checkedCount}>{progressCount}</span>}</span>;
+    const slimTrack = <span className={styles.slimTrack}>{STAGES.map(({ label, color }, index) => graded && index === 3 ? null
+        : <i key={label} className={styles.bar} data-state={stageState(index)} style={{ "--stage": color } as CSSProperties} />)}</span>;
+    const status = <p className={styles.visuallyHidden} role="status">{headline}</p>;
+    if (compact && small) return <div ref={panel} data-follows>
+        {status}
+        <button ref={sizeButton} type="button" className={styles.slim} onClick={() => resize(false)}>
+            {shortText}<span className={styles.slimFoot}>{slimTrack}<span className={styles.size}><SizeIcon to="big" />Show cards</span></span>
+        </button>
+    </div>;
+    return <div ref={panel} className={styles.panel} data-graded={graded || undefined} data-has-picks={hasPicks || undefined} data-follows={compact || undefined}>
+        {status}
+        {past && <button type="button" className={styles.slim} data-over aria-label="Back to the search's progress" onClick={() => panel.current!.scrollIntoView({ block: "center", behavior: reducedMotion() ? "instant" : "smooth" })}>
+            {shortText}{slimTrack}
         </button>}
+        {compact && shortText}
         <ol className={styles.track} aria-label="Search progress">
             {STAGES.map(({ label, color }, index) => {
                 if (graded && index === 3) return null;
-                const text = graded && index === 2 ? "Check labels" : label;
-                const state = index < current && !(index === 2 && stillConfirming) ? "done" : index === current || index === 2 && stillConfirming ? "active" : "next";
-                return <li key={label} data-state={state} style={{ "--stage": color } as CSSProperties} aria-current={index === current ? "step" : undefined}><span className={styles.bar} /><span className={styles.stageLabel}>{text}</span></li>;
+                return <li key={label} data-state={stageState(index)} style={{ "--stage": color } as CSSProperties} aria-current={index === current ? "step" : undefined}><span className={styles.bar} /><span className={styles.stageLabel}>{stageText(index)}</span></li>;
             })}
         </ol>
-        <div className={styles.headline}><h3 aria-hidden="true">{headline}</h3>{progressCount && <span className={styles.checkedCount}>{progressCount}</span>}</div>
-        {found > 0 && <div className={styles.funnel}>
+        {!compact && <div className={styles.headline}><h3 aria-hidden="true">{headline}</h3>{progressCount && <span className={styles.checkedCount}>{progressCount}</span>}</div>}
+        {!compact && found > 0 && <div className={styles.funnel}>
             <Count color="var(--stage-search)" value={found} label="on eBay" />
             {!graded && (stage !== "searching" || identified > 0) && <><span className={styles.arrow} aria-hidden="true" /><Count color="var(--stage-confirm)" value={matched} label="possible matches" /></>}
             {assessed > 0 && <><span className={styles.arrow} aria-hidden="true" /><Count color="var(--verified)" value={assessed} label={graded ? assessed === 1 ? "label checked" : "labels checked" : "condition checked"} /></>}
@@ -167,5 +197,6 @@ export function SearchProgress({ graded, stage, found, planned, identified, matc
             {preview.note && <span className={styles.previewNote}>{preview.note}</span>}
         </span>}
         <button type="button" className={styles.stop} onClick={onStop}>{hasPicks ? "Stop checking" : "Stop and show what's found"}</button>
+        {compact && <button ref={sizeButton} type="button" className={styles.size} aria-label="Minimize progress" onClick={() => resize(true)}><SizeIcon to="small" />Minimize</button>}
     </div>;
 }

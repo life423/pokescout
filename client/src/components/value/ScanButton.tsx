@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { reducedMotion } from "../../motion.ts";
+import { SizeIcon } from "../common/SizeIcon.tsx";
 import styles from "./ScanButton.module.css";
 
 // The way into the camera on phones and tablets. It starts as a big box; the person can fold it into a small button inside
@@ -48,7 +49,3 @@ export function ScanButton({ small, again, onScan, onMinimize }: { small: boolea
 export function ExpandScan({ onExpand }: { onExpand: () => void }) {
     return <button type="button" className={styles.expand} onClick={onExpand}><SizeIcon to="big" />Expand Scan</button>;
 }
-
-/** Two arrows on a diagonal: pointing in to shrink, out to grow. */
-const SizeIcon = ({ to }: { to: "small" | "big" }) => <svg viewBox="0 0 24 24" aria-hidden="true">
-    <path d={to === "small" ? "M20 4l-6 6M14 5v5h5M4 20l6-6M10 19v-5H5" : "M14 10l6-6M15 4h5v5M10 14l-6 6M9 20H4v-5"} /></svg>;

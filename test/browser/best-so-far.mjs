@@ -67,6 +67,12 @@ test("an ungraded search shows its best copy so far, keeps it when stopped, and 
             identityCandidateIds: listings.map(row => row.id), best: null, notice: "" } }, { type: "phase", phase: "assessing", total: 8 }, ...listings.map(row => ({ type: "started", listingId: row.id })), reviewed(3, 1)]);
         await results.getByText("Your best deals appear here once the matching copies are checked.").waitFor();
         assert.equal(await heading.count(), 0, "nothing graded yet");
+        // Before a copy passes, a phone's panel is too tall to follow. Scrolled past, a slim line stands in and leads back.
+        const back = page.getByRole("button", { name: "Back to the search's progress" });
+        await page.evaluate(() => { const space = document.createElement("div"); space.id = "space"; space.style.height = "2000px"; document.body.append(space); window.scrollTo(0, 2000); });
+        if (width < 640) { await back.click(); await back.waitFor({ state: "detached" }); }
+        else assert.equal(await back.count(), 0);
+        await page.evaluate(() => { document.getElementById("space").remove(); window.scrollTo(0, 0); });
         await send([preview([3])]);
         await heading.waitFor();
         await page.getByText("The leading copy is below · still checking the rest").first().waitFor();
@@ -84,23 +90,46 @@ test("an ungraded search shows its best copy so far, keeps it when stopped, and 
         const [top, spots] = await Promise.all([card.boundingBox(), page.getByRole("region", { name: "Cards to beat" }).boundingBox()]);
         assert.ok(top.y + top.height <= spots.y, "it comes before the other conditions");
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "the page scrolls sideways");
-        // Scrolled past, a phone keeps one slim line of the search over the copy; it leads back. Larger screens keep the whole panel in place.
-        const slim = page.getByRole("button", { name: "Back to the search's progress" }), stages = page.getByRole("list", { name: "Search progress" });
+        // The panel and its moving cards follow over the copy at every width. A phone can minimize it into a slim bar and bring it back.
+        const minimize = page.getByRole("button", { name: "Minimize progress" }), slim = page.getByRole("button", { name: /Show cards/ });
+        const stages = page.getByRole("list", { name: "Search progress" }), photos = page.getByRole("list", { name: "Seller photos being checked" }), stop = page.getByRole("button", { name: "Stop checking" });
         const shot = name => process.env.POKESCOUT_SHOTS && page.screenshot({ path: `${process.env.POKESCOUT_SHOTS}/${name}-${width}.png` });
-        assert.equal(await slim.count(), 0);
         await shot("top");
         await card.evaluate(node => window.scrollTo(0, node.getBoundingClientRect().top + scrollY - 90));
         await page.waitForTimeout(150);
         await shot("scrolled");
         if (width < 640) {
-            const box = await slim.boundingBox();
-            assert.ok(box.y >= 0 && box.height >= 44 && box.y + box.height <= 82, `${box.height} px tall`);
-            for (const size of ["200%", ""]) { await page.evaluate(size => { document.documentElement.style.fontSize = size; }, size); 
-                // The new text size takes a frame to settle, and the line can leave and come back in it.
-                await page.waitForFunction(() => { const node = document.querySelector("[aria-label=\"Back to the search's progress\"]"); return node?.offsetHeight > 0 && node.scrollWidth <= node.clientWidth && node.offsetHeight < innerHeight / 5; }); }
+            const panel = minimize.locator(".."), box = await panel.boundingBox();
+            assert.ok(box.y >= 0 && box.y <= 16 && box.height <= 200, `at ${box.y}, ${box.height} px tall`);
+            assert.ok(await photos.evaluate(node => { const { top, bottom } = node.getBoundingClientRect(); return top >= 0 && bottom <= innerHeight && node.children.length > 0; }), "the cards are in view");
+            for (const button of [minimize, stop]) assert.ok((await button.boundingBox()).height >= 44);
+            const fits = (node, share) => page.waitForFunction(([node, share]) => node.scrollWidth <= node.clientWidth && node.offsetHeight < innerHeight * share, [node, share]);
+            const large = on => page.evaluate(size => { document.documentElement.style.fontSize = size; }, on ? "200%" : "");
+            await large(true);
+            await fits(await panel.elementHandle(), .35);
+            await large(false);
+            await page.waitForTimeout(150);
+            const before = await card.boundingBox();
+            await minimize.click();
+            assert.ok(Math.abs((await card.boundingBox()).y - before.y) <= 1, "the copy stays where it was");
+            assert.ok(await slim.evaluate(node => node === document.activeElement), "focus moves to the slim bar");
+            assert.equal(await photos.count(), 0);
+            const bar = await slim.boundingBox();
+            await shot("minimized");
+            assert.ok(bar.y >= 0 && bar.height >= 44 && bar.y + bar.height <= 82, `at ${bar.y}, ${bar.height} px tall`);
+            await large(true);
+            await fits(await slim.elementHandle(), .2);
+            await large(false);
+            // It stays minimized as the search moves on, and still counts.
+            await send([{ type: "phase", phase: "refreshing" }]);
+            await slim.getByText("Pick deals").waitFor();
+            await page.waitForTimeout(150);
+            const held = await card.boundingBox();
             await slim.click();
-            await slim.waitFor({ state: "detached" });
-        } else assert.equal(await slim.count(), 0);
+            assert.ok(Math.abs((await card.boundingBox()).y - held.y) <= 1, "the copy stays where it was");
+            assert.ok(await minimize.evaluate(node => node === document.activeElement), "focus moves back");
+            await photos.waitFor();
+        } else assert.equal(await minimize.count() + await slim.count(), 0);
         assert.ok(await stages.evaluate(node => { const { top, bottom } = node.getBoundingClientRect(); return bottom > 0 && top < innerHeight; }), "the panel is in view");
         if (width === 820) {
             await page.getByRole("button", { name: "Stop checking" }).click();
