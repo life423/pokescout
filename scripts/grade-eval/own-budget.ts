@@ -1,4 +1,5 @@
-// Gives a scoring run its own prepaid budget, apart from the $30 a day the app's searches and grades share.
+// Gives a scoring run its own prepaid budget on top of the shared daily AI total: every call needs room in both,
+// so a scoring run also counts toward the day's total the app's searches and grades share.
 // Only the scoring scripts load it, before they start; nothing in the app imports it. Set TEST_BUDGET_FILE
 // to a JSON file outside the repo, then:
 //   node --import tsx --import ./scripts/grade-eval/own-budget.ts scripts/grade-eval.ts ...
@@ -7,6 +8,8 @@ import "dotenv/config";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { aiSpending, createAiSpendingGuard } from "../../server/ai/spending.ts";
+import { bothBudgets } from "../../server/ai/script-spending.ts";
+import { allocateDaily, releaseDaily } from "../../server/db/ai-budget.ts";
 import { withFileLease } from "../../server/lib/file-lease.ts";
 import { DATA_DIR } from "../../server/lib/paths.ts";
 
@@ -47,6 +50,6 @@ if (file) {
     if (control.paused !== false) throw new Error("Paid AI is paused, so no scoring run can start.");
     writeFileSync(path.join(directory, "ai-spending.json"), JSON.stringify({ paused: false, perSearchCapUsd: null }));
     const budget = ownBudget(path.resolve(file));
-    Object.assign(aiSpending, createAiSpendingGuard({ directory, ...budget }));
+    Object.assign(aiSpending, createAiSpendingGuard({ directory, ...bothBudgets(budget, { allocate: allocateDaily, release: releaseDaily }) }));
     console.log(`Using the test budget: $${((await budget.allocate("", 0)).allocated / UNITS).toFixed(2)} of $30 used so far.`);
 }
