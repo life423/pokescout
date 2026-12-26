@@ -250,9 +250,14 @@ function visibleWear(row: Pick<Candidate, "review">, area: string) {
 }
 
 /** The comparing AI has no price limit, and led with a $2,525 Rayquaza ex over a lightly played one at $766. A leader that asks
- * more than LEAD_PREMIUM for each step of condition gives way to the best value among the cheaper sound copies, a lightly played or
+ * more than LEAD_PREMIUM percent of the price for each step of condition gives way to the best value among the cheaper sound copies, a lightly played or
  * better one where there is one. In 38 logged searches 1.8 changed three leaders, all wrong by eye, and 1.6 also moved right ones. */
-const LEAD_PREMIUM = 1.8;
+const LEAD_PREMIUM = 180;
+/** Near mint over lightly played is worth less than the other step. Dark Hypno 26/82, December 26: near mint at $10.62 led over
+ * lightly played at $5.99, and a careful shopper took the cheaper one. A Slowking at 1.67 times the price was the right first pick. */
+const NEAR_MINT_PREMIUM = 170;
+/** The most a leader may ask over a cheaper copy, as a percentage of its price. Both steps together stay at 1.8 times 1.8. */
+const leadPremium = (leader: number, other: number) => leader - other > 1 ? LEAD_PREMIUM ** 2 / 100 : leader === 3 ? NEAR_MINT_PREMIUM : LEAD_PREMIUM;
 /** Grades 7 to 10 are one step of condition, and settle each other when Find chooses what to grade. Among them a higher grade can
  * lead for at most this much more per grade. In 48 logged searches the AI mostly paid 5 to 16% a grade, but once 32%. */
 const GRADE_PREMIUM = 1.15;
@@ -273,10 +278,11 @@ function overpricedLeader(first: Candidate, pool: Candidate[], criteria: Require
     const nearMint = level(first) < 3 ? [] : sound.filter(row => level(row) === 3 && gradeOf(row) < gradeOf(first) &&
         (strong(row) || !strong(first)) && allowed(row) < centsOf(first)).sort(byPrice(allowed));
     const leader = nearMint[0] ?? first;
-    const worth = (row: Candidate) => centsOf(row) / LEAD_PREMIUM ** level(row);
-    const fair = sound.filter(row => level(row) < level(leader) && worth(row) < worth(leader));
+    // In whole cents, so that a leader at exactly the limit keeps its place.
+    const allows = (row: Candidate) => centsOf(row) * leadPremium(level(leader), level(row));
+    const fair = sound.filter(row => level(row) < level(leader) && allows(row) < centsOf(leader) * 100);
     const clean = fair.filter(row => level(row) >= 2);
-    return (clean.length ? clean : fair).sort(byPrice(worth))[0] ?? nearMint[0];
+    return (clean.length ? clean : fair).sort(byPrice(allows))[0] ?? nearMint[0];
 }
 
 /** Called only on the same pool that passed the regular eligibility checks. */
