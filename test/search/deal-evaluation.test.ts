@@ -1849,6 +1849,16 @@ test("two copies level on their sellers' words: a lower price alone doesn't put 
     }
 });
 
+test("level on their sellers' words, the better looking copy can't ask any price", async () => {
+    // Photos of 8 against 6, both called LP: 1.8 times the price is the most it may ask, as between any lightly played and near mint copy.
+    for (const [price, first] of [[45, 1], [60, 2]] as const) {
+        const rows = [price, 30].map((total, i) => ({ ...listing(i + 1, total), title: `${listing(i + 1, total).title} LP` }));
+        const f = fixture(rows, [8, 6], { select: async () => ({ picks: [pick(id(1), "quality-for-price", null, null), pick(id(2), "quality-for-price", null, null)] }) });
+        const result = await f.evaluate(request(rows.map(row => row.id)));
+        assert.equal(result.recommendations[0]!.listingId, id(first), `$${price}`);
+    }
+});
+
 test("a seller's better condition words never change the order of the picks", async () => {
     const nm = "Near mint or better", lp = "Lightly played (Excellent)";
     const run = async (labels: string[], prices: number[], deterministic: boolean, title = "") => {
