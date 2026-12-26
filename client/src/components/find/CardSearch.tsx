@@ -42,7 +42,7 @@ import { OpenInPlace } from "../common/OpenInPlace";
 import { usePhone } from "../../phone";
 import { AnyCardValue } from "../value/CardValue";
 import { CardValueLookup } from "../value/ScanValue";
-import { SearchListingCard as ListingCard, type ReviewState, type ReviewControls } from "./SearchListingCard";
+import { editionOf, SearchListingCard as ListingCard, type ReviewState, type ReviewControls } from "./SearchListingCard";
 import { explainPicks, type PickExplanation } from "./pick-explanation.ts";
 import { listingChatReady, selectedReference, interpretationText, photoCheckNote, checkCounts, cardTitle, splitTitle } from "./search-workflow";
 import { applyListingSnapshot, excludedReview, rankOffers, type PrintingGroup, type RecentSales, type ReviewEntry, type WorkflowStatus } from "../../../../shared/search-pipeline.ts";
@@ -745,7 +745,6 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
     const showingProgressPicks = busy && recommendations.length > 0;
     // An ungraded search shows one copy while it runs: the best one graded so far.
     const earlyBest = showingProgressPicks && form.grader === "raw";
-    const stillToCheck = Math.max(0, plannedChecks - Object.values(reviewStates).filter(entry => entry.result).length);
     // The reveal: when a search finishes with a verified deal, the winner gets one foil pass.
     const topPickId = !busy && completion === "complete" ? recommendations[0]?.listing.id : undefined;
     useEffect(() => {
@@ -805,6 +804,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
     const priceOnlyCount = ranked?.rows.filter(priceOnly).length ?? 0;
     const setAside = ranked?.rows.filter(item => !priceOnly(item) && !deferred(item) && !checkedCopy(item.id) && !recommendations.some(pick => pick.listing.id === item.id)) ?? [];
     const identifiedCount = Object.values(reviewStates).filter(entry => entry.result || entry.otherCard).length;
+    const stillToCheck = leftToCheck({ planned: plannedChecks, identified: identifiedCount, matched: matchedCount, assessed: assessedCount, graded, choosing: phase === "refreshing" || phase === "comparing" });
     const conditionLabel = !slab ? conditionNames[shown.condition as RawConditionFilter] : `${slab.grader} ${slab.grade}`;
     const editionLabel = editionLabels[form.edition] ?? form.edition;
     const valueCard = plan && !choicesOpen && selectedCard?.catalogId.startsWith("pkmnprices-") ? selectedCard : null;
@@ -916,7 +916,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
                 {gate?.hint && <span className={styles.balanceHint}>{gate.hint}</span>}
                 <span className={styles.termsEnd}>
                     {(form.name || result || plan) && <button type="button" className={styles.quietButton} onClick={newSearch}>New search</button>}
-                    <button type="button" className={styles.quietButton} onClick={() => setEveryPrompt(!everyPrompt)}>{everyPrompt ? "Hide details" : "Add a detail"}</button>
+                    <button type="button" className={styles.quietButton} onClick={() => { finish.stop(); setEveryPrompt(!everyPrompt); }}>{everyPrompt ? "Hide details" : "Add a detail"}</button>
                 </span>
             </div>
             {zipIsDefault && !gate?.signedOut && <p className={styles.zipNudge}>Shipping to {DEFAULT_SHIPPING_PLACE}. <button type="button" className={styles.quietButton} onClick={() => setZipPrompt(true)}>Use your ZIP</button></p>}
@@ -1011,7 +1011,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
             <div className={styles.resultsHeader}><div><h2 ref={resultsHeading} tabIndex={-1}>{busy ? recommendations.length ? graded ? "Verified copies so far" : "Leading" : "Comparing current listings" : !freshResults ? "Previous search results" : ranked?.recommendations.length ? completion === "complete" ? "Your best deals" : graded ? "Verified copies" : "Copies that passed" : remaining.length ? "Listings found" : graded ? "No verified match" : incompleteRaw ? "Search incomplete" : form.condition === "mint" ? "No Mint copy passed the checks" : "No matching listing in this search"}</h2>{!earlyBest && <p>{result.query}</p>}</div><p className={styles.timestamp} hidden={earlyBest}>Checked {time(result.checkedAt)}<br />{result.searched} listings scanned · {result.detailChecks} detail checks</p></div>
             {(changed || destinationChanged || !resultCriteria) && <p className={styles.notice} role="status">{destinationChanged ? "Shipping destination changed." : "Your search details have changed."} Search again for updated results.</p>}
             {result.priceRange && <p className={styles.appliedBudget}>Price range: {priceRangeLabel(result.priceRange)} total · before tax</p>}
-            <p className={styles.resultNotice}>{!freshResults ? "These results belong to the previous search. Search again to compare your updated selection." : ranked?.recommendations.length ? graded ? busy ? "These copies passed the label and shipping checks. Prices may change as we check more offers." : "Matching copies are ranked by price with shipping, before tax." : busy ? `Still checking ${stillToCheck ? `${stillToCheck} more ${stillToCheck === 1 ? "copy" : "copies"}` : "prices"}, so a better one may take its place.` : `Compare the total price and photo-assessed condition.${searchStopped ? "" : " Recommended listings have a current price check."}` : busy ? "Your best deals appear here once the matching copies are checked." : remaining.length ? "Open a listing to see its seller photos and completed analysis." : graded ? (setAside.length ? "Review the listings set aside below to see why they didn’t qualify." : "No copy of this printing and grade passed every check.") : incompleteRaw ? keptBeforeStop ? "Checking stopped before the best deals were picked. The copies checked so far are above." : "No offer was verified before checking stopped." : result.priceRange ? "No listing matched this card and price range." : "No matching offers passed the photo and price checks."}</p>
+            <p className={styles.resultNotice}>{!freshResults ? "These results belong to the previous search. Search again to compare your updated selection." : ranked?.recommendations.length ? graded ? busy ? "These copies passed the label and shipping checks. Prices may change as we check more offers." : "Matching copies are ranked by price with shipping, before tax." : busy ? `Still checking ${stillToCheck.count && stillToCheck.label !== "not checked" ? `${stillToCheck.count} more ${stillToCheck.count === 1 ? "copy" : "copies"}` : "prices"}, so a better one may take its place.` : `Compare the total price and photo-assessed condition.${searchStopped ? "" : " Recommended listings have a current price check."}` : busy ? "Your best deals appear here once the matching copies are checked." : remaining.length ? "Open a listing to see its seller photos and completed analysis." : graded ? (setAside.length ? "Review the listings set aside below to see why they didn’t qualify." : "No copy of this printing and grade passed every check.") : incompleteRaw ? keptBeforeStop ? "Checking stopped before the best deals were picked. The copies checked so far are above." : "No offer was verified before checking stopped." : result.priceRange ? "No listing matched this card and price range." : "No matching offers passed the photo and price checks."}</p>
             {autoReviewNote && <p className={styles.autoReviewNote}>{autoReviewNote}</p>}
             {/* Keep partial coverage visible even when the completed checks produced picks. */}
             <details className={styles.searchCoverage} hidden={earlyBest}><summary>What was checked</summary>
@@ -1025,7 +1025,8 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
             {!ranked?.recommendations.length && result.mode !== "discovery" && form.finish === "any" && <button type="button" className={`${styles.textButton} ${styles.nextStep}`} onClick={() => focusOption("finish")}>Choose a finish to narrow the comparison</button>}
             <LiveRanking live={busy && graded} className={styles.otherListings} label={busy || completion !== "complete" ? graded ? "Verified copies" : "Copies that passed" : "Your best deals"}>{recommendations.map(({ listing }, index) => <ListingCard key={listing.id} {...pickCard(index)}
                 compact={index > 0 && !busy && freshResults} rank={index + 1} pickTotal={recommendations[0]?.listing.total ?? null}
-                pickGrade={reviewStates[recommendations[0]?.listing.id ?? ""]?.result?.conditionAssessment?.grade ?? null} reveal={revealId === listing.id} />)}</LiveRanking>
+                pickGrade={reviewStates[recommendations[0]?.listing.id ?? ""]?.result?.conditionAssessment?.grade ?? null}
+                pickEdition={editionOf(reviewStates[recommendations[0]?.listing.id ?? ""]?.result)} reveal={revealId === listing.id} />)}</LiveRanking>
             {freshResults && recommendations.length > 0 && !!dealEvaluation?.marketComparisons.length && <details className={styles.searchCoverage}>
                 <summary>Recent sales for this printing</summary>
                 <p>{graded ? "Sales are grouped by printing, grading company and grade. Sale prices may exclude shipping." : "Ungraded sales are separate from graded sales. Our photo grades are not certified grades."}</p>

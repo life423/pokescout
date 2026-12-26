@@ -228,7 +228,7 @@ p.questions { padding-left: 0; }
 .findingNote { grid-area: note; color: var(--text-muted); font-size: var(--text-xs); line-height: 1.55; }
 .meter { grid-area: meter; display: inline-flex; gap: 3px; }
 .meter i { width: 14px; height: 6px; border-radius: 2px; background: var(--border-soft); }
-.meter[data-severity="none-visible"] i:nth-child(-n+1) { background: var(--grade); }
+.meter[data-severity="trace"] i:nth-child(-n+1) { background: var(--grade); }
 .meter[data-severity="minor"] i:nth-child(-n+2) { background: var(--grade); }
 .meter[data-severity="moderate"] i:nth-child(-n+3) { background: var(--warning); }
 .meter[data-severity="major"] i { background: var(--error); }

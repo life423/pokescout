@@ -22,11 +22,10 @@ const summary = ({ id, gradedAt, title, notes, result, thumbnail }: Row): SavedG
 });
 
 export function savedGrades(directory = path.join(DATA_DIR, "my-grades"), settings = dbSettings()) {
-    async function keyed(key: string) {
+    async function query(owner: string) {
         if (!settings || !await startDatabase()) throw new Error("Grade storage is offline");
-        return (await getPool(settings)).request().input("owner", sql.Char(64), key);
+        return (await getPool(settings)).request().input("owner", sql.Char(64), ownerKey(owner));
     }
-    const query = (owner: string) => keyed(ownerKey(owner));
     const file = (key: string) => path.join(directory, key + ".json");
     async function local(key: string): Promise<Row[]> {
         try { return JSON.parse(await fs.readFile(file(key), "utf8")); }
@@ -71,21 +70,6 @@ export function savedGrades(directory = path.join(DATA_DIR, "my-grades"), settin
             if (!settings) return update(ownerKey(owner), rows => rows.map(row => row.id === id ? { ...row, title } : row));
             await (await query(owner)).input("id", sql.UniqueIdentifier, id).input("title", sql.NVarChar(80), title)
                 .query("UPDATE dbo.photo_grades_saved SET title=@title WHERE owner_id=@owner AND grade_id=@id");
-        },
-        /** For good. `key` is the owner's key. */
-        async erase(key: string, ids: readonly string[]) {
-            if (!settings) return update(key, rows => rows.filter(row => !ids.includes(row.id)));
-            await (await keyed(key)).input("ids", sql.NVarChar(sql.MAX), JSON.stringify(ids))
-                .query(`SET XACT_ABORT ON; BEGIN TRANSACTION;
-                    DECLARE @status int;
-                    EXEC @status = sys.sp_getapplock @Resource='observation_writes', @LockMode='Exclusive', @LockOwner='Transaction', @LockTimeout=5000;
-                    IF @status < 0 THROW 51001, 'Grade history busy', 1;
-                    INSERT dbo.grade_erasure(grade_key)
-                      SELECT LOWER(CONVERT(char(64),HASHBYTES('SHA2_256',LOWER(CONVERT(varchar(36),grade_id))),2))
-                      FROM dbo.photo_grades_saved WHERE owner_id=@owner AND grade_id IN (SELECT CONVERT(uniqueidentifier,value) FROM OPENJSON(@ids));
-                    DELETE FROM dbo.grade_results WHERE row_key IN (SELECT grade_key FROM dbo.grade_erasure) AND JSON_VALUE(payload,'$.owner')=@owner;
-                    DELETE FROM dbo.photo_grades_saved WHERE owner_id=@owner AND grade_id IN (SELECT CONVERT(uniqueidentifier,value) FROM OPENJSON(@ids));
-                    COMMIT;`);
         },
     };
 }

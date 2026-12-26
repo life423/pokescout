@@ -52,6 +52,8 @@ interface Props {
     rank?: number;
     pickTotal?: number | null;
     pickGrade?: number | null;
+    /** The best pick's edition. Another copy names its own only when it differs. */
+    pickEdition?: string | null;
     /** Set when the card fills a panel of its own: it is always open, and hiding its details closes the panel. */
     onClose?: () => void;
     /** The panel around it has its own close button. */
@@ -104,6 +106,13 @@ function valueLabel(field: IdentityField, value: string) {
     if (field === "finish") return ({ holo: "Holo", "reverse-holo": "Reverse holo", "non-holo": "Non-holo" } as Record<string, string>)[normalized] ?? value;
     if (field === "edition") return ({ "first-edition": "1st Edition", "1st edition": "1st Edition", unlimited: "Unlimited", shadowless: "Shadowless" } as Record<string, string>)[normalized] ?? value;
     return value;
+}
+
+/** The edition the photos or the catalog settled, as shown to the buyer. */
+export function editionOf(review: ListingReview | null | undefined): string | null {
+    const fact = review?.slabLabel?.edition ?? review?.resolvedIdentity?.find(item => item.field === "edition" && (item.source === "photo" || item.source === "catalog"))?.value;
+    const label = fact ? valueLabel("edition", fact) : null;
+    return label && ["1st Edition", "Unlimited", "Shadowless"].includes(label) ? label : null;
 }
 
 // Presentation only. Keep the original observations and review intact for eligibility and ranking.
@@ -233,7 +242,7 @@ function Certificate({ label, cert }: { label: NonNullable<ListingReview["slabLa
     </p>;
 }
 
-export function SearchListingCard({ listing, discovery = false, review, recommendation = null, alternative, provisional, reveal = false, whyThisPick, explanation, onAsk, chatDisabled = false, chatDisabledReason, onRefineSearch, compact = false, rank, pickTotal = null, pickGrade = null, onClose, framed = false, openRequest }: Props) {
+export function SearchListingCard({ listing, discovery = false, review, recommendation = null, alternative, provisional, reveal = false, whyThisPick, explanation, onAsk, chatDisabled = false, chatDisabledReason, onRefineSearch, compact = false, rank, pickTotal = null, pickGrade = null, pickEdition = null, onClose, framed = false, openRequest }: Props) {
     const [expanded, setExpanded] = useState(Boolean(onClose));
     const rowToggle = useRef<HTMLButtonElement>(null);
     const restoreFocus = useRef(false);
@@ -483,12 +492,14 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
         const condition = slab ? `${slab.grader} ${slab.grade}` : assessment?.condition ? conditionLabel : displayTitle;
         const wear = slab || grade === null || pickGrade === null ? null : grade > pickGrade ? "Cleaner than your pick" : grade < pickGrade ? "More wear than your pick" : "Similar condition";
         const gap = listing.total === null || pickTotal === null ? null : Math.round((listing.total - pickTotal) * 100) / 100;
+        // A 1st Edition costs far more than an Unlimited copy, so its price looks wrong without the word.
+        const own = editionOf(report), edition = own && pickEdition && own !== pickEdition ? own : null;
         const price = gap === null ? null : gap === 0 ? "Same price" : `${money(Math.abs(gap))} ${gap > 0 ? "more" : "less"}`;
         return <article ref={cardElement} id={listingDomId(listing.id)} tabIndex={-1} className={styles.row}>
-            <button type="button" ref={rowToggle} className={styles.rowButton} aria-expanded={false} onClick={toggle} aria-label={`Copy ${rank ?? ""}: ${condition}${grades.length ? `, our photo grade ${grades.join(", ")}` : ""}${sellerWarning ? `, ${sellerWarning}` : ""}, ${listing.total === null ? "total unknown" : money(listing.total)}. Show details`}>
+            <button type="button" ref={rowToggle} className={styles.rowButton} aria-expanded={false} onClick={toggle} aria-label={`Copy ${rank ?? ""}: ${condition}${edition ? `, ${edition}` : ""}${grades.length ? `, our photo grade ${grades.join(", ")}` : ""}${sellerWarning ? `, ${sellerWarning}` : ""}, ${listing.total === null ? "total unknown" : money(listing.total)}. Show details`}>
                 {rank !== undefined && <span className={styles.rank} aria-hidden="true">{rank}</span>}
                 <span className={styles.rowThumb}><Photo url={thumbnail} alt="" /></span>
-                <span className={styles.rowText}>{slab ? <span><SlabLabel grader={slab.grader} grade={slab.grade} size="sm" /></span> : <strong>{condition}</strong>}{gradeLine}{sellerWarning && <span className={styles.rowWarning}>{sellerWarning}</span>}{(wear || price) && <span>{[wear, price].filter(Boolean).join(" · ")}</span>}</span>
+                <span className={styles.rowText}>{slab ? <span><SlabLabel grader={slab.grader} grade={slab.grade} size="sm" /></span> : <strong>{condition}</strong>}{gradeLine}{sellerWarning && <span className={styles.rowWarning}>{sellerWarning}</span>}{(edition || wear || price) && <span>{[edition, wear, price].filter(Boolean).join(" · ")}</span>}</span>
                 <span className={styles.rowPrice}><strong>{listing.total === null ? "—" : money(listing.total)}</strong><span>with shipping</span></span>
                 <svg className={styles.rowChevron} aria-hidden="true" width="18" height="18" viewBox="0 0 20 20"><path d="m5 8 5 5 5-5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" fill="none" /></svg>
             </button>

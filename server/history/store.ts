@@ -28,8 +28,7 @@ const LOCK = `SET XACT_ABORT ON; BEGIN TRANSACTION;
     IF @status < 0 THROW 51001, 'Search history busy', 1;`;
 
 export function pastSearches(directory = DIRECTORY, settings = dbSettings(), connect = historyDatabase, now = Date.now, marks: Pick<ReturnType<typeof putAway>, "clear"> = putAway(path.join(directory, "put-away"), settings, connect, now)) {
-    const keyed = async (key: string) => (await connect(settings!)).request().input("owner", sql.Char(64), key);
-    const request = (owner: string) => keyed(ownerKey(owner));
+    const request = async (owner: string) => (await connect(settings!)).request().input("owner", sql.Char(64), ownerKey(owner));
     const file = (owner: string) => path.join(directory, ownerKey(owner) + ".json");
     async function local(name: string): Promise<SavedSearch[]> {
         try { return JSON.parse(await fs.readFile(name, "utf8")); }
@@ -116,15 +115,6 @@ export function pastSearches(directory = DIRECTORY, settings = dbSettings(), con
             if (!saved[0]) return null;
             const search: PastSearch = JSON.parse((await unpack(saved[0].result_gz)).toString("utf8"));
             return opened(JSON.parse(saved[0].entry_json), search, copies.map(row => ({ readAt: row.read_at.toISOString(), copy: JSON.parse(row.copy_json) as SavedCopy["copy"] })));
-        },
-        /** For good. `key` is the owner's key. */
-        async erase(key: string, ids: readonly string[]): Promise<void> {
-            if (!settings) return update(path.join(directory, key + ".json"), rows => rows.filter(({ entry }) => !ids.includes(entry.id)));
-            await (await keyed(key)).input("ids", sql.NVarChar(sql.MAX), JSON.stringify(ids))
-                .query(`${LOCK}
-                    DELETE FROM dbo.saved_search_replaced_copies WHERE owner_id=@owner AND search_id IN (SELECT CONVERT(uniqueidentifier,value) FROM OPENJSON(@ids));
-                    DELETE FROM dbo.saved_searches WHERE owner_id=@owner AND search_id IN (SELECT CONVERT(uniqueidentifier,value) FROM OPENJSON(@ids));
-                    COMMIT;`);
         },
         /** Files only: the database's copies go with the rest of a seller's rows (db/observations.ts). */
         async purgeSellers(keys: readonly string[]): Promise<void> {

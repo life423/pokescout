@@ -42,10 +42,13 @@ export function stripInspectionAdvice(text: string): string {
         .replace(/\b(?:check the back and edges for whitening,? and )?(?:view|inspect|check) the surface (?:at an angle )?for (?:dents? or creases?|creases? or dents?)(?=[,.!;]|$)/gi, "").trim();
 }
 
+/** Titles often have no commas: "LP+ Back indentation No Crease" names one flaw and rules out another. */
+const FLAW_THEN_DENIAL = /\b(creas(?:e[ds]?|ing)|bends?|bent|dent(?:s|ed)?|indent(?:s|ed|ations?)?|wrinkl(?:e[ds]?|ing)|folds?|folded)\s+(?=(?:no|without)\s+(?:creas|bend|dent|indent|wrinkl|fold|scratch|scuff|stain|tear|rip|whiten))/gi;
+
 export function sellerDisclosesCardCrease(notes: readonly string[]): boolean {
     return notes.some(note => {
         // "Little crease on right corner, no bends": what a seller goes on to rule out doesn't take back the crease.
-        const text = stripInspectionAdvice(note).replace(/\bto prevent bending\b/gi, "").replace(/\s*,?\s*(?:,|\band\b)\s*(?=(?:no|without)\s+\w)/gi, "; ");
+        const text = stripInspectionAdvice(note).replace(/\bto prevent bending\b/gi, "").replace(/\s*,?\s*(?:,|\band\b)\s*(?=(?:no|without)\s+\w)/gi, "; ").replace(FLAW_THEN_DENIAL, "$1; ");
         return structuralDamage(text) || foreignCrease(note.replace(SELLER_NOTE, ""));
     });
 }

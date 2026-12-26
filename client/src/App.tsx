@@ -13,6 +13,7 @@ import { RecentPreview } from "./components/history/RecentPreview.tsx";
 import { HISTORY_NAME } from "./components/history/words.ts";
 import { PAGE_ICONS } from "./page-icons.tsx";
 import { HeaderLinks } from "./components/common/HeaderLinks";
+import { PutAwayLeftover } from "./components/put-away/usePutAway.tsx";
 import { PhoneDock } from "./components/common/PhoneDock.tsx";
 import { ReplayBanner } from "./components/find/ReplayBanner";
 import { PhotoGrader } from "./components/grade/PhotoGrader";
@@ -186,6 +187,7 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
 
     return <div className={styles.shell} data-page={page}>
         {account && !signedOut && <ReplayBanner />}
+        {account && !signedOut && <PutAwayLeftover onUndone={() => setHistoryStart(count => count + 1)} />}
         <header className={styles.header}><a className={styles.brand} href="/" aria-label="Pokescout home" onClick={event => { if (event.metaKey || event.ctrlKey || event.shiftKey) return; event.preventDefault(); openPage("search"); }}>
             <h1 className={styles.title}>Pokescout</h1>
         </a>

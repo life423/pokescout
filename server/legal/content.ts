@@ -97,8 +97,8 @@ export const PRIVACY: LegalDocument = {
 <li>Account details: while your account is open.</li>
 <li>Sign-in sessions: up to 30 days.</li>
 <li>Free search records: about 30 days.</li>
-<li>Your past searches and what they found: kept indefinitely. One you delete is hidden from your lists right away, but stays in our records unless you ask us to erase it. The eBay listings in them are shown for about six hours.</li>
-<li>Grade a card photos and grades: kept indefinitely to improve grading. A saved grade you delete is hidden from your lists right away, but stays in our records unless you ask us to erase it.</li>
+<li>Your past searches and what they found: kept indefinitely. One you delete is hidden from your lists right away and leaves the live site after about 30 days. We keep a private copy in our records unless you ask us to erase it. The eBay listings in them are shown for about six hours.</li>
+<li>Grade a card photos and grades: kept indefinitely to improve grading. A saved grade you delete is hidden from your lists right away and leaves the live site after about 30 days. We keep a private copy in our records unless you ask us to erase it.</li>
 </ul>` },
         { title: "Your choices", html: `<ul>
 <li>You can sign out at any time.</li>
