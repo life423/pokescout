@@ -2,9 +2,9 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import { fetchCardPrices, fetchCardValue, fetchConditionHistory, fetchSaleVolume, type CardPrices, type CardValue, type DailyPrice, type DailyVolume, type ValueTarget } from "../../api";
 import { mixedPrice, targetLabel, type CheckedSale, type ConditionSales, type SalesWindow, wrongPrices } from "../../../../shared/market-value.ts";
 import { centralDay } from "../../central-day.ts";
-import { priceOn } from "../../../../shared/sale-price.ts";
+import { pickSales, priceLine, salesToPrice } from "../../../../shared/sale-price.ts";
 import { CONDITION_CODES, CONDITION_NAMES, type ConditionCode } from "../../../../shared/photo-grade.ts";
-import { ESTIMATED_BELOW, KIND_SALES, salesByType } from "../../../../shared/pokescout-price.ts";
+import { ESTIMATED_BELOW, KIND_SALES, salesBehind, salesByType } from "../../../../shared/pokescout-price.ts";
 import { endOn, basisText, nearbyText, pokescoutLine, spreadLabels } from "./pokescout-estimate.ts";
 import { rollingMedian, WINDOW_SALES, type LinePoint } from "./sale-line.ts";
 import { axisMoney, dollars, paceSentence, saleSample, dotSentence, typeSentence } from "./sale-sentences.ts";
@@ -240,7 +240,7 @@ export function CardValuePanel({ catalogId, finish, expectedEdition, firstEditio
                 : current ? <>
                     <TrendGraph key={targetKey(current.target)} value={current} settling={quotePending} view={view} onView={next => { setCompared(null); setView(next); }} mix={rawAnswer?.mix ?? null} tcgplayer={tcgplayer} firstEdition={firstEdition} />
                     {foldSales && <button type="button" className={styles.fold} aria-expanded={salesOpen} aria-controls={salesOpen ? salesId : undefined} onClick={() => setSalesOpen(open => !open)}>
-                        {salesOpen ? "Hide" : "See"} {salesBehind(current)}<span aria-hidden="true">{salesOpen ? "−" : "+"}</span></button>}
+                        {salesOpen ? "Hide" : "See"} {salesWords(current)}<span aria-hidden="true">{salesOpen ? "−" : "+"}</span></button>}
                     {salesOpen && <div id={salesId}><Sources value={current} tcgplayer={tcgplayer} tcgSales={quotePending ? "loading" : quote?.conditions ?? null}
                         filter={saleFilter} onFilter={setSaleFilter} onCompare={compare}
                         older={{ load: loadOlder, loading: olderFor !== null, failed: olderFailed }} /></div>}
@@ -252,7 +252,7 @@ export function CardValuePanel({ catalogId, finish, expectedEdition, firstEditio
 
 export const FINISH_NAMES = { holo: "Holo", "reverse-holo": "Reverse holo", "non-holo": "Non-holo" } as const;
 type Finish = keyof typeof FINISH_NAMES;
-function salesBehind({ sales }: CardValue) {
+function salesWords({ sales }: CardValue) {
     const count = sales.filter(sale => sale.counted).length;
     return count ? `the ${count === 1 ? "sale" : `${count.toLocaleString("en-US")} sales`} behind this price` : "where this price comes from";
 }
@@ -437,16 +437,18 @@ function TrendGraph({ value, settling, view, onView, mix, tcgplayer, firstEditio
         return () => controller.abort();
     }, [value.printing.catalogId, value.printing.finish, firstEdition, specific, range]);
 
-    const today = centralDay(value.checkedAt);
+    // The server priced the card on this day, in UTC. In the evening here it is already tomorrow there.
+    const today = centralDay(value.checkedAt), pricedOn = value.checkedAt.slice(0, 10);
     const rangeStart = isoDay(Date.parse(today) - range * DAY_MS);
-    const counted = useMemo(() => value.sales.filter(sale => sale.counted), [value]);
+    // Older sales than today's price needs too: each day of a line picks its own, so a busy card's line reaches as far back as its sales.
+    const priceable = useMemo(() => salesToPrice(value.sales), [value]);
     // Every day with sales, before the range too (for the median window).
     const allDays = useMemo(() => {
         if (!specific) return Array.isArray(volume) ? volume.filter(day => day.sales > 0) : [];
         const counts = new Map<string, number>();
-        for (const sale of counted) counts.set(sale.soldOn, (counts.get(sale.soldOn) ?? 0) + 1);
+        for (const sale of priceable) if (sale.counted || sale.reason === "outside-window") counts.set(sale.soldOn, (counts.get(sale.soldOn) ?? 0) + 1);
         return [...counts.entries()].map(([date, sales]) => ({ date, sales, median: null })).sort((a, b) => a.date.localeCompare(b.date));
-    }, [volume, specific, counted]);
+    }, [volume, specific, priceable]);
     // The eBay and TCGplayer lines share a start date within the selected range, or later when the
     // history starts later. The eBay side starts on the first day with ten sales behind it (before PKMNPrices had gathered
     // that many, a day's median would rest on one or two; a slab with fewer in all starts on its first sale), and the
@@ -455,8 +457,8 @@ function TrendGraph({ value, settling, view, onView, mix, tcgplayer, firstEditio
     const firstSales = allDays.find(day => (running += day.sales) >= WINDOW_SALES)?.date ?? allDays[0]?.date;
     const tcgFirst = histories && histories !== "failed" ? (Object.keys(shares) as ConditionCode[]).map(code => histories[code]?.map(day => day.date).sort()[0]).filter((day): day is string => !!day).sort().at(-1) : undefined;
     const earliest = [rangeStart, firstSales, tcgFirst].filter((day): day is string => !!day && day <= today).sort().at(-1)!;
-    const fullEbay = useMemo(() => specific ? saleLine(counted, earliest, today)
-        : rollingMedian(allDays.flatMap(day => day.median ? [{ date: day.date, price: day.median, count: day.sales }] : []), earliest, today).line, [specific, counted, allDays, earliest, today]);
+    const fullEbay = useMemo(() => specific ? priceLine(priceable, daysFrom(earliest, today), pricedOn)
+        : rollingMedian(allDays.flatMap(day => day.median ? [{ date: day.date, price: day.median, count: day.sales }] : []), earliest, today).line, [specific, priceable, allDays, earliest, today, pricedOn]);
     // While PKMNPrices was still starting to collect a card's sales, it caught only a few a day and their medians swing: the
     // source lines start on the first day whose last two weeks hold at least half the card's usual two weeks of sales (the
     // median over its last 30 days). A card that is always quiet keeps its whole history.
@@ -469,21 +471,21 @@ function TrendGraph({ value, settling, view, onView, mix, tcgplayer, firstEditio
     const tcgLine = useMemo(() => histories && histories !== "failed" ? combineHistories(endOn(histories, tcgplayer ?? [], today), shares, sourceStart, today) : [], [histories, tcgplayer, shares, sourceStart, today]);
     // Drawn with the price above it, once the market price that counts with it is in.
     const ours = settling ? null : value.pokescout;
-    const oursLine = useMemo(() => ours ? pokescoutLine(value.target, counted, ours, tcgLine, daysFrom(sourceStart, today)) : [], [value, counted, ours, tcgLine, sourceStart, today]);
-    // Auctions and Buy It Now: the same counted sales, split by how they sold.
+    const oursLine = useMemo(() => ours ? pokescoutLine(value.target, priceable, ours, tcgLine, daysFrom(sourceStart, today)) : [], [value, priceable, ours, tcgLine, sourceStart, today]);
+    // Auctions and Buy It Now: the same sales, split by how they sold.
     const typeLines = useMemo(() => {
-        const kinds = salesByType(counted);
+        const kinds = salesByType(priceable);
         const line = (sales: CheckedSale[]) => {
-            const points = sales.length < KIND_SALES ? [] : saleLine(sales, rangeStart, today).filter(point => point.count >= KIND_SALES);
+            const points = sales.length < KIND_SALES ? [] : priceLine(sales, daysFrom(rangeStart, today), pricedOn).filter(point => point.count >= KIND_SALES);
             return points.length > 1 ? points : [];
         };
         return { auction: line(kinds.auction), fixed: line(kinds.fixed) };
-    }, [counted, rangeStart, today]);
+    }, [priceable, rangeStart, today, pricedOn]);
     // A kind with too few sales for a line shows each one as a dot.
     const dots = useMemo(() => {
-        const kinds = salesByType(counted);
-        return (["fixed", "auction"] as const).flatMap(kind => typeLines[kind].length ? [] : kinds[kind].filter(sale => sale.soldOn >= rangeStart && sale.soldOn <= today).map(sale => ({ kind, sale })));
-    }, [counted, typeLines, rangeStart, today]);
+        const kinds = salesByType(priceable);
+        return (["fixed", "auction"] as const).flatMap(kind => typeLines[kind].length ? [] : pickSales(kinds[kind], pricedOn).used.filter(sale => sale.soldOn >= rangeStart && sale.soldOn <= today).map(sale => ({ kind, sale })));
+    }, [priceable, typeLines, rangeStart, today, pricedOn]);
     // How often it sells is counted over the days the saved sales reach back, which can be far fewer than the price's window.
     const windowStart = value.estimate.windowDays ? isoDay(Date.parse(today) - value.estimate.windowDays * DAY_MS) : rangeStart;
     const oldestSaved = value.salesCoverage?.complete === false ? value.sales.map(sale => sale.soldOn).sort()[0] : undefined;
@@ -515,7 +517,7 @@ function TrendGraph({ value, settling, view, onView, mix, tcgplayer, firstEditio
     const noVolume = !specific && volume === "failed";
     const rangeName = range === 365 ? "year" : `${range} days`;
     const dotsOf = (kind: SaleKind) => typeLines[kind].length ? null : dots.filter(dot => dot.kind === kind).length;
-    const sentence = comparing ? !specific ? "" : typeLines.auction.length && typeLines.fixed.length ? typeSentence(counted, today)
+    const sentence = comparing ? !specific ? "" : typeLines.auction.length && typeLines.fixed.length ? typeSentence(priceable, pricedOn)
         : dotSentence({ auction: dotsOf("auction"), fixed: dotsOf("fixed") }, rangeName)
         : noVolume ? "Sales volume unavailable" : specific ? paceSentence(allDays, paceStart, today, dayLabel)
         : volume ? paceSentence(allDays, isoDay(Date.parse(today) - 30 * DAY_MS), today, dayLabel) : "";
@@ -672,11 +674,6 @@ function fittingRange(value: CardValue): typeof RANGES[number] {
 }
 
 const daysFrom = (start: string, today: string) => Array.from({ length: Math.max(0, Math.round((Date.parse(today) - Date.parse(start)) / DAY_MS) + 1) }, (_, day) => isoDay(Date.parse(start) + day * DAY_MS));
-/** The value's own math on each day, so the line ends on the price shown above it. */
-const saleLine = (sales: CheckedSale[], start: string, today: string): LinePoint[] => daysFrom(start, today).flatMap(date => {
-    const price = priceOn(sales, date);
-    return price ? [{ date, ...price }] : [];
-});
 /** TCGplayer's daily price from the source start to today, conditions weighted by their shares; a missing day carries
  * the last price forward. This line never starts before a condition's first recorded price. */
 export function combineHistories(histories: Partial<Record<ConditionCode, DailyPrice[]>>, shares: Partial<Record<ConditionCode, number>>, start: string, today: string): DailyPrice[] {
@@ -720,8 +717,10 @@ function Sources({ value, tcgplayer: settled, tcgSales, filter, onFilter, onComp
     const id = useId();
     const graded = value.target.kind === "graded";
     const [tab, setTab] = useState<"tcgplayer" | "ebay">("ebay");
-    const counted = value.sales.filter(sale => sale.counted), countedKinds = salesByType(counted);
-    const also = new Set(value.otherSaleIds), others = value.sales.filter(sale => !sale.counted && also.has(sale.id));
+    // What the eBay price or our own rests on.
+    const ours = new Set(salesBehind(value.target, salesToPrice(value.sales), value.checkedAt.slice(0, 10)).used);
+    const counted = value.sales.filter(sale => sale.counted || ours.has(sale)), countedKinds = salesByType(counted);
+    const also = new Set(value.otherSaleIds), others = value.sales.filter(sale => !counted.includes(sale) && also.has(sale.id));
     const every = [...counted, ...others], kinds = salesByType(every);
     // A kind this card has no sales of can't be shown alone, so its list is every sale until one has some again.
     const shown: SaleFilter = filter !== "all" && kinds[filter].length ? filter : "all";

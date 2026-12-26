@@ -187,8 +187,8 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
         const { page, chart, reading, tip } = await open("full");
         await chart.focus();
         const shown = await page.locator("[class*=ours] [class*=big]").innerText();
-        assert.ok((await reading()).startsWith(`Dec 20, Lightly Played. Pokescout ${shown}, 150 Buy It Now sales · newest Dec 20. eBay $`), await reading());
-        assert.match(await tip.innerText(), /^Dec 20 · Lightly Played\s+Pokescout \$[\d.]+\s+150 Buy It Now sales/);
+        assert.ok((await reading()).startsWith(`Dec 20, Lightly Played. Pokescout ${shown}, 51 Buy It Now sales · newest Dec 20. eBay $`), await reading());
+        assert.match(await tip.innerText(), /^Dec 20 · Lightly Played\s+Pokescout \$[\d.]+\s+51 Buy It Now sales/);
         for (let i = 0; i < 10; i++) await page.keyboard.press("ArrowLeft");
         assert.match(await reading(), /^Dec 10, Lightly Played\. Pokescout \$[\d.]+, \d+ Buy It Now sales · newest Dec 10/);
         await page.keyboard.press("Home");
@@ -256,7 +256,7 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
         await ours.getByText("Not enough Lightly Played sales to price it").waitFor();
         assert.deepEqual(await ours.getByRole("button").allInnerTexts(), ["See Moderately Played · 12 sales", "See Damaged · 8 sales"]);
         await ours.getByRole("button", { name: /Moderately Played/ }).click();
-        await ours.getByText(/^From 150 Buy It Now sales · newest Dec 20$/).waitFor();
+        await ours.getByText(/^From 51 Buy It Now sales · newest Dec 20$/).waitFor();
         await page.close();
     });
 

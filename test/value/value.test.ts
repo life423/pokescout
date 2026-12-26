@@ -63,6 +63,13 @@ test("titles state conditions plainly, and hedges count as the lower one", () =>
     assert.equal(titleCondition("Chansey 3/102 Base Set no creases"), null);
 });
 
+test("a pack ripped open doesn't make the card Damaged, and a rip in it does", () => {
+    assert.equal(titleCondition("Charizard ex 199/165 pack fresh rip NM"), "NM");
+    assert.equal(titleCondition("Umbreon VMAX pack fresh rip"), null);
+    assert.equal(titleCondition("Charizard 4/102 small rip"), "DMG");
+    assert.equal(titleCondition("Charizard 4/102 ripped"), "DMG");
+});
+
 test("a crystal card's own type isn't a misprint, and its 30th Celebration reprint is another card", () => {
     const check = (set: string, title: string) => identityProblem(sale(300, "2026-12-17", { title }), { ...printing, name: "Lugia", number: "149/147", set }, raw("NM"));
     for (const [set, title] of [["Aquapolis", "Crystal Lugia 149/147 Aquapolis Holo"], ["ME: 30th Celebration", "Crystal Lugia 149/147 30th Celebration NM"]] as const) assert.equal(check(set, title), null, title);

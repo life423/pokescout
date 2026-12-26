@@ -127,8 +127,8 @@ export interface PokescoutPrice {
     /** The price worked out from the nearest conditions, when it counted in the market price's place. */
     nearby?: NearbyPrice;
 }
-/** What one condition should sell for, going by the conditions beside it. */
-export interface NearbyPrice { price: number; lastSale: string; from: { condition: ConditionCode; sales: number }[] }
+/** What one condition should sell for, going by the conditions beside it. `days`: what they said on each earlier day, for the chart. */
+export interface NearbyPrice { price: number; lastSale: string; from: { condition: ConditionCode; sales: number }[]; days?: DailyPrice[] }
 
 export interface CardValue {
     /** Absent for any condition, and null when nothing has sold and no market price is known. */

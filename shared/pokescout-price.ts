@@ -1,5 +1,5 @@
-import type { CheckedSale, NearbyPrice, PokescoutPrice, ValueTarget } from "./market-value.ts";
-import { daysBetween, priceOn } from "./sale-price.ts";
+import type { CheckedSale, DailyPrice, NearbyPrice, PokescoutPrice, ValueTarget } from "./market-value.ts";
+import { daysBetween, pickSales, priceOn } from "./sale-price.ts";
 import { CONDITION_CODES, type ConditionCode } from "./photo-grade.ts";
 
 // Pokescout's own price for one condition or grade: what a copy sells for with Buy It Now. The server uses it for the
@@ -38,7 +38,7 @@ const NEARBY_WRONG = 2.5;
 const SALES_WRONG = 3;
 
 /** What a condition should sell for, from the eBay sales of the one or two nearest conditions that have enough. Null
- * when none has. `salesOf` gives a condition's own counted sales. */
+ * when none has. `salesOf` gives a condition's own sales (salesToPrice). */
 export function nearbyPrice(condition: ConditionCode, salesOf: (condition: ConditionCode) => readonly CheckedSale[], day: string, modern = false): NearbyPrice | null {
     const step = modern ? MODERN_STEP : CONDITION_STEP;
     const place = CONDITION_CODES.indexOf(condition), away = (code: ConditionCode) => Math.abs(CONDITION_CODES.indexOf(code) - place);
@@ -46,13 +46,28 @@ export function nearbyPrice(condition: ConditionCode, salesOf: (condition: Condi
         // Two as near as each other: the more worn one first.
         .sort((a, b) => away(a) - away(b) || CONDITION_CODES.indexOf(b) - CONDITION_CODES.indexOf(a))
         .flatMap(code => {
-            const recent = salesOf(code).filter(sale => sale.soldOn <= day && daysBetween(sale.soldOn, day) <= days);
-            const price = recent.length >= NEARBY_SALES ? pokescoutPrice({ kind: "raw", condition: code }, recent, day, null) : null;
+            // Priced as that condition's own price is, from all its sales: the recent ones only say whether it still sells.
+            const sales = salesOf(code), recent = pickSales(sales.filter(sale => sale.soldOn <= day), day).used.filter(sale => daysBetween(sale.soldOn, day) <= days);
+            const price = recent.length >= NEARBY_SALES ? pokescoutPrice({ kind: "raw", condition: code }, sales, day, null) : null;
             return price ? [{ condition: code, sales: price.salesUsed, lastSale: price.lastSale!, price: price.price * step[condition] / step[code] }] : [];
         }).slice(0, 2);
     const recent = within(NEARBY_DAYS), found = recent.length ? recent : within(Infinity);
     if (!found.length) return null;
     return { lastSale: found.map(item => item.lastSale).sort().at(-1)!, price: Math.exp(found.reduce((sum, item) => sum + Math.log(item.price), 0) / found.length), from: found.map(({ condition: code, sales }) => ({ condition: code, sales })) };
+}
+
+/** What the same conditions' sales said on each earlier day, from the first day they all had a price: a nearby price's past on
+ * the chart. The missing condition's own market history can't stand in for it, because that is the price found missing or wrong. */
+export function nearbyDays(condition: ConditionCode, salesOf: (condition: ConditionCode) => readonly CheckedSale[], { from }: NearbyPrice, today: string, modern = false): DailyPrice[] {
+    const step = modern ? MODERN_STEP : CONDITION_STEP, conditions = from.map(({ condition: code }) => ({ code, sales: salesOf(code) }));
+    const first = conditions.map(({ sales }) => sales.map(sale => sale.soldOn).sort()[0] ?? today).sort().at(-1)!;
+    const line: DailyPrice[] = [];
+    for (let time = Date.parse(first); time < Date.parse(today); time += 86_400_000) {
+        const date = new Date(time).toISOString().slice(0, 10);
+        const prices = conditions.map(({ code, sales }) => (pokescoutPrice({ kind: "raw", condition: code }, sales, date, null)?.price ?? 0) * step[condition] / step[code]);
+        if (prices.every(price => price > 0)) line.push({ date, price: Math.exp(prices.reduce((sum, price) => sum + Math.log(price), 0) / prices.length) });
+    }
+    return line;
 }
 
 /** Counted sales by how they sold. An accepted offer was a Buy It Now listing; a sale of unknown kind is in neither. */
@@ -62,16 +77,28 @@ export const salesByType = (counted: readonly CheckedSale[]) => ({
 });
 const cents = (value: number) => Math.round(value * 100) / 100;
 
-/** The price on a day, from that day's market price (or what the nearby conditions say) and the counted sales up
- * to it. Null when there is nothing, and for "any condition": a worn and a clean copy have no price in common. */
-export function pokescoutPrice(target: ValueTarget, counted: readonly CheckedSale[], day: string, market: number | null, nearby: NearbyPrice | null = null): PokescoutPrice | null {
+/** The sales a price on a day rests on: Buy It Now alone when there are enough, else every kind. Each is picked by itself, so
+ * a run of cheap auctions can't push a Buy It Now sale out. `held` are the ones too far from the rest. */
+export function salesBehind(target: ValueTarget, sales: readonly CheckedSale[], day: string): { used: CheckedSale[]; days: number; held: ReadonlySet<CheckedSale> } {
+    const known = sales.filter(sale => sale.soldOn <= day), fixed = pickSales(salesByType(known).fixed, day);
+    const fresh = target.kind === "raw" || fixed.used.filter(sale => daysBetween(sale.soldOn, day) <= STALE_DAYS).length >= FRESH_SLAB_SALES;
+    const pick = fixed.used.length >= KIND_SALES && fresh ? fixed : pickSales(known, day);
+    return { used: pick.used, days: pick.days, held: new Set(pick.held.keys()) };
+}
+
+/** The price on a day, from that day's market price (or what the nearby conditions say) and the sales up
+ * to it (salesToPrice). Null when there is nothing, and for "any condition": a worn and a clean copy have no price in common. */
+export function pokescoutPrice(target: ValueTarget, sales: readonly CheckedSale[], day: string, market: number | null, nearby: NearbyPrice | null = null): PokescoutPrice | null {
     if (target.kind === "raw" && target.condition === "any") return null;
-    const known = counted.filter(sale => sale.soldOn <= day), { auction, fixed } = salesByType(known);
-    const fresh = target.kind === "raw" || fixed.filter(sale => daysBetween(sale.soldOn, day) <= STALE_DAYS).length >= FRESH_SLAB_SALES;
-    const own = fixed.length >= KIND_SALES && fresh ? fixed : known, sold = priceOn(own, day);
+    const own = salesBehind(target, sales, day).used, sold = priceOn(own, day);
+    const kinds = salesByType(sales.filter(sale => sale.soldOn <= day)), auction = pickSales(kinds.auction, day).used, fixed = pickSales(kinds.fixed, day).used;
     const quoted = target.kind === "raw" && market !== null && Number.isFinite(market) && market > 0 ? market * MARKET_LEVEL[target.condition as ConditionCode] : null;
-    const listed = quoted !== null && sold && sold.count >= KIND_SALES && Math.max(quoted / sold.price, sold.price / quoted) > SALES_WRONG ? null : quoted;
-    const beside = target.kind === "raw" && nearby && (listed === null || daysBetween(nearby.lastSale, day) <= NEARBY_DAYS && Math.max(listed / nearby.price, nearby.price / listed) > NEARBY_WRONG) ? nearby : null;
+    const far = (from: { price: number } | null) => quoted !== null && from !== null && Math.max(quoted / from.price, from.price / quoted) > SALES_WRONG;
+    // Cheap auctions alone can't show it's wrong: where auctions count too, the few Buy It Now sales have to disagree as well.
+    const listed = sold && sold.count >= KIND_SALES && far(sold) && !(fixed.length >= 2 && !far(priceOn(fixed, day))) ? null : quoted;
+    // A market price refused because enough copies sold for something else needs no stand-in: those sales are the price.
+    const refused = quoted !== null && listed === null;
+    const beside = target.kind === "raw" && nearby && !refused && (listed === null || daysBetween(nearby.lastSale, day) <= NEARBY_DAYS && Math.max(listed / nearby.price, nearby.price / listed) > NEARBY_WRONG) ? nearby : null;
     const level = beside ? beside.price : listed;
     if (!sold && level === null) return null;
     const count = sold?.count ?? 0;
@@ -85,12 +112,12 @@ export function pokescoutPrice(target: ValueTarget, counted: readonly CheckedSal
 }
 
 /** One condition's price, kept in order with the rest: a worn copy never costs more than a better one. Where two are out
- * of order, the one with more sales stands and the other moves to it; with as many, the better condition's stands. On past
+ * of order, the one resting on more sales stands and the other moves to it; with as many, the better condition's stands. On past
  * sales this brought the prices it moved closer to what copies sold for. */
 export function pokescoutPriceInOrder(condition: ConditionCode, salesOf: (condition: ConditionCode) => readonly CheckedSale[], day: string, marketOf: (condition: ConditionCode) => number | null, modern = false): PokescoutPrice | null {
     const all = CONDITION_CODES.flatMap((code, place) => {
         const sales = salesOf(code), price = pokescoutPrice({ kind: "raw", condition: code }, sales, day, marketOf(code), nearbyPrice(code, salesOf, day, modern));
-        return price ? [{ code, place, price, sales: sales.length }] : [];
+        return price ? [{ code, place, price, sales: price.salesUsed }] : [];
     });
     const settled: { place: number; price: number }[] = [];
     for (const { code, place, price } of all.sort((a, b) => b.sales - a.sales || a.place - b.place)) {
