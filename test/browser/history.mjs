@@ -154,6 +154,13 @@ test("On a phone, every old search and grade opens as it was saved, and none of 
         assert.ok(await overflow() <= 0, `${name} scrolls sideways`);
         await page.evaluate(() => { document.documentElement.style.fontSize = "32px"; });
         assert.ok(await overflow() <= 0, `${name} scrolls sideways at the largest text`);
+        if (name === "Gengar") {
+            await page.getByText(says, { exact: true }).click();
+            await page.getByRole("rowheader", { name: "Lightly Played" }).waitFor();
+            assert.ok(await overflow() <= 0, "the open table scrolls the page sideways at the largest text");
+            await shot("largest-text");
+            await page.getByText(says, { exact: true }).click();
+        }
         await page.evaluate(() => { document.documentElement.style.fontSize = ""; });
         await shot("open-" + name.toLowerCase().replace(/\W+/g, "-"));
         // Android's Back, and the link at the top, both return to the list.
