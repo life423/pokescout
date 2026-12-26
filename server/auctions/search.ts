@@ -54,10 +54,19 @@ export function titleNamesCard(title: string, request: Required<CardSearchReques
         (!number || new RegExp(`(?<![a-z0-9])0*${number}(?![a-z0-9])`, "i").test(title));
 }
 
+/** An anniversary reprint has the original's name and number. A half of all "Charizard 4/102" auctions were one on Dec 26 2026. */
+const REPRINT = /\b(?:celebrations?|(?:25|30)th(?: anniversary)?|anniversary|classic collection|metal)\b/i;
+function namesOtherRelease(title: string, request: Required<CardSearchRequest>): boolean {
+    if (REPRINT.test(title) && !REPRINT.test(`${request.name} ${request.set}`)) return true;
+    const plain = (number: string) => number.replace(/\s/g, "").replace(/(^|\/)0+(?=\d)/g, "$1");
+    const printed = title.match(/\b\d+\s*\/\s*\d+\b/g) ?? [];
+    return /^\d+\/\d+$/.test(request.number) && printed.length > 0 && !printed.some(number => plain(number) === plain(request.number));
+}
+
 /** Title hints only decide which auctions get the photo check first (as in Find): titles naming
- * the card in English go ahead of the rest, soonest first within each group. Nothing is thrown out. */
+ * the card in English, and no other release of it, go ahead of the rest, soonest first within each group. Nothing is thrown out. */
 export function byTitleHint<T extends { title: string }>(rows: readonly T[], request: Required<CardSearchRequest>): T[] {
     const name = request.name.trim().toLowerCase();
-    const likely = (row: T) => row.title.toLowerCase().includes(name) && !FOREIGN.test(row.title);
+    const likely = (row: T) => row.title.toLowerCase().includes(name) && !FOREIGN.test(row.title) && !namesOtherRelease(row.title, request);
     return [...rows.filter(likely), ...rows.filter(row => !likely(row))];
 }

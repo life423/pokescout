@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { mostRoomFirst, pastWorth } from "../../../../shared/auctions/room.ts";
 import { AUCTION_REVIEW_LIMIT, type AuctionCard, type AuctionWindow } from "../../../../shared/auctions/types.ts";
 import { CONDITION_NAMES } from "../../../../shared/photo-grade.ts";
 import { armSnipe, previewSnipe } from "../../api.ts";
@@ -44,7 +45,10 @@ export function AuctionResults({ state, cardLabel, onWindowChange, onRetry, onCh
     const hours = state.request?.windowHours ?? 10;
     const view = auctionView(state, now);
     const working = view === "working";
-    const live = state.auctions.filter(auction => Date.parse(auction.endTime) > now);
+    const [order, setOrder] = useState<AuctionOrder>("best");
+    const running = state.auctions.filter(auction => Date.parse(auction.endTime) > now);
+    const live = order === "best" ? mostRoomFirst(running, now) : running;
+    const overpriced = live.length > 0 && live.every(pastWorth);
     const ended = state.auctions.length > 0 && !live.length;
     const found = state.found ?? state.total;
     const reference = state.market;
@@ -95,15 +99,20 @@ export function AuctionResults({ state, cardLabel, onWindowChange, onRetry, onCh
         {!live.length && more}
         {(!working || adding) && (live.length > 0 || state.status === "done" && found > 0) &&
             <p className={styles.total} aria-live="polite">{found >= live.length && `${found} shortlisted · `}
-                {(state.status === "done" || adding) && `${state.checked} photo-checked · `}{live.length} shown{live.length > 1 && " · Soonest first"}</p>}
+                {(state.status === "done" || adding) && `${state.checked} photo-checked · `}{live.length} shown</p>}
         {live.length > 0 && <>
+            {overpriced && <p className={styles.past}>{live.length > 1 ? "Every auction here already costs" : "This auction already costs"} more than the card is worth, with shipping.</p>}
+            {live.length > 1 && <div className={`${styles.windows} ${styles.order}`} role="group" aria-label="Order">
+                {ORDERS.map(([value, label]) => <button key={value} type="button" aria-pressed={order === value} onClick={() => setOrder(value)}>{label}</button>)}
+            </div>}
             <ul className={styles.list}>
                 {live.map(auction => <li key={auction.id}><AuctionTile auction={auction} now={now} actions={renderActions(auction)} /></li>)}
             </ul>
             {more}
             <details className={styles.method}>
                 <summary>About these estimates</summary>
-                <p>We compare sales for the same printing and condition or slab grade. Mint uses the Near Mint sales group. A photo estimate can miss wear.</p>
+                <p>We compare sales for the same printing and condition or slab grade. Mint uses the Near Mint sales group.</p>
+                <p>Best first compares what each copy is worth in its condition with what it will likely cost with shipping.</p>
                 <p>The estimated close is a forecast before shipping, independent of the bid. The range shows model uncertainty. Neither sets the value of an individual copy.</p>
                 {reference && reference.price !== null && reference.price > 0 && <p>Sales reference for {reference.label} · {money(reference.price)} from {reference.salesUsed} {reference.salesUsed === 1 ? "sale" : "sales"}
                     {reference.windowDays ? ` in the last ${days(reference.windowDays)}` : ""}.</p>}
@@ -112,6 +121,9 @@ export function AuctionResults({ state, cardLabel, onWindowChange, onRetry, onCh
         </>}
     </section>;
 }
+
+type AuctionOrder = "best" | "soonest";
+const ORDERS: readonly (readonly [AuctionOrder, string])[] = [["best", "Best first"], ["soonest", "Soonest first"]];
 
 function Forecast({ auction, bid }: { auction: AuctionCard; bid: ReturnType<typeof displayBid> }) {
     const forecast = supportedForecast(auction);
@@ -128,6 +140,7 @@ function Forecast({ auction, bid }: { auction: AuctionCard; bid: ReturnType<type
             {forecast.range && <span>Range {wholeDollars(forecast.range.low)}–{wholeDollars(forecast.range.high)}</span>}
             <span>{evidence?.salesUsed} sales{evidence?.windowDays ? ` in ${days(evidence.windowDays)}` : ""}</span>
             <span>Before shipping</span>
+            {!!auction.worth && <span>Worth <b>{wholeDollars(auction.worth)}</b></span>}
             {!bid.status && (bid.next ?? bid.amount ?? 0) > forecast.amount &&
                 <span className={styles.caution}>{bid.next ? nextLabel : bid.label} exceeds forecast</span>}
         </> : <><strong>No estimate</strong><span>{reason}</span></>}
@@ -157,8 +170,8 @@ function AuctionTile({ auction, now, actions }: { auction: AuctionCard; now: num
             </div>
             <h3>{auction.title}</h3>
             <dl className={styles.conditions}>
-                <div><dt>{raw ? "Photo estimate" : "Slab grade"}</dt><dd>{raw ? readableCondition(raw) : auction.grade}</dd></div>
-                {evidence?.sellerCondition && <div><dt>Seller condition</dt><dd>{readableCondition(evidence.sellerCondition)}</dd></div>}
+                <div><dt>{raw ? "Condition" : "Slab grade"}</dt><dd>{raw ? readableCondition(raw) : auction.grade}</dd></div>
+                {evidence?.sellerCondition && <div><dt>Seller says</dt><dd>{readableCondition(evidence.sellerCondition)}</dd></div>}
             </dl>
             {auction.seller && <p>{auction.seller}{auction.sellerFeedback !== null ? ` · ${auction.sellerFeedback}% feedback` : ""}</p>}
         </div>
