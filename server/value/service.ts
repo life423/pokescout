@@ -529,6 +529,12 @@ async function findTypedCard(input: string, signal: AbortSignal | undefined, dep
             }
             options = options.filter(wanted);
         }
+        // Base Set's Shadowless and 1st Edition copies are a record of their own, so with no edition typed they're offered beside Unlimited.
+        else if (!dated && options.length && options.every(option => /^base set$/i.test(option.set)) && new Set(options.map(option => option.catalogId)).size === 1) {
+            const { name, number } = options[0]!;
+            const others = await deps.printings({ name, number, set: "Base Set (Shadowless)" }, signal).catch(error => { signal?.throwIfAborted(); console.warn("Other editions not found:", error instanceof Error ? error.message : error); return []; });
+            options.push(...others.filter(option => /^base set \(shadowless\)$/i.test(option.set) && localNumber(option.number) === localNumber(number)));
+        }
         if (dated) options = options.filter(option => choices.some(reference => matchesDatedOption(reference, option, criteria.number)));
         // A finish the collector typed must match. One filled in from the catalog is only a preference.
         const typedFinish = dated && /\b(?:holo|reverse|foil)/i.test(input);

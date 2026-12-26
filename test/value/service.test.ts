@@ -1012,6 +1012,18 @@ test("a longer look back asks for as many sales as it needs, and reads their tit
     assert.ok(older.join().includes("page,titles,page"), "titles are read between the pages");
 });
 
+test("a Base Set card typed without an edition offers Shadowless and 1st Edition beside Unlimited", async () => {
+    const base = { catalogId: "pkmnprices-1", name: "Blastoise", number: "2/102", set: "Base Set", finish: "holo", firstEdition: false, edition: null, image: null } as const;
+    const shadow = { ...base, catalogId: "pkmnprices-2", set: "Base Set (Shadowless)", edition: "shadowless" } as const, first = { ...shadow, firstEdition: true, edition: "first-edition" } as const;
+    const look = async (criteria: object, failing = false) => (await findCardForValue("blastoise 2/102", undefined, { get: unexpectedLookup,
+        plan: (async () => ({ input: "", criteria: { name: "Blastoise", number: "2/102", ...criteria }, catalogStatus: "not-found", year: null, source: "ai", choices: [], notes: [] })) as never,
+        printings: async query => { if (!/shadowless/i.test(query.set ?? "")) return [base] as never; if (failing) throw new Error("down"); return [shadow, first, { ...shadow, number: "3/102" }] as never; } })).options;
+    assert.deepEqual(await look({}), [base, shadow, first]);
+    assert.deepEqual(await look({ edition: "any" }), [base, shadow, first]);
+    assert.deepEqual(await look({ edition: "unlimited" }), [base]);
+    assert.deepEqual(await look({}, true), [base], "the card itself still comes");
+});
+
 test("a wrong number or a series name still leads to the card, and says what was wrong", async () => {
     const card = (name: string, set: string, number: string, catalogId: string) => ({ catalogId, name, number, set, finish: "holo", firstEdition: false, edition: null, image: null }) as never;
     const look = async (input: string, criteria: object, cards: Record<string, never[]>, year: number | null = null) => {

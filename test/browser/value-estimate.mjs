@@ -246,6 +246,7 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
 
     await t.test("our price leads and fits at every width, with the chart beside it once there is room", async () => {
         const { page } = await open("types");
+        await page.getByText("Newest first. Shipping isn't included. 9 don't say how they sold.").waitFor();
         const ours = page.locator("[class*=ours]").first();
         assert.match(await ours.innerText(), /^Pokescout price\s+Lightly Played\s+\$[\d.]+\s+Buy It Now, today\s+\$[\d.]+\s+At auction\s+From 27 Buy It Now sales · newest Dec 20\s+In a store\?$/);
         for (const width of [360, 390, 820, 1440, 2560]) {
@@ -359,8 +360,8 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
     await t.test("our price waits for the market price that counts with it, so it never changes in view", async () => {
         const { page } = await open("stream");
         const ours = page.locator("[class*=ours]").first();
-        await ours.getByText("Checking recent sales…").waitFor();
-        assert.doesNotMatch(await ours.innerText(), /\$/);
+        await ours.getByText(/^eBay sales so far: \$[\d.,]+$/).waitFor();
+        assert.equal((await ours.innerText()).match(/\$/g).length, 1, "only what eBay's sales say so far");
         await page.locator('polyline[class*="ebayLine"]').waitFor();
         assert.equal(await page.locator('polyline[class*="pokescoutLine"]').count(), 0, "the line waits with the price");
         await page.evaluate(() => window.finish());

@@ -318,9 +318,10 @@ function SourceIcon({ source }: { source: "ebay" | "tcgplayer" }) {
     </svg>;
 }
 
-function SalesLoading() {
+/** While older sales come in, what eBay's sales say so far, so a wait at a shop counter isn't empty. Our own price still shows only once. */
+function SalesLoading({ soFar }: { soFar?: number | null }) {
     return <div className={styles.salesLoading} role="status">
-        <span>Checking recent sales…</span>
+        <span>{soFar ? <>eBay sales so far: {money(soFar)}</> : "Checking recent sales…"}</span>
         <span className={styles.activity} aria-hidden="true" />
     </div>;
 }
@@ -348,7 +349,7 @@ function OurPrice({ phone, edition, target, mint, current, settling, error, onRe
         </>
         : any ? <p className={styles.basis}>Choose a condition to see our price. Worn and clean copies sell for very different amounts.</p>
         : error ? <div className={styles.problem} role="alert"><p>{error}</p><button type="button" className={styles.retry} onClick={onRetry}>Try again</button></div>
-        : !current || settling ? <><div className={styles.placeholder} aria-hidden="true" /><SalesLoading /></>
+        : !current || settling ? <><div className={styles.placeholder} aria-hidden="true" /><SalesLoading soFar={current?.estimate.price} /></>
         : !ours ? <>
             <p className={styles.wait}>Not enough {targetLabel(target)} sales to price it</p>
             {sold.length > 0 && <div className={styles.chips} role="group" aria-label="Conditions with sales">
@@ -847,6 +848,8 @@ function Sources({ activity, value, tcgplayer: settled, tcgSales, filter, onFilt
     const tcgplayer = settled ?? value.tcgplayer;
     const wrong = settled ? wrongPrices(settled, value.conditions) : [];
     const asOf = tcgplayer.map(row => row.asOf).filter(Boolean).sort().at(-1);
+    // eBay's data leaves out how some copies sold. They count under All, so the switch's numbers need a word.
+    const untold = every.length - kinds.fixed.length - kinds.auction.length;
     return <section className={styles.sources} aria-label="Sources">
         <h3 className={styles.sourcesTitle}>Sources</h3>
         <div className={styles.tabs} role="tablist" aria-label="Source" onKeyDown={event => {
@@ -880,7 +883,7 @@ function Sources({ activity, value, tcgplayer: settled, tcgSales, filter, onFilt
                 <SaleSwitch label="Sales to show" shown={shown} kinds={kinds} counts={every.length} onFilter={onFilter} />
                 {!any && countedKinds.fixed.length > 0 && countedKinds.auction.length > 0 && <button type="button" className={styles.more} data-to-chart onClick={onChart}>See on the chart</button>}
             </div>}
-            <p className={styles.sourceNote}>Newest first. Shipping isn't included.</p>
+            <p className={styles.sourceNote}>Newest first. Shipping isn't included.{shown === "all" && untold > 0 && untold < every.length && ` ${untold.toLocaleString("en-US")} ${untold === 1 ? "doesn't" : "don't"} say how ${untold === 1 ? "it" : "they"} sold.`}</p>
             {setting.length > 0 && <SaleList key={`${targetKey(value.target)}:${shown}:set`} title="Sales behind these prices" sales={setting} />}
             {rest.length > 0 && <SaleList key={`${targetKey(value.target)}:${shown}:more`} title="More sales of this card" sales={rest}
                 note={graded || any ? "Older sales and sellers abroad. They don't change these prices." : "In any condition, to compare with. They don't change these prices."} />}
