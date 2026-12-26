@@ -352,6 +352,7 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
             resolved: (group: PrintingGroup) => emit(run, { type: "resolved", group: { ...group,
                 card: referenceForChoice(group.card, group.criteria.edition, group.criteria.finish) } }),
             received: (data: CardSearchResponse) => { if (data !== run.data) emit(run, { type: "batch", data, criteria: run.criteria! }); },
+            skipped: (looks: number, checks: number) => emit(run, { type: "skipped", looks, checks }),
             preview: (evaluation: DealEvaluation | null) => {
                 emit(run, { type: "preview", evaluation });
                 if (!salesAsked && run.criteria?.grader !== "raw") salesAsked = lookUpSales(run, evaluation?.recommendations[0]?.listingId, signal);

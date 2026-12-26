@@ -1765,6 +1765,28 @@ test("a copy that cheaper graded copies have settled spends no lookup", async ()
     assert.deepEqual(lookups, []);
 });
 
+test("the page is told how many copies could no longer change the picks", async () => {
+    // Gengar, December 25: 274 copies were left alone, and the page kept calling them "still to check".
+    const f = harness(Array.from({ length: 40 }, () => card())), told: [number, number][] = [], criteria = { ...exact(card()), condition: "near-mint" as const };
+    f.rows.forEach((row, i) => { row.price = row.total = i < 6 ? 10 + i : 900 + i; if (i < 6) row.title += " NM"; });
+    regraded(f, f.rows.map(() => ["near-mint", 8]), criteria);
+    const read = f.services.review;
+    f.services.review = async (...args) => { if (args[2] === "initial") await delay(5); return read(...args); };
+    const outcome = await runDealWorkflow(f.data, criteria, f.services, { ...f.events, skipped: (looks, checks) => { told.push([looks, checks]); } }, new AbortController().signal);
+    assert.equal(outcome.status, "complete");
+    const opened = new Set(f.calls.filter(call => call.stage === "initial").map(call => call.id)).size;
+    assert.ok(told.at(-1)![0] > 0);
+    assert.equal(told.at(-1)![0] + opened, 40, "every listing was opened or told of");
+});
+
+test("a failed check beside good picks doesn't call the whole search incomplete", async () => {
+    const f = harness(Array.from({ length: 4 }, () => card())), read = f.services.review;
+    f.services.review = async (...args) => { if (args[0].id === f.rows[3]!.id) throw new Error("The connection dropped."); return read(...args); };
+    const outcome = await runDealWorkflow(f.data, exact(card()), f.services, f.events, new AbortController().signal);
+    assert.equal(outcome.status, "partial");
+    assert.equal(outcome.note, "1 listing had no usable photo check and was left out. These deals compare the rest.");
+});
+
 test("choosing a printing keeps its copies that have no delivery cost", async () => {
     const other = card({ catalogId: "neo4-1", name: "Shining Magikarp", number: "1/105", set: "Neo Destiny" });
     const f = harness([card(), other, card()]), lookups = undelivered(f, 5, f.rows.slice(1));

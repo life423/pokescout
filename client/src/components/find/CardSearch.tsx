@@ -172,6 +172,8 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
     const favoriteLink = useRef<HTMLElement>(null);
     // Listings queued for confirming, and the latest seller photos being checked, for the searching panel.
     const [plannedChecks, setPlannedChecks] = useState(0);
+    /** Copies the server left alone because they could no longer change the picks. */
+    const [skipped, setSkipped] = useState({ looks: 0, checks: 0 });
     const [checkedPhotos, setCheckedPhotos] = useState<CheckedPhoto[]>([]);
     const [completion, setCompletion] = useState<WorkflowStatus | null>(null);
     const [canContinue, setCanContinue] = useState(true);
@@ -449,7 +451,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
         if (budgetError) { focusOption("price"); return; }
         if (searchForm.current && !searchForm.current.reportValidity()) return;
         if (gate?.signedOut) { gate.onSignInNeeded(input.name.trim()); return; }
-        clearReviews(); setCompletion(null); setCanContinue(true); setPlannedChecks(0); setCheckedPhotos([]); setAutoReviewNote("");
+        clearReviews(); setCompletion(null); setCanContinue(true); setPlannedChecks(0); setSkipped({ looks: 0, checks: 0 }); setCheckedPhotos([]); setAutoReviewNote("");
         if (selectedCatalogId || plan?.choices.length === 1) setChoicesOpen(false);
         controller.current?.abort();
         const request = new AbortController(); controller.current = request;
@@ -595,6 +597,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
         const handlers: SearchRunHandlers = {
             preview: evaluation => { if (active()) setDealEvaluation(evaluation); },
             sales: sales => { if (active()) setRecentSales(sales); },
+            skipped: (looks, checks) => { if (active()) setSkipped({ looks, checks }); },
             batch: (batch, batchCriteria) => { if (active()) {
                 criteria = batchCriteria;
                 const same = workflow.current?.data.searchId === batch.searchId;
@@ -803,7 +806,12 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
     const priceOnlyCount = ranked?.rows.filter(priceOnly).length ?? 0;
     const setAside = ranked?.rows.filter(item => !priceOnly(item) && !deferred(item) && !checkedCopy(item.id) && !recommendations.some(pick => pick.listing.id === item.id)) ?? [];
     const identifiedCount = Object.values(reviewStates).filter(entry => entry.result || entry.otherCard).length;
-    const stillToCheck = leftToCheck({ planned: plannedChecks, identified: identifiedCount, matched: matchedCount, assessed: assessedCount, graded, choosing: phase === "refreshing" || phase === "comparing" });
+    // A copy ruled out by its title or lead photo, or whose check failed, is settled too.
+    const settledCount = Object.values(reviewStates).filter(entry => entry.result || entry.otherCard || entry.error && (graded || !entry.screened)).length;
+    const work = { planned: Math.max(settledCount, plannedChecks - skipped.looks), identified: settledCount, matched: Math.max(assessedCount, matchedCount - skipped.checks), assessed: assessedCount };
+    const stillToCheck = leftToCheck({ ...work, graded, choosing: phase === "refreshing" || phase === "comparing" });
+    // A finished search opened every listing that could have won. One cut short may not have reached them all.
+    const neverOpened = Math.max(0, plannedChecks - settledCount), notWorthOpening = completion === "complete" ? neverOpened : Math.min(skipped.looks, neverOpened);
     const conditionLabel = !slab ? conditionNames[shown.condition as RawConditionFilter] : `${slab.grader} ${slab.grade}`;
     const editionLabel = editionLabels[form.edition] ?? form.edition;
     const valueCard = plan && !choicesOpen && selectedCard?.catalogId.startsWith("pkmnprices-") ? selectedCard : null;
@@ -856,8 +864,8 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
     // Progress sits above the results; a finished summary comes after them in the page (beside them on wide screens).
     const statusBlock = <>
         <div ref={statusPanel} data-state={busy ? "running" : displayedCompletion ?? undefined} className={busy ? styles.progressShell : styles.completionPanel} {...(!busy && { role: "status", "aria-live": "polite", "aria-atomic": true })}>
-            {busy ? <SearchProgress graded={graded} stage={phase} found={result?.searched ?? 0} planned={plannedChecks} identified={identifiedCount}
-                matched={matchedCount} assessed={assessedCount} photos={checkedPhotos} listings={pricedListings} spots={spots} hasPicks={showingProgressPicks} onStop={cancel} onOpen={openCopy} />
+            {busy ? <SearchProgress graded={graded} stage={phase} found={result?.searched ?? 0} {...work}
+                photos={checkedPhotos} listings={pricedListings} spots={spots} hasPicks={showingProgressPicks} onStop={cancel} onOpen={openCopy} />
                 : result && displayedCompletion && freshResults ? <>
                     <div className={styles.summaryCard}>
                         {selectedArt && <StockPhoto {...selectedArt} where="find" alt="" />}
@@ -900,7 +908,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
                 }
             }}>
             <SearchBox boxRef={searchBar} fieldRef={searchField} text={boxText} words={words} prompts={suggesting ? [] : prompts} covers={suggesting ? [] : covers} list={suggesting ? finish.list : undefined} ready={!busy && !result && !suggesting && searchedName.length > 2} open={openOption} onEngage={engage} onOpen={openChoices} onText={text => { finish.start(); update("name", text); }}>
-                <SearchButton graded={graded} busy={busy} stage={phase} work={{ planned: plannedChecks, identified: identifiedCount, matched: matchedCount, assessed: assessedCount }}
+                <SearchButton graded={graded} busy={busy} stage={phase} work={work}
                     partial={completion === "partial" || completion === "limited"} picks={recommendations.length} onStop={cancel} onShowPicks={() => { resultsHeading.current?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth", block: "start" }); resultsHeading.current?.focus({ preventScroll: true }); }} />
             </SearchBox>
             {suggesting && <SuggestionPanel id={finish.id} items={suggestions} typed={boxText.trim()} active={finish.active} onPick={suggest} />}
@@ -990,8 +998,8 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
             One that ends early keeps the box, without a crown. */}
         {freshResults && (showingProgressPicks || displayedCompletion && (graded || !pickProvisional)) && recommendations[0] && checkedPhotos.length > 0 && pricedListings.length > 1 &&
             <div className={styles.finishedSpots}><CardsToBeat spots={spots} listings={pricedListings} photos={checkedPhotos} onOpen={openCopy} about={leaderAbout}
-                {...(busy ? { left: leftToCheck({ planned: plannedChecks, identified: identifiedCount, matched: matchedCount, assessed: assessedCount, graded, choosing: phase === "refreshing" || phase === "comparing" }) }
-                    : { bestId: pickProvisional ? null : recommendations[0].listing.id, unchecked: Math.max(0, plannedChecks - identifiedCount) })} /></div>}
+                {...(busy ? { left: stillToCheck }
+                    : { bestId: pickProvisional ? null : recommendations[0].listing.id, unchecked: neverOpened - notWorthOpening, notWorthOpening })} /></div>}
         {!busy && freshResults && (completion === "partial" && canContinue && (graded || !dealEvaluation?.recommendations.length) || searchStopped) && workflow.current && <button type="button" className={`${styles.textButton} ${styles.nextStep}`} onClick={() => void continueWorkflow()}>Finish checking</button>}
         {searchStopped && <p className={styles.notice} role="status">Search stopped. Completed analysis is retained; continue or start a new search.</p>}
         {limitNote && <p className={styles.limitNote} role="status">{limitNote}</p>}
@@ -1002,7 +1010,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
         {/* A search that was cut off or stopped keeps what it had, without calling a deal. */}
         {showingStoppedSpots &&
             <div className={styles.finishedSpots}><CardsToBeat spots={spots} listings={pricedListings} photos={checkedPhotos} onOpen={openCopy}
-                left={leftToCheck({ planned: plannedChecks, identified: identifiedCount, matched: matchedCount, assessed: assessedCount, graded, choosing: true })} /></div>}
+                left={leftToCheck({ ...work, graded, choosing: true })} /></div>}
         {/* A copy that isn't in the list below opens here, right under the cards it was picked from. */}
         {!phone && openCard && !openInPlace && <div className={styles.openCopy}>
             <ListingCard key={openCard.listing.id} {...openCard} openRequest={0} onClose={closeOnPage} /></div>}
@@ -1016,6 +1024,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
             <details className={styles.searchCoverage} hidden={earlyBest}><summary>What was checked</summary>
                 <p>We scanned {result.searched} eBay listings. We use seller photos to check {graded ? "the printing, grading company and label grade" : "the printing and condition"}. We compare matching offers by price with shipping before tax.</p>
                 {!busy && !graded && identifiedCount > 0 && <p>{identifiedCount} photo checks · {matchedCount} possible matches · {assessedCount} condition reviews</p>}
+                {!busy && recommendations.length > 0 && notWorthOpening > 0 && <p>We left {notWorthOpening.toLocaleString("en-US")} {notWorthOpening === 1 ? "listing" : "listings"} unopened. Going by the price, delivery and title, {notWorthOpening === 1 ? "it" : "they"} couldn’t beat the copies here.</p>}
                 {!busy && !graded && missingPhotos > 0 && <p>{missingPhotos} {missingPhotos === 1 ? "listing" : "listings"} had no usable photos.</p>}
                 {!busy && !graded && missingTotals > 0 && <p>{missingTotals} possible {missingTotals === 1 ? "match" : "matches"} lacked a delivered price.</p>}
                 {!busy && deferredCount > 0 && <p>We saw the asking price only for {deferredCount} other {deferredCount === 1 ? "listing" : "listings"}. Shipping and photos were not verified.</p>}
