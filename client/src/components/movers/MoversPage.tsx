@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { entryState, pushEntry } from "../../back.ts";
 import type { MoverDirection, MoverRow, MoversResponse, MoverWindow } from "../../../../shared/movers/types.ts";
 import { fetchMovers, type MoversQuery } from "./api.ts";
-import { CHANGE_LABELS, cardName, dollarMoves, dollars, listEndText, money, ruleText, sinceText, updatedText, WINDOW_LABELS } from "./format.ts";
+import { byMonth, CHANGE_LABELS, cardName, dollarMoves, dollars, listEndText, money, ruleText, sinceText, updatedText, WINDOW_LABELS } from "./format.ts";
 import { CardDetails } from "./CardDetails.tsx";
 import { DirectionTabs, MoverCells, rowLabel } from "./parts.tsx";
 import { Picker } from "./Picker.tsx";
@@ -190,7 +190,7 @@ export function MoversPage({ onCheckValue, onFindCard, load = fetchMovers }: {
                     <div className={styles.rowHead} aria-hidden="true">
                         <span className={styles.rank}>#</span><span /><span>Card</span><span className={styles.colSpark}>30 days</span>
                         <span className={styles.colPrice}>Price</span><span className={styles.colPct}>{change}</span><span className={styles.colUsd}>$ change</span>
-                        <span className={styles.colSales}>{period === "30d" ? "Sales, 30d" : "Sales, 7d"}</span>
+                        <span className={styles.colSales}>{byMonth(rows[0], period) ? "Sales, 30d" : "Sales, 7d"}</span>
                     </div>
                     <ol className={styles.list} aria-label="Top movers">
                         {shown.map((row, index) => { const key = cardKey(row), isOpen = key === openKey; return <li key={row.tcgplayerId + row.printing} data-open={isOpen || undefined}
@@ -222,7 +222,7 @@ export function MoversPage({ onCheckValue, onFindCard, load = fetchMovers }: {
                         </li>)}
                     </ol>
                 </section>
-                <p className={styles.note}>{ruleText(period)} Tap a card to open its price chart and details.</p>
+                <p className={styles.note}>{ruleText(byMonth(rows[0], period))} Tap a card to open its price chart and details.</p>
             </aside>
         </div>}
 

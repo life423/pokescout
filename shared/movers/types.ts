@@ -26,6 +26,8 @@ export interface MoverRow {
     /** Near Mint sales in the last 7 and 30 days. */
     sales7d: number;
     sales30d: number;
+    /** That scan's 7-day counts were too low to use, so 30-day sales decided the lists and are the ones shown. */
+    weekLow?: true;
     /** Optional 30-day price line, oldest first. */
     spark?: number[];
     /** The card's change in every window JustTCG reported, percent. Saved by scans from Dec 21, 2026. */

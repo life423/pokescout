@@ -9,6 +9,9 @@ const MIN_PREVIOUS = 10;
 /** Moves bigger than this (either way) need busier cards. */
 const BIG_MOVE_PCT = 50;
 const BIG_MOVE_SALES_7D = 5;
+/** The same pace over 30 days, for a scan whose weekly counts are too low to use. */
+const BIG_MOVE_SALES_30D = 21;
+const MONTH_SALES = 12;
 /** The starting price must sit within 2x of the 30-day average. */
 const AVG_FACTOR = 2;
 const MAX_RISE_PCT = 500;
@@ -32,8 +35,20 @@ function changeFor(m: JustTcgMarket, window: MoverWindow): number | null {
     return num(m.periods?.[window]?.change_pct);
 }
 
-function eligibleFor(window: MoverWindow, sales7d: number, sales30d: number): boolean {
-    return window === "30d" ? sales7d >= 2 && sales30d >= 12 : sales7d >= 3 && sales30d >= 5;
+function eligibleFor(window: MoverWindow, sales7d: number, sales30d: number, weekLow: boolean): boolean {
+    if (weekLow) return sales30d >= MONTH_SALES;
+    return window === "30d" ? sales7d >= 2 && sales30d >= MONTH_SALES : sales7d >= 3 && sales30d >= 5;
+}
+
+/** Too few cards to say anything about the whole market. */
+const MIN_CARDS = 500;
+/** Whether the scan's weekly sales counts are too low to use: all the cards together show under half the sales a week should
+ * hold, going by their last 30 days. JustTCG's counts slid from Dec 21 to 25, 2026, until 254 of 490 busy cards showed no sale in a
+ * week, and the lists emptied with them. Decided afresh by each scan, so the weekly rule returns as soon as the counts do. */
+export function weekCountsLow(pool: Candidate[]): boolean {
+    if (pool.length < MIN_CARDS) return false;
+    const total = (key: "sales7d" | "sales30d") => pool.reduce((sum, { base }) => sum + base[key], 0);
+    return total("sales7d") < total("sales30d") * 7 / 30 / 2;
 }
 
 /** Shadowless sets, and Base Set 1st Edition records (sold as Shadowless), carry bad prices. */
@@ -107,23 +122,23 @@ export function candidates(cards: JustTcgCard[]): Candidate[] {
 }
 
 /** One row for a window, or null when it can't make that window's lists. */
-export function moverFor(candidate: Candidate, window: MoverWindow): MoverRow | null {
+export function moverFor(candidate: Candidate, window: MoverWindow, weekLow = false): MoverRow | null {
     const { base, market: m } = candidate;
-    if (!eligibleFor(window, base.sales7d, base.sales30d)) return null;
+    if (!eligibleFor(window, base.sales7d, base.sales30d, weekLow)) return null;
     const pct = changeFor(m, window);
     if (pct === null || pct === 0 || pct <= -100 || pct > MAX_RISE_PCT) return null;
-    if (Math.abs(pct) > BIG_MOVE_PCT && base.sales7d < BIG_MOVE_SALES_7D) return null;
+    if (Math.abs(pct) > BIG_MOVE_PCT && (weekLow ? base.sales30d < BIG_MOVE_SALES_30D : base.sales7d < BIG_MOVE_SALES_7D)) return null;
     const previous = base.price / (1 + pct / 100);
     // Both ends must clear the price floor; MIN_PREVIOUS is a backstop if the floor ever drops.
     if (!Number.isFinite(previous) || previous < MIN_PREVIOUS || previous < MIN_PRICE) return null;
     if (!startFits(previous, m)) return null;
-    return { ...base, previousPrice: round2(previous), changePct: round2(pct), changeUsd: round2(base.price - previous) };
+    return { ...base, previousPrice: round2(previous), changePct: round2(pct), changeUsd: round2(base.price - previous), ...(weekLow && { weekLow }) };
 }
 
 export function rankMovers(cards: JustTcgCard[], keep = KEEP_PER_LIST, pool = candidates(cards)): MoverLists {
-    const lists = emptyLists();
+    const lists = emptyLists(), weekLow = weekCountsLow(pool);
     for (const window of MOVER_WINDOWS) {
-        const rows = pool.map(candidate => moverFor(candidate, window)).filter((row): row is MoverRow => row !== null);
+        const rows = pool.map(candidate => moverFor(candidate, window, weekLow)).filter((row): row is MoverRow => row !== null);
         for (const direction of MOVER_DIRECTIONS) {
             const up = direction === "up";
             lists[listKey(window, direction)] = rows
