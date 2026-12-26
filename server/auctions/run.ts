@@ -410,24 +410,29 @@ export async function findAuctions(request: AuctionRequest, searchId: string, em
             if (!open) show(card, details.seller);
         };
         /** The stronger grade in place of the first one. Without one the first stands, or what the photos do prove for a copy it left open. */
-        let limited = false;
-        const settle = async ({ details, review, open }: typeof leaders[number]) => {
+        let limited = false, looking = 0;
+        /** False when it has to wait: money set aside for a look still running can be all that is in the way. */
+        const settle = async ({ details, review, open }: typeof leaders[number]): Promise<boolean> => {
             let strong: ListingReview | null = null;
             const asked = { ...criteria, minPrice: null };
             if (!stopped && !limited && !ended(details)) {
+                looking++;
                 try { strong = await deps.strongGrade(review, asked, searchId, signal); }
                 catch (error) {
                     signal.throwIfAborted();
                     // The photo checks are done and stand. Running out of money for a second look isn't a search cut short.
-                    if (aiSpendingFailure(error) instanceof SearchCostLimitError) limited = true;
-                    else stopped ??= auctionStop(error);
-                }
+                    if (aiSpendingFailure(error) instanceof SearchCostLimitError) {
+                        if (looking > 1) return false;
+                        limited = true;
+                    } else stopped ??= auctionStop(error);
+                } finally { looking--; }
             }
-            if (!strong && !open) return;
+            if (!strong && !open) return true;
             const settled = held(strong ? delivered(strong, details, deps.now()) : withCautiousGrade(review, asked), details);
             const card = deps.passes(details, settled, asked, deps.now().getTime()) ? cardFor(details, settled) : null;
             if (card) show(card, details.seller);
             else if (onPage.delete(details.id)) emit({ type: "removed", id: details.id });
+            return true;
         };
         const worker = async () => {
             for (let summary = take(); summary; summary = take()) {
@@ -450,7 +455,9 @@ export async function findAuctions(request: AuctionRequest, searchId: string, em
             const order = mostRoomFirst(leaders.map(row => row.card), deps.now().getTime()).map(card => leaders.find(row => row.card === card)!);
             const queue = [...order.filter(row => row.open), ...order.filter(row => !row.open)];
             const waiting = queue.splice(STRONG_GRADES).filter(row => row.open);
-            await Promise.all(Array.from({ length: STRONG_WORKERS }, async () => { for (let row = queue.shift(); row; row = queue.shift()) await settle(row); }));
+            await Promise.all(Array.from({ length: STRONG_WORKERS }, async () => {
+                for (let row = queue.shift(); row; row = queue.shift()) if (!await settle(row)) { queue.unshift(row); return; }
+            }));
             limited = true;
             for (const row of waiting) await settle(row);
         }

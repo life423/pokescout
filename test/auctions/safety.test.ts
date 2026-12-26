@@ -424,6 +424,19 @@ test("the strong grade goes to six leading auctions at most, and its cost limit 
     assert.deepEqual([done(events)?.stopped, done(events)?.shown], [null, 9]);
 });
 
+test("money set aside for one stronger look only makes the next one wait its turn", async () => {
+    let running = 0;
+    const graded: string[] = [];
+    const { deps } = fakes([details(1), details(2), details(3), details(4)], { async strongGrade(review) {
+        if (running) throw new SearchCostLimitError();
+        running++; await new Promise(resolve => setTimeout(resolve, 5)); running--;
+        graded.push(review.listingId);
+        return null;
+    } });
+    await run(deps);
+    assert.deepEqual(graded.sort(), [1, 2, 3, 4].map(idOf));
+});
+
 test("null catalog edition requires Unlimited photo evidence on Team Rocket but not a single-edition set", async () => {
     for (const edition of ["1st edition", "shadowless", "", "unlimited"]) {
         const { deps } = checkedAuction(undefined, undefined, false, edition);
