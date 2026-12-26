@@ -39,10 +39,11 @@
     --primary: var(--foil-cyan);
     --primary-hover: oklch(91% 0.09 207);
     --on-primary: var(--bg);
-    /* What is chosen, in every switch and chip: green, like a switch that is on. Movers' time switches stay cyan, because
-       green there already means a price went up. Find's own choices keep the color of the word they write. */
-    --chosen: var(--move-up);
-    --chosen-fill: oklch(30% 0.065 152);
+    /* What is chosen, in every switch and chip: the foil's own pale green, over a dark teal between it and the navy page.
+       It stays paler than the deal's mint, so a choice never looks like the winning copy. Movers' time switches stay cyan,
+       because green there already means a price went up. Find's own choices keep the color of the word they write. */
+    --chosen: var(--foil-mint);
+    --chosen-fill: oklch(30% 0.035 185);
 
     /* Outcomes: mint, gold and red, spread in hue (168 / 90 / 22) and in lightness (83 / 80 / 66)
        so they stay apart for protanopia, deuteranopia and tritanopia too, and always paired with

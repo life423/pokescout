@@ -162,7 +162,7 @@ test("the phone's dock reads on its open sheet and on the tabs under it", () => 
 
 test("the verified deal is the most chromatic color in the interface", () => {
     const deal = lch("deal")[1];
-    for (const name of ["warning", "error", "error-text", "focus", "link", "grade", "foil-cyan", "foil-lavender", "foil-pink", "foil-gold", "foil-mint", "move-up", "move-down"]) {
+    for (const name of ["warning", "error", "error-text", "focus", "link", "grade", "foil-cyan", "foil-lavender", "foil-pink", "foil-gold", "foil-mint", "chosen", "move-up", "move-down"]) {
         assert.ok(lch(name)[1] < deal, `--${name} chroma ${lch(name)[1]} must stay below the deal's ${deal}`);
     }
 });
