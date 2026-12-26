@@ -5,8 +5,8 @@ import { PAGE_ICONS } from "../../page-icons.tsx";
 import { useWide } from "../../phone.ts";
 import { loadHistory, type HistoryPlace } from "./load.ts";
 import { OpenedEntry, type HistoryActions } from "./OpenedEntry.tsx";
-import { EntryPhoto, KindTag } from "./parts.tsx";
-import { dayText, HISTORY_NAME, KINDS, rowText, timeText } from "./words.ts";
+import { EntryRow } from "./parts.tsx";
+import { dayText, HISTORY_NAME, KINDS } from "./words.ts";
 import styles from "./History.module.css";
 
 type List = { state: "loading" } | { state: "error" } | { state: "ready"; entries: HistoryEntry[]; next: string | null; more?: "loading" | "error" };
@@ -20,7 +20,7 @@ export function HistoryPage({ flips, actions }: { flips: boolean; actions: Histo
     const [list, setList] = useState<List>({ state: "loading" });
     const [attempt, setAttempt] = useState(0);
     const wide = useWide();
-    const paging = useRef<AbortController | null>(null), scrolled = useRef(0), field = useRef<HTMLInputElement>(null);
+    const paging = useRef<AbortController | null>(null), scrolled = useRef(0), field = useRef<HTMLInputElement>(null), page = useRef<HTMLDivElement>(null);
 
     /** Writes the place into this step of the browser's history, or a new one. */
     function show(next: HistoryPlace, step = false) {
@@ -50,8 +50,8 @@ export function HistoryPage({ flips, actions }: { flips: boolean; actions: Histo
         const controller = paging.current = new AbortController();
         setList({ ...list, more: "loading" });
         try {
-            const page = await loadHistory({ ...place, before: list.next }, controller.signal);
-            if (!controller.signal.aborted) setList({ state: "ready", entries: [...list.entries, ...page.entries], next: page.next });
+            const older = await loadHistory({ ...place, before: list.next }, controller.signal);
+            if (!controller.signal.aborted) setList({ state: "ready", entries: [...list.entries, ...older.entries], next: older.next });
         } catch { if (!controller.signal.aborted) setList({ ...list, more: "error" }); }
     }
 
@@ -61,7 +61,7 @@ export function HistoryPage({ flips, actions }: { flips: boolean; actions: Histo
     function openEntry(entry: HistoryEntry) {
         if (wide) { show({ ...place, open: entry, stepped: false }); return; }
         scrolled.current = window.scrollY;
-        show({ ...place, open: entry, stepped: true }, true);
+        show({ ...place, open: entry, stepped: true, from: undefined }, true);
         window.scrollTo({ top: 0 });
     }
     function close() {
@@ -73,7 +73,7 @@ export function HistoryPage({ flips, actions }: { flips: boolean; actions: Histo
     useLayoutEffect(() => {
         if (wasAlone.current && !alone) {
             window.scrollTo({ top: scrolled.current });
-            document.querySelector<HTMLElement>(`[data-entry="${lastOpen.current}"]`)?.focus({ preventScroll: true });
+            page.current?.querySelector<HTMLElement>(`[data-entry="${lastOpen.current}"]`)?.focus({ preventScroll: true });
         }
         wasAlone.current = alone;
     }, [alone]);
@@ -86,7 +86,7 @@ export function HistoryPage({ flips, actions }: { flips: boolean; actions: Histo
     const chips: (HistoryKind | undefined)[] = [undefined, "find", "value", ...flips ? ["flip" as const] : [], "grade"];
     const days = new Map<string, HistoryEntry[]>();
     for (const entry of entries) { const day = dayText(entry.at); days.set(day, [...days.get(day) ?? [], entry]); }
-    return <div className={styles.page}>
+    return <div ref={page} className={styles.page}>
         <div hidden={alone}>
             <header className={styles.intro}>
                 <h2>{HISTORY_NAME}</h2>
@@ -109,13 +109,13 @@ export function HistoryPage({ flips, actions }: { flips: boolean; actions: Histo
                 {list.state === "ready" && !entries.length && (place.text ? <Message title={`Nothing matches “${place.text}”`} text="Try the card's name or its set."><button type="button" onClick={() => { setText(""); field.current?.focus(); }}>Clear search</button></Message>
                     : <Message title={place.kind ? `Nothing under ${KINDS[place.kind].short} yet` : "Nothing here yet"} text={place.kind === "grade" ? "Cards you grade show up here." : "What you look up shows up here."} />)}
                 {[...days].map(([day, rows]) => <section key={day}><h3 className={styles.day}>{day}</h3>
-                    <ul className={styles.rows}>{rows.map(entry => <li key={entry.id}><Row entry={entry} current={wide && open?.id === entry.id} onOpen={() => openEntry(entry)} /></li>)}</ul></section>)}
+                    <ul className={styles.rows}>{rows.map(entry => <li key={entry.id}><EntryRow entry={entry} current={wide && open?.id === entry.id} onOpen={() => openEntry(entry)} /></li>)}</ul></section>)}
                 {list.state === "ready" && list.next && <div className={styles.more}>
                     {list.more === "error" && <p role="alert">Older ones didn't load.</p>}
                     <button type="button" disabled={list.more === "loading"} onClick={() => void more()}>{list.more === "loading" ? "Loading…" : "Show older"}</button></div>}
             </div>
             {open && <div className={styles.opened} data-kind={open.kind}>
-                {alone && <button type="button" className={styles.back} onClick={close}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14.5 5.5-6.5 6.5 6.5 6.5" /></svg>{HISTORY_NAME}</button>}
+                {alone && <button type="button" className={styles.back} onClick={close}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14.5 5.5-6.5 6.5 6.5 6.5" /></svg>{place.stepped && place.from === "find" ? KINDS.find.long : HISTORY_NAME}</button>}
                 <OpenedEntry key={open.id} entry={open} focus={alone} actions={actions} onRemoved={() => removed(open.id)} />
             </div>}
         </div>
@@ -124,13 +124,4 @@ export function HistoryPage({ flips, actions }: { flips: boolean; actions: Histo
 
 function Message({ title, text, children }: { title: string; text: string; children?: React.ReactNode }) {
     return <div className={styles.message} role="status"><p className={styles.messageTitle}>{title}</p><p>{text}</p>{children}</div>;
-}
-
-function Row({ entry, current, onOpen }: { entry: HistoryEntry; current: boolean; onOpen: () => void }) {
-    const { figure, note, line } = rowText(entry);
-    return <button type="button" className={styles.row} data-kind={entry.kind} data-entry={entry.id} aria-current={current || undefined} onClick={onOpen}>
-        <EntryPhoto entry={entry} className={styles.thumb} />
-        <span className={styles.what}><KindTag kind={entry.kind} /><strong>{entry.name}</strong><span>{line}</span></span>
-        <span className={styles.result}><strong>{figure}</strong><span>{note}</span><time dateTime={entry.at}>{timeText(entry.at)}</time></span>
-    </button>;
 }

@@ -40,6 +40,14 @@
 .page [data-kind="grade"] { --accent: var(--section-grade); }
 .kind svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
+/* The last few on Find's start screen. */
+.recent { gap: var(--space-2); padding: var(--space-6) 0 var(--space-7); }
+.recentHead { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.recentHead[data-waiting] { visibility: hidden; }
+.recentHead h3 { font-size: .9375rem; font-weight: 650; }
+.recentHead button { min-height: var(--tap); padding: 0 var(--space-1); border: 0; background: none; color: var(--section-find); font-size: var(--text-sm); font-weight: 600; cursor: pointer; }
+.recentHead button:hover { color: var(--text); }
+
 .more { display: grid; justify-items: center; gap: var(--space-2); }
 .message { display: grid; justify-items: center; gap: var(--space-2); padding: var(--space-6) var(--space-4); color: var(--text-soft); text-align: center; }
 .messageTitle { color: var(--text); font-size: var(--text-lg); font-weight: 700; overflow-wrap: anywhere; }

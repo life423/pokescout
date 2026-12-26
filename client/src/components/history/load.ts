@@ -4,7 +4,7 @@ import { request, type PhotoGradeResult } from "../../api.ts";
 // History reads what was saved and nothing else: opening an old search never starts or resumes one.
 
 /** What History is showing, kept with the browser's history entry so Back and a refresh return to it. */
-export interface HistoryPlace { kind?: HistoryKind; text?: string; open?: HistoryEntry; /** `open` is a step of its own, so Back closes it. */ stepped?: boolean }
+export interface HistoryPlace { kind?: HistoryKind; text?: string; open?: HistoryEntry; /** `open` is a step of its own, so Back closes it. */ stepped?: boolean; /** The page it was opened from, when that is where Back goes. */ from?: "find" }
 
 export type Opened = { kind: "search"; details: PastSearchDetails } | { kind: "grade"; result: PhotoGradeResult };
 
