@@ -753,7 +753,7 @@ test("a search always finishes, however its grades turn out and however many run
         assert.equal(new Set(asked).size, asked.length, "no copy is graded twice");
         // Nothing left ungraded could have changed the picks.
         const rows = f.rows.filter(row => !asked.includes(row.id));
-        const rivals = f.rows.flatMap(row => { const value = outcome.reviews[row.id]?.result; return value?.strongGrade ? [rival(value, row.total! * 100, criteria)] : []; });
+        const rivals = f.rows.flatMap(row => { const value = outcome.reviews[row.id]?.result; return value?.strongGrade ? [rival(value, row.total! * 100, criteria, row)] : []; });
         if (!rows.length) continue;
         const missedOut = rows.filter(row => { const copy = prospect(row, row.total! * 100, criteria); return copy.claimed && !settled(copy, rivals); });
         assert.deepEqual(missedOut.map(row => row.title), [], `${round} ${criteria.condition}`);
@@ -1722,12 +1722,12 @@ test("only as many copies without a delivery cost are fully checked as the looku
     const lookups = undelivered(f);
     regraded(f, f.rows.map(() => ["heavily-played", 3]), criteria);
     const outcome = await runDealWorkflow(f.data, criteria, f.services, f.events, new AbortController().signal);
-    // The two further ones were already checked, and might have beaten these.
-    assert.equal(lookups.length, DELIVERY_LOOKUP_CAP + 2);
-    assert.deepEqual([...lookups].sort(), f.rows.slice(0, DELIVERY_LOOKUP_CAP + 2).map(row => row.id).sort(), "the cheapest ones");
+    // The further ones were already checked, and might have beaten these.
+    assert.equal(lookups.length, DELIVERY_LOOKUP_CAP + LEADER_LOOKUPS);
+    assert.deepEqual([...lookups].sort(), f.rows.slice(0, DELIVERY_LOOKUP_CAP + LEADER_LOOKUPS).map(row => row.id).sort(), "the cheapest ones");
     const checked = new Set(f.calls.filter(call => call.stage === "deep").map(call => call.id));
     assert.ok(checked.size <= DELIVERY_LOOKUP_CAP + 16, `${checked.size} full checks`);
-    assert.equal(outcome.evaluation!.evaluatedListingIds.length, DELIVERY_LOOKUP_CAP + 2);
+    assert.equal(outcome.evaluation!.evaluatedListingIds.length, DELIVERY_LOOKUP_CAP + LEADER_LOOKUPS);
 });
 
 test("a search whose graded copies all pass the final check doesn't go back", async () => {
@@ -1753,8 +1753,8 @@ test("no delivery is looked up once the money for grades is spent, unless no cop
         const outcome = await runDealWorkflow(f.data, criteria, f.services, f.events, new AbortController().signal);
         assert.equal(outcome.status, "limited");
         // With no money left, no more copies are checked, so only those already checked can be looked up.
-        assert.equal(lookups.length, paid ? 4 : DELIVERY_LOOKUP_CAP + 2);
-        assert.equal(outcome.evaluation!.evaluatedListingIds.length, paid || DELIVERY_LOOKUP_CAP + 2);
+        assert.equal(lookups.length, 4);
+        assert.equal(outcome.evaluation!.evaluatedListingIds.length, paid || 4);
     }
 });
 
@@ -1855,7 +1855,7 @@ test("raw edition hints ignore contradictory claims, never override price bounds
         const input = [...ambiguous, unknown, exact];
         assert.deepEqual(prioritizeRawListings(input, criteria), [unknown, exact, ...ambiguous]);
         assert.deepEqual(prioritizeRawListings(input, { ...criteria, maxPrice: 108 }), [unknown, ...ambiguous, exact]);
-        assert.deepEqual(prioritizeRawListings(input, { ...criteria, maxPrice: 105 }), [...ambiguous, unknown, exact], "over the maximum before delivery");
+        assert.deepEqual(prioritizeRawListings(input, { ...criteria, maxPrice: 105 }), [...ambiguous, exact, unknown], "over the maximum before delivery");
     }
 });
 
@@ -1963,4 +1963,44 @@ test("a graded search asks once what its slab sells for, never waits for the ans
         assert.equal(events.at(-1)?.type, "outcome", name);
     }
     assert.ok(warn.mock.calls.some(call => call.arguments[0] === "Recent sales not shown"));
+});
+
+test("copies without a delivery cost are looked at in the order of their likely price, not after all the others", () => {
+    // Dragonite 4/62, December 26: 110 of 235 copies with a delivery cost were opened and 2 of 225 without, one of them the best buy.
+    const criteria = { ...broad, name: "Dragonite", number: "4/62", set: "Fossil" };
+    const row = (i: number, price: number, quoted = true) => ({ ...listing(i), title: "Dragonite 4/62 Fossil", price, shipping: quoted ? 0 : null, total: quoted ? price : null });
+    const rows = [row(1, 110), row(2, 135), row(3, 125, false), row(4, 128)];
+    assert.deepEqual(prioritizeRawListings(rows, criteria).map(item => item.price), [110, 128, 125, 135]);
+});
+
+test("a copy without a delivery cost that may be clean gets one while there is still money to grade it", async () => {
+    // Dragonite 4/62, December 26: the money went to copies with a delivery cost, and none of the 225 others was ever graded.
+    const f = harness(Array.from({ length: 40 }, () => card())), criteria = { ...exact(card()), condition: "near-mint" as const };
+    f.rows.forEach((row, i) => { row.price = row.total = 100 + i; });
+    const best = f.rows[2]!, lookups = undelivered(f, 5, [best]);
+    regraded(f, f.rows.map(row => row === best ? ["near-mint", 9] : ["moderately-played", 4]), criteria);
+    const grade = f.services.regrade!;
+    let left = 8;
+    f.services.regrade = async (...args) => { if (left-- <= 0) throw new SearchRequestFailure("The photo review budget has been reached.", "limit"); return grade(...args); };
+    const outcome = await runDealWorkflow(f.data, criteria, f.services, f.events, new AbortController().signal, { workers: 1 });
+    assert.deepEqual(lookups, [best.id]);
+    assert.equal(outcome.evaluation!.recommendations[0]!.listingId, best.id);
+});
+
+test("each delivery lookup makes room to check another copy that may be clean, while there is money", async () => {
+    const f = harness(Array.from({ length: 60 }, () => card())), criteria = exact(card());
+    f.rows.forEach((row, i) => { row.price = row.total = 100 + i; });
+    // The clean one is the 20th cheapest of 30 without a delivery cost, past the first sixteen.
+    const best = f.rows[19]!, lookups = undelivered(f, 5, f.rows.slice(0, 30)), review = f.services.review;
+    f.services.review = async (...args) => {
+        const value = await review(...args), i = f.rows.findIndex(row => row.id === args[0].id);
+        return args[2] === "deep" && value.conditionAssessment ? { ...value, conditionAssessment: { ...value.conditionAssessment, condition: "moderately-played", grade: i < 30 && i % 3 !== 1 ? 4 : 6, cgcGrade: 5 } } : value;
+    };
+    regraded(f, f.rows.map(row => row === best ? ["near-mint", 9] : ["moderately-played", 4]), criteria);
+    const grade = f.services.regrade!;
+    let left = 12;
+    f.services.regrade = async (...args) => { if (left-- <= 0) throw new SearchRequestFailure("The photo review budget has been reached.", "limit"); return grade(...args); };
+    const outcome = await runDealWorkflow(f.data, criteria, f.services, f.events, new AbortController().signal, { workers: 1 });
+    assert.ok(lookups.includes(best.id));
+    assert.ok(outcome.evaluation!.evaluatedListingIds.includes(best.id), "and it is graded");
 });

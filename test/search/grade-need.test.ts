@@ -117,3 +117,10 @@ test("a first grade that counted the printed e-Reader logo as damage doesn't wri
     assert.equal(seen("Expedition Base Set", "Heavy whitening at the lower-left corner; curved crease at the top"), true);
     assert.equal(seen("Expedition Base Set", logo, "minor"), true, "the logo didn't lower this grade");
 });
+
+test("a copy sold as lightly played matters at any price until one as good costs less", () => {
+    const played = Array.from({ length: 6 }, (_, i) => graded(70 + i, 1));
+    assert.equal(settled(copy("LP", 200), played), false);
+    assert.equal(settled(copy("LP", 200), [...played, graded(150, 2)]), true);
+    assert.equal(settled(copy("", 200), played), true, "one whose title says nothing stops at the most a step is worth");
+});

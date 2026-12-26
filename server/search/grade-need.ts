@@ -80,6 +80,9 @@ export function prospect(listing: Pick<SearchListing, "title" | "condition" | "i
     return { cents, best: !ceiling && (claimed || (first ?? 0) >= 7) ? 3 : 2, claimed, lastResort, longShot: false, held: Boolean(ceiling), promising: !claimed && gradeLevel(first ?? 0) >= 2, rivals: 1 };
 }
 
+/** Whether the photos could still show this copy lightly played or better. */
+export const mayBeClean = (copy: Prospect) => copy.best >= 2 && !copy.lastResort;
+
 /** Whether a graded copy counts toward the dry streak: true for a miss, false for a find, null when its title already said what to expect. */
 export function missed(copy: Prospect, graded: Rival): boolean | null {
     // One held to its seller's "lightly played" may be cleaner than it is shown, so it says nothing about the copies still to come.
@@ -117,8 +120,8 @@ export function settled(copy: Prospect, graded: Iterable<Rival>, dry = 0, fill =
         if (other.level === null) continue;
         shown += other.weight;
         if (other.level > 0 && other.cents <= copy.cents * POOR_VALUE * STEP_PREMIUM ** (other.level - likely)) fair += other.weight;
-        // A copy sold as clean is worth finding at any price until clean ones that cost less are known.
-        const premium = other.level >= copy.best ? 1 : copy.claimed ? Infinity : STEP_PREMIUM ** (copy.best - other.level);
+        // A copy sold as clean, or as lightly played, is worth finding at any price until one as good that costs less is known.
+        const premium = other.level >= copy.best ? 1 : copy.claimed || copy.held ? Infinity : STEP_PREMIUM ** (copy.best - other.level);
         if (other.cents * premium <= copy.cents) better += other.weight;
         if (other.level >= miss && other.level < copy.best) usual += other.weight;
         if (other.level >= miss && other.cents <= copy.cents) cheaper += other.weight;
