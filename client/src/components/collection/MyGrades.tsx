@@ -134,7 +134,8 @@ function Row({ grade, away, tagged, selecting, checked, menuOpen, renaming, busy
             : <button type="button" className={styles.open} onClick={selecting ? onToggle : onOpen}>
                 <span className={styles.name}>{name}</span>
                 {tagged && <ArchivedTag />}
-                <span className={styles.metaSmall}>{[line, grade.condition, dateText(grade.gradedAt, true)].filter(Boolean).join(" · ")}</span>
+                {line && <span className={styles.metaSmall}>{line}</span>}
+                <span className={styles.metaSmall}>{[grade.condition && condition, dateText(grade.gradedAt, true)].filter(Boolean).join(" · ")}</span>
                 <span className={styles.metaWide}>{grade.title && grade.card?.name ? `${grade.card.name} · ${line}` : line}</span>
             </button>}
         <span className={styles.psa} data-covered><span className={styles.gradeNum}>{formatGrade(grade.psa)}</span><span className={styles.company}>PSA</span></span>

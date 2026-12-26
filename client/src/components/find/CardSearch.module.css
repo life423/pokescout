@@ -25,6 +25,9 @@
 .terms { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-4); padding: 0 var(--space-3) 0 var(--space-5); }
 .term { min-width: var(--tap); min-height: var(--tap); padding: 0; border: 0; background: none; color: var(--link); font: inherit; font-size: var(--text-md); text-align: left; cursor: pointer; }
 .term > span { padding-bottom: 2px; border-bottom: 1px dashed color-mix(in oklch, var(--section-find) 70%, transparent); }
+/* The arrow says it opens a choice: "Buy now" alone read as a way to pay. */
+.pick::after { content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 2px 3px 8px; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.pick[aria-expanded="true"]::after { margin-bottom: -1px; transform: rotate(-135deg); }
 .term:hover, .term[aria-expanded="true"] { color: var(--text); }
 .term[aria-expanded="true"] > span { border-bottom: 1px solid var(--section-find); }
 .termsEnd { margin-left: auto; display: inline-flex; flex-wrap: wrap; gap: 0 var(--space-5); }

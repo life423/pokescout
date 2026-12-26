@@ -910,7 +910,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
                     listingType={listingType} onListingType={chooseListingType} />
             </div></div>
             <div className={styles.terms}>
-                <button type="button" className={styles.term} aria-expanded={openOption === "type"} aria-controls="search-option-panel" onClick={event => openChoices("type", event.detail === 0)}><span>{listingType === "auction" ? "Auctions" : "Buy now"}</span></button>
+                <button type="button" className={`${styles.term} ${styles.pick}`} aria-label={`${listingType === "auction" ? "Auctions" : "Buy now"}, change listing type`} aria-expanded={openOption === "type"} aria-controls="search-option-panel" onClick={event => openChoices("type", event.detail === 0)}><span>{listingType === "auction" ? "Auctions" : "Buy now"}</span></button>
                 {!gate?.signedOut && <button ref={zipButton} type="button" className={styles.term} aria-label={zip ? `Ships to ${zip}. Change ZIP` : zip === undefined ? "Shipping ZIP" : "Add shipping ZIP"} onClick={() => shippingError ? onShippingSettings() : setZipPrompt(true)}><span>{shippingError ? "Check ZIP" : zip ? `To ${zip}` : zip === undefined ? "Ship to" : "Add ZIP"}</span></button>}
                 {gate?.hint && <span className={styles.balanceHint}>{gate.hint}</span>}
                 <span className={styles.termsEnd}>

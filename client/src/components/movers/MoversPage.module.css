@@ -194,6 +194,8 @@
     .row > .rank { grid-area: rank; }
     .row > .thumb { grid-area: thumb; width: 44px; height: 61px; padding: 3px; }
     .row > .cardText { grid-area: text; }
+    /* A long name takes a second line rather than losing its end. */
+    .row > .cardText strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.2; white-space: normal; overflow-wrap: anywhere; }
     .row > .colPct { grid-area: pct; align-self: end; }
     .row > .colPrice { grid-area: price; align-self: start; font-size: var(--text-sm); font-weight: 600; color: var(--text-soft); }
     .row[data-top] { grid-template-columns: 24px 52px minmax(0, 1fr) auto; min-height: 92px; padding-top: 10px; padding-bottom: 10px; }
