@@ -99,7 +99,7 @@ test("cards to beat fits every screen, never moves while the search runs and cro
         assert.equal(await page.locator("li[data-won]").count(), 1);
         const ring = width <= 640 && !slab, winner = ring ? page.locator('[data-seat="0"][data-won]') : page.locator("li[data-won]");
         assert.equal(await winner.count(), 1, "the winner is in front");
-        assert.match(await (ring ? page.getByRole("region", { name: "Cards to beat" }) : winner).innerText(), ring ? /\$33[\s\S]*Best deal/ : /Best deal[\s\S]*\$33/);
+        assert.match(await (ring ? page.getByRole("region", { name: "Cards to beat" }) : winner).innerText(), ring ? /\$33[\s\S]*Best pick/ : /Best pick[\s\S]*\$33/);
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "no sideways scroll at the finish");
         await page.close();
         assert.deepEqual(errors, []);
@@ -196,11 +196,11 @@ test("on a phone the ring turns to a new leader, to a tap and to a swipe", async
 
     assert.equal(await page.getByText(/ruled out/).filter({ visible: true }).count(), 0, "a phone gives ruled-out copies no space of their own");
 
-    await page.evaluate(() => window.finish("v2")); await facing("Lightly played, $50, best deal", "the winner comes to the front");
+    await page.evaluate(() => window.finish("v2")); await facing("Lightly played, $50, best pick", "the winner comes to the front");
     await page.getByRole("button", { name: /^Damaged/ }).tap(); await facing("Damaged", "other stacks can still be looked at");
     await card.tap();
     assert.deepEqual(await page.evaluate(() => window.opened), ["v5"], "still opens once the search is over");
-    await page.getByText("$20 less, more worn").waitFor();
+    await page.getByText("$20 less, more wear").waitFor();
     // The winner keeps its mark while another stack is in front, and only the stack in front is filled.
     const fill = name => page.getByRole("button", { name }).evaluate(el => getComputedStyle(el).backgroundColor);
     await page.waitForTimeout(400);
@@ -244,7 +244,7 @@ test("a stack on the phone ring stays small and always says how many copies it h
         for (const count of [1, 2, 5, 6, 12, 20, 31]) {
             await page.evaluate(count => window.show(count), count);
             await words.getByText(count === 1 ? "1 copy" : count + " copies", { exact: true }).waitFor();
-            assert.match(await words.innerText(), /A better card costs less/);
+            assert.match(await words.innerText(), /Better condition costs less/);
             assert.ok(await words.evaluate(el => el.scrollWidth <= el.clientWidth + 1), width + ": the words fit");
             reach.push(await page.locator('[data-seat="0"] img').evaluateAll(cards => Math.max(...cards.map(card => card.getBoundingClientRect().right))));
         }

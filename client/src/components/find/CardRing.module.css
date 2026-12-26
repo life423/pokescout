@@ -46,6 +46,7 @@
 
 .now { display: grid; justify-items: center; align-content: start; gap: 2px; min-height: 58px; }
 .now p { display: flex; align-items: baseline; gap: 8px; margin: 0; white-space: nowrap; }
+.now p:first-child { flex-wrap: wrap; justify-content: center; align-items: center; gap: 2px 8px; }
 .now p + p { min-height: 24px; align-items: center; color: var(--quiet-action); font-size: min(var(--text-sm), 4.4vw); }
 .now strong { color: var(--text); font-size: min(1.625rem, 8vw); font-weight: 750; font-stretch: 85%; line-height: 1.2; font-variant-numeric: tabular-nums; }
 .now span { color: var(--text-soft); font-size: min(var(--text-sm), 4.4vw); font-weight: 650; }
@@ -62,6 +63,10 @@
 .prices .amount { color: inherit; font-size: min(1rem, 4.6vw); }
 .prices[data-tight] .amount, .prices[data-tight] strong { font-size: min(1rem, 4vw); }
 .prices strong { font-size: min(1rem, 4.6vw); font-weight: 700; font-stretch: 80%; font-variant-numeric: tabular-nums; }
+/* Its condition's color, under the price. */
+.prices [data-tone] button::after { content: ""; width: 60%; height: 3px; margin-top: 3px; border-radius: 2px; background: var(--tone); }
+.prices [data-ahead] button { box-shadow: inset 0 0 0 1.5px var(--leading-edge); }
+.now em[data-ahead] { background: var(--surface-selected); box-shadow: inset 0 0 0 1px var(--leading-edge); color: var(--link); }
 .prices button[aria-pressed="true"] { background: var(--surface-selected-strong); }
 .prices button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .prices button[data-beaten] strong { color: var(--quiet-action); }

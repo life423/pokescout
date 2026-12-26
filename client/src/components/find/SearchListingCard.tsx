@@ -8,7 +8,7 @@ import { conditionAreas, conditionSummary, copyPhotos, sellerCaution } from "../
 import { SellerPhotoGallery, type PhotoView } from "./SellerPhotoGallery.tsx";
 import styles from "./SearchListingCard.module.css";
 import { useBack } from "../../back.ts";
-import { agreesWithSeller } from "../../../../shared/condition-wording.ts";
+import { agreesWithSeller, SELLER_CREASE, sellerCeiling } from "../../../../shared/condition-wording.ts";
 import { differsFromName, sellerFeedbackNote } from "./search-workflow.ts";
 import { conditionNote, PHOTO_GRADES_SHOWN } from "../../../../shared/photo-grades.ts";
 import { excludedReview } from "../../../../shared/search-pipeline.ts";
@@ -18,9 +18,11 @@ import { plainText } from "../../../../shared/text.ts";
 import { isTwoEditionSet } from "../../../../shared/catalog-photo.ts";
 import { StatusIcon } from "../common/StatusIcon";
 import { SlabLabel } from "../common/SlabLabel";
+import { ConditionMark } from "../common/ConditionMark.tsx";
 import foil from "../common/Foil.module.css";
 import { arrivalText } from "./leader-facts.ts";
 import type { PickExplanation } from "./pick-explanation.ts";
+import { besideBestPick } from "./runner-up.ts";
 
 /** Until the search is completely done, a copy that passed is only marked as passing: no deal, best or lowest wording. */
 const PROVISIONAL_LABEL = { graded: "Verified copy", raw: "Passed checks" } as const;
@@ -53,7 +55,10 @@ interface Props {
     compact?: boolean;
     rank?: number;
     pickTotal?: number | null;
-    pickGrade?: number | null;
+    /** What the photos of the best pick show, so another copy can say how it differs. */
+    pickAssessment?: ListingReview["conditionAssessment"];
+    /** The search is still running and this ungraded copy is ahead: the pick's own layout, without its color or its claims. */
+    leading?: boolean;
     /** The best pick's edition. Another copy names its own only when it differs. */
     pickEdition?: string | null;
     /** Set when the card fills a panel of its own: it is always open, and hiding its details closes the panel. */
@@ -166,7 +171,7 @@ function Photo({ url, alt, className }: { url: string | null; alt: string; class
     useEffect(() => setFailed(false), [url]);
     return <div className={`${styles.photoFrame} ${className ?? ""}`}>{url && !failed
         ? <img src={url} alt={alt} loading="lazy" onError={() => setFailed(true)} />
-        : <span>Photo unavailable</span>}</div>;
+        : <span className={styles.noPhoto}><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"><rect x="5" y="2.5" width="14" height="19" rx="2" /><path d="M8 6h8v6H8z" /></svg>Photo unavailable</span>}</div>;
 }
 
 const STARTERS = ["How are the back corners?", PHOTO_GRADES_SHOWN ? "What holds the grade back?" : "Where is the wear?"], EDITION_STARTER = "Is this the 1st Edition?";
@@ -247,7 +252,7 @@ function Certificate({ label, cert }: { label: NonNullable<ListingReview["slabLa
     </p>;
 }
 
-export function SearchListingCard({ listing, discovery = false, review, recommendation = null, alternative, provisional, reveal = false, whyThisPick, explanation, onAsk, chatDisabled = false, chatDisabledReason, onRefineSearch, compact = false, rank, pickTotal = null, pickGrade = null, pickEdition = null, onClose, framed = false, openRequest }: Props) {
+export function SearchListingCard({ listing, discovery = false, review, recommendation = null, alternative, provisional, reveal = false, whyThisPick, explanation, onAsk, chatDisabled = false, chatDisabledReason, onRefineSearch, compact = false, rank, pickTotal = null, pickAssessment, leading = false, pickEdition = null, onClose, framed = false, openRequest }: Props) {
     const [expanded, setExpanded] = useState(Boolean(onClose));
     const rowToggle = useRef<HTMLButtonElement>(null);
     const restoreFocus = useRef(false);
@@ -457,7 +462,9 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
         ...(guarantee ? [["Authenticity", "eBay Authenticity Guarantee"] as [string, ReactNode]] : []),
         ...(slab && certificate && certificateLink ? [[`${slab.grader} certificate`, link(certificateLink, certificate.number)] as [string, ReactNode]] : []),
     ] : [];
-    const sellerWarning = slab ? null : sellerCaution(listing, report, assessment), rowWarning = slab?.holderWarning ?? sellerWarning;
+    // A seller who says what the card already shows is no surprise, so that is told plainly and without the warning color.
+    const caution = slab ? null : sellerCaution(listing, report, assessment), sellerAgrees = Boolean(caution && caution !== SELLER_CREASE && assessment?.condition === sellerCeiling(listing.title, listing.condition));
+    const sellerWarning = sellerAgrees ? null : caution, rowWarning = slab?.holderWarning ?? sellerWarning;
     const grades = PHOTO_GRADES_SHOWN && hasCompanyGrades && !slab ? [
         assessment?.grade != null && `PSA ${assessment.grade}`,
         assessment?.cgcGrade != null && `CGC ${assessment.cgcGrade}`,
@@ -466,24 +473,22 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
         <span>Our photo grade</span><span className={styles.gradePair}>{grades.map(text => <strong key={text}>{text}</strong>)}</span>
     </span>;
     if (compact && !expanded) {
-        const grade = assessment?.grade ?? null;
         const condition = slab ? `${slab.grader} ${slab.grade}` : assessment?.condition ? conditionLabel : displayTitle;
-        const wear = slab || grade === null || pickGrade === null ? null : grade > pickGrade ? "Cleaner than your pick" : grade < pickGrade ? "More wear than your pick" : "Similar condition";
-        const gap = listing.total === null || pickTotal === null ? null : Math.round((listing.total - pickTotal) * 100) / 100;
+        const beside = besideBestPick({ total: listing.total, assessment: slab ? undefined : assessment }, { total: pickTotal, assessment: slab ? undefined : pickAssessment });
         // A 1st Edition costs far more than an Unlimited copy, so its price looks wrong without the word.
         const own = editionOf(report), edition = own && pickEdition && own !== pickEdition ? own : null;
-        const price = gap === null ? null : gap === 0 ? "Same price" : `${money(Math.abs(gap))} ${gap > 0 ? "more" : "less"}`;
         return <article ref={cardElement} id={listingDomId(listing.id)} tabIndex={-1} className={styles.row}>
             <button type="button" ref={rowToggle} className={styles.rowButton} aria-expanded={false} onClick={toggle} aria-label={`Copy ${rank ?? ""}: ${condition}${edition ? `, ${edition}` : ""}${grades.length ? `, our photo grade ${grades.join(", ")}` : ""}${rowWarning ? `, ${rowWarning}` : ""}, ${listing.total === null ? "total unknown" : money(listing.total)}. Show details`}>
                 {rank !== undefined && <span className={styles.rank} aria-hidden="true">{rank}</span>}
                 <span className={styles.rowThumb}><Photo url={thumbnail} alt="" /></span>
-                <span className={styles.rowText}>{slab ? <span><SlabLabel grader={slab.grader} grade={slab.grade} size="sm" /></span> : <strong>{condition}</strong>}{gradeLine}{rowWarning && <span className={styles.rowWarning}>{rowWarning}</span>}{(edition || wear || price) && <span>{[edition, wear, price].filter(Boolean).join(" · ")}</span>}</span>
+                <span className={styles.rowName}>{slab ? <SlabLabel grader={slab.grader} grade={slab.grade} size="sm" /> : <><strong>{condition}</strong><ConditionMark condition={assessment?.condition} /></>}{gradeLine}</span>
+                <span className={styles.rowNotes}>{(edition || beside) && <span>{[edition, beside].filter(Boolean).join(" · ")}</span>}{sellerAgrees && <span>The seller calls it {conditionLabel.toLowerCase()}.</span>}{rowWarning && <span className={styles.rowWarning}>{rowWarning}</span>}</span>
                 <span className={styles.rowPrice}><strong>{listing.total === null ? "—" : money(listing.total)}</strong><span>with shipping</span></span>
                 <svg className={styles.rowChevron} aria-hidden="true" width="18" height="18" viewBox="0 0 20 20"><path d="m5 8 5 5 5-5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" fill="none" /></svg>
             </button>
         </article>;
     }
-    const badge = explained ? <p id={headlineId} className={topPick ? styles.bestBadge : styles.kind}>
+    const badge = leading ? <p id={headlineId} className={styles.leadingBadge}><i aria-hidden="true" />Leading so far</p> : explained ? <p id={headlineId} className={topPick ? styles.bestBadge : styles.kind}>
         {topPick && <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M3 8l4.5 4L12 5l4.5 7L21 8l-2 11H5L3 8Z" /></svg>}
         <span>{topPick ? "Best pick" : headlineCount ? headlineCount[1] : explained.headline}</span>
     </p> : <p className={styles.kind}>{discovery ? "CURRENT LISTING" : "BUY IT NOW"}</p>;
@@ -493,8 +498,9 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
     </button>;
     const heading = <h3 id={titleId}>{expanded && slabCard?.every(Boolean) ? <span className={styles.openTitle}>{slabCard[0]} <small>{slabCard[2]} {slabCard[1]}</small></span>
         : expanded ? <span className={styles.openTitle}>{displayTitle}</span>
+        : topPick || leading ? displayTitle
         : <button ref={rowToggle} type="button" className={styles.titleButton} onClick={toggle} aria-expanded={expanded} aria-controls={panelId}>{displayTitle}</button>}</h3>;
-    const conditionLead = explained && assessment?.condition && <><p className={styles.conditionHeadline}>{conditionLabel}</p>{gradeLine}</>;
+    const conditionLead = (explained || leading) && assessment?.condition && <><p className={styles.conditionHeadline}>{conditionLabel} <ConditionMark condition={assessment.condition} /></p>{gradeLine}</>;
     const slabFacts = slab && <dl className={styles.aiCondition}>
         <div><dt>Grade on label</dt><dd><SlabLabel grader={slab.grader} grade={slab.grade} size="sm" /></dd></div>
         <div><dt>Printing</dt><dd>{slabPrinting}</dd></div>
@@ -502,9 +508,10 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
     const sellerNotes = <>
         {photographedCard && <p className={styles.identityCorrection}>Photo identification differs from the listing’s {correctionSummary}.</p>}
         {/* The seller's eBay label is shown for reference only; condition comes from the photos. */}
-        {!slab && !explained && <p className={styles.condition}><span className={styles.sellerListed}>Seller listed:</span> {listing.condition || "Not specified"}
+        {!slab && !explained && !leading && <p className={styles.condition}><span className={styles.sellerListed}>Seller listed:</span> {listing.condition || "Not specified"}
             {assessment?.condition && !agreesWithSeller(listing.condition, assessment.condition) &&
                 <span className={styles.conditionDiffers}> · Photos show {conditionLabel}</span>}</p>}
+        {sellerAgrees && <p className={styles.sellerAgrees}>The seller calls it {conditionLabel.toLowerCase()}.</p>}
         {sellerWarning && <p className={styles.holderWarning}>
                 <StatusIcon tone="warning" /> {sellerWarning}
             </p>}
@@ -515,12 +522,12 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
             {slab.holderWarning}
         </p>}
         {conditionPending && !excluded && <p className={review?.queued || review?.loading ? styles.conditionPending : styles.caption}>{review?.state?.error ? "Condition review could not finish. Saved evidence is retained." : review?.loading && review.loadingMode !== "initial" ? "Assessing condition…" : review?.queued ? "Condition analysis is pending." : "Condition has not been assessed yet."}</p>}
-        {assessment && !explained && <ul className={styles.gradeChips} aria-label="AI assessment from seller photos">
+        {assessment && !explained && !leading && <ul className={styles.gradeChips} aria-label="AI assessment from seller photos">
             {PHOTO_GRADES_SHOWN && <li>Our photo grade{hasCompanyGrades && " PSA"} {assessment.grade ?? "—"}</li>}
             {PHOTO_GRADES_SHOWN && hasCompanyGrades && <li>CGC {assessment.cgcGrade ?? "—"}</li>}
             <li aria-label={`AI condition: ${conditionLabel}`}>{assessment.condition ? conditionLabel : "Condition not assessed"}</li>
         </ul>}
-        {assessment && !explained && !(expanded && assessment.condition) && <p className={styles.caption}>{processingFailed || report?.conditionStatus === "failed"
+        {assessment && !explained && !leading && !(expanded && assessment.condition) && <p className={styles.caption}>{processingFailed || report?.conditionStatus === "failed"
             ? `Assessment unavailable — processing failed. ${told}`
             : assessment.condition === null ? `Assessment unavailable. ${told}`
             : told.split(/(?<=[.!?])\s+/)[0]}</p>}
@@ -544,8 +551,8 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
         {shownBadge}
     </span>;
     const total = <strong id={totalId} className={styles.total}>{listing.total === null ? "Total unknown" : money(listing.total)}</strong>;
-    const breakdown = <span className={styles.breakdown}>{money(listing.price)} + {listing.shipping === 0 ? "free shipping" : listing.shipping === null ? "shipping not quoted" : `${money(listing.shipping)} shipping`}</span>;
-    const tax = <span className={styles.tax}>Before tax</span>;
+    const breakdown = <span className={styles.breakdown}>{listing.shipping === 0 ? "Free shipping, before tax" : <>{money(listing.price)} + {listing.shipping === null ? "shipping not quoted" : `${money(listing.shipping)} shipping`}</>}</span>;
+    const freeShipping = listing.shipping === 0, tax = <span className={styles.tax}>Before tax</span>;
     const ebayLink = href && <a className={topPick ? styles.primaryLink : styles.ebayLink} href={href} target="_blank" rel="noopener noreferrer">View on eBay <span aria-hidden="true">↗</span></a>;
     // The closed card gives only the reasons to buy; condition and grade stay beside the photo, and wear is told in the opened listing.
     const why = explained && topPick && explained.reasons.length > 0 && <section className={styles.why} aria-labelledby={`${headlineId}-why`}>
@@ -553,27 +560,32 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
         <p className={styles.visuallyHidden}>{explained.verdict}.</p>
         <ul className={styles.reasons}>{explained.reasons.map(reason => <li key={reason}><StatusIcon tone="deal" />{reason}</li>)}</ul>
     </section>;
+    const asPick = (topPick || leading) && !expanded;
+    const detailsLink = <button ref={asPick ? rowToggle : undefined} type="button" className={styles.detailsButton} aria-expanded={expanded} aria-controls={panelId} onClick={toggle}>View listing details
+        <svg aria-hidden="true" width="14" height="14" viewBox="0 0 20 20"><path d="m5 8 5 5 5-5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" fill="none" /></svg></button>;
+    const askLink = canAsk && <button type="button" className={styles.askButton} onClick={askAboutCopy}>Ask about this copy</button>;
+    const stopLink = review?.loading && <button type="button" className={styles.textButton} onClick={review.onStop}>Stop search</button>;
     return <article ref={cardElement} id={onClose ? undefined : listingDomId(listing.id)} tabIndex={-1} onKeyDown={event => {
         // An enlarged photo and a panel around the card close themselves.
         if (event.key !== "Escape" || !expanded || framed || event.defaultPrevented || (event.target as Element).closest("dialog")) return;
         event.preventDefault(); toggle();
-    }} className={`${styles.card} ${topPick ? styles.best : ""} ${foil.sheen}`} data-reveal={reveal || undefined} data-play={reveal || undefined} data-expanded={expanded} data-why={explained ? true : undefined}
-        aria-labelledby={explained ? `${headlineId} ${titleId} ${totalId}` : shownBadge ? `${badgeId} ${titleId} ${totalId}` : titleId}>
-        {outcome && !shownBadge && !explained && <div className={`${styles.outcome} ${styles[outcome.tone]}`} role="status" aria-atomic="true">
+    }} className={`${styles.card} ${topPick ? styles.best : leading ? styles.leading : ""} ${foil.sheen}`} data-reveal={reveal || undefined} data-play={reveal || undefined} data-expanded={expanded} data-why={explained ? true : undefined}
+        data-pick={asPick || undefined} aria-labelledby={explained || leading ? `${headlineId} ${titleId} ${totalId}` : shownBadge ? `${badgeId} ${titleId} ${totalId}` : titleId}>
+        {outcome && !shownBadge && !explained && !leading && <div className={`${styles.outcome} ${styles[outcome.tone]}`} role="status" aria-atomic="true">
             {review?.loading ? <span className={styles.spinner} aria-hidden="true" /> : showBest && outcome.tone === "positive" ? <StatusIcon tone="deal" /> : null}
             <span>{outcome.label}</span>
         </div>}
         <div className={styles.layout}>
         {expanded && <div className={styles.openHead}>{badge}{!framed && <button type="button" className={styles.closeButton} onClick={toggle}>Close<span className={styles.visuallyHidden}> listing details</span>
             <svg aria-hidden="true" width="14" height="14" viewBox="0 0 20 20"><path d="m5 12 5-5 5 5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" fill="none" /></svg></button>}</div>}
-        {topPick && !expanded ? <div className={styles.pick}>
+        {asPick ? <div className={styles.pick} data-slab={slab ? true : undefined}>
             <div className={styles.pickBadge}>{dealBadgeMark || badge}</div>
             {photo}
             <div className={styles.pickCondition}>{conditionLead}{slabFacts}</div>
-            <div className={styles.pickCost}><span className={styles.visuallyHidden}>Item + shipping</span>{total}{breakdown}{tax}</div>
+            <div className={styles.pickCost}><span className={styles.visuallyHidden}>Item + shipping</span>{total}{breakdown}{!freeShipping && tax}</div>
             <div className={styles.pickNotes}>{heading}{sellerNotes}{checkNotes}</div>
-            <div className={styles.pickLink}>{ebayLink}</div>
             {why}
+            <div className={styles.pickActions}>{ebayLink}{detailsLink}{askLink}{stopLink}</div>
         </div> : <div className={styles.body}>
             {photo}
             <div className={styles.info}>
@@ -591,15 +603,11 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
                 <span className={styles.totalLabel}>Item + shipping</span>
                 {total}
                 {breakdown}
-                {tax}
+                {!freeShipping && tax}
                 {ebayLink}
             </div>
         </div>}
-        {!expanded && <div className={styles.actions}>
-            <button type="button" className={styles.detailsButton} aria-expanded={expanded} aria-controls={panelId} onClick={toggle}>View listing details<span aria-hidden="true">+</span></button>
-            {canAsk && <button type="button" className={styles.askButton} onClick={askAboutCopy}>Ask about this copy</button>}
-            {review?.loading && <button type="button" className={styles.textButton} onClick={review.onStop}>Stop search</button>}
-        </div>}
+        {!expanded && !asPick && <div className={styles.actions}>{detailsLink}{askLink}{stopLink}</div>}
         {(expanded || detailsVisited) && <section id={panelId} className={styles.details} hidden={!expanded} aria-label={`Listing details for ${displayTitle}`}>
                 <div className={styles.gallery} ref={galleryBox}>
                     <SellerPhotoGallery images={photos} captions={captions} title={displayTitle} loading={review?.detailsLoading} error={review?.detailsError} onRetry={review?.onLoadDetails} openPhoto={photoRequest} views={photoViews} activeView={photoView} onView={setPhotoView} />
