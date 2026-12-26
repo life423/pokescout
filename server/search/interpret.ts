@@ -198,7 +198,7 @@ export function validateInterpretation(value: unknown, input: string): SearchInt
         /\b(?:signed|autographed)\b/i.test(input) || /\b(?:graded|slab)\b/i.test(input) && !/\b(?:PSA|CGC|BGS)\b/i.test(input))
         return fail("This search supports one English card and ungraded, PSA, CGC or BGS copies. Please enter supported card details.");
     // Field evidence is checked locally; model memory cannot become a card identity.
-    if (r.set && !contains(input, r.set)) return fail("The interpretation added a set that you did not request.");
+    if (r.set && !contains(input, r.set)) return fail("We couldn't match that set. Check its spelling, or leave it out and pick the set after.");
     if (r.year !== requestedYear(input)) return fail("The interpretation changed the requested release year.");
     const slab = /\b(PSA|CGC|BGS)(?:\s*(?:grade\s*)?(10|[1-9](?:\.5)?)(?![.\d/]))?\b/i.exec(input);
     const cardText = withoutRatings(slab ? input.replace(slab[0], " ") : input);

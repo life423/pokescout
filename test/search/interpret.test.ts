@@ -848,3 +848,10 @@ test("a set's own words aren't taken for part of the card's name", () => {
         ["Dark Charizard", "Charizard", "Dark"], ["Lucario Mega Evolution", "Lucario", null]] as const)
         assert.throws(() => read(text, name, set), /omitted part/, text);
 });
+
+test("a misspelled name and set are settled before the reading, so the set it finds was asked for", async () => {
+    const plan = createSearchInterpreter({ interpret: async text => { assert.equal(text, "Gengar Fossil"); return reading({ name: "Gengar", set: "Fossil" }); } });
+    const { criteria, notes } = await plan("gengr fosil");
+    assert.deepEqual([criteria.name, criteria.set], ["Gengar", "Fossil"]);
+    assert.deepEqual(notes, ["Read “fosil” as Fossil.", "Read “gengr” as Gengar."]);
+});
