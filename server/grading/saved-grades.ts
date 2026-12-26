@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { Router, type NextFunction, type Request, type Response } from "express";
@@ -12,6 +11,7 @@ import { getPool } from "../db/pool.ts";
 import { DATA_DIR } from "../lib/paths.ts";
 import { writeJsonAtomic } from "../lib/atomic-json.ts";
 import { withFileLease } from "../lib/file-lease.ts";
+import { ownerKey, putAway, type PutAwayStore } from "../history/put-away.ts";
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 type Row = { id: string; gradedAt: string; title: string | null; notes: string | null; result: PhotoGradeResult; thumbnail?: string };
@@ -20,22 +20,22 @@ const summary = ({ id, gradedAt, title, notes, result, thumbnail }: Row): SavedG
     condition: result.condition, answers: result.noteAnswers ?? [],
     thumbnailUrl: thumbnail ? "/api/my-grades/" + id + "/thumbnail" : null,
 });
-const ownerKey = (id: string) => createHash("sha256").update(id).digest("hex");
 
 export function savedGrades(directory = path.join(DATA_DIR, "my-grades"), settings = dbSettings()) {
-    async function query(owner: string) {
+    async function keyed(key: string) {
         if (!settings || !await startDatabase()) throw new Error("Grade storage is offline");
-        return (await getPool(settings)).request().input("owner", sql.Char(64), ownerKey(owner));
+        return (await getPool(settings)).request().input("owner", sql.Char(64), key);
     }
-    const file = (owner: string) => path.join(directory, ownerKey(owner) + ".json");
-    async function local(owner: string): Promise<Row[]> {
-        try { return JSON.parse(await fs.readFile(file(owner), "utf8")); }
+    const query = (owner: string) => keyed(ownerKey(owner));
+    const file = (key: string) => path.join(directory, key + ".json");
+    async function local(key: string): Promise<Row[]> {
+        try { return JSON.parse(await fs.readFile(file(key), "utf8")); }
         catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return []; throw error; }
     }
-    const update = (owner: string, fn: (rows: Row[]) => Row[]) => withFileLease(file(owner),
-        async () => writeJsonAtomic(file(owner), fn(await local(owner))), { timeoutError: () => new Error("Grade history is busy") });
+    const update = (key: string, fn: (rows: Row[]) => Row[]) => withFileLease(file(key),
+        async () => writeJsonAtomic(file(key), fn(await local(key))), { timeoutError: () => new Error("Grade history is busy") });
     async function read(owner: string, id?: string): Promise<Row[]> {
-        if (!settings) return (await local(owner)).filter(row => !id || row.id === id);
+        if (!settings) return (await local(ownerKey(owner))).filter(row => !id || row.id === id);
         const request = await query(owner);
         if (id) request.input("id", sql.UniqueIdentifier, id);
         const rows = await request.query(`SELECT grade_id AS id, graded_at AS gradedAt, title, notes, result_json,
@@ -53,7 +53,7 @@ export function savedGrades(directory = path.join(DATA_DIR, "my-grades"), settin
                 .rotate().resize({ width: 180, height: 252, fit: "inside", withoutEnlargement: true }).jpeg({ quality: 78 }).toBuffer().catch(() => null);
             const row: Row = { id: result.id, gradedAt: new Date().toISOString(), notes, title: null,
                 result: { ...result, costUsd: null, allowance: null, savedToGrades: true }, thumbnail: photo?.toString("base64") };
-            if (!settings) return update(owner, rows => [row, ...rows]);
+            if (!settings) return update(ownerKey(owner), rows => [row, ...rows]);
             await (await query(owner)).input("id", sql.UniqueIdentifier, row.id).input("notes", sql.NVarChar(500), notes)
                 .input("result", sql.NVarChar(sql.MAX), JSON.stringify(row.result)).input("photo", sql.VarBinary(sql.MAX), photo)
                 .query("INSERT dbo.photo_grades_saved(owner_id,grade_id,graded_at,notes,result_json,thumbnail) VALUES(@owner,@id,SYSUTCDATETIME(),@notes,@result,@photo)");
@@ -61,13 +61,14 @@ export function savedGrades(directory = path.join(DATA_DIR, "my-grades"), settin
         list: async (owner: string) => (await read(owner)).map(summary),
         get: async (owner: string, id: string) => (await read(owner, id))[0],
         async rename(owner: string, id: string, title: string | null) {
-            if (!settings) return update(owner, rows => rows.map(row => row.id === id ? { ...row, title } : row));
+            if (!settings) return update(ownerKey(owner), rows => rows.map(row => row.id === id ? { ...row, title } : row));
             await (await query(owner)).input("id", sql.UniqueIdentifier, id).input("title", sql.NVarChar(80), title)
                 .query("UPDATE dbo.photo_grades_saved SET title=@title WHERE owner_id=@owner AND grade_id=@id");
         },
-        async remove(owner: string, ids: string[]) {
-            if (!settings) return update(owner, rows => rows.filter(row => !ids.includes(row.id)));
-            await (await query(owner)).input("ids", sql.NVarChar(sql.MAX), JSON.stringify(ids))
+        /** For good. `key` is the owner's key. */
+        async erase(key: string, ids: readonly string[]) {
+            if (!settings) return update(key, rows => rows.filter(row => !ids.includes(row.id)));
+            await (await keyed(key)).input("ids", sql.NVarChar(sql.MAX), JSON.stringify(ids))
                 .query(`SET XACT_ABORT ON; BEGIN TRANSACTION;
                     DECLARE @status int;
                     EXEC @status = sys.sp_getapplock @Resource='observation_writes', @LockMode='Exclusive', @LockOwner='Transaction', @LockTimeout=5000;
@@ -82,18 +83,22 @@ export function savedGrades(directory = path.join(DATA_DIR, "my-grades"), settin
     };
 }
 
-export function gradeHistoryRoutes(store = savedGrades()) {
+/** Grades are archived and deleted through /api/history, like past searches. */
+export function gradeHistoryRoutes(store: Pick<ReturnType<typeof savedGrades>, "list" | "get" | "rename"> = savedGrades(), marks: Pick<PutAwayStore, "of"> = putAway()) {
     const router = Router();
     router.use((_req, res, next) => {
         res.set("Cache-Control", "private, no-store");
         if (!res.locals.account?.id) { res.status(401).json({ error: "Sign in to see your grades." }); return; }
         next();
     });
-    router.get("/", async (_req, res) => { res.json(await store.list(res.locals.account.id)); });
+    router.get("/", async (_req, res) => { 
+        const [grades, put] = await Promise.all([store.list(res.locals.account.id), marks.of(res.locals.account.id)]);
+        res.json(grades.flatMap(grade => { const state = put.get(grade.id); return state === "deleted" ? [] : { ...grade, ...(state && { archived: true }) }; }));
+    });
     router.param("id", async (_req, res, next, id: string) => {
         try {
-            const row = uuid.test(id) && await store.get(res.locals.account.id, id);
-            if (!row) { res.status(404).json({ error: "Grade not found." }); return; }
+            const [row, put] = uuid.test(id) ? await Promise.all([store.get(res.locals.account.id, id), marks.of(res.locals.account.id)]) : [];
+            if (!row || put?.get(row.id) === "deleted") { res.status(404).json({ error: "Grade not found." }); return; }
             res.locals.row = row;
             next();
         } catch (error) { next(error); }
@@ -109,14 +114,6 @@ export function gradeHistoryRoutes(store = savedGrades()) {
         if (!next?.ok) { res.status(400).json({ error: next?.error ?? "Enter a title." }); return; }
         await store.rename(res.locals.account.id, res.locals.row.id, next.title);
         res.json({ title: next.title });
-    });
-    router.delete("/", async (req, res) => {
-        const ids = req.body?.ids;
-        if (!Array.isArray(ids) || !ids.length || !ids.every(id => typeof id === "string" && uuid.test(id))) {
-            res.status(400).json({ error: "Select grades to delete." }); return;
-        }
-        await store.remove(res.locals.account.id, ids.map(id => id.toLowerCase()));
-        res.json({ ok: true });
     });
     router.use((error: unknown, _req: Request, res: Response, next: NextFunction) => {
         if (res.headersSent) { next(error); return; }

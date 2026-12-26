@@ -9,7 +9,9 @@ import { GradeReasons } from "../grade/PhotoGrader.tsx";
 import { EbayLink } from "../flips/parts.tsx";
 import { readSettings } from "../flips/settings.ts";
 import { EntryPhoto, KindTag } from "./parts.tsx";
-import { openEntry, removeSearch, type Opened } from "./load.ts";
+import { PutAwayButtons } from "../put-away/SwipeRow.tsx";
+import type { PutAwayActions } from "../put-away/usePutAway.tsx";
+import { openEntry, type Opened } from "./load.ts";
 import { checkedText, count, price } from "./words.ts";
 import styles from "./History.module.css";
 
@@ -22,7 +24,7 @@ export interface HistoryActions {
 }
 const cents = (dollars: number) => Math.round(dollars * 100);
 
-export function OpenedEntry({ entry, focus, actions, onRemoved }: { entry: HistoryEntry; focus: boolean; actions: HistoryActions; onRemoved: () => void }) {
+export function OpenedEntry({ entry, focus, actions, away }: { entry: HistoryEntry; focus: boolean; actions: HistoryActions; away: PutAwayActions }) {
     const [opened, setOpened] = useState<Opened | "loading" | "error">("loading");
     const [attempt, setAttempt] = useState(0);
     const heading = useRef<HTMLHeadingElement>(null);
@@ -41,7 +43,8 @@ export function OpenedEntry({ entry, focus, actions, onRemoved }: { entry: Histo
         {opened === "loading" ? <div className={styles.loading} role="status"><span className={styles.hidden}>Opening…</span></div>
             : opened === "error" ? <div className={styles.message} role="alert"><p className={styles.messageTitle}>This one didn't open</p><p>Try again in a moment.</p><button type="button" onClick={() => setAttempt(n => n + 1)}>Try again</button></div>
             : opened.kind === "grade" ? <Grade entry={entry} result={opened.result} actions={actions} />
-            : <><Search entry={entry} search={opened.details.search} expired={opened.details.listingsExpired} actions={actions} /><Remove id={entry.id} onRemoved={onRemoved} /></>}
+            : <Search entry={entry} search={opened.details.search} expired={opened.details.listingsExpired} actions={actions} />}
+        <PutAwayButtons item={entry} away={away} className={styles.put} />
     </article>;
 }
 
@@ -135,19 +138,4 @@ function Grade({ entry, result, actions }: { entry: HistoryEntry; result: Extrac
         <Facts items={[["PSA", result.psa !== null && String(result.psa)], ["CGC", result.cgc !== null && String(result.cgc)], ["Condition", result.condition && CONDITION_NAMES[result.condition]]]} />
         <GradeReasons result={result} />
     </>;
-}
-
-/** Asks first, in place. Grades are deleted in My grades, because that removes the grade itself. */
-function Remove({ id, onRemoved }: { id: string; onRemoved: () => void }) {
-    const [state, setState] = useState<"idle" | "asking" | "removing" | "error">("idle");
-    async function remove() {
-        setState("removing");
-        try { await removeSearch(id); onRemoved(); } catch { setState("error"); }
-    }
-    if (state === "idle") return <button type="button" className={styles.remove} onClick={() => setState("asking")}>Remove from recent cards</button>;
-    return <div className={styles.ask} role="group" aria-label="Remove from recent cards">
-        <p role={state === "error" ? "alert" : undefined}>{state === "error" ? "It couldn't be removed. Try again." : "Remove this search for good?"}</p>
-        <button type="button" autoFocus onClick={() => setState("idle")}>Keep it</button>
-        <button type="button" data-danger disabled={state === "removing"} onClick={() => void remove()}>{state === "removing" ? "Removing…" : "Remove"}</button>
-    </div>;
 }

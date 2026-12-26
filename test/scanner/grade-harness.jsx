@@ -41,7 +41,7 @@ function Page({ camera, start, empty }) {
     if (view === "mine") return h(MyGrades, { grades, onGradeNew: () => setView("setup"), onOpen: grade => log({ open: grade.id }),
         onGradeAgain: grade => { log({ again: grade.id }); setView("setup"); },
         onRename: (grade, title) => setGrades(list => list.map(item => item.id === grade.id ? { ...item, title } : item)),
-        onDelete: ids => setGrades(list => list.filter(item => !ids.includes(item.id))) });
+        onPutAway: async (ids, put) => { log({ put, ids: [...ids] }); } });
     return h(GradeSetup, { photos, camera, notes, onNotes: setNotes, myGrades,
         onStep: kind => { log({ step: kind }); if (camera) setCapture(kind); }, onStart: () => { log("start"); if (camera) setCapture(GUIDE_STEPS.find(kind => !photos[kind]) ?? "front"); },
         onUpload: () => log("upload"), onFiles: files => log({ files: files.length }),

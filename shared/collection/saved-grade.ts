@@ -20,6 +20,8 @@ export interface SavedGrade {
     thumbnailUrl: string | null;
     notes: string | null;
     answers: NoteAnswer[];
+    /** Set on one its owner archived. */
+    archived?: true;
 }
 
 export const GRADE_SORTS = ["newest", "highest", "name"] as const;

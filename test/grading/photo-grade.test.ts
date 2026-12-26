@@ -1,5 +1,6 @@
 import { isolatedDataDir } from "../fixtures/isolated-data.ts";
 import { gradeHistoryRoutes, savedGrades } from "../../server/grading/saved-grades.ts";
+import { putAway } from "../../server/history/put-away.ts";
 import sharp from "sharp";
 import assert from "node:assert/strict";
 import { once } from "node:events";
@@ -376,7 +377,8 @@ async function server(options: { unlimited?: boolean; answers: unknown[]; email?
     let accountId = "user-1";
     app.use((_req, res, next) => { res.locals.account = { id: accountId, email: options.email ?? "player@example.com", status: "active" }; next(); });
     const history = savedGrades(path.join(directory, "history"));
-    app.use("/api/my-grades", gradeHistoryRoutes(history));
+    const marks = putAway(path.join(directory, "put-away"));
+    app.use("/api/my-grades", gradeHistoryRoutes(history, marks));
     app.use("/api/photo-grade", photoGradeRoutes({ grade, history, balance, training, required: () => true, daily: async () => ({ committedUsd: 0, limitUsd: 3 }),
         vpn: async () => false, cost: async () => 0.004 }));
     const listener = app.listen(0, "127.0.0.1");
@@ -384,7 +386,7 @@ async function server(options: { unlimited?: boolean; answers: unknown[]; email?
     const base = `http://127.0.0.1:${(listener.address() as AddressInfo).port}/api/photo-grade`;
     const call = async (url: string, init?: RequestInit) => { const response = await fetch(base + url, init); return { status: response.status, body: await response.json() as any }; };
     const post = (body: unknown) => call("", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-    return { balance, directory, post, call, base, calls: () => calls, as: (id: string) => { accountId = id; }, close: () => { listener.close(); process.env.POKESCOUT_UNLIMITED_EMAILS = prior; } };
+    return { balance, marks, directory, post, call, base, calls: () => calls, as: (id: string) => { accountId = id; }, close: () => { listener.close(); process.env.POKESCOUT_UNLIMITED_EMAILS = prior; } };
 }
 
 test("a malformed answer permits an unchanged user retry without spending a grade or caching the error", async () => {
@@ -560,10 +562,12 @@ test("the two-face gate runs before spending, and saved answers, photos, names a
         assert.equal((await fetch(url + "/" + id)).status, 404);
         assert.equal((await fetch(url + "/" + id + "/thumbnail")).status, 404);
         assert.equal((await change("/" + id, "PATCH", { title: "taken" })).status, 404);
-        await change("", "DELETE", { ids: [id] });
+        await app.marks.put("user-2", [id], "deleted");
         app.as("user-1");
         assert.equal((await list())[0].title, "My card");
-        assert.equal((await change("", "DELETE", { ids: [id] })).status, 200);
+        await app.marks.put("user-1", [id], "archived");
+        assert.equal((await list())[0].archived, true);
+        await app.marks.put("user-1", [id], "deleted");
         assert.equal((await fetch(url + "/" + id)).status, 404);
         assert.deepEqual(await list(), []);
     } finally { app.close(); }

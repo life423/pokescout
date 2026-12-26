@@ -4,7 +4,6 @@ import { request, type PhotoGradeResult } from "../../api";
 import { MyGrades } from "./MyGrades";
 
 const base = "/api/my-grades";
-const change = (method: string, data: unknown) => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
 
 export function GradeHistory({ onNew, onOpen }: { onNew: () => void; onOpen: (result: PhotoGradeResult, thumbnail: string | null) => void }) {
     const [grades, setGrades] = useState<SavedGrade[]>([]);
@@ -27,12 +26,7 @@ export function GradeHistory({ onNew, onOpen }: { onNew: () => void; onOpen: (re
             } catch { if (!controller.signal.aborted) setError("This grade couldn't be opened."); }
         }}
         onRename={async (row, title) => {
-            const saved = await request<{ title: string | null }>(base + "/" + row.id, change("PATCH", { title }));
+            const saved = await request<{ title: string | null }>(base + "/" + row.id, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title }) });
             setGrades(list => list.map(item => item.id === row.id ? { ...item, title: saved.title } : item));
-        }}
-        onDelete={async ids => {
-            opening.current?.abort();
-            await request(base, change("DELETE", { ids }));
-            setGrades(list => list.filter(item => !ids.includes(item.id)));
         }} />;
 }
