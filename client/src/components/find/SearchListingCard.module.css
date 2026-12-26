@@ -3,7 +3,7 @@
     background: linear-gradient(170deg, var(--ocean-high), var(--ocean-low)); box-shadow: inset 0 0 0 1.5px var(--ocean-edge), inset 0 1px 0 var(--sheen), 0 24px 70px -30px var(--ocean-glow); border-radius: 22px; }
 .bestBadge { display: inline-flex; align-items: center; gap: 6px; margin: 0 0 var(--space-2); padding: 5px 12px 5px 9px; border-radius: var(--radius-pill);
     background: var(--ocean-badge); box-shadow: inset 0 0 0 1px var(--ocean-chip-edge); color: var(--deal); font-size: var(--text-sm); font-weight: 750; }
-.conditionHeadline { margin: var(--space-1) 0 0; color: var(--text); font-size: clamp(1.375rem, 2.4vw, 1.875rem); font-weight: 750; line-height: 1.15; letter-spacing: -.02em; }
+.conditionHeadline { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); margin: var(--space-1) 0 0; color: var(--text); font-size: clamp(1.375rem, 2.4vw, 1.875rem); font-weight: 750; line-height: 1.15; letter-spacing: -.02em; }
 .outcome { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-3) var(--space-5); font-size: var(--text-sm); font-weight: 600; border-bottom: 1px solid var(--border); }
 .positive { color: var(--deal); background: color-mix(in oklch, var(--deal) 8%, var(--surface)); }
 .supported { color: var(--text); }
@@ -106,7 +106,7 @@ p.questions { padding-left: 0; }
 .pick[data-slab] .photoFrame img { object-fit: contain; }
 .noPhoto { display: grid; justify-items: center; gap: var(--space-2); padding: var(--space-2); color: var(--text-muted); font-size: var(--text-sm); line-height: 1.35; }
 .pickCondition { grid-area: condition; min-width: 0; }
-.pickCondition .conditionHeadline { margin: 0; font-size: min(var(--text-lg), 12cqi); line-height: 1.2; letter-spacing: -.015em; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); }
+.pickCondition .conditionHeadline { margin: 0; font-size: min(var(--text-lg), 12cqi); line-height: 1.2; letter-spacing: -.015em; }
 .pickCondition .aiCondition { margin: 0; gap: var(--space-2) var(--space-4); }
 .pickCondition .aiCondition dt { font-size: var(--text-sm); }
 .pickCost { grid-area: cost; align-self: start; min-width: 0; }
@@ -318,7 +318,7 @@ p.questions { padding-left: 0; }
 .card[data-expanded="true"] .price { grid-area: price; display: flex; align-items: stretch; padding: 0; border: 0; }
 .card[data-expanded="true"] :is(.totalLabel, .breakdown, .tax) { text-align: left; }
 .card[data-expanded="true"] .dealBadge { align-self: flex-start; }
-.card[data-expanded="true"] .total { font-size: 2.5rem; font-weight: 800; line-height: 1.15; }
+.card[data-expanded="true"] .total { font-size: min(2.5rem, 14cqi); font-weight: 800; line-height: 1.15; }
 .card[data-expanded="true"] .tax { margin: 0 0 var(--space-4); }
 .card[data-expanded="true"] :is(.ebayLink, .primaryLink) { min-height: 52px; margin: 0; }
 .detailInfo { grid-area: details; display: flex; flex-direction: column; gap: var(--space-5); min-width: 0; }
@@ -341,13 +341,16 @@ p.questions { padding-left: 0; }
     .detailInfo { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
     .detailInfo > :is(.conditionReport, .verdict) { grid-column: 1 / -1; grid-row: 2; }
 }
-/* All of it: every fact beside the photos, and the questions level with their lower edge. */
+/* All of it: every fact beside the photos, then what they show right under them. The questions follow the facts, whichever column is longer. */
 @container listing (min-width: 64rem) {
-    .card[data-expanded="true"] .layout { grid-template-columns: minmax(0, 1fr) clamp(18rem, 36cqi, 38.5rem); grid-template-rows: auto auto auto minmax(min-content, 1fr) auto; gap: var(--space-4) clamp(var(--space-5), 2.6cqi, 48px); padding: clamp(var(--space-5), 1.8cqi, 32px);
-        grid-template-areas: "photos head" "photos info" "photos price" "photos details" "more more"; }
+    .card[data-expanded="true"] .layout { grid-template-columns: minmax(0, 1fr) clamp(18rem, 36cqi, 38.5rem); grid-template-rows: auto auto auto auto 1fr auto auto; gap: var(--space-4) clamp(var(--space-5), 2.6cqi, 48px); padding: clamp(var(--space-5), 1.8cqi, 32px);
+        grid-template-areas: "photos head" "photos info" "photos price" "photos facts" "photos ask" "report ask" "more more"; }
     .openTitle { font-size: 1.75rem; }
     .card[data-expanded="true"] .total { font-size: 2.875rem; }
-    .detailInfo > .askPanel { margin-top: auto; }
+    .detailInfo { display: contents; }
+    .detailInfo > .facts { grid-area: facts; }
+    .detailInfo > :is(.conditionReport, .verdict) { grid-area: report; }
+    .detailInfo > .askPanel { grid-area: ask; align-self: start; }
 }
 .verdict { margin-bottom: var(--space-5); padding-left: var(--space-4); border-left: 2px solid var(--border-selected); }
 .verdict h4 { margin: 0 0 var(--space-1); font-size: var(--text-sm); font-weight: 650; }
