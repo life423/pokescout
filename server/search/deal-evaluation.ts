@@ -297,6 +297,30 @@ function overpricedLeader(first: Candidate, pool: Candidate[], criteria: Require
     return (clean.length ? clean : fair).sort(byPrice(worth))[0] ?? closer;
 }
 
+/** The best buy among the clean copies, lightly played or better, and the best among the worn ones, moderately played: both are good
+ * ways to buy the card, so the five hold both. A worn copy is one only while it costs less than every clean one.
+ * Shining Gyarados 65/64, December 26: a near mint copy and a worn one at half its price were both worth showing. */
+function bestOfBothKinds(first: Candidate, pool: Candidate[], criteria: Required<CardSearchRequest>): Candidate[] {
+    const printing = marketPrinting(criteria, first.review);
+    if (!printing || criteria.grader !== "raw" || criteria.condition !== "any") return [];
+    const level = (row: Candidate) => {
+        const condition = conditionOrder[row.review.conditionAssessment!.condition!];
+        const shown = condition >= conditionOrder["near-mint"] ? 3 : condition >= conditionOrder["lightly-played"] ? 2 : condition >= conditionOrder["moderately-played"] ? 1 : 0;
+        return Math.min(shown, gradeLevel(gradeOf(row)));
+    };
+    const sound = pool.filter(row => {
+        const other = marketPrinting(criteria, row.review);
+        return other?.edition === printing.edition && other.finish === printing.finish && !row.review.backBorderRisk &&
+            (row.details.seller?.feedbackPercentage ?? 0) >= MIN_SELLER_FEEDBACK && !row.review.conditionAssessment!.findings.some(f => f.severity === "major");
+    });
+    const best = (rows: Candidate[]) => {
+        const worth = (row: Candidate) => centsOf(row) / LEAD_PREMIUM ** level(row);
+        return rows.sort((a, b) => worth(a) - worth(b) || centsOf(a) - centsOf(b) || a.details.id.localeCompare(b.details.id)).slice(0, 1);
+    };
+    const clean = sound.filter(row => level(row) >= 2), least = Math.min(...clean.map(centsOf));
+    return [...best(clean), ...best(sound.filter(row => level(row) === 1 && centsOf(row) < least))];
+}
+
 /** Called only on the same pool that passed the regular eligibility checks. */
 export function rawOffer(review: ListingReview, seller = review.refreshedTerms?.seller?.username): RawOffer | null {
     const a = review.conditionAssessment, t = review.refreshedTerms;
@@ -466,10 +490,13 @@ function recommendations(value: unknown, candidates: Candidate[], criteria: Requ
         }
         if (ordered.length >= count || placed.has(candidate.details.id)) return;
         placed.add(candidate.details.id);
+        ordered.push(pickOf(candidate));
+    };
+    const pickOf = (candidate: Candidate): DealRecommendation => {
         const total = candidate.review.refreshedTerms!.total!;
-        ordered.push(selected.get(candidate.details.id) ?? { listingId: candidate.details.id, label: "good-deal",
+        return selected.get(candidate.details.id) ?? { listingId: candidate.details.id, label: "good-deal",
             reason: `${citedCondition(candidate, null).text}. ${gradeAndPrice(candidate, total)}`,
-            sourceFingerprint: candidate.review.sourceFingerprint!, total });
+            sourceFingerprint: candidate.review.sourceFingerprint!, total };
     };
     // Check the costliest replaceable alternative first, even if the model
     // put it in the middle. Preserve the winner and cheaper budget options.
@@ -493,6 +520,13 @@ function recommendations(value: unknown, candidates: Candidate[], criteria: Requ
         }));
         remaining.sort((a, b) => a.beatenBy - b.beatenBy || byQuality(a.row, b.row));
         for (const { row } of remaining) place(row);
+    }
+    // The first pick stays first. A best buy that is missing takes the last place another copy holds.
+    const kept = bestOfBothKinds(candidates.find(row => row.details.id === ordered[0]!.listingId)!, candidates, criteria);
+    for (const row of kept) {
+        if (ordered.some(pick => pick.listingId === row.details.id)) continue;
+        const last = ordered.findLastIndex((pick, index) => index > 0 && !kept.some(other => other.details.id === pick.listingId));
+        if (last > 0) ordered[last] = pickOf(row);
     }
     return { picks: ordered.slice(0, 5).map((pick, index) => ({ ...pick, label: index === 0 ? "best-overall" : "good-deal" })), omittedAlternatives, comparisons };
 }
