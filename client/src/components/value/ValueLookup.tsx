@@ -25,11 +25,14 @@ type Typed = { phase: "finding"; text: string } | { phase: "done"; text: string;
 
 /** initialQuery opens straight to that search, as when Movers opens a card; initialCard names the exact printing it means,
  * and initialFound is one already looked up (History), with nothing left to find.
+ * `initialSalesLater`: that search came from Movers, so its eBay sales wait for a press.
  * `start` fills the page until a card is looked up. */
-export function ValueLookup({ initialQuery, initialCard, initialFound, start }: { initialQuery?: string; initialCard?: ListedCard; initialFound?: { printing: PrintingOption; target: ValueTarget }; start?: ReactNode } = {}) {
+export function ValueLookup({ initialQuery, initialCard, initialFound, initialSalesLater = false, start }: { initialQuery?: string; initialCard?: ListedCard; initialFound?: { printing: PrintingOption; target: ValueTarget }; initialSalesLater?: boolean; start?: ReactNode } = {}) {
     const [text, setText] = useState(initialQuery ?? "");
     const [typed, setTyped] = useState<Typed | null>(() => initialFound ? { phase: "done", text: initialQuery ?? initialFound.printing.name, id: 0,
         result: { input: initialFound.printing.name, options: [initialFound.printing], target: initialFound.target, truncated: false, notes: [] } } : null);
+    // Only for the card Movers sent: one typed or scanned here gets everything at once.
+    const [salesLater, setSalesLater] = useState(initialSalesLater);
     const [camera, setCamera] = useState(false);
     const [scan, setScan] = useState<Scan | null>(null);
     const [scanner] = useState(canScanCards);
@@ -47,7 +50,8 @@ export function ValueLookup({ initialQuery, initialCard, initialFound, start }: 
     // A card looked up from the start screen is a step over it, so Back returns there; the next cards take that step's place.
     // The step names what was typed, so coming back from another page looks it up again. A scan's photo isn't kept, so its step goes on back.
     function step(value?: string) {
-        const change = { view: "value", value, card: undefined, printing: undefined, target: undefined };
+        const change = { view: "value", value, card: undefined, printing: undefined, target: undefined, salesLater: undefined };
+        setSalesLater(false);
         if (idle) pushEntry(window.location.href, { ...change, lookedUp: true });
         else window.history.replaceState({ ...entryState(), ...change }, "");
     }
@@ -146,7 +150,7 @@ export function ValueLookup({ initialQuery, initialCard, initialFound, start }: 
         {found && <>
             {found.notes.length > 0 && <p className={styles.read}>{found.notes.join(" ")}</p>}
             {found.options.length
-                ? <CardValueLookup remember key={typed!.phase === "done" ? typed!.id : 0} card={{ name: found.input }} preset={found.options} target={found.target ?? NEAR_MINT} more={found.truncated} />
+                ? <CardValueLookup remember salesLater={salesLater} key={typed!.phase === "done" ? typed!.id : 0} card={{ name: found.input }} preset={found.options} target={found.target ?? NEAR_MINT} more={found.truncated} />
                 : <p className={styles.hint}>No card in the price catalog matches “{typed!.text}”. Try the name with its set, like “Lugia Neo Genesis”, or the number from the bottom corner, like 4/102.</p>}
         </>}
 

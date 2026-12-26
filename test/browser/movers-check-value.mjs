@@ -101,7 +101,7 @@ test("Movers looks up a card that is on no list, and Back returns to the list", 
     const server = await fixtureServer(t);
     const browser = await chromium.launch({ channel: "chrome" });
     t.after(() => browser.close());
-    const origin = server.resolvedUrls.local[0], errors = [], finds = [];
+    const origin = server.resolvedUrls.local[0], errors = [], finds = [], valued = [];
     for (const width of [360, 390, 1440]) {
         const page = await browser.newPage({ viewport: { width, height: 844 }, reducedMotion: "reduce" });
         page.setDefaultTimeout(7000);
@@ -118,8 +118,12 @@ test("Movers looks up a card that is on no list, and Back returns to the list", 
             if (url.pathname === "/api/value/find") { finds.push(body()); return route.fulfill({ json: { input: body().input, options: [printing], target: { kind: "raw", condition: "NM" }, notes: [], truncated: false } }); }
             if (url.pathname === "/api/value/prices") return route.fulfill({ json: { printing, tcgplayer } });
             if (url.pathname === "/api/value/history") return route.fulfill({ json: { days: Array.from({ length: 91 }, (_, i) => ({ date: back(i), price: i >= 90 ? 80 : i >= 30 ? 50 : 60 })) } });
-            if (url.pathname === "/api/value") return route.fulfill({ contentType: "application/x-ndjson", body: JSON.stringify({ value: { printing, tcgplayer, target: body().target, sales: [], salesCoverage: { sampled: 0, complete: true },
-                otherSaleIds: [], mix: {}, conditions: [], estimate: { price: 55, salesUsed: 3, inCondition: 3, windowDays: 30, basis: "" }, checkedAt: new Date().toISOString() } }) + "\n" });
+            if (url.pathname === "/api/value") {
+                valued.push(body());
+                const value = { printing, tcgplayer, target: body().target, sales: [], mix: {}, conditions: [], checkedAt: new Date().toISOString(), notes: [] };
+                if (body().salesLater) return route.fulfill({ json: { ...value, estimate: { price: null, estimated: false, basis: "", salesUsed: 0, inCondition: 0, windowDays: null, scale: null }, salesWaiting: true } });
+                return route.fulfill({ contentType: "application/x-ndjson", body: JSON.stringify({ value: { ...value, salesCoverage: { sampled: 0, complete: true }, otherSaleIds: [], estimate: { price: 55, salesUsed: 3, inCondition: 3, windowDays: 30, basis: "" } } }) + "\n" });
+            }
             if (url.pathname.startsWith("/api/value/")) return route.fulfill({ json: { days: [] } });
             if (url.pathname.startsWith("/api/")) return route.fulfill({ json: { mode: "off", zip: "12345", signInRequired: true, isAdmin: true, searches: null, available: true, unlimited: true, account: { email: "tester@example.com", name: "Tester", picture: null } } });
             return route.continue();
@@ -141,6 +145,24 @@ test("Movers looks up a card that is on no list, and Back returns to the list", 
         assert.deepEqual(await change.locator("dl > div").evaluateAll(cells => cells.map(cell => [cell.querySelector("dt").textContent, cell.querySelector("strong").textContent, cell.querySelector("small").textContent])),
             [["7 days", "Same", "was $60.00"], ["30 days", "+20%", "was $50.00"], ["90 days", "\u221225%", "was $80.00"]]);
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
+        // The eBay sales cost the most to read, so they wait for a press. Nothing on the page says there are none.
+        const ours = page.getByRole("button", { name: "See our price and eBay sales" });
+        assert.deepEqual(valued.map(item => [item.salesLater, item.remember]), [[true, true]]);
+        await page.getByText("$60.00", { exact: true }).last().waitFor();
+        assert.equal(await page.getByText(/None to price from|Not enough/).count(), 0);
+        await ours.click();
+        await page.getByText("$55.00").first().waitFor();
+        assert.equal(await ours.count(), 0);
+        assert.deepEqual(valued.map(item => item.salesLater), [true, undefined]);
+        assert.equal(await change.locator("dt").count(), 3);
+        if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/sales-${width}.png` });
+        // A card typed on Check value itself gets everything at once.
+        const typed = page.locator("section[aria-labelledby=value-title] textarea").first();
+        await typed.fill("lapras 10/62"); await typed.press("Enter");
+        await page.getByText("$55.00").first().waitFor();
+        assert.equal(valued.at(-1).salesLater, undefined);
+        assert.equal(await ours.count(), 0);
+        valued.length = 0;
         await page.goBack();
         await claydol.waitFor();
         await page.close();

@@ -31,6 +31,7 @@
     background: radial-gradient(120% 140% at 0 0, color-mix(in oklab, var(--line-pokescout) 20%, transparent), transparent 62%), var(--surface); box-shadow: 0 0 40px -12px color-mix(in oklab, var(--line-pokescout) 45%, transparent); min-width: 0; }
 @container (max-width: 30rem) { .ours { padding: var(--space-4); } .art { width: 5rem; } }
 .oursHead { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); font-weight: 750; }
+.ours[data-market] { --source-accent: var(--foil-cyan); border-color: color-mix(in oklab, var(--foil-cyan) 60%, var(--border-control)); }
 .ours .what { color: var(--text-soft); }
 .inStore { justify-self: start; min-height: var(--tap); padding: 0 var(--space-4); border: 1px solid var(--border-control); border-radius: 999px; background: transparent;
     color: var(--text-soft); font: inherit; font-weight: 650; cursor: pointer; }

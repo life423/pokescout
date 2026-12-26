@@ -8,7 +8,7 @@ import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { createPriceResearchBudget, PriceResearchBudgetError, reservePriceRequest, worstCaseCredits,
+import { createPriceResearchBudget, DAILY_MARGIN, PriceResearchBudgetError, reservePriceRequest, worstCaseCredits,
     priceResearchSummary, assertPriceResearchAvailable, withPriceResearchSignal, getPriceResearchSignal, scriptName } from "../../server/pricing/research-budget.ts";
 import { getBudgetContext, withProviderContext } from "../../server/lib/provider-context.ts";
 import { ROOT } from "../../server/lib/paths.ts";
@@ -332,4 +332,18 @@ test("records from before features were saved still read, and only scripts are n
     assert.equal((await budget.summary(searchId))?.used, 1);
     for (const entry of ["/app/scripts/start.mjs", "/app/server/app.ts", "/app/scripts/search.mjs"]) assert.equal(scriptName(entry), undefined);
     assert.equal(scriptName("/tmp/ask gap.ts"), "ask-gap");
+});
+
+test("a lookup held to today's allowance stops before prepaid credits, and one that isn't goes on", async t => {
+    const directory = await temporary(t);
+    let left: number | null = DAILY_MARGIN + 20;
+    const budget = createPriceResearchBudget({ directory, creditsLeft: async () => left }), page = "/cards/1/listings/ebay?limit=20";
+    const lookup = () => ({ searchId: randomUUID(), dailyCreditsOnly: true });
+    await budget.reserve(page, lookup());
+    left = DAILY_MARGIN + 19;
+    await assert.rejects(budget.reserve(page, lookup()), (error: any) => error.kind === "CREDITS");
+    await budget.reserve(page, { searchId: randomUUID() });
+    // Right after the daily reset nothing has been counted yet.
+    left = null;
+    await budget.reserve(page, lookup());
 });

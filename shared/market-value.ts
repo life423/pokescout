@@ -150,6 +150,8 @@ export interface CardValue {
     mix: Partial<Record<ConditionCode, number>>;
     checkedAt: string;
     notes: string[];
+    /** Only TCGplayer's prices so far: the eBay sales haven't been bought, so there is no price of ours either. */
+    salesWaiting?: true;
 }
 
 /** TCGplayer's side alone, which comes back at once while the eBay sales are read. */

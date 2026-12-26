@@ -252,7 +252,13 @@ export function createSalesStore({ get = pkmnPricesGet as Get, store = cacheStor
             await store.write(key, { ...current, unmirrored: (current.unmirrored ?? current.sales.map(sale => sale.id)).filter(id => !ids.has(id)) });
         })); }).catch(error => console.error("Sales store mirror skipped:", error instanceof Error ? error.message : error));
     }
-    return { load };
+    /** Whether these sales are saved and current, so reading them costs nothing. */
+    async function current(query: SalesQuery): Promise<boolean> {
+        const saved = await store.read(storeKey(query));
+        if (saved?.version !== 1 || !saved.complete && saved.backfill && saved.backfill.rows < rowLimit(query)) return false;
+        return now() - Date.parse(saved.refreshedAt) < REFRESH_HOURS * 3_600_000;
+    }
+    return { load, current };
 }
 
 export const salesStore = createSalesStore();
