@@ -65,6 +65,11 @@
 .subtitle .inlinePick { padding: 0; color: var(--text); font-weight: 650; text-underline-offset: 4px; text-decoration-thickness: 1.5px; }
 .page button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
+/* Any card, by name. Outlined, since the list is what the page is for. */
+.page .lookUp { flex: none; min-height: 60px; padding: 0 var(--space-5); border: 0; border-radius: var(--radius-card); background: transparent; box-shadow: inset 0 0 0 1px var(--border-control); font-size: var(--text-md); font-weight: 700; }
+.page .lookUp:hover { background: var(--surface); }
+@media (max-width: 40rem) { .page .lookUp { min-height: 52px; padding: 0 var(--space-4); font-size: var(--text-sm); } }
+
 /* Layout: list, then the dollar rail beside it on wide screens */
 .layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-6); }
 .main { display: flex; flex-direction: column; gap: var(--space-6); }

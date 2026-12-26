@@ -138,3 +138,38 @@ test("a phone says its condition and price in a sentence that changes them, with
     assert.equal(await wide.getByRole("group", { name: "Grading company" }).count(), 1);
     assert.deepEqual(errors, []);
 });
+
+test("the price change fits every width, keeps the longer stretches on a shorter chart, and is left out where there is none", async t => {
+    const server = await fixtureServer(t);
+    const browser = await chromium.launch({ channel: "chrome" });
+    t.after(() => browser.close());
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 }, reducedMotion: "reduce" });
+    page.setDefaultTimeout(7000);
+    const open = kind => page.goto(new URL("/test/browser/value-estimate.html?case=" + kind, server.resolvedUrls.local[0]).href);
+    const change = page.getByRole("region", { name: "Price change" }), names = () => change.locator("dt").allTextContents();
+    await open("types");
+    await change.locator("dt").first().waitFor();
+    for (const width of [320, 360, 390, 820, 1440, 2560]) {
+        await page.setViewportSize({ width, height: 844 });
+        assert.deepEqual(await change.locator("dd > *").evaluateAll(parts => parts.filter(part => part.scrollWidth > part.clientWidth + 1).map(part => part.textContent)), [], "cut off at " + width);
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "no sideways scroll at " + width);
+        if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/value-${width}.png` });
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    const range = name => page.getByRole("group", { name: "Range" }).getByRole("button", { name, exact: true }).click();
+    assert.deepEqual(await names(), ["7 days", "30 days", "90 days"]);
+    await range("1Y");
+    await change.getByText("1 year").waitFor();
+    await range("30D");
+    await page.locator("figure polyline").first().waitFor();
+    assert.deepEqual(await names(), ["7 days", "30 days", "90 days", "1 year"]);
+    // A slab has no TCGplayer price, and a price that looks wrong says nothing about the card.
+    await page.locator("[data-now] [data-kind=condition]").click();
+    await page.locator("#search-option-panel").getByRole("button", { name: "PSA", exact: true }).click();
+    await page.locator("#search-option-panel").getByRole("button", { name: "7", exact: true }).click();
+    await page.getByRole("slider", { name: /PSA 7 prices/ }).waitFor();
+    assert.equal(await change.count(), 0);
+    await open("wrong-price");
+    await page.locator("figure polyline").first().waitFor();
+    assert.equal(await change.count(), 0);
+});

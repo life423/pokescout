@@ -1,0 +1,25 @@
+/* How far the price moved over each stretch, side by side. The color follows Movers, and an arrow and a sign say it too. */
+.changes { display: grid; gap: var(--space-2); }
+.changes h4 { margin: 0; color: var(--text-soft); font-size: var(--text-sm); font-weight: 650; }
+.changes h4 span { color: var(--text-muted); font-weight: 500; }
+.changes h4 span::before { content: "· "; }
+.changes dl { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: var(--space-2); margin: 0; }
+.changes dl > div { --move: var(--text-soft); padding: var(--space-2) var(--space-3); border-radius: var(--radius-control); background: color-mix(in oklab, var(--surface), var(--move) 7%); }
+.changes [data-move="up"] { --move: var(--move-up); }
+.changes [data-move="down"] { --move: var(--move-down); }
+.changes dt { color: var(--text-soft); font-size: var(--text-xs); font-weight: 600; }
+.changes dd { display: grid; margin: 0; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.changes strong { display: flex; align-items: center; gap: 5px; color: var(--move); font-size: 1.25rem; font-weight: 780; line-height: 1.35; }
+.changes small { overflow: hidden; color: var(--text-muted); font-size: var(--text-xs); text-overflow: ellipsis; }
+/* Empty lines keep the height the figures will take, so nothing below them moves. */
+.wait { animation: wait 1.2s ease-in-out infinite alternate; }
+@keyframes wait { to { opacity: .5; } }
+@media (prefers-reduced-motion: reduce) { /* Empty lines keep the height the figures will take, so nothing below them moves. */
+.wait { animation: none; } }
+@media (max-width: 40rem) {
+    .changes { gap: var(--space-1); }
+    .changes h4 { font-size: var(--text-xs); }
+    .changes dl { gap: 6px; }
+    .changes dl > div { padding: 6px var(--space-2); }
+    .changes strong { font-size: 1.0625rem; }
+}

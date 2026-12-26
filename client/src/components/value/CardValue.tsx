@@ -9,6 +9,8 @@ import { endOn, basisText, nearbyText, pokescoutLine, spreadLabels } from "./pok
 import { rollingMedian, WINDOW_SALES, type LinePoint } from "./sale-line.ts";
 import { axisMoney, dollars, paceSentence, saleSample, dotSentence, typeSentence } from "./sale-sentences.ts";
 import { KIND_NAMES, placeDots, type SaleKind } from "./sale-dots.ts";
+import { PriceChanges } from "./PriceChanges.tsx";
+import { priceChanges } from "./price-change.ts";
 import styles from "./CardValue.module.css";
 import { EmptyPhoto } from "../common/EmptyPhoto.tsx";
 import { StockPhoto } from "../common/StockPhoto.tsx";
@@ -45,6 +47,8 @@ import type { RawConditionFilter } from "../../../../shared/card-search.ts";
 //   the controls, as in the search box (Andrew, Dec 25). The chart comes next, then our price and the two source prices. Scrolled
 //   past, the sentence stays at the top in few words. One line above a phone's chart names its lines with their prices, today's or the touched day's, so the lines get the
 //   width their end labels take on a larger screen and no reading covers what follows. JustTCG's totals are in the TCGplayer tab.
+// - How much TCGplayer's price moved over 7, 30 and 90 days, and a year once the chart has it, stands with the chart (Andrew, Dec 26: any
+//   card's price change, not only the Movers lists'). It uses the prices the chart loads anyway. A slab has none.
 // - TCGplayer's prices show at once; the eBay side fills in when its sales are read.
 
 const money = (value: number) => value >= 1000 ? `$${Math.round(value).toLocaleString("en-US")}` : `$${value.toFixed(2)}`;
@@ -495,13 +499,19 @@ function TrendGraph({ phone, value, settling, filter, onFilter, mix, tcgplayer, 
     // TCGplayer has no price for a slab: the Near Mint card's isn't drawn, but Pokescout's line follows it before the slab's first sales.
     const shares = useMemo<Partial<Record<ConditionCode, number>>>(() => condition === "any" ? mainConditions(mix ?? {}) : { [condition ?? "NM"]: 1 }, [condition, mix && JSON.stringify(mix)]);
     const [histories, setHistories] = useState<Partial<Record<ConditionCode, DailyPrice[]>> | "failed" | null>(null);
+    // The longest one read, so a shorter chart doesn't take the longer price changes away.
+    const [longest, setLongest] = useState<{ range: number; days: DailyPrice[] } | null>(null);
     useEffect(() => {
         const codes = Object.keys(shares) as ConditionCode[];
         if (!codes.length) { setHistories({}); return; }
         const controller = new AbortController();
         setHistories(null);
         Promise.all(codes.map(code => fetchConditionHistory(value.printing.catalogId, value.printing.finish, code, range, controller.signal, firstEdition).then(body => [code, body.days] as const)))
-            .then(entries => { if (!controller.signal.aborted) setHistories(Object.fromEntries(entries)); },
+            .then(entries => {
+                if (controller.signal.aborted) return;
+                setHistories(Object.fromEntries(entries));
+                setLongest(before => before && before.range > range ? before : { range, days: entries[0]?.[1] ?? [] });
+            },
                 () => { if (!controller.signal.aborted) setHistories("failed"); });
         return () => controller.abort();
     }, [value.printing.catalogId, value.printing.finish, firstEdition, shares, range]);
@@ -553,6 +563,14 @@ function TrendGraph({ phone, value, settling, filter, onFilter, mix, tcgplayer, 
     // Drawn with the price above it, once the market price that counts with it is in.
     const ours = settling ? null : value.pokescout;
     const oursLine = useMemo(() => ours ? pokescoutLine(value.target, priceable, ours, tcgLine, daysFrom(lineStart, today), allDays.length ? sourceStart : undefined) : [], [value, priceable, ours, tcgLine, lineStart, sourceStart, allDays, today]);
+    // How far this condition's own market price moved. A price that looks wrong says nothing about the card.
+    const changes = useMemo(() => {
+        if (graded || condition === "any" || histories === "failed") return [];
+        if (!tcgplayer || !longest) return null;
+        const now = wrongPrices(tcgplayer, value.conditions).includes(condition!) ? undefined : tcgplayer.find(row => row.condition === condition)?.price;
+        return now ? priceChanges(longest.days, now, today) : [];
+    }, [graded, condition, histories, tcgplayer, longest, value.conditions, today]);
+    const moved = <PriceChanges changes={changes} condition={targetLabel(value.target)} dayLabel={dayLabel} />;
     // Auctions and Buy It Now: the same sales, split by how they sold.
     const typeLines = useMemo(() => {
         const kinds = salesByType(priceable);
@@ -619,8 +637,9 @@ function TrendGraph({ phone, value, settling, filter, onFilter, mix, tcgplayer, 
             <div className={styles.graphControls}>{views}{ranges}</div>
         </div>
         {pace}
+        {moved}
     </>;
-    const foot = phone && <>{views}{pace}</>;
+    const foot = phone && <>{moved}{views}{pace}</>;
     const waiting = !comparing && ((volume === null && !specific) || histories === null);
     if (chosen !== "all" && !specific) return <figure className={styles.graph}>{head}
         <p className={styles.pickCondition}>Choose a condition or grade above to see {chosen === "auction" ? "auction" : KIND_NAMES.fixed} prices. With every condition mixed, a worn copy sold at auction would look like a bargain.</p>{foot}</figure>;
