@@ -11,10 +11,11 @@ export interface PickExplanation {
     checked: number;
     /** Copies that passed every check and were compared on quality for the money. */
     compared: number;
-    /** Up to three plain points about this copy alone: no other listings, counts or hedges. */
-    notes: string[];
+    /** "Why this pick" on the best pick: only what makes it the better buy. Its wear and warnings wait in the opened listing. */
+    reasons: string[];
 }
 
+type Reviews = Record<string, { result?: ListingReview } | undefined>;
 type PickInput = { listing: SearchListing } & Pick<DealRecommendation, "alternative">;
 
 const RANK = ["Best value", "Second-best value", "Third-best value", "Fourth-best value", "Fifth-best value"];
@@ -35,24 +36,29 @@ function verdictGrade(review: ListingReview | undefined): string | null {
     return condition ? `${label}, ${condition}` : label;
 }
 
-/** Photo limits and hedges are for us, not the buyer: "Why this pick" never shows them. */
-const HEDGE = /glare|reflection|obscur|hidden|unclear|partly|not visible|limit|confiden|uncertain|\bmay\b|\bmight\b|possibl|cannot|can't|could not/i;
+const photoGrade = (review: ListingReview | undefined) => review?.slabLabel ? null : review?.conditionAssessment?.grade ?? null;
 
-/** Short condition notes from the photo assessment summary: one plain clause per bullet, at most three. */
-export function conditionNotes(review: ListingReview | undefined): string[] {
-    const assessment = review?.slabLabel ? undefined : review?.conditionAssessment;
-    if (!assessment?.summary) return [];
-    const clauses = assessment.summary.split(/(?<=[.!?])\s+|;\s*/).map(text => text.trim().replace(/[.!?]+$/, "")).filter(Boolean)
-        .map(text => text[0]!.toUpperCase() + text.slice(1));
-    return [...new Set(clauses)].filter(text => !HEDGE.test(text)).slice(0, 3);
+/** What makes an ungraded pick the better buy among the copies compared: true points only, and none when there are none. */
+function pickReasons(pick: SearchListing, compared: SearchListing[], reviews: Reviews): string[] {
+    const grade = photoGrade(reviews[pick.id]?.result);
+    if (grade === null || pick.total === null) return [];
+    const total = pick.total;
+    const others = compared.filter(listing => listing.id !== pick.id)
+        .map(listing => ({ total: listing.total!, grade: photoGrade(reviews[listing.id]?.result) ?? 0 }));
+    if (!others.length) return ["The only copy that passed every check"];
+    const reasons: string[] = [];
+    if (others.every(other => total <= other.total)) reasons.push("Lowest total of the copies we compared");
+    else if (others.every(other => total <= other.total || other.grade < grade)) reasons.push("Lowest total in this condition or better");
+    if (others.every(other => other.grade < grade)) reasons.push("Best condition of the copies we compared");
+    return reasons;
 }
 
 /**
- * Builds each pick's "Why this pick" from the finished comparison: a verdict that counts the whole
- * search and plain notes about this copy. It never shows other listings beside the pick.
+ * Explains each pick from the finished comparison: a verdict that counts the whole search, and
+ * for the best one the reasons to buy it. It never shows other listings beside the pick.
  * Only call it once the search is finished; before then nothing may be called best or a deal.
  */
-export function explainPicks(picks: PickInput[], pool: SearchListing[], reviews: Record<string, { result?: ListingReview } | undefined>, checked: number): Map<string, PickExplanation> {
+export function explainPicks(picks: PickInput[], pool: SearchListing[], reviews: Reviews, checked: number): Map<string, PickExplanation> {
     const explanations = new Map<string, PickExplanation>();
     const priced = [...new Map([...pool, ...picks.map(pick => pick.listing)].map(listing => [listing.id, listing])).values()]
         .filter(listing => listing.total !== null && Number.isFinite(listing.total));
@@ -67,7 +73,7 @@ export function explainPicks(picks: PickInput[], pool: SearchListing[], reviews:
         const headline = `${rank} of ${count.toLocaleString("en-US")} ${count === 1 ? "copy" : "copies"} checked`;
         explanations.set(listing.id, {
             headline, verdict: `${headline}: ${grade} for ${dollars(listing.total)} delivered`,
-            checked: count, compared, notes: conditionNotes(review),
+            checked: count, compared, reasons: index ? [] : pickReasons(listing, priced, reviews),
         });
     });
     return explanations;

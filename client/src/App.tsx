@@ -124,8 +124,8 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
     const canFlip = import.meta.env.DEV || Boolean(account?.flips);
     const wide = useWide(), phone = usePhone(), recentInBar = useRecentInBar();
     const pages = PAGES.filter(item => item.view === "flip" ? canFlip : item.view === "auctions" ? SNIPER_SHOWN && wide : true);
-    // A phone's bar has room for four: Movers opens from Check value's start screen there, so that tab stays lit on it.
-    const tabs = phone ? pages.filter(item => item.view !== "movers") : pages;
+    // A phone's bar has three pages and Menu. Flip is in the menu; Movers is too, and opens from Check value's start screen, so that tab stays lit on it.
+    const tabs = phone ? pages.filter(item => item.view !== "movers" && item.view !== "flip") : pages;
     const barred = (view === "admin" || view === "training") && !account?.isAdmin || view === "flip" && !canFlip || view === "auctions" && !SNIPER_SHOWN;
     const page = signedOut || barred ? "search" : view;
     const tab = phone && page === "movers" ? "value" : page;
@@ -192,7 +192,7 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
         {account && !signedOut && <>
             {/* The everyday pages: a top nav, or on phones a dock at the bottom that holds the menu too. */}
             {phone ? <PhoneDock tabs={tabs} tab={tab} onTab={openPage} onSignOut={account.account ? leave : null}
-                items={[history, { label: "Movers", current: page === "movers", onSelect: () => openPage("movers") }, ...sniper, { label: "Account", current: page === "account", onSelect: () => openPage("account") }, ...admin]} />
+                items={[...canFlip ? [{ label: "Flip", current: page === "flip", onSelect: () => openPage("flip") }] : [], history, { label: "Movers", current: page === "movers", onSelect: () => openPage("movers") }, ...sniper, { label: "Account", current: page === "account", onSelect: () => openPage("account") }, ...admin]} />
             : <nav ref={navRef} className={styles.nav} aria-label="Workspace" data-section={tabs.some(item => item.view === tab) ? tab : undefined}>
                 <span className={styles.navIndicator} aria-hidden="true" />
                 {tabs.map(item => <button key={item.view} type="button" className={styles.navButton} data-section={item.view} aria-current={tab === item.view ? "page" : undefined}

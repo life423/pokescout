@@ -3,7 +3,7 @@ import test from "node:test";
 import { chromium } from "playwright-core";
 import { fixtureServer } from "./fixture-server.mjs";
 
-const ROWS = ["Recent cards", "Movers", "Account", "Admin", "Sign out"];
+const ROWS = ["Flip", "Recent cards", "Movers", "Account", "Admin", "Sign out"];
 
 async function openApp(t, { reducedMotion = "reduce", admin = true, ...viewport } = {}) {
     const server = await fixtureServer(t);
@@ -66,6 +66,13 @@ test("the dock grows into the menu over a waiting page, and every way of closing
         assert.equal(await page.evaluate(() => document.body.style.overflow), "");
         assert.equal(await page.title(), "Pokescout · Find a card");
     }
+    // Flip lives in the menu, and Menu is lit while it's open.
+    assert.equal(await toggle.getAttribute("data-here"), null);
+    await show();
+    await menu.getByRole("button", { name: "Flip" }).tap();
+    await closed();
+    assert.equal(await page.title(), "Pokescout · Flip a card");
+    assert.equal(await toggle.getAttribute("data-here"), "true");
     // One tap on a tab puts the menu away and goes there; a row does the same.
     await show();
     await tabs.getByRole("button", { name: "Grade" }).tap();
@@ -97,8 +104,8 @@ test("a keyboard goes into the menu, moves with the arrows, stays in the dock an
     const { page, menu, toggle, closed } = await openApp(t);
     const focused = () => page.evaluate(() => document.activeElement.innerText || document.activeElement.getAttribute("aria-label"));
     await toggle.focus(); await page.keyboard.press("Enter"); await menu.waitFor();
-    assert.equal(await focused(), "Recent cards");
-    for (const [key, name] of [["ArrowDown", "Movers"], ["ArrowUp", "Recent cards"], ["ArrowUp", "Sign out"], ["ArrowDown", "Recent cards"], ["Shift+Tab", "Close"], ["Tab", "Recent cards"]]) {
+    assert.equal(await focused(), "Flip");
+    for (const [key, name] of [["ArrowDown", "Recent cards"], ["ArrowUp", "Flip"], ["ArrowUp", "Sign out"], ["ArrowDown", "Flip"], ["Shift+Tab", "Close"], ["Tab", "Flip"]]) {
         await page.keyboard.press(key);
         assert.equal(await focused(), name, key);
     }
@@ -125,7 +132,7 @@ test("the menu fits small phones and large text, its tabs are easy to tap, and n
         assert.ok(end <= bar, `${at}the page ends behind the dock (${end} past ${bar})`);
         await show();
         const card = await dock.boundingBox();
-        assert.ok(card.x >= 8 && card.x + card.width <= width - 8 && card.y >= 40, `${at}the open dock fits (${JSON.stringify(card)})`);
+        assert.ok(card.x === 0 && card.width === width && card.y >= 40, `${at}the open dock fits (${JSON.stringify(card)})`);
         assert.ok(await menu.evaluate(element => element.scrollWidth <= element.clientWidth), `${at}a row is too wide`);
         for (const name of ROWS) {
             const row = menu.getByRole("button", { name, exact: true });

@@ -148,8 +148,16 @@ test("control outlines and signal colors reach 3:1 against the surfaces they sit
 });
 
 test("the phone's dock reads from its brightest corner down to the tabs", () => {
-    for (const [text, background, floor] of [["text", "dock-high", 4.5], ["text-muted", "dock-high", 4.5], ["text-soft", "dock-high", 4.5], ["error-text", "dock-mid", 4.5], ["text", "dock-bar", 4.5], ["text-soft", "dock-bar", 4.5], ["primary", "dock-bar", 4.5]] as [string, Paint, number][])
+    for (const [text, background, floor] of [["text", "dock-high", 4.5], ["text-muted", "dock-high", 4.5], ["text-soft", "dock-high", 4.5], ["error-text", "dock-mid", 4.5], ["text", "dock-bar", 4.5], ["dock-tab", "dock-bar", 4.5], ["primary", "dock-bar", 4.5]] as [string, Paint, number][])
         assert.ok(wcag(text, background) >= floor, `--${text} on --${background}: WCAG ${wcag(text, background).toFixed(2)}`);
+    // Closed, there is no box: the tabs stay readable over the brightest thing that can scroll under them, a white card picture.
+    // Browsers blend see-through layers in display values, not linear light.
+    const overWhite = (name: string) => {
+        const [, l, c, h, alpha] = resolve(name).match(/^oklch\(([\d.]+)%\s+([\d.]+)\s+([\d.]+)\s*\/\s*([\d.]+)\)$/)!.map(Number);
+        return linear([l / 100, c, h]).map(v => decode(encode(v) * alpha + 1 - alpha)) as Rgb;
+    };
+    for (const [color, shade, floor] of [["dock-tab", "dock-fade-name", 4.5], ["text", "dock-fade-name", 4.5], ["dock-tab", "dock-fade-top", 3], ["text", "dock-fade-top", 3]] as [string, string, number][])
+        assert.ok(wcag(color, overWhite(shade)) >= floor, `--${color} over a white picture: WCAG ${wcag(color, overWhite(shade)).toFixed(2)}`);
 });
 
 test("the verified deal is the most chromatic color in the interface", () => {

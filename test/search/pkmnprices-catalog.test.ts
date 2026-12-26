@@ -168,6 +168,9 @@ test("cancellation after an accepted response prevents any further provider work
 test("reference artwork is limited to the documented image CDN", () => {
     assert.equal(pkmnCatalogImage("https://images.pkmnprices.com/cards/10.jpg"), "https://images.pkmnprices.com/cards/10.jpg");
     assert.equal(pkmnCatalogImage("https://images.pkmnprices.com/cards/800fb58f375d90e8.webp"), "https://images.pkmnprices.com/cards/800fb58f375d90e8.webp");
+    // Newer cards, such as the 30th Celebration, have 20 characters.
+    assert.equal(pkmnCatalogImage("https://images.pkmnprices.com/cards/0123456789abcdef0123.webp"), "https://images.pkmnprices.com/cards/0123456789abcdef0123.webp");
+    for (const name of ["0123456789abcdef012", "0123456789abcdef01234", "0123456789abcdefghij"]) assert.equal(pkmnCatalogImage(`https://images.pkmnprices.com/cards/${name}.webp`), undefined);
     for (const url of ["https://evil.test/cards/10.jpg", "https://images.pkmnprices.com.evil.test/cards/10.jpg", "http://images.pkmnprices.com/cards/10.jpg",
         "https://images.pkmnprices.com:8443/cards/10.jpg", "https://user:pass@images.pkmnprices.com/cards/10.jpg", "https://images.pkmnprices.com/cards/10.jpg?secret=x",
         "https://images.pkmnprices.com/cards/10.jpg#hash", "https://images.pkmnprices.com/cards/%2F10.jpg"]) assert.equal(pkmnCatalogImage(url), undefined);

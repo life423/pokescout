@@ -3,7 +3,7 @@ import test from "node:test";
 import { chromium } from "playwright-core";
 import { fixtureServer } from "./fixture-server.mjs";
 
-const TABS = { phone: ["Find", "Value", "Flip", "Grade"], larger: ["Find", "Value", "Flip", "Movers", "Grade"] };
+const TABS = { phone: ["Find", "Value", "Grade"], larger: ["Find", "Value", "Flip", "Movers", "Grade"] };
 async function openApp(t, { width, movers, touch = width < 1000, hold = false }) {
     const server = await fixtureServer(t);
     const browser = await chromium.launch({ channel: "chrome" });
@@ -167,7 +167,12 @@ test("a slow, failed or empty list says so and keeps See all", async t => {
 test("Movers keeps its place, and Flip its unsearched words, while another page is open", async t => {
     const { page, tabs, state } = await openApp(t, { width: 390, movers: "ready" });
     await page.setViewportSize({ width: 390, height: 420 });
-    const go = async (tab, title) => { await tabs.getByRole("button", { name: tab }).click(); await page.waitForFunction(title => document.title.endsWith(title), title); };
+    // Flip is in the menu on a phone.
+    const go = async (tab, title) => {
+        if (tab === "Flip") await page.getByRole("button", { name: "Open menu" }).click();
+        await (tab === "Flip" ? page.getByRole("navigation", { name: "Menu" }) : tabs).getByRole("button", { name: tab, exact: true }).click();
+        await page.waitForFunction(title => document.title.endsWith(title), title);
+    };
     await page.getByRole("button", { name: /^See all/ }).click();
     const last = page.locator('[data-card^="up-12"], [data-card^="down-12"]');
     await last.waitFor();

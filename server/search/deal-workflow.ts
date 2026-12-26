@@ -1,6 +1,6 @@
 import type { CardSearchRequest, CardSearchResponse, SearchListing } from "../../shared/card-search.ts";
 import type { ListingReview, ListingReviewMode, ListingOfferRefresh } from "../../shared/listing-review.ts";
-import { supportedReview, withDelivery, type DealEvaluation } from "../../shared/deals.ts";
+import { dealCriteriaKey, dealEvidenceKey, supportedReview, withDelivery, type DealEvaluation } from "../../shared/deals.ts";
 import { SearchRequestFailure, UnresolvedPhotoCheck } from "../../shared/search-failure.ts";
 import { applyListingSnapshot, applyOfferRefresh, autoReviewListings, groupIdentifiedPrintings, plausibleIdentity, rankOffers, reviewCandidates,
     type PrintingGroup, type ReviewEntry, type WorkflowOutcome, type WorkflowPhase, type WorkflowStatus } from "../../shared/search-pipeline.ts";
@@ -10,7 +10,7 @@ import { plainText } from "../../shared/text.ts";
 import { claimsFirstEdition, foreignLanguageTitle, numberInTitle, titleNumberConflict } from "./listing-title.ts";
 import { titleNamesOtherCard } from "./title-screen.ts";
 import { DELIVERY_LOOKUP_CAP, LEADER_LOOKUPS } from "../ebay/search-budget.ts";
-import { byProspect, couldLead, expected, missed, onlyOneCondition, PICKS_WANTED, prospect, rival, settled, type Prospect, type Rival } from "./grade-need.ts";
+import { byProspect, couldLead, expected, missed, onlyOneCondition, PICKS_WANTED, priceForGrade, prospect, rival, settled, type Prospect, type Rival } from "./grade-need.ts";
 import { recommendable } from "./listing-condition.ts";
 import { beforeGrade, confirmedCard, sellerNamesDamage, STRONG_GRADE_WORKERS } from "./strong-grade.ts";
 
@@ -142,11 +142,12 @@ export interface WorkflowEvents {
  * Accepted analysis stays on the server; cancellation never starts another stage.
  */
 export async function runDealWorkflow(data: CardSearchResponse, initialCriteria: CardSearchRequest,
-    services: WorkflowServices, events: WorkflowEvents, signal: AbortSignal,
+    services: WorkflowServices, given: WorkflowEvents, signal: AbortSignal,
     options: { selected?: PrintingGroup; seed?: Record<string, ReviewEntry>; restored?: boolean; incoming?: AsyncIterable<CardSearchResponse>; decideBroadening?: (needed: boolean) => void;
         workers?: number;
         /** Benchmarks only. A search has no time limit: its AI and eBay caps decide how far it goes. */
         reviewTimeMs?: number; audit?: (slots: Record<string, number>, skipped: string[], timedOut: boolean, limited: boolean, lookedUp: string[]) => void } = {}): Promise<WorkflowOutcome> {
+    const events: WorkflowEvents = { ...given, reviewed(...args) { given.reviewed(...args); showBest(); } };
     // The server run passes SEARCH_REVIEW_WORKERS; a caller that names none gets a small pool.
     const workers = Math.max(1, Math.min(options.workers ?? 4,
         !initialCriteria.grader || initialCriteria.grader === "raw" ? RAW_FIRST_LOOK_WORKERS : SEARCH_REVIEW_WORKERS));
@@ -282,6 +283,22 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
     };
     const recordAll = () => all.forEach(record);
     recordAll();
+    let shownBest = "";
+    /** Shows the best graded copy so far while the rest are checked. It is sent again when another one is better, or when its own check or price changed. */
+    const showBest = () => {
+        if (!given.preview || graded || evaluation || !rivals.size && !shownBest) return;
+        const rows = all.filter(row => rivals.has(row.id) && (rivals.get(row.id)!.level ?? 0) > 0 && !failedListings.has(row.id) && reviews[row.id]?.offerChecked !== false);
+        const value = (row: SearchListing) => priceForGrade(rivals.get(row.id)!.cents, reviews[row.id]!.result!.conditionAssessment!.grade!);
+        const best = rankOffers({ ...data, verified: [], candidates: rows }, reviews, criteria, false).provisional
+            .filter(row => reviews[row.id]!.result!.conditionAssessment?.grade && supportedReview(reviews[row.id]!.result!, criteria, true))
+            .sort((a, b) => value(a) - value(b) || byLowestCost(a, b))[0];
+        const review = best && reviews[best.id]!.result!, key = review ? dealEvidenceKey(review) : "";
+        if (key === shownBest) return;
+        shownBest = key;
+        given.preview(review ? { status: "complete", searchId: data.searchId, criteriaKey: dealCriteriaKey(criteria), shippingDestination: data.shippingDestination, checkedAt: new Date().toISOString(),
+            basis: "current-offer-comparison", recommendations: [{ listingId: best.id, label: "best-overall", reason: "", sourceFingerprint: review.sourceFingerprint!, total: best.total! }],
+            evaluatedListingIds: [best.id], excludedListingIds: [], evidence: [{ listingId: best.id, key }], marketComparisons: [], notice: "" } : null);
+    };
     /** Nothing this copy could turn out to be would change the picks. */
     const irrelevant = (listing: SearchListing) => gradesCopies() && settled(outlook(listing), rivals.values(), dry);
     const waitingGrades = () => [...ungraded.values()].filter(row => !grading.has(row.id) && !irrelevant(row));

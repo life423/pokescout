@@ -269,3 +269,48 @@
 .filterRow .views button:disabled { color: var(--text-muted); background: transparent; cursor: default; }
 .filterCount { margin-left: 2px; font-variant-numeric: tabular-nums; }
 @media (max-width: 30rem) { .filterRow .views { flex: 1 1 100%; } .filterRow .views button { padding: 0 var(--space-2); } }
+
+/* A phone: the card, the condition, the price and the chart all fit above the tab bar. client/src/phone.ts moves the parts with the same width. */
+@media (max-width: 40rem) {
+    .panel, .side { gap: var(--space-3); }
+    .side + .side { gap: var(--space-4); }
+    .identity { grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--space-3); }
+    .art, .panel[data-folds] .art { width: 3.5rem; }
+    .named h3 { font-size: var(--text-lg); }
+    /* A full-size target that takes only its words' room. */
+    .change { margin-block: -10px; }
+    .choices, .panel[data-folds] .choices { gap: var(--space-2); padding: 0; background: none; }
+    .choices .views, .choices .chips { flex: 1 0 100%; min-width: 0; }
+    /* The wait is no taller than the price that replaces it. */
+    .ours .placeholder { height: 2.5rem; }
+    .ours .salesLoading { gap: var(--space-2); padding-block: 0; }
+    .choices .views button { flex: 1; }
+    .ours, .panel[data-folds] .ours { gap: var(--space-2); padding: var(--space-1) var(--space-4) var(--space-3); }
+    .oursHead { min-height: var(--tap); }
+    .ours .big, .ours .big[data-long] { font-size: 2.5rem; }
+    .ours .kind { margin-top: var(--space-1); }
+    .oursHead .inStore { margin-left: auto; padding: 0; border: 0; border-radius: var(--radius-control); background: none; color: var(--link); font-size: var(--text-sm); }
+    .oursHead .inStore[aria-expanded="true"] { background: none; color: var(--chosen); }
+    .graph { gap: var(--space-2); padding-block: var(--space-2) var(--space-3); }
+    .graphHead[data-line] { display: flex; align-items: center; justify-content: space-between; }
+    .graphHead[data-line] figcaption { font-size: var(--text-sm); white-space: nowrap; }
+    .graphWait[data-chart] { height: 192px; min-height: 0; aspect-ratio: auto; }
+    .pickCondition { min-height: 192px; }
+    .choices .chips[aria-label="Condition"] .chip { flex: 1; min-width: 0; padding: 0; }
+    /* Any condition leads with the two source prices. The chips above already say the condition. */
+    .estimates { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .estimate .what { display: none; }
+    /* A sale's price, day and link share a line, so more sales fit on a screen. */
+    .sale:not(.conditionRow) { grid-template-columns: auto minmax(0, 1fr) auto; gap: 0 var(--space-3); }
+    .sale:not(.conditionRow) .saleDate { justify-self: start; }
+    .sale:not(.conditionRow) .saleLink { grid-column: 3; grid-row: 1; }
+}
+/* The narrowest phones keep the seven conditions on one line and the auction price beside ours. */
+@media (max-width: 23.5rem) {
+    .choices .chips[aria-label="Condition"] { gap: 2px; }
+    .ours .big, .ours .big[data-long] { font-size: 2.125rem; }
+    .auction { padding-left: var(--space-3); }
+    .auctionPrice { font-size: 1.375rem; }
+    .graphHead[data-line] .ranges button { padding: 0; }
+}
+@media (max-width: 21rem) { .graphHead[data-line] { gap: var(--space-1); } .graphHead[data-line] figcaption { font-size: .8125rem; } .graphHead[data-line] .ranges button { min-width: 40px; } }

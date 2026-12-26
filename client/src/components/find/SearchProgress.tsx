@@ -83,7 +83,7 @@ export function SearchProgress({ graded, stage, found, planned, identified, matc
 }) {
     const current = STAGE_INDEX[stage];
     const progressCount = checkedCount(stage, planned, identified, matched, assessed, graded);
-    const headline = hasPicks ? stage === "refreshing" || stage === "comparing" ? "Copies that passed are below · confirming prices and shipping" : "Copies that passed are below · still checking the rest"
+    const headline = hasPicks ? stage === "refreshing" || stage === "comparing" ? `${graded ? "Copies that passed are" : "Best copy so far is"} below · confirming prices and shipping` : `${graded ? "Copies that passed are" : "Best copy so far is"} below · still checking the rest`
         : graded && stage === "reviewing" ? "Checking labels, lowest prices first"
         : graded && stage === "searching" && found > 0 ? "Checking prices and shipping" : HEADLINE[stage];
     // Confirming and condition checks run side by side; confirming stays lit until it catches up.
