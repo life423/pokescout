@@ -74,12 +74,12 @@ export function prospect(listing: Pick<SearchListing, "title" | "condition" | "i
     const first = assessment && criteria.set && blamesReaderLogo(assessment, criteria.set) ? undefined
         // A copy whose holder hides its wear, or with major wear and no grade, counts as played at best, like a low grade.
         : assessment?.grade ?? (review && (hiddenInHolder(review) || review.gradeOpen && assessment?.findings.some(item => item.severity === "major")) ? PLAYED_GRADE : undefined);
-    const mayBeClean = (first ?? 0) >= HOPEFUL_GRADE && !sellerNamesPlay(title, condition);
+    const looksClean = (first ?? 0) >= HOPEFUL_GRADE && !sellerNamesPlay(title, condition);
     if (onlyOneCondition(criteria)) {
         // Every copy that fits a search for one condition is as good as the next. The others may still fit, whatever their titles say.
         const claimed = sellerSaysWithin(title, condition, criteria), clean = CLEAN_ONLY.includes(criteria.condition!);
         // For a clean copy the full check says which of the others are worth a look, and which are only that when little else is left.
-        const hopeful = clean && !claimed && mayBeClean, played = clean && !claimed && first != null && first <= PLAYED_GRADE;
+        const hopeful = clean && !claimed && looksClean, played = clean && !claimed && first != null && first <= PLAYED_GRADE;
         return { cents, best: 3, claimed, lastResort: lastResort || played, longShot: !claimed && !hopeful, rivals: PICKS_WANTED };
     }
     if (ceiling) return { cents, best: ceiling === "damaged" ? 0 : 1, claimed: false, lastResort: lastResort || ceiling === "damaged", longShot: false, rivals: 1 };
@@ -88,8 +88,11 @@ export function prospect(listing: Pick<SearchListing, "title" | "condition" | "i
         const worn = first <= WORN_GRADE;
         return { cents, best: worn ? 0 : 1, claimed, lastResort: lastResort || worn, longShot: false, rivals: 1 };
     }
-    return { cents, best: claimed || mayBeClean || (first ?? 0) >= 7 ? 3 : 2, claimed, lastResort, longShot: false, promising: !claimed && gradeLevel(first ?? 0) >= 2, rivals: 1 };
+    return { cents, best: claimed || looksClean || (first ?? 0) >= 7 ? 3 : 2, claimed, lastResort, longShot: false, promising: !claimed && gradeLevel(first ?? 0) >= 2, rivals: 1 };
 }
+
+/** The seller's words or the first grade say this copy could be near mint. */
+export const mayBeClean = (copy: Prospect) => copy.best === 3 && !copy.longShot && !copy.lastResort;
 
 /** Whether a graded copy counts toward the dry streak: true for a miss, false for a find, null when its title already said what to expect. */
 export function missed(copy: Prospect, graded: Rival): boolean | null {
@@ -128,7 +131,7 @@ export function settled(copy: Prospect, graded: Iterable<Rival>, dry = 0, fill =
         const asGood = rivals.filter(other => other.level !== null && other.level >= copy.best);
         if (asGood.length && asGood.every(other => other.cents > copy.cents)) return false;
     }
-    const mayBeClean = copy.best === 3 && !copy.longShot && !copy.lastResort;
+    const hopeful = mayBeClean(copy);
     let shown = 0, fair = 0, better = 0, usual = 0, cheaper = 0;
     /** The least a miss usually comes to: a copy that might have been clean often turns out played, not only lightly played. */
     const miss = Math.min(copy.best - 1, 1);
@@ -139,14 +142,14 @@ export function settled(copy: Prospect, graded: Iterable<Rival>, dry = 0, fill =
         shown += other.weight;
         if (other.level > 0 && other.cents <= copy.cents * POOR_VALUE * STEP_PREMIUM ** (other.level - likely)) fair += other.weight;
         // A copy sold as clean is worth finding at any price until clean ones that cost less are known.
-        const premium = other.level >= copy.best ? mayBeClean && other.grade ? GRADE_PREMIUM ** Math.max(0, HOPED_GRADE - other.grade) : 1 : copy.claimed ? Infinity : STEP_PREMIUM ** (copy.best - other.level);
+        const premium = other.level >= copy.best ? hopeful && other.grade ? GRADE_PREMIUM ** Math.max(0, HOPED_GRADE - other.grade) : 1 : copy.claimed ? Infinity : STEP_PREMIUM ** (copy.best - other.level);
         if (other.cents * premium <= copy.cents) better += other.weight;
         if (other.level >= miss && other.level < copy.best) usual += other.weight;
         if (other.level >= miss && other.cents <= copy.cents) cheaper += other.weight;
     }
     // A long run of misses says this copy probably misses too. Where such misses can still be picks, it matters if it costs less than those found.
     // One that may well be clean is judged on its own.
-    if (!copy.claimed && !mayBeClean && dry >= (copy.longShot || fair >= PICKS_WANTED ? DRY_STREAK : 2 * DRY_STREAK) && (copy.longShot || !usual || cheaper >= 1)) return true;
+    if (!copy.claimed && !hopeful && dry >= (copy.longShot || fair >= PICKS_WANTED ? DRY_STREAK : 2 * DRY_STREAK) && (copy.longShot || !usual || cheaper >= 1)) return true;
     if (copy.lastResort) return !fill || shown >= PICKS_WANTED;
     return (!fill || fair >= PICKS_WANTED) && better >= copy.rivals;
 }

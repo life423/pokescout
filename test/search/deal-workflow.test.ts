@@ -1616,7 +1616,7 @@ test("a copy sold as near mint gets its delivery cost and a strong grade, whatev
     const outcome = await runDealWorkflow(f.data, criteria, f.services, f.events, new AbortController().signal);
     assert.deepEqual([...lookups].sort(), f.rows.slice(38).map(row => row.id).sort(), "the plain ones had missed often enough");
     assert.ok(asked.includes(last.id));
-    assert.equal(asked.length, 15, "both near mint ones, the plain ones until twelve in a row missed, and one already checked that may be clean");
+    assert.equal(asked.length, 15, "both near mint ones, the plain ones until twelve in a row missed, and any already checked that may be clean");
     assert.deepEqual([...outcome.evaluation!.evaluatedListingIds].sort(), f.rows.slice(38).map(row => row.id).sort());
 });
 
@@ -1651,7 +1651,7 @@ test("a copy dropped at the final check no longer settles the dearer ones left a
     // Dark Dragonite 5/82, December 24: a non-holo 22/82 read as the holo got a 7 at $84.13, so the $105 copies were never looked up. Then it was dropped.
     for (const fails of [false, true]) {
         const f = harness(Array.from({ length: 12 }, () => card())), criteria = exact(card());
-        f.rows.forEach((row, i) => { row.price = row.total = i < 8 ? 60 + i : 100 + i; });
+        f.rows.forEach((row, i) => { row.price = row.total = i < 8 ? 60 + i : 85 + i; });
         const wrong = f.rows[0]!, lookups = undelivered(f), refresh = f.services.refresh;
         const asked = regraded(f, f.rows.map((_, i) => i === 0 ? ["near-mint", 7] : i < 8 ? ["moderately-played", 4] : ["lightly-played", 6]), criteria);
         const checked: string[] = [];
@@ -1753,8 +1753,8 @@ test("no delivery is looked up once the money for grades is spent, unless no cop
         const outcome = await runDealWorkflow(f.data, criteria, f.services, f.events, new AbortController().signal);
         assert.equal(outcome.status, "limited");
         // With no money left, no more copies are checked, so only those already checked can be looked up.
-        assert.equal(lookups.length, paid ? 4 : DELIVERY_LOOKUP_CAP + 2);
-        assert.equal(outcome.evaluation!.evaluatedListingIds.length, paid || DELIVERY_LOOKUP_CAP + 2);
+        assert.equal(lookups.length, 4);
+        assert.equal(outcome.evaluation!.evaluatedListingIds.length, paid || 4);
     }
 });
 
@@ -1971,4 +1971,18 @@ test("copies without a delivery cost are looked at in the order of their likely 
     const row = (i: number, price: number, quoted = true) => ({ ...listing(i), title: "Dragonite 4/62 Fossil", price, shipping: quoted ? 0 : null, total: quoted ? price : null });
     const rows = [row(1, 110), row(2, 135), row(3, 125, false), row(4, 128)];
     assert.deepEqual(prioritizeRawListings(rows, criteria).map(item => item.price), [110, 128, 125, 135]);
+});
+
+test("a copy without a delivery cost that may be clean gets one while there is still money to grade it", async () => {
+    // Dragonite 4/62, December 26: the money went to copies with a delivery cost, and none of the 225 others was ever graded.
+    const f = harness(Array.from({ length: 40 }, () => card())), criteria = { ...exact(card()), condition: "near-mint" as const };
+    f.rows.forEach((row, i) => { row.price = row.total = 100 + i; });
+    const best = f.rows[2]!, lookups = undelivered(f, 5, [best]);
+    regraded(f, f.rows.map(row => row === best ? ["near-mint", 9] : ["moderately-played", 4]), criteria);
+    const grade = f.services.regrade!;
+    let left = 8;
+    f.services.regrade = async (...args) => { if (left-- <= 0) throw new SearchRequestFailure("The photo review budget has been reached.", "limit"); return grade(...args); };
+    const outcome = await runDealWorkflow(f.data, criteria, f.services, f.events, new AbortController().signal, { workers: 1 });
+    assert.deepEqual(lookups, [best.id]);
+    assert.equal(outcome.evaluation!.recommendations[0]!.listingId, best.id);
 });

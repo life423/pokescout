@@ -10,7 +10,7 @@ import { plainText } from "../../shared/text.ts";
 import { claimsFirstEdition, foreignLanguageTitle, numberInTitle, titleNumberConflict } from "./listing-title.ts";
 import { titleNamesOtherCard } from "./title-screen.ts";
 import { DELIVERY_LOOKUP_CAP, LEADER_LOOKUPS } from "../ebay/search-budget.ts";
-import { byProspect, couldLead, expected, missed, onlyOneCondition, PICKS_WANTED, priceForGrade, prospect, rival, settled, type Prospect, type Rival } from "./grade-need.ts";
+import { byProspect, couldLead, expected, mayBeClean, missed, onlyOneCondition, PICKS_WANTED, priceForGrade, prospect, rival, settled, type Prospect, type Rival } from "./grade-need.ts";
 import { recommendable } from "./listing-condition.ts";
 import { beforeGrade, confirmedCard, sellerNamesDamage, STRONG_GRADE_WORKERS } from "./strong-grade.ts";
 
@@ -160,7 +160,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
     const metrics = { initial: 0, unpriced: 0, recovered: 0, attempted: 0, missing: 0, changedDestination: 0 };
     const attemptedConditions = new Set<string>();
     /** Copies whose missing delivery cost was asked for. */
-    const lookedUp = new Set<string>();
+    const lookedUp = new Set<string>(), lookingUp = new Set<string>();
     const ceilingSkipped = new Set<string>(), ceilingSkippedFirstLook = new Set<string>();
     let undeliverableCount = 0;
     const tellSkipped = () => given.skipped?.(ceilingSkippedFirstLook.size + undeliverableCount, ceilingSkipped.size);
@@ -370,6 +370,39 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         rows.forEach(row => checkedForDelivery.add(row.id));
         return rows;
     };
+    const lookUp = async (row: SearchListing) => {
+        const review = reviews[row.id]!.result!;
+        lookedUp.add(row.id); metrics.attempted++;
+        try {
+            const live = await services.recover!(row.id, review.sourceFingerprint!, signal);
+            signal.throwIfAborted();
+            if (!live || live.availability !== "ACTIVE" || live.price !== review.refreshedTerms!.price ||
+                live.shippingDestination !== data.shippingDestination || live.shipping == null || live.total == null) return;
+            metrics.recovered++;
+            // The finished photo check is reused; this saves it with the delivered price.
+            const report = trackAssessmentOutcome(await reviewPhoto({ ...row, price: live.price, shipping: live.shipping, total: live.total }, "deep"));
+            reviews[row.id] = { result: report };
+            if (report.listingSnapshot) { data = applyListingSnapshot(data, report.listingSnapshot); all = [...data.verified, ...data.candidates]; }
+            record(row);
+            events.reviewed(row.id, reviews[row.id]!, metrics.recovered);
+        } catch (error) { failed(row, error, metrics.recovered); }
+    };
+    /** Copies that may be clean get their delivered price as soon as their full check is done, and take their turn for a grade.
+     * Waiting until the money was spent left them out: Dragonite 4/62, December 26, had 225 copies without a delivery cost among 460.
+     * No more than a group wait for a grade at once, because each grade may settle the copies still to be looked up. */
+    const lookUpProspects = async () => {
+        while (gradesCopies() && !gradesLimited && !reviewTimedOut && !signal.aborted && metrics.attempted < DELIVERY_LOOKUP_CAP) {
+            const waiting = [...lookedUp].filter(id => lookingUp.has(id) || grading.has(id) || ungraded.has(id) && !irrelevant(ungraded.get(id)!)).length;
+            const row = waiting >= DELIVERY_GROUP ? undefined : awaitingDelivery(all).filter(row => {
+                const review = reviews[row.id]!.result!;
+                return review.awaitingDelivery && !lookedUp.has(row.id) && !sellerNamesDamage([row.title]) && mayBeClean(outlook(row)) && !irrelevant(row) &&
+                    confirmedCard(withDelivery(review, { ...review.refreshedTerms!, shipping: 0, total: review.refreshedTerms!.price }), criteria);
+            }).sort(byPromise)[0];
+            if (!row) return;
+            lookingUp.add(row.id);
+            try { await lookUp(row); } finally { lookingUp.delete(row.id); }
+        }
+    };
     const lookUpDelivery = async () => {
         // Once the money for grades is spent, only graded copies are compared, so another delivered price changes nothing.
         // With no grade at all the first ones stand in, and those still need delivered prices.
@@ -387,23 +420,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
             if (unchecked.length) { await assess(unchecked, true); continue; }
             const next = ready.slice(0, Math.min(DELIVERY_GROUP, limit - metrics.attempted));
             if (!next.length) return;
-            await Promise.all(next.map(async row => {
-                const review = reviews[row.id]!.result!;
-                lookedUp.add(row.id); metrics.attempted++;
-                try {
-                    const live = await services.recover!(row.id, review.sourceFingerprint!, signal);
-                    signal.throwIfAborted();
-                    if (!live || live.availability !== "ACTIVE" || live.price !== review.refreshedTerms!.price ||
-                        live.shippingDestination !== data.shippingDestination || live.shipping == null || live.total == null) return;
-                    metrics.recovered++;
-                    // The finished photo check is reused; this saves it with the delivered price.
-                    const report = trackAssessmentOutcome(await reviewPhoto({ ...row, price: live.price, shipping: live.shipping, total: live.total }, "deep"));
-                    reviews[row.id] = { result: report };
-                    if (report.listingSnapshot) { data = applyListingSnapshot(data, report.listingSnapshot); all = [...data.verified, ...data.candidates]; }
-                    record(row);
-                    events.reviewed(row.id, reviews[row.id]!, metrics.recovered);
-                } catch (error) { failed(row, error, metrics.recovered); }
-            }));
+            await Promise.all(next.map(lookUp));
             // Their grades may settle the copies still waiting, so the few lookups go to those that can yet change the picks.
             await finishGrades();
         }
@@ -504,7 +521,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         })();
         const runGrade = async (row: SearchListing) => {
             active++;
-            try { await gradeCopy(row, () => completed); }
+            try { await gradeCopy(row, () => completed); await lookUpProspects(); }
             catch (error) { try { failed(row, error, completed); } catch (error) { fatal = error; } }
             finally { active--; wake(); }
         };
@@ -549,6 +566,11 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
                         if ((!criteria.set || !criteria.number) && groupIdentifiedPrintings(reviews, criteria).length > 1) continue;
                         if (!assessmentStarted) { assessmentStarted = true; events.phase("assessing", seen.size); }
                         await assess([listing], true);
+                        if (needsDelivery(listing)) {
+                            // One that was left alone because of another copy gets its check after all if that copy is dropped.
+                            if (ceilingSkipped.has(listing.id)) checkedForDelivery.delete(listing.id);
+                            await lookUpProspects();
+                        }
                     }
                     else {
                         const saved = reviews[listing.id]?.result;
