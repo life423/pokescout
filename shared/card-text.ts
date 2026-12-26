@@ -1,4 +1,5 @@
 import species from "./pokemon-names.json" with { type: "json" };
+import { EXPANSIONS, isExpansionName, isSetName } from "./sets.ts";
 
 // Tidies what someone types for a card before it is understood: collector nicknames become the
 // card they mean, and a misspelled Pokémon name becomes the real one. Plain code, no AI, shared by
@@ -33,7 +34,10 @@ const KEEP = new Set(["edition", "unlimited", "shadowless", "holo", "holofoil", 
     "obsidian", "flames", "paradox", "temporal", "forces", "twilight", "masquerade", "shrouded", "fable", "stellar", "crown", "surging", "sparks",
     "prismatic", "evolutions", "journey", "together", "rivals", "black", "white", "bolt", "flare", "mega", "dark", "light", "shining", "radiant",
     "alolan", "galarian", "hisuian", "paldean", "vmax", "vstar", "graded", "ungraded", "mint", "played", "lightly", "moderately", "heavily", "damaged",
-    "pokemon", "card", "cards", "english", "japanese", "first", "base", "team", "trainer", "energy", "stadium", "supporter", "full", "art", "alternate",
+    "pokemon", "card", "cards", "english", "japanese", "first", "base", "team", "trainer", "energy", "stadium", "supporter", "full", "art", "alternate", "cosmos",
+    // Printed on real cards and sets.
+    "magma", "magmas", "helmet", "steel", "electric", "phone", "lantern", "baton", "magnetic", "viridian", "phantoms", "apron", "archer", "boundary", "dragonium",
+    "hunter", "kindler", "lanettes", "minion", "mischief", "reboot", "superior", "towel", "turos", "weeding",
     "hidden", "fates", "shiny", "vault", "crystal", "storm", "power", "keepers", "great", "encounters", "majestic", "dawn", "arceus", "triumphant",
     "undaunted", "unleashed", "emerging", "guardians", "rising", "burning", "shadows", "crimson", "invasion", "ultra", "prism", "lost", "thunder",
     "unbroken", "bonds", "unified", "minds", "cosmic", "eclipse", "sword", "shield", "rebel", "clash", "darkness", "ablaze", "vivid", "voltage",
@@ -86,6 +90,25 @@ export function correctPokemonWord(word: string): string | null {
     return best.length === 1 ? best[0]!.name : null;
 }
 
+// A short or everyday name on its own, such as Dragon, sits too close to other words. Base Set 2 differs from Base Set only by its number.
+const SET_KEYS = EXPANSIONS.map(name => ({ name, key: letters(name) })).filter(({ name, key }) => !/\d/.test(name) && (isExpansionName(name) || key.length >= 8 && !KEEP.has(key)));
+const isPokemon = (word: string) => ANY_SPECIES.has(letters(word)) || correctPokemonWord(word) !== null;
+/** "gengar fosil" means Fossil: a misspelled set beside a Pokémon's name, when no set is named and exactly one is close enough. */
+function misspelledSet(text: string): { start: number; end: number; name: string } | null {
+    const words = [...text.matchAll(/[^\s,;]+/g)].map(({ 0: word, index }) => ({ word, start: index, end: index + word.length }));
+    const spans = [4, 3, 2, 1].flatMap(size => words.slice(0, Math.max(0, words.length - size + 1)).map((_, at) => ({ at, size, start: words[at]!.start, end: words[at + size - 1]!.end })));
+    if (spans.some(({ size, start, end }) => (size > 1 ? isSetName : isExpansionName)(text.slice(start, end)))) return null;
+    for (const { at, size, start, end } of spans) {
+        const typed = text.slice(start, end), key = letters(typed), own = words.slice(at, at + size), after = words.slice(at + size).some(({ word }) => isPokemon(word));
+        // A number is never a misspelling, and "Team Rocket's Meowth" is a card.
+        if (key.length < 5 || /[\d'’]/.test(typed) || size === 1 && KEEP.has(key) || own.some(({ word }) => isPokemon(word)) || !after && !words.slice(0, at).some(({ word }) => isPokemon(word))) continue;
+        const limit = key.length >= 8 ? 2 : 1, near = SET_KEYS.map(set => ({ ...set, distance: editDistance(key, set.key, limit) })).filter(set => set.distance <= limit && !(after && key === set.key + "s")).sort((a, b) => a.distance - b.distance);
+        if (near[0]?.distance === 0) return null;
+        if (near[0] && near[1]?.distance !== near[0].distance) return { start, end, name: near[0].name };
+    }
+    return null;
+}
+
 export interface TidiedCardText { text: string; notes: string[] }
 /** "moonbreon" → "Umbreon VMAX 215/203 Evolving Skies"; "charzard base set" → "Charizard base set". */
 export function tidyCardText(input: string): TidiedCardText {
@@ -101,6 +124,11 @@ export function tidyCardText(input: string): TidiedCardText {
         break;
     }
     for (const [pattern, replacement] of WORDS) text = text.replace(pattern, replacement);
+    const set = misspelledSet(text);
+    if (set) {
+        notes.push(`Read “${text.slice(set.start, set.end)}” as ${set.name}.`);
+        text = text.slice(0, set.start) + set.name + text.slice(set.end);
+    }
     text = text.replace(/[\p{L}'’.-]+/gu, word => {
         const fixed = correctPokemonWord(word);
         if (!fixed) return word;
@@ -135,7 +163,10 @@ export function suggestCards(input: string, cards: readonly { name: string; numb
     for (const item of known) if (starts(item)) add(item);
     for (const item of species) if (starts(item)) add(item);
     for (const item of known) if (inside(item)) add(item);
-    // A misspelled first word still finds its Pokémon.
-    if (found.length < 3 && query.length >= 5) { const fixed = correctPokemonWord(query.split(" ")[0]!); if (fixed) add({ label: fixed, detail: null, value: fixed }); }
+    // A misspelled first word still finds its Pokémon, and what was typed after it stays.
+    if (found.length < 3 && query.length >= 5) {
+        const fixed = correctPokemonWord(query.split(" ")[0]!);
+        if (fixed) { const value = tidyCardText(input).text, rest = value.startsWith(fixed) ? value.slice(fixed.length).trim() : ""; add({ label: fixed, detail: rest || null, value: rest ? `${fixed} ${rest}` : fixed }); }
+    }
     return found;
 }
