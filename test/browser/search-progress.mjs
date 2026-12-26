@@ -94,17 +94,19 @@ test("Find keeps a collector's condition and lands only newly kept photos on the
             window.flight = flight;
             return true;
         });
-        const landing = page.locator('[data-copy="0:v1|0|0"]');
+        const landing = page.locator('[data-flight="0:v1|0|0"]'), landed = page.locator('[data-copy="0:v1|0|0"]');
+        assert.equal(await landed.count(), 0, "the stack waits until its card has landed");
         const start = await landing.boundingBox();
         assert.ok(Math.abs(start.x - from.x) < 3 && Math.abs(start.y - from.y) < 6, "starts on the checked photo");
         await page.evaluate(() => { window.flight.currentTime = 245; });
         const mid = await landing.boundingBox();
         await capture("transfer");
         await page.evaluate(() => window.flight.finish());
-        await page.waitForFunction(() => !document.querySelector("[data-rest]"));
-        const end = await landing.boundingBox();
+        await landed.waitFor();
+        const end = await landed.boundingBox();
         assert.ok(start.y < mid.y && mid.y < end.y);
         await page.getByText("1 copy", { exact: true }).waitFor();
+        await landing.waitFor({ state: "detached" });
         assert.equal(await page.locator("[data-copy]").count(), 1);
         await update(["pass", "unchecked", "fail"]);
         await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
@@ -116,7 +118,7 @@ test("Find keeps a collector's condition and lands only newly kept photos on the
         assert.equal(await flights(), 0);
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
         await capture("landed");
-        // Many verdicts in one frame: only the new leaders fly, and the rest take their places with the first of them.
+        // Many verdicts in one frame: only the new leader flies, and the rest take their places as it lands.
         if (width === 1440) {
             await page.emulateMedia({ reducedMotion: "no-preference" });
             await update(["pass", "pass", "fail", "pass", "pass", "pass", "pass"]);

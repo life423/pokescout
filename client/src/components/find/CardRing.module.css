@@ -14,7 +14,7 @@
 .stage > .open { position: absolute; z-index: 10; top: 14px; left: 50%; width: var(--card); aspect-ratio: 138 / 188; margin-left: calc(var(--card) / -2); padding: 0; border: 0; border-radius: 9px; background: none; pointer-events: auto; cursor: pointer; touch-action: pan-y; -webkit-tap-highlight-color: transparent; }
 .cue { position: absolute; right: 7px; bottom: 7px; box-sizing: border-box; width: 26px; height: 26px; padding: 6px; border-radius: 50%; background: var(--scrim-strong); color: var(--text); }
 .open:focus-visible { outline: 2px solid var(--focus); outline-offset: 5px; }
-.seat, .flight { position: absolute; top: 14px; left: 50%; width: var(--card); aspect-ratio: 138 / 188; margin-left: calc(var(--card) / -2); }
+.seat { position: absolute; top: 14px; left: 50%; width: var(--card); aspect-ratio: 138 / 188; margin-left: calc(var(--card) / -2); }
 .seat { transform-style: preserve-3d; transition: transform 620ms cubic-bezier(.3, .9, .25, 1), filter 620ms; }
 .seat[data-seat="0"] { z-index: 5; transform: translateZ(20px); }
 .seat[data-seat="1"] { z-index: 3; transform: translate3d(var(--beside), 2px, -110px) rotateY(-38deg); filter: brightness(.62); }
@@ -26,12 +26,11 @@
 .seat[data-rest] { visibility: hidden; transition: none; }
 .stack { position: absolute; inset: 0; transform-style: preserve-3d; transition: transform 260ms ease-out; }
 .seat[data-seat="0"] .stack { transform: rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, -7deg)); }
-.stack img, .flight, .empty, .foil { box-sizing: border-box; border-radius: 9px; }
-.stack img, .flight { object-fit: cover; background: var(--surface-raised); box-shadow: 0 0 0 1px var(--border-control); }
+.stack img, .empty, .foil { box-sizing: border-box; border-radius: 9px; }
+.stack img { object-fit: cover; background: var(--surface-raised); box-shadow: 0 0 0 1px var(--border-control); }
 .stack img { position: absolute; inset: 0; width: 100%; height: 100%; transform: translate3d(calc(var(--i) * 4px), calc(var(--i) * -2px), calc(var(--i) * -6px)); filter: brightness(calc(1 - var(--i) * .09)); transition: transform 360ms var(--ease-out), filter 360ms; }
 .stack img[data-lead] { box-shadow: 0 0 0 1px var(--border-control), var(--lift); }
 .empty { position: absolute; inset: 0; border: 1.5px dashed var(--border-control); }
-.flight { z-index: 9; box-shadow: 0 0 0 1px var(--border-control), var(--lift-strong); }
 .foil { position: absolute; inset: 0; transform: translateZ(1px); opacity: 0; mix-blend-mode: color-dodge; transition: opacity 300ms;
     background: radial-gradient(circle at var(--light-x, 30%) var(--light-y, 20%), var(--sheen-strong), transparent 42%), var(--foil) var(--light-x, 30%) 0 / 260% 100%; }
 .seat[data-seat="0"] .foil { opacity: calc(var(--lit, 0) * .34); }
@@ -39,7 +38,7 @@
 /* Only the search's own winner wears mint and the foil edge, once everything is checked. */
 .seat[data-won][data-seat="0"] { transform: translate3d(0, 0, 26px); }
 .seat[data-won] .stack { animation: turn 1100ms cubic-bezier(.2, .8, .2, 1); }
-.seat[data-won] img[data-lead] { padding: 2px; background: var(--foil); box-shadow: 0 0 0 1.5px var(--deal), 0 14px 34px -14px color-mix(in oklch, var(--deal) 45%, transparent); }
+.seat[data-won] img[data-lead] { padding: 2px; background: linear-gradient(var(--surface-raised), var(--surface-raised)) content-box, var(--foil); box-shadow: 0 0 0 1.5px var(--deal), 0 14px 34px -14px color-mix(in oklch, var(--deal) 45%, transparent); }
 .seat[data-won][data-seat="0"] .foil { opacity: calc(.16 + var(--lit, 0) * .18); animation: sweep 1500ms ease-out; }
 @keyframes turn { from { transform: rotateY(-70deg); } }
 @keyframes sweep { from { opacity: .95; background-position: 0 0, 160% 0; } }
@@ -75,5 +74,5 @@
 
 /* The smallest phones: the count goes under the title, and the ring draws in. */
 @media (max-width: 23rem) { .head { flex-direction: column; align-items: flex-start; } .head p { min-height: 26px; text-align: left; } }
-@media (max-width: 22rem) { .ring { --card: 124px; --beside: 84px; } .seat, .flight, .stage > .open { top: 22px; } .now p + p { font-size: min(var(--text-sm), 3.9vw); } }
+@media (max-width: 22rem) { .ring { --card: 124px; --beside: 84px; } .seat, .stage > .open { top: 22px; } .now p + p { font-size: min(var(--text-sm), 3.9vw); } }
 @media (prefers-reduced-motion: reduce) { .seat, .stack, .stack img, .foil, .prices button { transition: none; } .seat[data-won] .stack, .seat[data-won] .foil, .now [data-count] { animation: none; } }
