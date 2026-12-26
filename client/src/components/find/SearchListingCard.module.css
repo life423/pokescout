@@ -82,16 +82,25 @@ p.questions { padding-left: 0; }
 .totalLabel, .breakdown, .tax { color: var(--text-muted); font-size: var(--text-xs); }
 .total { font-size: var(--text-xl); font-weight: 650; font-variant-numeric: tabular-nums; letter-spacing: -.03em; }
 .breakdown { text-align: right; }
-/* The best pick's price stands in its own panel, like the profit on Flip's best flip. */
-.best:not([data-expanded="true"]) .price { padding: 14px 16px 16px; border: 0; border-radius: 16px; background: var(--deal-fill); }
+/* The best pick's price sits straight on the card: a thin line sets it apart, never a fill. */
 .best:not([data-expanded="true"]) :is(.totalLabel, .breakdown, .tax) { color: var(--text-soft); }
-.best:not([data-expanded="true"]) .total { font-size: 1.875rem; font-weight: 800; }
+.best:not([data-expanded="true"]) .total { font-size: 2rem; font-weight: 800; }
+.best:not([data-expanded="true"]) .primaryLink { font-size: var(--text-md); }
+@media (min-width: 40.01rem) {
+    .best:not([data-expanded="true"]) .price { align-items: flex-start; padding-left: var(--space-5); border-left: 1px solid var(--border); }
+    .best:not([data-expanded="true"]) .breakdown { text-align: left; }
+}
 @media (min-width: 60.01rem) { .best:not([data-expanded="true"]) .body { grid-template-columns: 104px minmax(0, 1fr) 264px; } }
 @media (min-width: 40.01rem) and (max-width: 60rem) { .best:not([data-expanded="true"]) .body { grid-template-columns: 84px minmax(0, 1fr) 208px; } }
-/* On a phone the price keeps its own width, so a five-figure one still clears the button. */
+/* On a phone the button takes the full width, so even a five-figure price has room. */
 @media (max-width: 40rem) {
-    .best:not([data-expanded="true"]) .price { grid-template-columns: minmax(0, 1fr) auto; padding: var(--space-3); }
-    .best:not([data-expanded="true"]) .total { font-size: 1.5rem; }
+    .best:not([data-expanded="true"]) .price { grid-template-columns: auto minmax(0, 1fr); padding-top: var(--space-4); }
+    .best:not([data-expanded="true"]) .dealBadge { grid-row: 1; }
+    .best:not([data-expanded="true"]) .totalLabel { grid-area: 2/1; }
+    .best:not([data-expanded="true"]) .total { grid-area: 3/1; line-height: 1.15; }
+    .best:not([data-expanded="true"]) .breakdown { grid-area: 2/2; text-align: right; }
+    .best:not([data-expanded="true"]) .tax { grid-area: 3/2; align-self: start; margin-top: 2px; text-align: right; }
+    .best:not([data-expanded="true"]) .primaryLink { grid-area: 4/1/5/-1; margin-top: var(--space-4); }
 }
 .tax { margin-bottom: var(--space-3); }
 .ebayLink, .primaryLink { display: flex; justify-content: center; align-items: center; gap: var(--space-3); width: 100%; min-height: var(--tap); margin-top: auto; border: 1px solid var(--border-control); border-radius: var(--radius-control); padding: var(--space-2) var(--space-3); font-size: var(--text-sm); text-decoration: none; white-space: nowrap; }
