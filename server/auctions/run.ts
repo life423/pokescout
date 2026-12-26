@@ -1,31 +1,32 @@
 import { recordPrediction } from "../db/predictions.ts";
 import { inspectListingPreflight, parseCardSearch } from "../search/card-search.ts";
-import { passesPhotoChecks } from "../search/deal-evaluation.ts";
-import { reviewListing } from "../search/listing-review.ts";
+import { forListing, passesPhotoChecks } from "../search/deal-evaluation.ts";
+import { currentTerms, reviewListing } from "../search/listing-review.ts";
 import { ebayGet, ebayRateLimited, rateLimitMessage } from "../ebay/api.ts";
 import { listingSourceFingerprint } from "../search/listing-source.ts";
 import { ambiguousGalleryIds, getCurrentOfferDetails, getListingDetails, OFFER_QUOTE_MAX_AGE_MS, rememberSearchSummaries, searchSummaryDetails, type ListingDetails } from "../ebay/listings.ts";
 import { searchCapReached } from "../ebay/search-budget.ts";
-import { withShippingDestination } from "../ebay/shipping-destination.ts";
+import { configuredShippingZip, withShippingDestination } from "../ebay/shipping-destination.ts";
 import { withAiUsageContext } from "../ai/usage-context.ts";
 import { replayIgnoresCacheAge } from "../lib/dev-replay.ts";
 import { withProviderContext } from "../lib/provider-context.ts";
 import { withPriceResearchSignal } from "../pricing/research-budget.ts";
 import { CREDIT_CAPS, valueCard } from "../value/service.ts";
+import { withDelivery } from "../../shared/deals.ts";
 import { CONDITION_NAMES, valueConditionForFilter, type ConditionCode } from "../../shared/photo-grade.ts";
 import type { CardSearchRequest } from "../../shared/card-search.ts";
 import type { ListingReview } from "../../shared/listing-review.ts";
 import type { CardValue } from "../../shared/market-value.ts";
-import type { AuctionCard, AuctionEvent, AuctionMarket, AuctionRequest, AuctionStop } from "../../shared/auctions/types.ts";
+import type { AuctionBid, AuctionCard, AuctionEvent, AuctionMarket, AuctionRequest, AuctionStop } from "../../shared/auctions/types.ts";
 import { boundValue, copyIsPrinting } from "./printing.ts";
-import { auctionEvidence, observedBidCount, coveredDays } from "./result-evidence.ts";
+import { auctionEvidence, bidEvidence, observedBidCount, coveredDays } from "./result-evidence.ts";
 import { auctionStop } from "./stops.ts";
 import { AUCTION_FACTOR, conditionCode, likelyRange, nextBid, predictEnd } from "../../shared/auctions/predict.ts";
 import { CURRENT_METHOD, legacyItemId, type AuctionSighting, type SoldResult } from "./snapshots.ts";
 import { learnedModel } from "./learned-model.ts";
 import { predictLearned } from "../../shared/auctions/learned.ts";
 import { auctionFeatures, type RangeModel } from "../../shared/auctions/model.ts";
-import { AUCTION_PAGES, AUCTION_PAGE_SIZE, AUCTION_REVIEW_LIMIT, auctionParameters, auctionsInWindow, byTitleHint, checkOrder, type AuctionSummary } from "./search.ts";
+import { AUCTION_PAGES, AUCTION_PAGE_SIZE, AUCTION_REVIEW_LIMIT, auctionParameters, auctionsInWindow, byTitleHint, checkOrder, titleNamesCard, type AuctionSummary } from "./search.ts";
 
 // One auctions search: Browse for auctions ending in the window, the same photo checks and buyer
 // protections as Buy now on the soonest ones, and a predicted ending price from Value's recent sales.
@@ -119,6 +120,13 @@ export function auctionCard(details: ListingDetails, review: ListingReview, crit
         sellerFeedback: details.seller?.feedbackPercentage ?? null, grade,
         evidence: auctionEvidence(details, review, criteria, value, matches, code),
         predicted, range, aboveUsual: predicted !== null && next > predicted, soldValue, method, features };
+}
+
+/** What bidding changed on an auction already shown, from the search result just read. Null when it lacks the bid or the end. */
+function bidUpdate(details: ListingDetails): AuctionBid | null {
+    const currentBid = details.auctionBids?.currentBid ?? details.price;
+    if (!details.endTime || currentBid === null) return null;
+    return { id: details.id, endTime: details.endTime, currentBid, bids: details.bids ?? 0, nextBid: nextAuctionBid(details, currentBid), ...bidEvidence(details) };
 }
 
 /** The sales-history features (shared/auctions/model.ts) from the PKMNPrices sales Value read, as of today. */
@@ -226,6 +234,14 @@ function pastCeiling(details: ListingDetails, ceiling: number | null): boolean {
     return cents(nextAuctionBid(details, currentBid)) + cents(details.shipping ?? 0) > cents(ceiling);
 }
 
+/** The review as the full listing leaves it: a raw copy's grade held to its seller's own condition as in Buy now, and a
+ * delivery cost the search result didn't state no longer open. A cost nobody states is shown as "Not listed". */
+function forAuction(review: ListingReview, details: ListingDetails, criteria: Required<CardSearchRequest>, now: Date): ListingReview {
+    const terms = currentTerms(details, now.toISOString(), configuredShippingZip());
+    const delivered = terms.price === null ? review : withDelivery(review, { ...terms, total: terms.total ?? terms.price });
+    return criteria.grader === "raw" ? forListing(delivered, details) : delivered;
+}
+
 const worthChecking = (details: ListingDetails, criteria: Required<CardSearchRequest>, now: number) =>
     withinMaximum(details, criteria.maxPrice) && !inspectListingPreflight(details, criteria, now).excluded;
 
@@ -272,13 +288,17 @@ export async function findAuctions(request: AuctionRequest, searchId: string, em
             if (summaries.length < AUCTION_PAGE_SIZE) break;
         }
         const skip = new Set(request.skip);
-        const running = auctionsInWindow(items, started, request.windowHours).filter(item => !skip.has(item.itemId));
+        const inWindow = auctionsInWindow(items, started, request.windowHours), running = inWindow.filter(item => !skip.has(item.itemId));
         const eligible: ListingDetails[] = [];
         for (const item of running) {
             const details = await deps.summary(item.itemId);
             if (details && worthChecking(details, criteria, started.getTime())) eligible.push(details);
         }
-        emit({ type: "started", searchId, found: Math.min(eligible.length, AUCTION_REVIEW_LIMIT) });
+        emit({ type: "started", searchId, found: Math.min(eligible.length, AUCTION_REVIEW_LIMIT), at: deps.now().toISOString() });
+        // "Check more" read every auction's bid again, so the ones already on the page get theirs too.
+        const again = await Promise.all(inWindow.filter(item => skip.has(item.itemId)).map(item => deps.summary(item.itemId)));
+        const bids = again.flatMap(details => details ? bidUpdate(details) ?? [] : []);
+        if (bids.length) emit({ type: "bids", bids });
         const { value, stop: valueStop, absence } = await valued;
         // Photos used on two listings can't show which copy is for sale, so those never get a paid check.
         const shared = criteria.grader === "raw" ? deps.sharedGalleries() : new Set<string>();
@@ -296,6 +316,8 @@ export async function findAuctions(request: AuctionRequest, searchId: string, em
         // `done` is finished slots; `checked` is the copies whose photos really were read.
         let slots = 0, done = 0, checked = 0, shown = 0;
         const taken: string[] = [];
+        // Checks that failed or were cut short: still to do, so "Try again" takes them up again.
+        const unfinished = new Set<string>();
         const ended = (row: ListingDetails) => !(Date.parse(row.endTime ?? "") > deps.now().getTime());
         const take = () => {
             while (candidates.length && ended(candidates[0]!)) candidates.shift();
@@ -313,7 +335,8 @@ export async function findAuctions(request: AuctionRequest, searchId: string, em
         };
         progress();
         const check = async (summary: ListingDetails) => {
-            const input = { criteria, listingId: summary.id, searchId };
+            // The minimum is about what an auction ends at, not today's bid, so it is applied to the forecast below.
+            const input = { criteria: { ...criteria, minPrice: null }, listingId: summary.id, searchId };
             const ruledOut = (review: ListingReview) => review.preflightExcluded || review.identityTriage === "rejected" || review.identityStatus === "conflicting";
             // A copy counts once, whichever look was the one that read its photos.
             let counted = false;
@@ -321,7 +344,7 @@ export async function findAuctions(request: AuctionRequest, searchId: string, em
             let review = await deps.review({ ...input, mode: "initial" }, signal);
             count(review);
             // Asked again after every wait: nothing more is spent once the search stopped or the auction ended.
-            const over = (row = summary) => { signal.throwIfAborted(); return !!stopped || ended(row); };
+            const over = (row = summary) => { signal.throwIfAborted(); if (stopped) unfinished.add(summary.id); return !!stopped || ended(row); };
             if (ruledOut(review) || over()) return;
             if (criteria.grader === "raw") { review = await deps.review({ ...input, mode: "deep" }, signal); count(review); }
             if (ruledOut(review) || over()) return;
@@ -340,7 +363,8 @@ export async function findAuctions(request: AuctionRequest, searchId: string, em
             signal.throwIfAborted();
             if (listingSourceFingerprint(details) !== (review.sourceFingerprint ?? listingSourceFingerprint(summary))) return;
             if (!withinMaximum(details, criteria.maxPrice)) return;
-            if (!deps.passes(details, review, criteria, deps.now().getTime())) return;
+            review = forAuction(review, details, criteria, deps.now());
+            if (!deps.passes(details, review, input.criteria, deps.now().getTime())) return;
             const now = deps.now().getTime();
             if (!replayIgnoresCacheAge()) {
                 if (needsFreshRead(details, latest, now)) return;
@@ -375,6 +399,7 @@ export async function findAuctions(request: AuctionRequest, searchId: string, em
                     // records): no new check starts; what already passed stays. Any other failure leaves
                     // that one auction out and the rest are still checked.
                     stopped ??= auctionStop(error);
+                    unfinished.add(summary.id);
                 }
                 done++;
                 progress();
@@ -389,11 +414,16 @@ export async function findAuctions(request: AuctionRequest, searchId: string, em
             try {
                 const later = await deps.browse(auctionParameters(criteria, started, NEXT_LOOKAHEAD_HOURS, 0), signal);
                 const upcoming = auctionsInWindow(later.itemSummaries ?? [], started, NEXT_LOOKAHEAD_HOURS)
-                    .filter(item => Date.parse(item.itemEndDate!) > started.getTime() + request.windowHours * 3_600_000);
-                nextEndTime = upcoming[0]?.itemEndDate ?? null;
+                    .filter(item => Date.parse(item.itemEndDate!) > started.getTime() + request.windowHours * 3_600_000 && titleNamesCard(item.title ?? "", criteria));
+                await deps.remember(later.itemSummaries ?? []);
+                // Nobody has looked at its photos, so only an auction whose title names this very card is announced.
+                for (const item of upcoming) {
+                    const details = await deps.summary(item.itemId);
+                    if (details && worthChecking(details, criteria, started.getTime())) { nextEndTime = item.itemEndDate!; break; }
+                }
             } catch (error) { signal.throwIfAborted(); stopped = auctionStop(error) ?? "interrupted"; }
         }
-        emit({ type: "coverage", checked: taken, left: candidates.filter(row => !ended(row)).length });
+        emit({ type: "coverage", checked: taken.filter(id => !unfinished.has(id)), left: candidates.filter(row => !ended(row)).length + unfinished.size });
         emit({ type: "done", shown, checked, nextEndTime, stopped });
     })));
 }

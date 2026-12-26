@@ -65,6 +65,9 @@ export interface AuctionCard {
     evidence?: AuctionEvidence;
 }
 
+/** What bidding changes on a shown auction. */
+export type AuctionBid = Pick<AuctionCard, "id" | "endTime" | "currentBid" | "bids" | "nextBid"> & Pick<AuctionEvidence, "quoteAt" | "bidCountKnown" | "hasCurrentBid" | "nextSource">;
+
 /** Recent eBay sales of this printing, the base of every prediction on the page. */
 export interface AuctionMarket {
     label: string;
@@ -80,7 +83,10 @@ export interface AuctionMarket {
 export type AuctionStop = "ebay-limit" | "spending-limit" | "interrupted";
 
 export type AuctionEvent =
-    | { type: "started"; searchId: string; found: number }
+    /** `at` is the server's clock: the page counts down by it, so a phone with the wrong time hides no live auction. */
+    | { type: "started"; searchId: string; found: number; at: string }
+    /** Newer bids for auctions already on the page, from the search "Check more" just ran. */
+    | { type: "bids"; bids: AuctionBid[] }
     | { type: "market"; market: AuctionMarket | null }
     | { type: "checking"; total: number; done: number }
     | { type: "auction"; auction: AuctionCard }

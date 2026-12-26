@@ -24,22 +24,23 @@ export interface AuctionResultsProps {
 
 const days = (count: number) => `${count} ${count === 1 ? "day" : "days"}`;
 
-function useAuctionClock(auctions: AuctionCard[]) {
+/** The time now by the server's clock, looked at again whenever an auction or a bid reading runs out. */
+function useAuctionClock(auctions: AuctionCard[], offset: number) {
     const [tick, setTick] = useState(Date.now);
     useEffect(() => {
-        const now = Date.now();
+        const now = Date.now() + offset;
         const deadlines = auctions.flatMap(a => [Date.parse(a.endTime), Date.parse(a.evidence?.quoteAt ?? "") + 300_001]);
         const next = Math.min(now + 15_000, ...deadlines.filter(time => time > now));
         const update = () => setTick(Date.now());
         const timer = setTimeout(update, next - now);
         document.addEventListener("visibilitychange", update);
         return () => { clearTimeout(timer); document.removeEventListener("visibilitychange", update); };
-    }, [auctions, tick]);
-    return Date.now();
+    }, [auctions, offset, tick]);
+    return Date.now() + offset;
 }
 
 export function AuctionResults({ state, cardLabel, onWindowChange, onRetry, onCheckMore, onBuyNow, renderActions = auction => <DefaultActions auction={auction} /> }: AuctionResultsProps) {
-    const now = useAuctionClock(state.auctions);
+    const now = useAuctionClock(state.auctions, state.clockOffset ?? 0);
     const hours = state.request?.windowHours ?? 10;
     const view = auctionView(state, now);
     const working = view === "working";

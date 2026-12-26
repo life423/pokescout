@@ -47,6 +47,13 @@ export function checkOrder<T>(rows: readonly T[], rank: (row: T) => number): T[]
 
 const FOREIGN = /\b(?:japanese|japan|jpn|korean|chinese|german|french|italian|spanish|portuguese)\b/i;
 
+/** The title names the card in English and, when the search has one, its number. */
+export function titleNamesCard(title: string, request: Required<CardSearchRequest>): boolean {
+    const number = request.number.split("/")[0]!.trim().replace(/^0+(?=\d)/, "").replace(/[^a-z0-9]/gi, "");
+    return title.toLowerCase().includes(request.name.trim().toLowerCase()) && !FOREIGN.test(title) &&
+        (!number || new RegExp(`(?<![a-z0-9])0*${number}(?![a-z0-9])`, "i").test(title));
+}
+
 /** Title hints only decide which auctions get the photo check first (as in Find): titles naming
  * the card in English go ahead of the rest, soonest first within each group. Nothing is thrown out. */
 export function byTitleHint<T extends { title: string }>(rows: readonly T[], request: Required<CardSearchRequest>): T[] {
