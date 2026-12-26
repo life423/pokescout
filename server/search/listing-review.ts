@@ -1135,11 +1135,24 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 if (photographed && target.set && target.number && (target.finish === "any" || same("finish", photographed, target.finish))) return undefined;
                 return completePrinting(name, number);
             };
+            /** The first look reads one small photo. A number it read that no card of this name has, on the wanted card's own total, is a
+             * misreading unless the seller names it too: Alakazam 1/110 read as 3/110, which is Charizard. The full check then reads it again. */
+            const withoutMisreadNumber = async (reading: Extraction): Promise<Extraction> => {
+                const name = independentValue(reading, "name"), number = independentValue(reading, "number"), read = normalizeCardNumber(number), wanted = normalizeCardNumber(criteria.number);
+                if (graded || receiptOnly || !name || !number || !read?.total || read.total !== wanted?.total || !conflicts("number", number, criteria.number) || !same("name", name, criteria.name) ||
+                    numberInTitle(details.title).some(stated => !conflicts("number", stated, number)) || sellerReadings(details, criteria).some(item => item.field === "number" && !conflicts("number", item.value, number))) return reading;
+                const [card, other] = await Promise.all([completePrinting(name, criteria.number), completePrinting(name, number)]).catch(() => { signal?.throwIfAborted(); return []; });
+                if (!card || other || criteria.set && !same("set", card.set, criteria.set)) return reading;
+                console.info("first-look-number-misread", { searchId, listingId, read: number, wanted: criteria.number });
+                return { ...reading, observations: reading.observations.filter(item => item.field !== "number" || item.source !== "photo"),
+                    unreadableFields: [...new Set([...reading.unreadableFields ?? [], "number" as const])] };
+            };
             /** A holo read as a reverse holo, or the other way round, is ruled out. Before that, a separate look decides where its foil
-             * is, unless the seller names the same finish as the reading or the card is sold in only one of them. */
-            const settleFoil = async (reading: Extraction, photos: ListingReview["photos"]): Promise<Extraction> => {
+             * is, unless the seller names the same finish as the reading or the card is sold in only one of them. When that look can't tell
+             * either, a first look leaves the finish open for the full check. */
+            const settleFoil = async (reading: Extraction, photos: ListingReview["photos"], firstLook = false): Promise<Extraction> => {
                 const read = normalizeObservedFinish(independentValue(reading, "finish")), wanted = criteria.finish, number = independentValue(reading, "number");
-                if (graded || receiptOnly || replaySavedAiOnly() || !isFoilFinish(wanted) || !isFoilFinish(read) || read === wanted || !criteria.number || !number || !same("number", number, criteria.number) ||
+                if (graded || receiptOnly || replaySavedAiOnly() || !isFoilFinish(wanted) || !isFoilFinish(read) || read === wanted || !criteria.number || (number ? !same("number", number, criteria.number) : !firstLook) ||
                     [...reading.observations, ...titleReadings(details.title)].some(item => item.field === "finish" && item.source !== "photo" && same("finish", item.value, read))) return reading;
                 const url = photos.find(photo => reading.observations.some(item => item.field === "finish" && item.source === "photo" && item.photoIndex === photo.index))?.url;
                 let cataloged = false;
@@ -1148,7 +1161,13 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                     // Rayquaza ex 97/97 has foil in its artwork and its border, and no reverse holo was printed. No look is needed then. Only
                     // these forms count, because the catalog lacks the reverse holos of some ordinary cards, such as those of Holon Phantoms.
                     cataloged = Boolean(card && same("set", criteria.set, card.set) && ONE_FOIL.test(`${card.name} ${card.number}`) && card.finishes.includes(wanted) && !card.finishes.includes(read));
-                    if (!cataloged && (!url || !soldInBothFoils(card) || await dependencies.foil(url, signal) !== wanted)) return reading;
+                    if (!cataloged && (!url || !soldInBothFoils(card))) return reading;
+                    const seen = cataloged ? wanted : await dependencies.foil(url!, signal);
+                    if (seen === null && firstLook) {
+                        console.info("foil-area-open", { searchId, listingId, read, wanted });
+                        return { ...reading, observations: reading.observations.filter(item => item.field !== "finish" || item.source !== "photo"), unreadableFields: [...new Set([...reading.unreadableFields ?? [], "finish" as const])] };
+                    }
+                    if (seen !== wanted) return reading;
                 } catch (error) {
                     signal?.throwIfAborted();
                     const spending = aiSpendingFailure(error);
@@ -1833,7 +1852,9 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 const again = await askAgain(identityRequest, identityPhotoInput, readFirstLook);
                 reading = again ?? recoverIdentityEvidence(output, details, images.length); valid = Boolean(again);
             }
-            reading = await settleFoil(readerLogoRead(reading, criteria), identityPhotos);
+            reading = readerLogoRead(reading, criteria);
+            if (!reusedReading) reading = await withoutMisreadNumber(reading);
+            reading = await settleFoil(reading, identityPhotos, !reusedReading);
             const firstLook = identityAnalysis === "full-photo-assessment" ? reading : withEditionUnsettled(withLogoUnsettled(reading, criteria), criteria, details.title);
             const identity = await reconcile(firstLook, identityPhotos);
             const rejected = photographicConflict(identity, firstLook);
