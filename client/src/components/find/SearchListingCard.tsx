@@ -521,7 +521,7 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
         {assessment && !explained && !(expanded && assessment.condition) && <p className={styles.caption}>{processingFailed || report?.conditionStatus === "failed"
             ? `Assessment unavailable — processing failed. ${assessment.summary}`
             : assessment.condition === null ? `Assessment unavailable. ${assessment.summary}`
-            : assessment.summary?.split(/(?<=[.!?])\s+/)[0]}</p>}
+            : conditionSummary(assessment).split(/(?<=[.!?])\s+/)[0]}</p>}
         {showBest && pickReason && !explained && !expanded && <p className={styles.pickReason}><strong>Why this pick</strong>{pickReason}</p>}
         {!expanded && sellerLine}
         {slab && <div className={styles.sellerChecks}>
