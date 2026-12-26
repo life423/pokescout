@@ -210,6 +210,40 @@ test("a failed hand-back is reported once, never retried, and its money stays co
     assert.equal(shared.usd("2026-12-26"), 0.75);
 });
 
+test("a failed shared hand-back keeps the shared total at what was granted", async () => {
+    const reports: Record<string, unknown>[] = [];
+    // The scoring run's own budget grants exactly what is asked; the shared side rounds up to 25 cents but can't take the rest back.
+    const own = { allocate: (async (_day, need) => ({ allocated: Math.max(need, 0), granted: Math.max(need, 0) })) as Allocate, release: (async () => {}) as Release };
+    const shared = { allocate: (async (_day, need) => need > 0 ? { allocated: 0.25 * UNITS, granted: 0.25 * UNITS } : { allocated: 0, granted: 0 }) as Allocate,
+        release: (async () => { throw Error("connection reset"); }) as Release };
+    const result = await bothBudgets(own, shared, (_m, detail) => reports.push(detail)).allocate("2026-12-26", 0.1 * UNITS, 30 * UNITS);
+    assert.deepEqual(result, { allocated: 0.25 * UNITS, granted: 0.1 * UNITS });
+    assert.equal(reports.length, 1);
+    assert.equal(reports[0]!.budget, "shared");
+    assert.ok(Math.abs((reports[0]!.usd as number) - 0.15) < 1e-12);
+});
+
+test("a request changed while its hold is being saved goes out as it was held", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const held: unknown[] = [], sent: unknown[] = [];
+    const guard = {
+        async reserve(request: unknown) { held.push(structuredClone(request)); await gate; return { searchId: randomUUID(), attemptId: "a", model: "gpt-6.2-sol" }; },
+        async settle() { return null; },
+    } as unknown as Parameters<typeof createScriptRun>[0]["guard"];
+    const run = createScriptRun({ guard, apiKey: "test-key", request: (async (_url: string, init: RequestInit) => {
+        sent.push(JSON.parse(String(init.body))); return Response.json(receipt);
+    }) as typeof fetch });
+    const request: Record<string, unknown> = { ...body };
+    const done = run.respond(request);
+    request.max_output_tokens = 100_000;
+    request.input = "A much longer request with photos added after the hold.";
+    release();
+    await done;
+    assert.deepEqual(sent, [body]);
+    assert.deepEqual(held, [body]);
+});
+
 test("parallel scoring-run grants from both budgets add up exactly on each side", async () => {
     const own = ownBudget(ownFile()), shared = sharedRow();
     const both = bothBudgets(own, shared);
@@ -236,7 +270,8 @@ test("every script that calls OpenAI imports the spending guard", () => {
     // Comments can't satisfy the check; any mention of OpenAI's API host counts, however the address is built.
     const code = (file: string) => fs.readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`])\/\/.*$/gm, "$1");
     const guarded = /\bimport\b[^;]*\b(createScriptRun|aiSpending|reserveBatchItem|createAiSpendingGuard)\b[^;]*from\s*["'][^"']*\/server\/ai\/(spending|script-spending|text)\.ts["']/;
-    const callers = scripts.filter(file => /api\.openai\.com/.test(code(file)));
+    // Also calls through OpenAI's own library, however the client is named.
+    const callers = scripts.filter(file => /api\.openai\.com|from\s*["']openai["']|require\(\s*["']openai["']\s*\)|\.responses\.create\(|\.chat\.completions\.create\(|\.batches\.create\(/.test(code(file)));
     assert.ok(callers.some(file => file.endsWith("overnight-grade.ts")), "the scan must see overnight-grade.ts, whose address is built from a template");
     assert.deepEqual(callers.filter(file => !guarded.test(code(file))).map(file => path.relative(root, file)), []);
 });

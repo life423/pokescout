@@ -22,13 +22,15 @@ export function createScriptRun({ guard = aiSpending, runId = randomUUID(), requ
         async respond<T = any>(body: Record<string, unknown>,
             { signal, countedInputTokens }: { signal?: AbortSignal; countedInputTokens?: number | null } = {}): Promise<T> {
             if (!apiKey) throw new Error("OPENAI_API_KEY is not set, so no paid request was sent.");
-            const reservation: AiReservation = await guard.reserve(body, { searchId: runId }, undefined, signal, countedInputTokens);
+            // Freeze the request first: the hold and the send both use this copy, so a later change can't go out under the old hold.
+            const wire = JSON.stringify(body);
+            const reservation: AiReservation = await guard.reserve(JSON.parse(wire), { searchId: runId }, undefined, signal, countedInputTokens);
             let result: T;
             try {
                 const response = await request(RESPONSES_URL, {
                     method: "POST", redirect: "error", signal,
                     headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` },
-                    body: JSON.stringify(body),
+                    body: wire,
                 });
                 if (!response.ok) throw new Error(`OpenAI returned HTTP ${response.status}: ${(await response.text().catch(() => "")).slice(0, 300)}`);
                 result = await response.json() as T;
@@ -48,12 +50,14 @@ export function createScriptRun({ guard = aiSpending, runId = randomUUID(), requ
  * is never retried (the write may have landed): that money stays counted as spent and is reported. */
 export function bothBudgets(first: { allocate: Allocate; release: Release }, second: { allocate: Allocate; release: Release },
     report: (message: string, detail: Record<string, unknown>) => void = (message, detail) => console.error(message, detail)) {
+    /** True when the money is back, false when it stays counted. */
     const handBack = async (side: "own" | "shared", release: Release, day: string, amount: number) => {
-        if (amount <= 0) return;
-        try { await release(day, amount); }
+        if (amount <= 0) return true;
+        try { await release(day, amount); return true; }
         catch (error) {
             report("A test-budget hand-back failed; that money stays counted as spent though no call used it.",
                 { budget: side, day, usd: amount / 1e9, error: error instanceof Error ? error.message : String(error) });
+            return false;
         }
     };
     const allocate: Allocate = async (day, need, limit) => {
@@ -73,8 +77,9 @@ export function bothBudgets(first: { allocate: Allocate; release: Release }, sec
         // Each side may round its grant up differently, or refuse: spend only what both granted and return the rest.
         const granted = Math.min(a.granted, b.granted);
         await handBack("own", first.release, day, a.granted - granted);
-        await handBack("shared", second.release, day, b.granted - granted);
-        return { allocated: b.allocated - (b.granted - granted), granted };
+        const returned = await handBack("shared", second.release, day, b.granted - granted);
+        // A failed hand-back leaves the shared total at what was granted.
+        return { allocated: returned ? b.allocated - (b.granted - granted) : b.allocated, granted };
     };
     const release: Release = async (day, amount) => {
         const [a, b] = await Promise.allSettled([first.release(day, amount), second.release(day, amount)]);
