@@ -688,22 +688,31 @@ test("grading stops once cheaper graded copies already match the best a dearer o
     const asked = regraded(f, f.rows.map(() => ["lightly-played", 6]), criteria);
     const outcome = await runDealWorkflow(f.data, criteria, f.services, f.events, new AbortController().signal, { workers: 1 });
     assert.equal(outcome.status, "complete");
-    assert.deepEqual(asked, f.rows.slice(0, 5).map(row => row.id), "five to show, and one of them settles every dearer copy");
+    assert.deepEqual(asked, f.rows.slice(0, asked.length).map(row => row.id), "the cheapest first");
+    // The fifth costs $112. A dearer copy could be near mint and worth half as much again, and no more.
+    const last = f.rows[asked.length - 1]!.total!;
+    assert.ok(last > 112 * 1.3 && last < 112 * 1.6, `stopped after $${last}`);
     assert.deepEqual([...outcome.evaluation!.evaluatedListingIds].sort(), [...asked].sort(), "only graded copies are compared");
-    assert.ok(f.calls.filter(call => call.stage === "deep").length <= 8, "the others get no full check");
+    assert.ok(f.calls.filter(call => call.stage === "deep").length <= asked.length + 3, "the others get no full check");
 });
 
 test("a clean copy is graded however many cheap worn ones there are", async () => {
     const f = harness(Array.from({ length: 60 }, () => card())), criteria = exact(card());
-    f.rows.forEach((row, i) => { row.price = row.total = 50 + i; });
-    for (const [i, total] of [[50, 225], [51, 240], [52, 260], [53, 300]] as const) { f.rows[i]!.title += " NM"; f.rows[i]!.price = f.rows[i]!.total = total; }
+    f.rows.forEach((row, i) => { row.price = row.total = 50 + 2 * i; });
+    for (const [i, total] of [[50, 225], [51, 340], [52, 360], [53, 400]] as const) { f.rows[i]!.title += " NM"; f.rows[i]!.price = f.rows[i]!.total = total; }
     const asked = regraded(f, f.rows.map((_, i) => i >= 50 && i < 54 ? ["near-mint", 8] : ["moderately-played", 4]), criteria);
+    // The full checks saw the wear on the others, so they can't be worth more than a lightly played copy.
+    const review = f.services.review;
+    f.services.review = async (...args) => {
+        const value = await review(...args), i = f.rows.findIndex(row => row.id === args[0].id);
+        return args[2] === "deep" && !(i >= 50 && i < 54) ? { ...value, conditionAssessment: { ...value.conditionAssessment!, condition: "moderately-played", grade: 4, cgcGrade: 4.5 } } : value;
+    };
     const outcome = await runDealWorkflow(f.data, criteria, f.services, f.events, new AbortController().signal, { workers: 1 });
     const clean = f.rows.slice(50, 54).map(row => row.id);
-    assert.deepEqual(clean.filter(id => asked.includes(id)), clean.slice(0, 1), "the cheapest clean copy settles the dearer ones");
+    assert.deepEqual(clean.filter(id => asked.includes(id)), clean.slice(0, 1), "one that costs less and is as clean settles the dearer ones");
     assert.ok(outcome.evaluation!.evaluatedListingIds.includes(clean[0]!));
     assert.ok(asked.includes(f.rows[0]!.id), "the cheapest copy is graded too");
-    assert.ok(asked.length < 20, `${asked.length} grades`);
+    assert.ok(asked.length < 25, `${asked.length} grades`);
 });
 
 test("a search with its best copy fills up the picks without checking the whole list first", async () => {
@@ -721,26 +730,24 @@ test("a search with its best copy fills up the picks without checking the whole 
     assert.ok(deep < 60, `${deep} full checks`);
 });
 
-test("a Near Mint search grades the copies sold as near mint, then stops when the others keep missing", async () => {
+test("a Near Mint search grades the copies sold as near mint, then the plain ones that cost less", async () => {
     const f = harness(Array.from({ length: 80 }, () => card())), criteria = { ...exact(card()), condition: "near-mint" as const };
     // Forty plain cheap copies, ten sold as worn, then thirty dearer ones sold as near mint.
     f.rows.forEach((row, i) => { row.price = row.total = 10 + i; row.title += i >= 50 ? " NM" : i >= 40 ? " MP" : ""; });
     const asked = regraded(f, f.rows.map((_, i) => i >= 50 ? ["near-mint", 8] : ["moderately-played", 4]), criteria);
     const outcome = await runDealWorkflow(f.data, criteria, f.services, f.events, new AbortController().signal, { workers: 1 });
-    assert.deepEqual(asked, [...f.rows.slice(50, 55), ...f.rows.slice(0, 12)].map(row => row.id));
+    assert.deepEqual(asked, [...f.rows.slice(50, 55), ...f.rows.slice(0, 40)].map(row => row.id), "never the ones sold as worn, nor a dearer near mint one");
     assert.deepEqual([...outcome.evaluation!.evaluatedListingIds].sort(), f.rows.slice(50, 55).map(row => row.id).sort());
 });
 
-test("copies sold as worse than the search asks for are graded only when too few others fit, and never one with named damage", async () => {
-    for (const enough of [true, false]) {
-        const f = harness(Array.from({ length: 12 }, () => card())), criteria = { ...exact(card()), condition: "lightly-played-or-better" as const };
-        f.rows.forEach((row, i) => { row.price = row.total = 100 + i; if (i < 6) row.title += " creased"; });
-        f.rows[0]!.title = "Card with tape on back";
-        const asked = regraded(f, f.rows.map((_, i) => enough || i < 6 ? ["near-mint", 8] : ["moderately-played", 4]), criteria);
-        await runDealWorkflow(f.data, criteria, f.services, f.events, new AbortController().signal);
-        assert.ok(!asked.includes(f.rows[0]!.id));
-        assert.equal(asked.some(id => f.rows.slice(1, 6).some(row => row.id === id)), !enough);
-    }
+test("a copy sold as creased or with named damage is never graded in a search that can't show it", async () => {
+    const f = harness(Array.from({ length: 12 }, () => card())), criteria = { ...exact(card()), condition: "lightly-played-or-better" as const };
+    f.rows.forEach((row, i) => { row.price = row.total = 100 + i; if (i < 6) row.title += " creased"; });
+    f.rows[0]!.title = "Card with tape on back";
+    const asked = regraded(f, f.rows.map(() => ["near-mint", 8]), criteria);
+    await runDealWorkflow(f.data, criteria, f.services, f.events, new AbortController().signal);
+    assert.deepEqual(asked.filter(id => f.rows.slice(0, 6).some(row => row.id === id)), []);
+    assert.ok(asked.length >= 5);
 });
 
 test("a search that spends its money on grades still compares the copies it graded", async () => {
@@ -803,7 +810,7 @@ test("a search keeps the order its strong grades ran in and what was known at ea
         assert.ok(step.ready <= step.start! && step.start! <= step.end!);
         assert.equal(step.cents, 2000 + 1000 * i);
         assert.equal(step.claimed, i === 1, "read before the strong grade replaced the first");
-        assert.equal(typeof step.dry, "number");
+        assert.ok(step.most! >= step.likely! && step.likely! > 0);
         if (i < 4) assert.equal(step.level, [1, 3, undefined, 0][i], `copy ${i}`);
     }
     for (const [, step] of steps) if (step.start === undefined) assert.equal(step.level, undefined);
@@ -830,7 +837,7 @@ test("a search keeps why each copy was left alone and how its delivery lookup we
     };
     const steps = new Map<string, GradeStep>(), kept = await play(steps);
     assert.deepEqual(await play(), kept);
-    const left = kept.ids.slice(10).map(id => steps.get(id)!.skip);
+    const left = kept.ids.filter(id => !kept.asked.includes(id) && !kept.lookups.includes(id)).slice(5).map(id => steps.get(id)!.skip);
     assert.deepEqual([...new Set(left.map(skip => skip?.why))], ["beaten"]);
     assert.ok(left.some(skip => skip!.stage === "look"));
     for (const id of kept.asked) assert.equal(steps.get(id)!.skip, undefined);
@@ -941,11 +948,11 @@ test("a full assessment outside the requested condition is excluded while the ot
     assert.deepEqual(outcome.evaluation!.evaluatedListingIds, [f.rows[1]!.id]);
 });
 
-test("a copy with one photo is checked only to fill up the picks, and then stays in the comparison", async () => {
+test("a copy with one photo is checked only while a heavily played one could be a pick, and then stays in the comparison", async () => {
     for (const others of [2, 8]) {
         const f = harness(Array.from({ length: others + 1 }, () => card())), review = f.services.review, one = f.rows[0]!;
         // The cheapest copy, and its title promises near mint. One photo can't prove that.
-        one.images = [one.image!]; one.title += " NM";
+        one.images = [one.image!]; one.title += " NM"; one.price = one.total = 80;
         f.rows.forEach((row, i) => { if (i) row.images = [row.image!, row.image! + "?back"]; });
         f.services.review = async (...args) => {
             const value = await review(...args);
@@ -1683,16 +1690,16 @@ test("a copy sold as near mint gets its delivery cost and a strong grade, whatev
     };
     const asked = regraded(f, f.rows.map((_, i) => i >= 38 ? ["near-mint", 8] : ["lightly-played", 5]), criteria);
     const outcome = await runDealWorkflow(f.data, criteria, f.services, f.events, new AbortController().signal);
-    assert.deepEqual([...lookups].sort(), f.rows.slice(38).map(row => row.id).sort(), "the plain ones had missed often enough");
+    assert.ok(f.rows.slice(38).every(row => lookups.includes(row.id)));
     assert.ok(asked.includes(last.id));
-    assert.equal(asked.length, 14, "both near mint ones, and the plain ones until twelve in a row missed");
+    assert.equal(asked.length, 40, "too few near mint ones to leave a plain one out");
     assert.deepEqual([...outcome.evaluation!.evaluatedListingIds].sort(), f.rows.slice(38).map(row => row.id).sort());
 });
 
 test("copies with no delivery cost are checked last, and only those that could still change the picks", async () => {
     const f = harness(Array.from({ length: 60 }, () => card())), criteria = exact(card());
-    f.rows.forEach((row, i) => { row.price = row.total = 100 + 3 * i; });
-    // One costs less than every other copy, the rest cost more than the cheapest graded one.
+    f.rows.forEach((row, i) => { row.price = row.total = 100 + 3 * i + (i >= 30 ? 90 : 0); });
+    // One costs less than every other copy, the rest cost more than a near mint one could be worth beside the graded ones.
     const cheap = f.rows[0]!, dear = f.rows.slice(30);
     undelivered(f, 5, [cheap, ...dear]);
     const asked = regraded(f, f.rows.map(() => ["lightly-played", 6]), criteria), review = f.services.review;
@@ -1711,7 +1718,7 @@ test("delivery lookups stop once the copies already looked up settle the rest", 
     const lookups = undelivered(f);
     const asked = regraded(f, f.rows.map(() => ["lightly-played", 6]), criteria);
     const outcome = await runDealWorkflow(f.data, criteria, f.services, f.events, new AbortController().signal);
-    assert.deepEqual([...lookups].sort(), f.rows.slice(0, 8).map(row => row.id).sort(), "two groups of four show five picks");
+    assert.deepEqual([...lookups].sort(), f.rows.slice(0, 10).map(row => row.id).sort(), "the cheapest, until a near mint one couldn't reach the fifth place");
     assert.ok(f.rows.slice(0, 5).every(row => asked.includes(row.id)));
     assert.equal(outcome.evaluation!.recommendations.length > 0, true);
 });
@@ -1843,7 +1850,7 @@ test("a photo check refused for money doesn't stop the copies already checked fr
 
 test("a copy that cheaper graded copies have settled spends no lookup", async () => {
     const f = harness(Array.from({ length: 21 }, () => card()));
-    f.rows.forEach((row, i) => { row.price = row.total = 100 + i; });
+    f.rows.forEach((row, i) => { row.price = row.total = i === 20 ? 200 : 100 + i; });
     const lookups = undelivered(f, 5, f.rows.slice(-1));
     regraded(f, f.rows.map(() => ["lightly-played", 6]), exact(card()));
     await runDealWorkflow(f.data, exact(card()), f.services, f.events, new AbortController().signal);

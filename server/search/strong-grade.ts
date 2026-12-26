@@ -77,7 +77,7 @@ export function sellerSaysOutside(title: string, label: string | null | undefine
 export function sellerRulesOut(title: string, label: string | null | undefined, criteria: Pick<CardSearchRequest, "condition">): boolean {
     if (sellerNamesDamage([title])) return true;
     // The photos show the crease and it counts as damage, or they don't and the copy is only kept at a grade of 4 or less.
-    if (sellerDisclosesCardCrease([title]) && ["mint", "near-mint", "mint-or-near-mint"].includes(criteria.condition ?? "any")) return true;
+    if (sellerDisclosesCardCrease([title]) && !["moderately-played", "heavily-played", "damaged"].some(condition => matchesRawCondition(criteria.condition, { condition, grade: 4 }))) return true;
     const ceiling = sellerCeiling(title, label), worse = ["near-mint", "lightly-played", "moderately-played", "heavily-played", "damaged"];
     return ceiling !== null && !worse.slice(worse.indexOf(ceiling)).some(condition => matchesRawCondition(criteria.condition, { condition, grade: condition === "near-mint" ? 8 : 4 }));
 }

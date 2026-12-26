@@ -38,7 +38,7 @@ test("each copy's row keeps its strong grade, skip, lookup and comparisons, in m
     let rows: Observation[] = [];
     const audit = createSearchAudit(async () => totals, project => { rows = project(); });
     const base = run("graded", "complete"), at = base.startedAt, seller = { username: "a-seller", feedbackScore: 10, feedbackPercent: 100 };
-    const step = { ready: at + 1000.4, start: at + 2000, end: at + 9000, cents: 4400, best: 3 as const, claimed: true, held: false, lastResort: false, first: 6, dry: 2, level: 3 as const };
+    const step = { ready: at + 1000.4, start: at + 2000, end: at + 9000, cents: 4400, best: 3 as const, claimed: true, most: 0.96, likely: 0.61, first: 6, level: 3 as const };
     await audit({ ...base, data: { verified: [], candidates: ["1", "2", "3"].map(id => ({ id, seller })) } as any,
         metrics: { gradeSteps: new Map([["1", step], ["2", { ready: at - 5000, cents: 900, level: null }],
             ["3", { cents: 700, skip: { at: at + 3000, stage: "delivery", why: "beaten" }, delivery: { ready: at + 100, start: at + 200, end: at + 300, result: "quoted" } }]]) } });

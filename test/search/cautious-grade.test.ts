@@ -86,7 +86,7 @@ test("the cautious condition survives being saved, and the seller's words can st
     assert.equal(await ask(result, assert.fail, true), result, "looking at every photo again buys nothing");
 });
 
-test("a hidden copy is graded in the order of a played one", () => {
+test("wear hidden by a holder holds a copy to played, and a line nobody could name holds it to nothing", () => {
     const best = (assessment: ConditionAssessment) => prospect({ title: "Pikachu 58/102 Base Set", condition: "" }, 2000, criteria, review(assessment)).best;
-    assert.deepEqual([holder, line, seen(null, { surface: ["major", "Heavy scratches and a line."] })].map(best), [1, 2, 1]);
+    assert.deepEqual([holder, line, seen(null, { surface: ["major", "Heavy scratches and a line."] })].map(best), [1, 3, 3]);
 });

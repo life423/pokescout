@@ -10,7 +10,7 @@ import { plainText } from "../../shared/text.ts";
 import { claimsFirstEdition, foreignLanguageTitle, numberInTitle, titleNumberConflict } from "./listing-title.ts";
 import { titleNamesOtherCard } from "./title-screen.ts";
 import { DELIVERY_LOOKUP_CAP, LEADER_LOOKUPS } from "../ebay/search-budget.ts";
-import { byProspect, couldLead, expected, missed, onlyOneCondition, PICKS_WANTED, priceForGrade, prospect, rival, settled, whySettled, type GradeStep, type Prospect, type Rival } from "./grade-need.ts";
+import { byProspect, couldLead, expected, onlyOneCondition, PICKS_WANTED, priceForWorth, prospect, rival, settled, whySettled, type GradeStep, type Prospect, type Rival } from "./grade-need.ts";
 import { recommendable } from "./listing-condition.ts";
 import { beforeGrade, confirmedCard, sellerNamesDamage, STRONG_GRADE_WORKERS } from "./strong-grade.ts";
 
@@ -261,7 +261,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
     };
     // The stronger AI's grades, and the confirmed copies still without one. A copy is graded only while its grade could change the picks.
     const rivals = new Map<string, Rival>(), ungraded = new Map<string, SearchListing>(), grading = new Set<string>(), gradeTried = new Set<string>();
-    let dry = 0, gradesLimited = false;
+    let gradesLimited = false;
     // Asked for again and again while a search is scheduled, so each answer is kept until its price, check or search changes.
     const outlooks = new Map<string, { review: ListingReview | undefined; total: number | null; criteria: CardSearchRequest; copy: Prospect }>();
     const outlook = (listing: SearchListing): Prospect => {
@@ -286,13 +286,13 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
     /** Keeps why a copy is left alone, from when that reason first held. */
     const noteSkip = (listing: SearchListing, stage: NonNullable<GradeStep["skip"]>["stage"]) => {
         if (!options.gradeSteps || !gradesCopies()) return;
-        const why = whySettled(outlook(listing), rivals.values(), dry), known = options.gradeSteps.get(listing.id)?.skip;
+        const why = whySettled(outlook(listing), rivals.values()), known = options.gradeSteps.get(listing.id)?.skip;
         if (why !== (known?.why ?? null) || why && known!.stage !== stage) noteStep(listing, { skip: why ? { at: performance.now(), stage, why } : undefined });
     };
     /** What the choice of the next copy to grade goes by, before the strong grade replaces it. */
     const beforeGrading = (listing: SearchListing): Partial<GradeStep> => {
-        const { cents, best, claimed, promising, held, lastResort } = outlook(listing);
-        return { cents, best, claimed, promising, held, lastResort, first: reviews[listing.id]?.result?.conditionAssessment?.grade ?? null };
+        const { cents, best, claimed, promising, most, likely } = outlook(listing);
+        return { cents, best, claimed, promising, most, likely, first: reviews[listing.id]?.result?.conditionAssessment?.grade ?? null };
     };
     const record = (listing: SearchListing) => {
         rivals.delete(listing.id); ungraded.delete(listing.id);
@@ -312,7 +312,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
     const showBest = () => {
         if (!given.preview || graded || evaluation || !rivals.size && !shownBest) return;
         const rows = all.filter(row => rivals.has(row.id) && (rivals.get(row.id)!.level ?? 0) > 0 && !failedListings.has(row.id) && reviews[row.id]?.offerChecked !== false);
-        const value = (row: SearchListing) => priceForGrade(rivals.get(row.id)!.cents, reviews[row.id]!.result!.conditionAssessment!.grade!);
+        const value = (row: SearchListing) => priceForWorth(rivals.get(row.id)!);
         const best = rankOffers({ ...data, verified: [], candidates: rows }, reviews, criteria, false).provisional
             .filter(row => reviews[row.id]!.result!.conditionAssessment?.grade && supportedReview(reviews[row.id]!.result!, criteria, true))
             .sort((a, b) => value(a) - value(b) || byLowestCost(a, b))[0];
@@ -324,43 +324,36 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
             evaluatedListingIds: [best.id], excludedListingIds: [], evidence: [{ listingId: best.id, key }], marketComparisons: [], notice: "" } : null);
     };
     /** Nothing this copy could turn out to be would change the picks. */
-    const irrelevant = (listing: SearchListing) => gradesCopies() && settled(outlook(listing), rivals.values(), dry);
+    const irrelevant = (listing: SearchListing) => gradesCopies() && settled(outlook(listing), rivals.values());
     const waitingGrades = () => [...ungraded.values()].filter(row => !grading.has(row.id) && !irrelevant(row));
-    const inGrading = () => [...grading].flatMap(id => ungraded.has(id) ? expected(outlook(ungraded.get(id)!), 0.5) : []);
+    const inGrading = () => [...grading].flatMap(id => ungraded.has(id) ? expected(outlook(ungraded.get(id)!), 0.5, criteria) : []);
     /** The next copy to grade. While grades under way may well make a copy irrelevant, it waits for them. `checking` are full
      * checks under way: a few better prospects among them are worth waiting for too, and copies that would only fill up the picks wait for them all. */
     const nextGrade = (checking?: Iterable<SearchListing>): SearchListing | undefined => {
         if (!gradesCopies() || gradesLimited || grading.size >= STRONG_GRADE_WORKERS) return undefined;
         const known = [...rivals.values(), ...inGrading()], open = [...checking ?? []];
-        // Every grade under way may turn out to be one more miss, so a dry streak doesn't overshoot.
-        const maybeDry = dry + [...grading].filter(id => ungraded.has(id) && missed(outlook(ungraded.get(id)!), { cents: 0, level: null, weight: 0 })).length;
-        const next = waitingGrades().sort(byPromise).find(row => !(grading.size && outlook(row).lastResort) && !settled(outlook(row), known, maybeDry, !checking));
+        const next = waitingGrades().sort(byPromise).find(row => !settled(outlook(row), known, !checking || onlyOneCondition(criteria)));
         return next && open.filter(row => byPromise(row, next) < 0).length < STRONG_GRADE_WORKERS / 2 ? next : undefined;
     };
     /** Checks wait while the copies ahead of them will probably settle the matter. Each kind of work waits only
      * for work further along, so a held check always has something to wait for. */
     const worthWaiting = (ahead: Iterable<SearchListing> = []) => {
         if (!gradesCopies() || gradesLimited) return () => false;
-        const known = [...rivals.values(), ...inGrading(), ...waitingGrades().map(row => expected(outlook(row), 0.5)),
-            ...[...ahead].map(row => expected(outlook(row), 0.25))];
-        return (listing: SearchListing) => !irrelevant(listing) && settled(outlook(listing), known, dry);
+        const known = [...rivals.values(), ...inGrading(), ...waitingGrades().map(row => expected(outlook(row), 0.5, criteria)),
+            ...[...ahead].map(row => expected(outlook(row), 0.25, criteria))];
+        return (listing: SearchListing) => !irrelevant(listing) && settled(outlook(listing), known);
     };
     const gradeCopy = async (row: SearchListing, completed: () => number) => {
         grading.add(row.id); gradeTried.add(row.id);
-        noteStep(row, { ...beforeGrading(row), start: performance.now(), end: undefined, level: undefined, skip: undefined, dry });
+        noteStep(row, { ...beforeGrading(row), start: performance.now(), end: undefined, level: undefined, skip: undefined });
         try {
             events.started(row.id);
             const review = await services.regrade!(row, signal);
             signal.throwIfAborted();
             if (!review) return;
-            const copy = outlook(row);
             reviews[row.id] = { ...reviews[row.id], result: review };
             record(row);
             noteStep(row, { level: rivals.get(row.id)?.level ?? null });
-            // The grader read another number on it, so it says nothing about the copies of this card.
-            if (review.identityTriage === "rejected") return;
-            const result = rivals.get(row.id), miss = review.cautiousGrade ? null : missed(copy, result ?? rival(review, copy.cents, criteria));
-            if (miss !== null) dry = miss ? dry + 1 : 0;
         } catch (error) {
             signal.throwIfAborted();
             // The search's money is spent. It finishes with the grades it has.
@@ -801,7 +794,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
             const finalists = rankOffers(data, reviews, criteria, false).provisional.filter(listing => !selectedCandidates || selectedCandidates.has(listing.id));
             await assessAndGrade(finalists);
             const regraded = await finishGrades();
-            if (gradesCopies()) console.info("strong-grades", { graded: rivals.size, noGrade: gradeTried.size - [...gradeTried].filter(id => rivals.has(id)).length, notNeeded: ungraded.size, dry, limited: gradesLimited, dropped });
+            if (gradesCopies()) console.info("strong-grades", { graded: rivals.size, noGrade: gradeTried.size - [...gradeTried].filter(id => rivals.has(id)).length, notNeeded: ungraded.size, limited: gradesLimited, dropped });
             if (!dropped && !finalists.length && !regraded.length) {
                 const checkedCondition = Object.values(reviews).some(entry => entry.result?.reviewStage === "condition");
                 return outcome("no-eligible", checkedCondition ? noConditionMatch : "No matching listing could advance to condition assessment.");
