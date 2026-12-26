@@ -12,7 +12,7 @@ const HOW: Partial<Record<ShotKind, string>> = {
     "corner-top-right": "Same, top right",
     "corner-bottom-left": "Same, bottom left",
     "corner-bottom-right": "Same, bottom right",
-    tilt: "Tilt toward a light so the shine crosses the art",
+    tilt: "Tilt under a light until the foil shines",
 };
 /** The guide in three groups, so it's plain that the close-ups are of the front's corners. */
 const GROUPS: { title: string; note?: string; kinds: (step: { kind: ShotKind }) => boolean }[] = [

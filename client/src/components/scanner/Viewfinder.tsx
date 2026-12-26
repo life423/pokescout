@@ -14,10 +14,12 @@ import styles from "./GuidedCapture.module.css";
 
 /** Live checks about six times a second; three passing, still reads in a row (about half a second) take the photo. */
 const TICK_MS = 170, STEADY_TICKS = 3, STILL_LIMIT = 7;
+/** Some shine never shows to the camera. After this long the tilt step stops asking for it. */
+const SHINE_WAIT_MS = 8000;
 
 type Chip = { ok: boolean; text: string };
 /** What the chips under the guide say about the live picture. Advice only: the shutter always works. */
-function chipsFor(report: QualityReport | null, kind: ShotKind): Chip[] {
+function chipsFor(report: QualityReport | null, kind: ShotKind, waited: boolean): Chip[] {
     if (!report) return [];
     if (report.warnings.includes("corner-missing")) return [{ ok: false, text: "Check the corner" }];
     const has = (issue: string) => report.issues.includes(issue as never) || report.warnings.includes(issue as never);
@@ -25,8 +27,12 @@ function chipsFor(report: QualityReport | null, kind: ShotKind): Chip[] {
     if (report.metrics.sidesFound !== null) chips.push(has("off-frame") || has("partly-off-frame") ? { ok: false, text: "Fit it in the guide" } : { ok: true, text: "In the frame" });
     if (has("too-dark")) chips.push({ ok: false, text: "Too dark" });
     else chips.push(has("blurry") || has("label-unreadable") ? { ok: false, text: "Hold steady" } : { ok: true, text: kind === "slab-label" ? "Sharp enough to read" : "Sharp" });
-    if (kind === "tilt") chips.push(has("no-shine") || has("shine-unchanged") ? { ok: false, text: "Tilt a little more" } : { ok: true, text: "Light is on the foil" });
-    else if (!isLamp(kind)) chips.push(has("glare") || has("glare-on-holder") ? { ok: false, text: has("glare-on-holder") ? "Glare on the plastic" : "Glare" } : { ok: true, text: "No glare" });
+    if (kind === "tilt") {
+        // Without the front photo to compare with, nothing can be said about the shine.
+        if (report.metrics.shineChange === null) return chips;
+        if (!has("shine-unchanged")) chips.push({ ok: true, text: "Foil is shining" });
+        else if (!waited) chips.push({ ok: false, text: "No shine yet" });
+    } else if (!isLamp(kind)) chips.push(has("glare") || has("glare-on-holder") ? { ok: false, text: has("glare-on-holder") ? "Glare on the plastic" : "Glare" } : { ok: true, text: "No glare" });
     return chips;
 }
 
@@ -48,6 +54,12 @@ export function Viewfinder({ state, dispatch, camera, onRetryCamera, reference, 
         return difference === null ? null : difference < STILL_LIMIT || likelySamePrint(reference, frame);
     };
     const live_ = camera.status === "live";
+    const tilting = step.kind === "tilt" && !step.unassigned, [waited, setWaited] = useState(false);
+    useEffect(() => {
+        if (!tilting || !live_ || !ready) return;
+        const timer = window.setTimeout(() => setWaited(true), SHINE_WAIT_MS);
+        return () => window.clearTimeout(timer);
+    }, [tilting, live_, ready]);
     const context = { kind: step.unassigned ? "front" as const : step.kind, holder: state.holder, inset: step.guide === "corner" ? undefined : INSET,
         reference: step.kind === "tilt" ? reference : null, checkFraming: !step.unassigned };
 
@@ -144,9 +156,10 @@ export function Viewfinder({ state, dispatch, camera, onRetryCamera, reference, 
     }, [live_, ready, size.width, size.height, step.kind, reference]);
 
     const rect = guideRect(size.width, size.height, step.guide);
-    const chips = live_ ? chipsFor(live, context.kind) : [];
+    const chips = live_ ? chipsFor(live, context.kind, waited) : [];
     const firstProblem = live?.issues[0] ?? live?.warnings[0];
     const tip = error ?? (sameFace ? `Turn the card over to show the ${step.kind}.` :
+        tilting && waited && firstProblem === "shine-unchanged" ? "Can't get it to shine? Take the photo anyway." :
         live_ && firstProblem ? issueText(context.kind, firstProblem) :
             (!auto || sameFace === null) && step.autoCapture ? `Check the ${step.shortLabel.toLowerCase()} is showing and tap the shutter.` : step.tip);
     const locked = auto && sameFace === false && live?.verdict === "good";

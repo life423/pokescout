@@ -104,7 +104,7 @@ test("guided capture: bare holo card, every step, skip, retake, Done and send", 
         await page.getByText(step).waitFor();
         await page.getByRole("button", { name: "Skip" }).click();
     }
-    await page.getByText("Tilt · 7 of 7").waitFor();
+    await page.getByText("Tilt under a light · 7 of 7").waitFor();
     await audit(page, "4-tilt");
     await page.getByRole("button", { name: /Take the tilt photo/ }).click();
 
@@ -155,6 +155,57 @@ test("guided capture: the back is needed, and Escape steps back without losing t
     assert.ok(validateCaptureBundle(bundle).ok);
     assert.equal(bundle.throughHolder, true);
     assert.deepEqual(bundle.skipped, []);
+    assert.deepEqual(errors, []);
+});
+
+test("guided capture: the tilt turns green once the foil shines in color, and nobody waits for a shine that never comes", async t => {
+    const { origin, browser } = await setup(t);
+    const context = await browser.newContext({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 780 }, reducedMotion: "reduce", permissions: ["camera"] });
+    const page = await context.newPage();
+    // A camera showing a drawn card: its front, its back, or its front tilted so blue foil lights up, far from white.
+    await page.addInitScript(() => {
+        window.scene = "front";
+        navigator.mediaDevices.getUserMedia = async () => {
+            const canvas = Object.assign(document.createElement("canvas"), { width: 720, height: 1280 }), draw = canvas.getContext("2d");
+            window.setInterval(() => {
+                draw.fillStyle = "#222"; draw.fillRect(0, 0, 720, 1280);
+                for (let i = 0; i < 700; i++) {
+                    draw.fillStyle = `hsl(${(window.scene === "back" ? i * 71 : i * 37) % 360} 45% ${35 + i % 3 * 8}%)`;
+                    draw.fillRect(80 + i * 53 % 540, 230 + i * (window.scene === "back" ? 61 : 97) % 800, 26, 20);
+                }
+                if (window.scene === "tilt") { draw.fillStyle = "rgb(110 170 255 / .7)"; draw.fillRect(130, 330, 420, 260); }
+                draw.fillStyle = `rgb(0 0 ${Date.now() % 200})`; draw.fillRect(0, 0, 4, 4);
+            }, 60);
+            return canvas.captureStream(20);
+        };
+    });
+    const errors = await mount(page, origin, { holder: "none", holo: true });
+    await page.getByRole("button", { name: "Start" }).click();
+    for (const side of ["front", "back"]) {
+        await page.evaluate(scene => { window.scene = scene; }, side);
+        const shutter = page.getByRole("button", { name: new RegExp(`Take the ${side} photo`) });
+        await assertEnabled(shutter);
+        await page.waitForTimeout(300);
+        await shutter.click();
+    }
+    await page.evaluate(() => { window.scene = "front"; });
+    for (let corner = 0; corner < 4; corner++) { await page.getByText(new RegExp(`${corner + 3} of 7`)).waitFor(); await page.getByRole("button", { name: "Skip" }).click(); }
+    const chip = text => page.locator("[role=dialog] ul[aria-hidden] li").filter({ hasText: text });
+    const shot = name => page.screenshot({ path: fileURLToPath(new URL(`${name}-390.png`, OUT)) });
+    await chip("No shine yet").waitFor();
+    await page.getByText("Keep tilting until the foil shines.").waitFor();
+    await shot("4b-tilt-waiting");
+    await page.evaluate(() => { window.scene = "tilt"; });
+    await chip("Foil is shining").waitFor();
+    assert.equal(await chip("No shine yet").count(), 0);
+    await page.getByText("Tilt until the foil shines, then take the photo.").waitFor();
+    await shot("4c-tilt-shining");
+    await page.evaluate(() => { window.scene = "front"; });
+    await page.getByText("Can't get it to shine? Take the photo anyway.").waitFor({ timeout: 10_000 });
+    assert.equal(await chip("No shine yet").count(), 0, "it stops asking");
+    await shot("4d-tilt-anyway");
+    await page.getByRole("button", { name: /Take the tilt photo/ }).click();
+    await page.getByRole("heading", { name: /photos ready/ }).waitFor();
     assert.deepEqual(errors, []);
 });
 

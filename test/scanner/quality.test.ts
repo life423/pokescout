@@ -96,7 +96,7 @@ test("scanner quality: a sharp, bright card on the guide is good", () => {
     const report = assessShot(frame(), { kind: "front", holder: "none" });
     assert.equal(report.verdict, "good", JSON.stringify(report));
     assert.equal(report.metrics.sidesFound, 4);
-    assert.equal(report.checkVersion, "scanner-quality-3");
+    assert.equal(report.checkVersion, "scanner-quality-4");
     assert.equal(headline(report), null);
 });
 
@@ -186,14 +186,20 @@ test("stripes, grid texture and missing extremities cannot indicate good whole-c
     }
 });
 
-test("scanner quality: the tilt photo needs shine, and the shine must move from the front photo", () => {
+test("scanner quality: the tilt photo passes once the light has moved, however bright the shine is", () => {
     const front = frame();
     const flat = assessShot(frame(), { kind: "tilt", holder: "none", reference: front });
-    assert.ok(flat.issues.includes("no-shine"));
-    assert.ok(flat.issues.includes("shine-unchanged"));
+    assert.deepEqual([flat.verdict, flat.warnings], ["warn", ["shine-unchanged"]], "advice, never a bad photo");
+    // The bug: colored foil shine never comes near white, so it was never seen.
+    const lit = (gain: number, over: number) => { const f = frame({ shift: 2 }); f.data = f.data.map((value, i) => value * gain * (Math.floor(i / WIDTH) < HEIGHT * .4 ? over : 1)); return f; };
+    const dim = assessShot(lit(.6, 1.5), { kind: "tilt", holder: "none", reference: front });
+    assert.ok(dim.metrics.shineShare === 0 && dim.verdict === "good", JSON.stringify(dim));
+    for (const gain of [.8, 1.1]) assert.ok(assessShot(lit(gain, 1), { kind: "tilt", holder: "none", reference: front }).warnings.includes("shine-unchanged"), "a new exposure or a shaking hand isn't a tilt");
     const tilted = assessShot(frame({ glare: { left: 30, top: 40, right: 60, bottom: 90 }, shift: 5 }), { kind: "tilt", holder: "none", reference: front });
     assert.equal(tilted.verdict, "good", JSON.stringify(tilted));
     assert.ok((tilted.metrics.shineShare ?? 0) > 0);
+    // A tilted card can't line up with the flat guide, so that is never asked for.
+    assert.equal(tilted.metrics.sidesFound, null);
     // Glare in a tilt is the point, never reported as a problem.
     assert.ok(!tilted.warnings.includes("glare") && !tilted.issues.includes("glare"));
     const noReference = assessShot(frame({ glare: { left: 30, top: 40, right: 60, bottom: 90 } }), { kind: "tilt", holder: "none" });

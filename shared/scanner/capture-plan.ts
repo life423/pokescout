@@ -68,7 +68,7 @@ export function capturePlan({ holder, holo }: PlanOptions): CaptureStep[] {
         kind: `corner-${corner}`, title: `Front ${CORNER_NAMES[corner].toLowerCase()} corner`, shortLabel: CORNER_NAMES[corner],
         tip: "Face up. Fit this corner in the bracket, then tap the shutter.", guide: "corner", corner, required: false, autoCapture: false,
     });
-    if (holo) steps.push({ kind: "tilt", title: "Tilt", shortLabel: "Tilt", tip: "Tilt the card slowly toward a light until the shine crosses the picture.", guide: "card", required: false, autoCapture: false });
+    if (holo) steps.push({ kind: "tilt", title: "Tilt under a light", shortLabel: "Tilt", tip: "Tilt until the foil shines, then take the photo.", guide: "card", required: false, autoCapture: false });
     return steps;
 }
 

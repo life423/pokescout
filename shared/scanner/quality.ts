@@ -1,5 +1,5 @@
 // Free, instant photo checks that run on the phone before anything is sent: light,
-// sharpness, glare and framing, plus the tilt photo's "did the shine move" check.
+// sharpness, glare and framing, plus the tilt photo's "did the light move" check.
 // They only catch photos that are clearly unusable or worth a retake; the server's
 // grader makes every condition call. Pure math on a small grey frame, so the same code
 // runs in the browser, in the Android WebView and in tests.
@@ -7,7 +7,7 @@
 import { isHardHolder, isLamp, type Holder, type ShotKind } from "./capture-plan.ts";
 
 /** Bumped whenever a threshold or rule changes, so a bundle says which checks passed it. */
-export const CHECK_VERSION = "scanner-quality-3";
+export const CHECK_VERSION = "scanner-quality-4";
 
 /** The client draws each photo's guide area into a frame this long on its long side before checking it. */
 export const ANALYSIS_LONG_SIDE = 192;
@@ -17,7 +17,7 @@ export interface LumaFrame { data: Float32Array; width: number; height: number }
 
 export const SCAN_ISSUES = [
     "too-dark", "too-bright", "blurry", "glare", "glare-on-holder",
-    "off-frame", "partly-off-frame", "corner-missing", "label-unreadable", "no-shine", "shine-unchanged",
+    "off-frame", "partly-off-frame", "corner-missing", "label-unreadable", "shine-unchanged",
 ] as const;
 export type ScanIssue = typeof SCAN_ISSUES[number];
 export type Verdict = "good" | "warn" | "retake";
@@ -32,8 +32,7 @@ export const SCAN_ISSUE_TEXT: Record<ScanIssue, string> = {
     "partly-off-frame": "Show all four corners against a plain, contrasting background.",
     "corner-missing": "Show both edges of the requested corner against a plain background.",
     "label-unreadable": "The label isn't sharp enough to read. Move closer and hold steady.",
-    "no-shine": "No shine on the foil yet. Tilt the card toward a light.",
-    "shine-unchanged": "This looks like the front photo. Tilt the card until the shine moves.",
+    "shine-unchanged": "Keep tilting until the foil shines.",
 };
 
 /** What to do about an issue. A lamp photo is lit by one low lamp on purpose, so its light is fixed by moving the lamp. */
@@ -51,7 +50,7 @@ export interface QualityMetrics {
     glareHotspot: number;
     /** Guide edges with a sharp step in brightness on them (0–4), or null where framing isn't checked. */
     sidesFound: number | null;
-    /** Tilt only: share of bright highlights, and how far the picture moved from the front photo. */
+    /** Tilt only: share of bright highlights, and how far the light on the card moved from the front photo. */
     shineShare: number | null;
     shineChange: number | null;
 }
@@ -77,7 +76,8 @@ const LIMITS = {
     dark: 45, lampDark: 25, bright: 228,
     sharp: 40, labelSharp: 70, cornerSharp: 30,
     clip: 250, glareWarn: 0.015, glareRetake: 0.06, holderGlareRetake: 0.14, hotspotRetake: 0.5,
-    shine: 235, shineMin: 0.004, shineMax: 0.4, shineMove: 6,
+    // Tilted foil cards moved by .31 or more in real photos; the same card held still, with hand shake and new exposure, by .21 or less.
+    shine: 235, shineMax: 0.4, shineMove: 0.25, sparkle: 0.01, sparkleTile: 0.3,
     edgeStep: 22, sideShare: 0.55,
 } as const;
 
@@ -162,6 +162,25 @@ export function frameChange(a: LumaFrame, b: LumaFrame, share: Region = { x0: 0,
     return count ? sum / count : 0;
 }
 
+/**
+ * How far the light on the card moved between two photos. The area is cut into large tiles, so a shaking hand and
+ * printed detail average out, and each tile is compared with how the whole picture brightened, so a new exposure does too.
+ * Foil shine is colored and often far from white, so what counts is where the light fell, not how bright it got.
+ * Returns the change of each of the 48 tiles as a log ratio, largest first. Null if the sizes differ.
+ */
+export function lightMoved(a: LumaFrame, b: LumaFrame, share: Region): number[] | null {
+    if (a.width !== b.width || a.height !== b.height) return null;
+    const columns = 6, rows = 8, w = (share.x1 - share.x0) / columns, h = (share.y1 - share.y0) / rows;
+    const ratios: number[] = [];
+    for (let row = 0; row < rows; row++) for (let column = 0; column < columns; column++) {
+        const tile = { x0: share.x0 + column * w, y0: share.y0 + row * h, x1: share.x0 + (column + 1) * w, y1: share.y0 + (row + 1) * h };
+        // The small addition keeps noise in black areas from counting as light.
+        ratios.push(Math.log((stats(b, tile).brightness + 8) / (stats(a, tile).brightness + 8)));
+    }
+    const middle = [...ratios].sort((x, y) => x - y)[ratios.length / 2]!;
+    return ratios.map(ratio => Math.abs(ratio - middle)).sort((x, y) => y - x);
+}
+
 const isCorner = (kind: ShotKind) => kind.startsWith("corner-");
 
 /** RMS change in the central artwork after removing a linear exposure
@@ -244,11 +263,14 @@ export function assessShot(frame: LumaFrame, context: ShotContext): QualityRepor
     if (kind === "tilt") {
         // Here the shine is the point: it shows scratches and print lines in the foil.
         metrics.shineShare = round(measured.shineShare, 4);
-        if (metrics.shineShare < LIMITS.shineMin) retake.push("no-shine");
-        else if (metrics.shineShare > LIMITS.shineMax) warn.push("too-bright");
-        const change = context.reference ? frameChange(frame, context.reference, inside) : null;
+        if (metrics.shineShare > LIMITS.shineMax && !warn.includes("too-bright")) warn.push("too-bright");
+        // Five tiles, so one shifted edge or a finger isn't taken for shine.
+        const moved = context.reference ? lightMoved(context.reference, frame, inside) : null, change = moved ? moved[4]! : null;
         metrics.shineChange = change === null ? null : round(change);
-        if (change !== null && change < LIMITS.shineMove) retake.push("shine-unchanged");
+        // Only advice: a card without foil, or a shine the camera can't see, never makes the photo a bad one.
+        // One small spot that turned white changes few tiles, but it is shine too.
+        const sparkle = context.reference ? measured.glareShare - stats(context.reference, inside).glareShare : 0;
+        if (change !== null && change < LIMITS.shineMove && !(sparkle >= LIMITS.sparkle && moved![0]! >= LIMITS.sparkleTile)) warn.push("shine-unchanged");
     } else if (!isLamp(kind)) { // A side lamp is meant to shine across the card.
         // Plastic throws its own reflections; they rarely hide the card, so they only warn unless they cover a lot of it.
         const glareIssue: ScanIssue = plastic ? "glare-on-holder" : "glare";
@@ -260,11 +282,10 @@ export function assessShot(frame: LumaFrame, context: ShotContext): QualityRepor
     if (isCorner(kind)) {
         if (!cornerInFrame(frame, kind.endsWith("-right"), kind.includes("-bottom-"), true, inset))
             warn.push("corner-missing");
-    } else if (context.checkFraming !== false) {
+    } else if (context.checkFraming !== false && kind !== "tilt") { // A tilted card can't line up with a flat guide.
         // A hard holder's own edge sits just outside the card, so look a little wider for the card's.
         metrics.sidesFound = sidesOnGuide(frame, inset, isHardHolder(holder) || holder === "slab" ? 0.13 : 0.09);
-        const framingMatters = kind !== "tilt";
-        if (metrics.sidesFound <= 2) (framingMatters ? retake : warn).push("off-frame");
+        if (metrics.sidesFound <= 2) retake.push("off-frame");
         else if (metrics.sidesFound === 3 || (kind === "front" || kind === "back") &&
             [false, true].some(right => [false, true].some(bottom => !cornerInFrame(frame, right, bottom, false, inset))))
             warn.push("partly-off-frame");
