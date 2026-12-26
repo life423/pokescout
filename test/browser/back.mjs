@@ -24,6 +24,7 @@ test("Back closes what's open, then goes back a page, and photos taken for a gra
         if (url.pathname === "/api/history" && route.request().method() === "PATCH") { archived = route.request().postDataJSON().put === "archived"; return route.fulfill({ json: { ok: true } }); }
         if (url.pathname === "/api/my-grades/one") return route.fulfill({ json: { ...saved, confidence: "medium", areas: [], summary: "Edge wear.", costUsd: null } });
         if (url.pathname.startsWith("/api/value") || url.pathname.startsWith("/api/movers")) return route.fulfill({ status: 503, json: { error: "Not in this test." } });
+        if (url.pathname === "/api/card-search/suggest") return route.fulfill({ json: { suggestions: [{ kind: "card", name: "Charizard", value: "Charizard", detail: "Base Set · 4/102", images: [] }] } });
         if (url.pathname.startsWith("/api/")) return route.fulfill({ json: { mode: "off", zip: "12345", signInRequired: true, isAdmin: true, searches: null, available: true, costUsd: 0,
             account: { email: "tester@example.com", name: "Tester", picture: null }, gradesLeft: 2, unlimited: true } });
         return route.continue();
@@ -75,6 +76,15 @@ test("Back closes what's open, then goes back a page, and photos taken for a gra
     assert.equal(await back(), true); await on("Find");
     assert.equal(await edition.count(), 0);
     await page.getByRole("button", { name: "Add a detail" }).waitFor();
+    // It puts away the cards offered while someone types, which stand where the details go.
+    await page.locator("#card-name").fill("charizar");
+    const offered = page.getByText("Base Set · 4/102");
+    await offered.waitFor();
+    await page.getByRole("button", { name: "Add a detail" }).tap();
+    await edition.waitFor();
+    assert.equal(await offered.count(), 0);
+    await page.getByRole("button", { name: "Hide details" }).tap();
+    await page.locator("#card-name").fill("");
     assert.equal(await back(), true); await on("Value");
 
     // The menu closes first and the page behind it stays; Account is a page of its own, one step back from there.
