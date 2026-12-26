@@ -491,7 +491,8 @@ function TrendGraph({ phone, value, settling, filter, onFilter, mix, tcgplayer, 
     const specific = graded || condition !== "any";
     // The TCGplayer line: the chosen condition's price, or for "any condition" the main conditions of the eBay sales' mix
     // (each at least 15% of it), weighted by their shares. Each condition's history costs credits, so the small ones are left out.
-    const shares = useMemo<Partial<Record<ConditionCode, number>>>(() => condition === "any" ? mainConditions(mix ?? {}) : condition ? { [condition]: 1 } : {}, [condition, mix && JSON.stringify(mix)]);
+    // TCGplayer has no price for a slab: the Near Mint card's isn't drawn, but Pokescout's line follows it before the slab's first sales.
+    const shares = useMemo<Partial<Record<ConditionCode, number>>>(() => condition === "any" ? mainConditions(mix ?? {}) : { [condition ?? "NM"]: 1 }, [condition, mix && JSON.stringify(mix)]);
     const [histories, setHistories] = useState<Partial<Record<ConditionCode, DailyPrice[]>> | "failed" | null>(null);
     useEffect(() => {
         const codes = Object.keys(shares) as ConditionCode[];
@@ -573,7 +574,7 @@ function TrendGraph({ phone, value, settling, filter, onFilter, mix, tcgplayer, 
     const quiet = (kind: SaleKind) => comparing && chosen !== kind || undefined;
     const series: { id: "ebay" | "tcgplayer" | "pokescout" | "auction"; name: string; line: DailyPrice[]; look: string | undefined }[] = (comparing
         ? [{ id: "ebay" as const, name: "Buy It Now", line: typeLines.fixed, look: styles.ebayLine }, { id: "auction" as const, name: "Auction", line: typeLines.auction, look: styles.auctionLine }]
-        : [{ id: "tcgplayer" as const, name: "TCGplayer", line: tcgLine, look: styles.line }, { id: "ebay" as const, name: "eBay sold", line: ebayLine, look: styles.ebayLine },
+        : [{ id: "tcgplayer" as const, name: "TCGplayer", line: graded ? [] : tcgLine, look: styles.line }, { id: "ebay" as const, name: "eBay sold", line: ebayLine, look: styles.ebayLine },
             { id: "pokescout" as const, name: "Pokescout", line: oursLine, look: styles.pokescoutLine }]).filter(item => item.line.length);
     // The chosen kind is drawn last, over the other.
     if (chosen === "fixed") series.reverse();
@@ -605,8 +606,8 @@ function TrendGraph({ phone, value, settling, filter, onFilter, mix, tcgplayer, 
         : volume ? paceSentence(allDays, isoDay(Date.parse(today) - 30 * DAY_MS), today, dayLabel) : "";
     // Said so the eBay line's later start doesn't read as "no sales until then". The other view keeps its place, so nothing below moves.
     const late = ebayLine.length > 0 && !!lineStart && (Date.parse(sourceStart) - Date.parse(lineStart)) > (Date.parse(today) - Date.parse(lineStart)) * LATE_SHARE;
-    // A slab's graph is its own sales, so a range past the first of them would draw the same chart again.
-    const offered = graded ? RANGES.filter((_, index) => !index || isoDay(Date.parse(today) - RANGES[index - 1]! * DAY_MS) > (allDays[0]?.date ?? today)) : RANGES;
+    // With no Near Mint price to follow, a slab's graph is its own sales, so a range past the first of them would draw the same chart again.
+    const offered = graded && histories && !tcgFirst ? RANGES.filter((days, index) => !index || days === range || isoDay(Date.parse(today) - RANGES[index - 1]! * DAY_MS) > (allDays[0]?.date ?? today)) : RANGES;
     const views = <SaleSwitch label="Sales on the chart" shown={chosen} kinds={kinds} onFilter={next => { onFilter(next); setHover(null); }} chart />;
     const ranges = offered.length > 1 && <div className={styles.ranges} role="group" aria-label="Range">{offered.map(days => <button key={days} type="button" aria-pressed={range === days} onClick={() => { setRange(days); setHover(null); }}>{days === 365 ? "1Y" : `${days}D`}</button>)}</div>;
     const pace = <p className={styles.sentence}>{comparing && (["auction", "fixed"] as const).map(kind => dotsOf(kind) ? <i key={kind} className={styles.keyDot} data-kind={kind} /> : null)}{sentence}{late && <span data-hidden={comparing || undefined} aria-hidden={comparing || undefined}> The eBay line starts {dayLabel(sourceStart)}.</span>}</p>;
@@ -674,14 +675,14 @@ function TrendGraph({ phone, value, settling, filter, onFilter, mix, tcgplayer, 
         setHover(isoDay(next));
     };
     const on = <T extends DailyPrice>(line: T[]) => hover ? line.find(point => point.date === hover) : undefined;
-    const tcgOn = on(tcgLine), ebayOn = on(ebayLine), oursOn = on(oursLine), fixedOn = on(typeLines.fixed), auctionOn = on(typeLines.auction);
+    const tcgOn = graded ? undefined : on(tcgLine), ebayOn = on(ebayLine), oursOn = on(oursLine), fixedOn = on(typeLines.fixed), auctionOn = on(typeLines.auction);
     const dotsOn = shownDots.filter(dot => dot.sale.soldOn === hover);
     const soldOn = allDays.find(day => day.date === hover)?.sales ?? 0;
     const soldText = noVolume || (hover && hover < sourceStart) ? noVolume ? "Sales volume unavailable" : `The eBay line starts ${dayLabel(sourceStart)}` : `${soldOn} sold ${specific ? `as ${what}` : "raw, every condition"}`;
     const behind = (point: LinePoint) => point.latest ? `last ${point.count.toLocaleString("en-US")} sales` : `${point.count.toLocaleString("en-US")} ${point.count === 1 ? "sale" : "sales"}${point.window ? ` over ${point.window} days` : " so far"}`;
     const reading = hover && [`${dayLabel(hover)}, ${what}`, ...comparing
         ? [fixedOn && `Buy It Now ${money(fixedOn.price)}, ${behind(fixedOn)}`, auctionOn && `Auction ${money(auctionOn.price)}, ${behind(auctionOn)}`, ...dotsOn.map(dot => `${KIND_NAMES[dot.kind]} ${money(dot.sale.price)}, one sale`)]
-        : [oursOn && `Pokescout ${money(oursOn.price)}, ${basisText(oursOn, dayLabel)}`,
+        : [oursOn && `Pokescout ${money(oursOn.price)}, ${basisText(oursOn, dayLabel, "", graded)}`,
             ebayOn && `eBay ${money(ebayOn.price)}, ${behind(ebayOn)}`, tcgOn && `${tcgName} ${money(tcgOn.price)}`, soldText]].filter(Boolean).join(". ");
     // A screen reader moves through the days like a slider and hears each day's reading.
     const slider = (value.pokescout || comparing) && { role: "slider", "aria-label": `${what} prices by day, since ${dayLabel(start)}`, "aria-valuemin": 0, "aria-valuemax": spanDays,
@@ -694,7 +695,7 @@ function TrendGraph({ phone, value, settling, filter, onFilter, mix, tcgplayer, 
     // A phone's one line of names and prices. A kind of sale shown as dots has a price only on a day one sold.
     const dotPrice = (id: string) => dotsOn.find(dot => (dot.kind === "fixed" ? "ebay" : "auction") === id)?.sale.price;
     const named = comparing ? [{ id: "ebay", name: "Buy It Now", line: typeLines.fixed }, { id: "auction", name: "Auction", line: typeLines.auction }]
-        : [{ id: "pokescout", name: "Pokescout", line: oursLine }, { id: "ebay", name: "eBay", line: ebayLine }, { id: "tcgplayer", name: "TCGplayer", line: tcgLine }].filter(item => item.line.length);
+        : [{ id: "pokescout", name: "Pokescout", line: oursLine }, { id: "ebay", name: "eBay", line: ebayLine }, { id: "tcgplayer", name: "TCGplayer", line: graded ? [] : tcgLine }].filter(item => item.line.length);
     const readout = phone && <p className={styles.readout} aria-hidden={slider ? true : undefined}>{named.map(({ id, name, line }) => {
         const price = (hover ? on<DailyPrice>(line) : line.at(-1))?.price ?? dotPrice(id);
         return <span key={id} className={styles.lineName} data-line={id}>{name} <b>{price === undefined ? hover ? "none" : "" : dollars(price)}</b></span>;
@@ -725,7 +726,7 @@ function TrendGraph({ phone, value, settling, filter, onFilter, mix, tcgplayer, 
                     {auctionOn && <span><i className={styles.keyAuction} /><b>Auction {money(auctionOn.price)}</b><small>{behind(auctionOn)}</small></span>}
                     {dotsOn.map((dot, index) => <span key={index}><i className={styles.keyDot} data-kind={dot.kind} /><b>{KIND_NAMES[dot.kind]} {money(dot.sale.price)}</b><small>one sale</small></span>)}
                 </> : <>
-                    {oursOn && <span><i className={styles.keyPokescout} /><b>Pokescout {money(oursOn.price)}</b><small>{basisText(oursOn, dayLabel)}</small></span>}
+                    {oursOn && <span><i className={styles.keyPokescout} /><b>Pokescout {money(oursOn.price)}</b><small>{basisText(oursOn, dayLabel, "", graded)}</small></span>}
                     {ebayOn && <span><i className={styles.keyEbay} />eBay {money(ebayOn.price)} <small>{behind(ebayOn)}</small></span>}
                     {tcgOn && <span><i className={styles.keyLine} />{tcgName} {money(tcgOn.price)}</span>}
                     <span><i />{soldText}</span>
@@ -733,7 +734,7 @@ function TrendGraph({ phone, value, settling, filter, onFilter, mix, tcgplayer, 
             </div>}
             <p className={styles.tipHint} data-hidden={hover && !phone ? true : undefined}>{hover && phone ? soldText : "Touch the chart to read a day."}</p>
         </div>
-        {!comparing && histories === "failed" && <p className={styles.graphNote}>TCGplayer's price history couldn't load.</p>}
+        {!comparing && !graded && histories === "failed" && <p className={styles.graphNote}>TCGplayer's price history couldn't load.</p>}
         {foot}
     </figure>;
 }

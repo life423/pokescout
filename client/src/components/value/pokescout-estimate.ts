@@ -47,25 +47,27 @@ export function pokescoutLine(target: ValueTarget, sales: readonly CheckedSale[]
     return salesFrom ? [...followBack(line, moves, days).map(day => ({ ...day, basis: "followed" as const, salesUsed: 0, lastSale: null })), ...line] : line;
 }
 
-/** How many of the line's first days say how our price compares with TCGplayer's, and how many days before the line its first day's own difference takes to fade. */
-export const LEVEL_DAYS = 30, SETTLE_DAYS = 14;
-/** The days before a line of ours starts: TCGplayer's price that day, scaled by how our price compared with it over the line's
- * first weeks. The last of them meets the line's first day, so there's no jump. A day TCGplayer has no price for gets none. */
+/** How many of the line's first days say how our price compares with TCGplayer's, how many days before the line its first day's
+ * own difference takes to fade, and how much of TCGplayer's move ours makes: with older sales hidden, half of it came closer
+ * to them than all of it. */
+export const LEVEL_DAYS = 30, SETTLE_DAYS = 14, MOVE_SHARE = 0.5;
+/** The days before a line of ours starts: half of TCGplayer's move, from how our price compared with it over the line's
+ * first weeks. A slab follows its card's Near Mint price. The last of them meets the line's first day, so there's no jump. A day TCGplayer has no price for gets none. */
 export function followBack(line: readonly DailyPrice[], market: ReadonlyMap<string, number>, days: readonly string[]): DailyPrice[] {
-    const both = line.slice(0, LEVEL_DAYS).flatMap(day => { const price = market.get(day.date); return price ? [day.price / price] : []; });
+    const both = line.slice(0, LEVEL_DAYS).flatMap(day => { const price = market.get(day.date); return price ? [day.price / price ** MOVE_SHARE] : []; });
     if (!both.length || !market.has(line[0]!.date)) return [];
     const ordered = [...both].sort((a, b) => a - b), middle = ordered.length >> 1;
     const level = ordered.length % 2 ? ordered[middle]! : (ordered[middle - 1]! + ordered[middle]!) / 2, start = Date.parse(line[0]!.date);
     return days.flatMap(date => {
         const price = market.get(date), before = (start - Date.parse(date)) / 86_400_000;
-        return price && before > 0 ? [{ date, price: Math.round(price * level * (both[0]! / level) ** Math.exp(-before / SETTLE_DAYS) * 100) / 100 }] : [];
+        return price && before > 0 ? [{ date, price: Math.round(price ** MOVE_SHARE * level * (both[0]! / level) ** Math.exp(-before / SETTLE_DAYS) * 100) / 100 }] : [];
     });
 }
 
 const KINDS = { "buy-it-now": "Buy It Now ", "all-sales": "eBay ", market: "", nearby: "", followed: "" } as const;
 /** "37 Buy It Now sales · newest Dec 22": what a price rests on, naming what counted beside the sales when asked. */
-export function basisText({ basis, salesUsed, lastSale }: Pick<PokescoutDay, "basis" | "salesUsed" | "lastSale">, dayLabel: (date: string) => string, beside = ""): string {
-    return basis === "followed" ? "from TCGplayer's price, before our eBay sales start" : basis === "nearby" ? "Nearby conditions, no sales yet" : basis === "market" || !lastSale ? "TCGplayer market price, no sales yet"
+export function basisText({ basis, salesUsed, lastSale }: Pick<PokescoutDay, "basis" | "salesUsed" | "lastSale">, dayLabel: (date: string) => string, beside = "", slab = false): string {
+    return basis === "followed" ? `from ${slab ? "the ungraded card's" : "TCGplayer's"} price, before our eBay sales start` : basis === "nearby" ? "Nearby conditions, no sales yet" : basis === "market" || !lastSale ? "TCGplayer market price, no sales yet"
         : `${salesUsed.toLocaleString("en-US")} ${KINDS[basis]}${salesUsed === 1 ? "sale" : "sales"}${beside && ` and ${beside}`} · newest ${dayLabel(lastSale)}`;
 }
 

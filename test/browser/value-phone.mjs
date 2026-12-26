@@ -78,6 +78,9 @@ test("a phone says its condition and price in a sentence that changes them, with
     await choose("7");
     assert.equal(await choices(page).count(), 0);
     await page.getByRole("slider", { name: /PSA 7 prices/ }).waitFor();
+    // TCGplayer has no price for a slab, though its line follows the Near Mint card's, so that price is never named as the slab's.
+    await page.locator("[data-line=pokescout]").waitFor();
+    assert.equal(await page.locator("[data-line=tcgplayer]").count(), 0);
     await word(page).click();
     await choose("Ungraded");
     assert.equal(await choices(page).getByRole("button", { name: "Moderately played", exact: true }).getAttribute("aria-pressed"), "true");
