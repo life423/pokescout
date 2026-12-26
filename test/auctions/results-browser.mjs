@@ -36,7 +36,15 @@ test("separate listing facts, estimates and missing evidence across screen sizes
     assert.equal(await page.getByText("Pokescout · Design preview · Sample listings", {exact:true}).count(), 1);
     const first = cards.first(), second = cards.nth(1);
     const visible = text => page.getByText(text, {exact:true}).first().waitFor();
-    await visible("15 shortlisted · 12 photo-checked · 2 shown · Soonest first");
+    await visible("15 shortlisted · 12 photo-checked · 2 shown");
+    const titles = () => cards.evaluateAll(nodes => nodes.map(node => node.getAttribute("aria-label")));
+    // The second auction ends later but has more room below what it is worth.
+    await draw("deal");
+    assert.deepEqual(await titles(), ["1999 Charizard 4/102 · Holo Unlimited", "Charizard · Base Set 4/102 Holo Rare"]);
+    await page.getByRole("button", { name: "Soonest first" }).click();
+    assert.deepEqual(await titles(), ["Charizard · Base Set 4/102 Holo Rare", "1999 Charizard 4/102 · Holo Unlimited"]);
+    await page.getByRole("button", { name: "Best deal first" }).click();
+    await draw("done");
     await visible("Moderately played");
     await visible("Heavily played");
     await visible("Lightly played");

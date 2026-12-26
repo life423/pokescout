@@ -1,13 +1,14 @@
 import { isolatedDataDir } from "../fixtures/isolated-data.ts";
 import { valueCard } from "../../server/value/service.ts";
 import { passesPhotoChecks } from "../../server/search/deal-evaluation.ts";
+import { createStrongGrader } from "../../server/search/strong-grade.ts";
 import { listingSourceFingerprint } from "../../server/search/listing-source.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { findAuctions, type AuctionDependencies } from "../../server/auctions/run.ts";
-import { createAiSpendingGuard, reserveRawRequestUsd, AiSpendingError } from "../../server/ai/spending.ts";
+import { createAiSpendingGuard, reserveRawRequestUsd, AiSpendingError, SearchCostLimitError } from "../../server/ai/spending.ts";
 import { getBudgetContext as aiBudgetContext, withAiUsageContext } from "../../server/ai/usage-context.ts";
 import { getProviderContext, getBudgetContext } from "../../server/lib/provider-context.ts";
 import { reservePriceRequest, PriceResearchBudgetError } from "../../server/pricing/research-budget.ts";
@@ -57,7 +58,7 @@ function fakes(rows: ListingDetails[], overrides: Partial<AuctionDependencies> =
         async remember() {}, async summary(id) { return byId.get(id) ?? null; },
         async details(id) { calls.details.push(id); return full.get(id) ?? { ...byId.get(id)!, fromSearchSummary: false }; },
         async review(input) { calls.reviews.push(`${input.mode}:${input.listingId}`); return review(input.listingId); },
-        snapshots: undefined, async learned() { return null; }, passes: () => true, async value() { return value(); }, now: () => NOW, ...overrides,
+        snapshots: undefined, async learned() { return null; }, async strongGrade() { return null; }, passes: () => true, async value() { return value(); }, now: () => NOW, ...overrides,
     };
     return { deps, calls };
 }
@@ -364,6 +365,63 @@ test("an auction whose search result had no shipping is shown once its photos pa
         assert.ok(card, String(shipping));
         assert.equal(card.shipping, shipping);
     }
+});
+
+/** A copy whose soft photos left the first look unsure of its grade. */
+function unsureAuction() {
+    const { deps } = checkedAuction(), base = deps.review;
+    deps.review = async (input, signal) => { const seen = await base(input, signal); return { ...seen, conditionAssessment: { ...seen.conditionAssessment!, confidence: "low" } }; };
+    return deps;
+}
+const graded = (review: ListingReview, condition: "near-mint" | "lightly-played" | "moderately-played", grade: number): ListingReview =>
+    ({ ...review, strongGrade: true, conditionAssessment: { ...review.conditionAssessment!, confidence: "medium", condition, grade } });
+
+test("a right copy whose photos leave its grade unsure gets the stronger look, and is shown with its grade", async () => {
+    const deps = unsureAuction();
+    deps.strongGrade = async review => graded(review, "near-mint", 7);
+    assert.deepEqual(shown(await run(deps)).map(row => [row.grade, row.worth]), [["NM", 318]]);
+    // No stronger grade came back: it still gets the condition its photos prove.
+    const events = await run(unsureAuction());
+    assert.equal(shown(events).length, 1);
+    assert.equal((done(events) as { shown: number }).shown, 1);
+});
+
+test("the stronger grade replaces the first one, and takes an auction off the page when it is outside the condition asked", async () => {
+    const { deps } = checkedAuction();
+    deps.strongGrade = async review => graded(review, "moderately-played", 5);
+    assert.deepEqual(shown(await run(deps)).map(row => row.grade), ["NM", "MP"]);
+    const events = await run(deps, filtered({ condition: "near-mint" }));
+    assert.deepEqual(events.filter(event => event.type === "removed"), [{ type: "removed", id: idOf(1) }]);
+    assert.equal(done(events)?.shown, 0);
+});
+
+test("the stronger grade reads the printed number too: a different Dark Charizard from the same set leaves the page", async () => {
+    // Team Rocket has a holo 4/82 and an ordinary 21/82. The seller's title says 4/82 on both.
+    const look = (number: string) => {
+        const { deps } = checkedAuction();
+        deps.strongGrade = (review, criteria, searchId, signal) => createStrongGrader({ read: async () => ({ criteria, review }), save: async (_search, _criteria, value) => value,
+            images: (async (urls: string[]) => urls.map(url => ({ url, dataUrl: url }))) as never, number: async () => number, printing: async () => null, foil: async () => null,
+            grade: (async () => ({ status: "graded", assessment: { ...review.conditionAssessment!, grade: 6, condition: "lightly-played" }, card: { name: "Dark Charizard", number, set: null } })) as never,
+        })(searchId, review.listingId, signal);
+        return run(deps, filtered({}));
+    };
+    const other = await look("21/82");
+    assert.deepEqual(other.filter(event => event.type === "removed"), [{ type: "removed", id: idOf(1) }]);
+    assert.equal(done(other)?.shown, 0);
+    const right = await look("4/82");
+    assert.deepEqual([right.some(event => event.type === "removed"), done(right)?.shown], [false, 1]);
+});
+
+test("the strong grade goes to six leading auctions at most, and its cost limit ends no search early", async () => {
+    let asked = 0;
+    const rows = Array.from({ length: 9 }, (_, i) => details(i + 1));
+    const { deps } = fakes(rows, { async strongGrade() { asked++; return null; } });
+    assert.equal(shown(await run(deps)).length, 9);
+    assert.equal(asked, 6);
+    asked = 0;
+    const events = await run({ ...deps, async strongGrade() { asked++; throw new SearchCostLimitError(); } });
+    assert.ok(asked <= 2);
+    assert.deepEqual([done(events)?.stopped, done(events)?.shown], [null, 9]);
 });
 
 test("null catalog edition requires Unlimited photo evidence on Team Rocket but not a single-edition set", async () => {
