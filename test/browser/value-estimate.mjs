@@ -236,8 +236,9 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
             assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "width " + width);
             const [box, chart] = [await ours.boundingBox(), await page.locator("figure").boundingBox()];
             assert.equal(chart.x > box.x + box.width, width >= 1440, "beside at " + width);
-            const [ebay, tcg] = await Promise.all(["ebay", "tcgplayer"].map(source => page.locator(`div[data-source=${source}]`).first().boundingBox()));
-            assert.equal(ebay.y, tcg.y, "the two sources share a row at " + width);
+            // Both in one look: the page can still be moving to its new width.
+            const [ebay, tcg] = await page.evaluate(() => ["ebay", "tcgplayer"].map(source => document.querySelector(`div[data-source=${source}]`).getBoundingClientRect().y));
+            assert.equal(ebay, tcg, "the two sources share a row at " + width);
         }
         await page.close();
     });

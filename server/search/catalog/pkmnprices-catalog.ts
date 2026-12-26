@@ -40,7 +40,7 @@ export function pkmnCatalogImage(value: unknown): string | undefined {
     try {
         const url = new URL(value);
         return url.protocol === "https:" && url.hostname === "images.pkmnprices.com" && !url.port && !url.username && !url.password && !url.search && !url.hash &&
-            /^\/cards\/(?:\d+|[a-f0-9]{16})\.(?:jpg|jpeg|png|webp)$/i.test(url.pathname) ? url.href : undefined;
+            /^\/cards\/(?:\d+|[a-f0-9]{16}|[a-f0-9]{20})\.(?:jpg|jpeg|png|webp)$/i.test(url.pathname) ? url.href : undefined;
     } catch { return undefined; }
 }
 function page(value: unknown, limit = MAX_CARDS) {

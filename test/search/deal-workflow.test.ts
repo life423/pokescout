@@ -618,6 +618,37 @@ function regraded(f: ReturnType<typeof harness>, grades: (readonly [ConditionAss
     return asked;
 }
 
+test("an ungraded search shows its best graded copy while it runs, and the page accepts it", async () => {
+    // Three searches on December 25 had a graded copy after 37 seconds and showed nothing until 190 to 246.
+    const f = harness(Array.from({ length: 6 }, () => card())), criteria = exact(card());
+    f.rows.forEach((row, i) => { row.price = row.total = [20, 30, 40, 44, 90, 95][i]!; });
+    const grades = [["damaged", 2], ["moderately-played", 4], ["near-mint", 8], ["near-mint", 9], ["mint", 10], null] as const;
+    regraded(f, [...grades], criteria);
+    const shown: (string | null)[] = [], phases: string[] = [];
+    f.events.phase = phase => { phases.push(phase); };
+    f.events.preview = evaluation => {
+        const pick = evaluation?.recommendations[0];
+        shown.push(pick?.listingId ?? null);
+        // What the page does with it.
+        const { recommendations } = rankOffers(f.data, f.completed, criteria, false, evaluation);
+        assert.deepEqual(recommendations.map(row => [row.listing.id, row.label]), pick ? [[pick.listingId, "best-overall"]] : []);
+        assert.ok(!phases.includes("comparing"));
+    };
+    await runDealWorkflow(f.data, criteria, f.services, f.events, new AbortController().signal, { workers: 1 });
+    assert.ok(!shown.includes(f.rows[0]!.id), "a damaged copy is never the best so far");
+    assert.equal(shown[0], f.rows[1]!.id);
+    assert.equal(shown.at(-1), f.rows[3]!.id, "$44 for a 9 beats $40 for an 8 and $90 for a 10");
+    assert.equal(new Set(shown).size, shown.length, "each only once");
+    // A copy that is gone at its price check gives up its place.
+    const g = harness(Array.from({ length: 2 }, () => card())), refresh = g.services.refresh, seen: (string | null)[] = [];
+    g.rows.forEach((row, i) => { row.price = row.total = 30 + i; });
+    regraded(g, [["near-mint", 8], ["near-mint", 8]], criteria);
+    g.services.refresh = async (row, wanted, signal) => ({ ...await refresh(row, wanted, signal), ...(row.id === g.rows[0]!.id && { offerAvailable: false }) });
+    g.events.preview = evaluation => { seen.push(evaluation?.recommendations[0]?.listingId ?? null); };
+    await runDealWorkflow(g.data, criteria, g.services, g.events, new AbortController().signal, { workers: 1 });
+    assert.deepEqual(seen, g.rows.map(row => row.id));
+});
+
 test("grading stops once cheaper graded copies already match the best a dearer one could be", async () => {
     const f = harness(Array.from({ length: 60 }, () => card())), criteria = exact(card());
     f.rows.forEach((row, i) => { row.price = row.total = 100 + 3 * i; });
