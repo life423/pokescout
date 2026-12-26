@@ -17,13 +17,9 @@ import { restore, type SavedCopy, type SavedSearch } from "./record.ts";
 const pack = promisify(gzip), unpack = promisify(gunzip);
 const DIRECTORY = path.join(DATA_DIR, "past-searches");
 export const PAGE = 60;
-export interface HistoryQuery { kind?: Exclude<HistoryKind, "grade">; text?: string; before?: string; limit?: number; /** Only these. */ only?: readonly string[]; /** All but these. */ skip?: readonly string[] }
+export interface HistoryQuery { kind?: Exclude<HistoryKind, "grade">; before?: string; limit?: number; /** Only these. */ only?: readonly string[]; /** All but these. */ skip?: readonly string[] }
 
-const words = (text = "") => text.toLowerCase().split(/\s+/).filter(Boolean).slice(0, 8);
 const searchText = ({ name, detail }: HistoryEntry) => `${name} ${detail}`.toLowerCase().slice(0, 400);
-/** Every word must appear in the card's line. */
-export const matches = (entry: HistoryEntry, text?: string) => { const line = searchText(entry); return words(text).every(word => line.includes(word)); };
-const like = (word: string) => `%${word.replace(/[\\%_[]/g, "\\$&")}%`;
 
 // The same lock a seller purge takes, so a copy can't be saved behind a purge that is already running.
 const LOCK = `SET XACT_ABORT ON; BEGIN TRANSACTION;
@@ -94,10 +90,10 @@ export function pastSearches(directory = DIRECTORY, settings = dbSettings(), con
             await marks.clear(ownerKey(owner), [row.entry.id]);
         },
         /** Newest first. */
-        async list(owner: string, { kind, text, before, limit = PAGE, only, skip = [] }: HistoryQuery = {}): Promise<HistoryEntry[]> {
+        async list(owner: string, { kind, before, limit = PAGE, only, skip = [] }: HistoryQuery = {}): Promise<HistoryEntry[]> {
             if (only && !only.length) return [];
             if (!settings) return (await local(file(owner))).map(row => row.entry)
-                .filter(entry => (!only || only.includes(entry.id)) && !skip.includes(entry.id) && (!kind || entry.kind === kind) && (!before || entry.at < before) && matches(entry, text))
+                .filter(entry => (!only || only.includes(entry.id)) && !skip.includes(entry.id) && (!kind || entry.kind === kind) && (!before || entry.at < before))
                 .sort((a, b) => b.at.localeCompare(a.at)).slice(0, limit);
             const query = (await request(owner)).input("limit", sql.Int, limit);
             if (kind) query.input("kind", sql.VarChar(8), kind);
@@ -105,8 +101,7 @@ export function pastSearches(directory = DIRECTORY, settings = dbSettings(), con
             if (only) query.input("only", sql.NVarChar(sql.MAX), JSON.stringify(only));
             if (skip.length) query.input("skip", sql.NVarChar(sql.MAX), JSON.stringify(skip));
             const listed = (name: string) => `(SELECT CONVERT(uniqueidentifier,value) FROM OPENJSON(@${name}))`;
-            const wanted = words(text).map((word, index) => { query.input(`w${index}`, sql.NVarChar(420), like(word)); return ` AND search_text LIKE @w${index} ESCAPE '\\'`; });
-            const rows = await query.query<{ entry_json: string }>(`SELECT TOP (@limit) entry_json FROM dbo.saved_searches WHERE owner_id=@owner${kind ? " AND kind=@kind" : ""}${before ? " AND searched_at<@before" : ""}${only ? ` AND search_id IN ${listed("only")}` : ""}${skip.length ? ` AND search_id NOT IN ${listed("skip")}` : ""}${wanted.join("")} ORDER BY searched_at DESC`);
+            const rows = await query.query<{ entry_json: string }>(`SELECT TOP (@limit) entry_json FROM dbo.saved_searches WHERE owner_id=@owner${kind ? " AND kind=@kind" : ""}${before ? " AND searched_at<@before" : ""}${only ? ` AND search_id IN ${listed("only")}` : ""}${skip.length ? ` AND search_id NOT IN ${listed("skip")}` : ""} ORDER BY searched_at DESC`);
             return rows.recordset.map(row => JSON.parse(row.entry_json));
         },
         async get(owner: string, id: string): Promise<PastSearchDetails | null> {

@@ -62,5 +62,12 @@
     .prompt { font-size: .875rem; }
     .prompt > span { padding: 1px 7px; border-radius: 8px; }
 }
+/* Over a list of your own cards it is a tool, not the page's main event: no foil and no glow. */
+.box[data-compact] { min-height: 52px; gap: 0 6px; padding: 3px 4px 3px 14px; border-radius: 14px; border-color: var(--border-control); box-shadow: none; }
+.box[data-compact]::after, .box[data-compact] .glow { display: none; }
+.box[data-compact] :is(.drawn, textarea) { padding: 6px 0; font-size: 1.0625rem; line-height: 32px; }
+.box[data-compact] .drawn { min-height: 44px; }
+.box[data-compact] .prompts { margin-block: 0; }
+.box[data-compact] .prompt { font-size: .9375rem; }
 @media (prefers-reduced-motion: reduce) { .drawn > span, .covers img { animation: none; } .prompt > span { transition: none; } }
 @media (forced-colors: active) { .field textarea { color: CanvasText; } .drawn { visibility: hidden; } }

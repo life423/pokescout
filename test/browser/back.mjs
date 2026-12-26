@@ -235,7 +235,7 @@ test("Back from a saved grade returns to the same place in My grades, and its fo
         createRoot(document.getElementById("root")).render(React.createElement(PhotoGrader, { active: true }));
     });
     await page.getByRole("button", { name: "My grades" }).click();
-    const search = page.getByRole("combobox", { name: "Search my grades" }), rows = page.getByRole("button", { name: /^(?!More|Archive|Delete).*Poliwag/ });
+    const search = page.getByRole("textbox", { name: "Search my grades" }), rows = page.getByRole("button", { name: /^(?!More|Archive|Delete).*Poliwag/ });
     await search.fill("poliwag"); await search.press("Enter");
     await page.getByRole("button", { name: /Growlithe/ }).first().waitFor({ state: "detached" });
     await rows.last().scrollIntoViewIfNeeded();
