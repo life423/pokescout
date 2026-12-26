@@ -8,7 +8,8 @@
 .card { position: relative; flex: none; width: var(--lens-card, 116px); aspect-ratio: 44 / 60; border-radius: 9px; overflow: hidden; background: var(--surface-image);
     box-shadow: 0 0 0 2px var(--stage), 0 14px 32px color-mix(in srgb, var(--verified) 18%, transparent); animation: lift 480ms var(--ease-out) both;
     transition: box-shadow var(--dur-slow) ease, filter 500ms ease, opacity 500ms ease; }
-.card img { width: 100%; height: 100%; object-fit: cover; animation: focus 320ms var(--ease-out) both; }
+/* The row's small photo is behind the large one, so the lens is never empty while that loads. */
+.card img { width: 100%; height: 100%; object-fit: cover; background: center / cover no-repeat; animation: focus 320ms var(--ease-out) both; }
 @keyframes lift { from { transform: translateY(10px) scale(.7); opacity: 0; } }
 @keyframes focus { from { filter: blur(6px); opacity: .4; } }
 

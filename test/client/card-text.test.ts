@@ -27,3 +27,18 @@ test("suggestions as you type: nicknames, the Pokémon, then its well-known card
     assert.deepEqual(suggestCards("c"), []);
     assert.equal(suggestCards("charzard")[0]!.value, "Charizard");
 });
+
+test("a gold star is read as the catalog's Star card, wherever the words are", () => {
+    assert.equal(tidyCardText("gold star umbreon").text, "Umbreon Star");
+    assert.equal(tidyCardText("Charizard gold star PSA 9").text, "Charizard Star PSA 9");
+    assert.equal(tidyCardText("Mew ☆ Dragon Frontiers").text, "Mew Star Dragon Frontiers");
+    assert.equal(tidyCardText("Rayquaza star gold star").text, "Rayquaza star");
+    assert.equal(tidyCardText("gold star").text, "gold star");
+    assert.equal(tidyCardText("Starmie base set").text, "Starmie base set");
+});
+
+test("well-known nicknames name their one card", () => {
+    assert.equal(tidyCardText("bubble mew psa 10").text, "Mew ex 232/091 Paldean Fates psa 10");
+    assert.equal(tidyCardText("van gogh pikachu").text, "Pikachu with Grey Felt Hat 085");
+    assert.equal(tidyCardText("Latias & Latios alt art").text, "Latias & Latios GX 170/181 Team Up");
+});

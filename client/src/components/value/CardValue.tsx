@@ -42,6 +42,7 @@ const gradesFor = (grader: string) => grader === "PSA" ? ["10", "9", "8", "7", "
 const DAY_MS = 86_400_000;
 const isoDay = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 const dayLabel = (date: string) => new Date(`${date}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+const monthLabel = (date: string) => new Date(`${date}T12:00:00`).toLocaleDateString("en-US", { month: "short", year: "numeric" });
 const percent = (share: number) => `${Math.round(share * 100)}%`;
 
 type ChartView = "all" | "types";
@@ -552,6 +553,8 @@ function TrendGraph({ value, settling, view, onView, mix, tcgplayer, firstEditio
     const y = (price: number) => pad.top + plotH - (Math.min(Math.max(price, yMin), yMax) - yMin) / (yMax - yMin) * plotH;
     const path = (piece: DailyPrice[]) => piece.map(point => `${x(point.date)},${y(point.price)}`).join(" ");
     const dates = dateTicks(start, today, plotW);
+    // A year back lands on the same day, so a long chart names the month and year instead.
+    const tickLabel = spanDays > 300 ? monthLabel : dayLabel;
     const placed = placeDots(shownDots, x, y, dollars, { left: pad.left, right: W - pad.right, top: 0, bottom: pad.top + plotH });
 
     // Following the pointer (or a finger, or the arrow keys) snaps to the nearest day and shows what that day holds.
@@ -613,7 +616,7 @@ function TrendGraph({ value, settling, view, onView, mix, tcgplayer, firstEditio
                 {placed.map((dot, index) => dot.label && <text key={index} className={styles.dotLabel} data-kind={dot.kind} x={dot.label.x} y={dot.label.y} textAnchor={dot.label.anchor}>{dot.label.text}</text>)}
                 {ends.map(end => <text key={end.id} className={styles.lineName} data-line={end.id} y={end.y - 3}><tspan x={W - pad.right + 8}>{end.name}</tspan><tspan x={W - pad.right + 8} dy={15}>{end.price > yMax ? "↑ " : end.price < yMin ? "↓ " : ""}{dollars(end.price)}</tspan></text>)}
                 {hover && <line className={styles.guide} x1={x(hover)} x2={x(hover)} y1={pad.top} y2={pad.top + plotH} />}
-                {dates.map((date, index) => <text key={date} className={styles.axis} x={x(date)} y={H - 6} textAnchor={dates.length === 1 ? "middle" : index === 0 ? "start" : index === dates.length - 1 ? "end" : "middle"}>{dayLabel(date)}</text>)}
+                {dates.map((date, index) => <text key={date} className={styles.axis} x={x(date)} y={H - 6} textAnchor={dates.length === 1 ? "middle" : index === 0 ? "start" : index === dates.length - 1 ? "end" : "middle"}>{tickLabel(date)}</text>)}
             </svg>}
             {hover && <div className={styles.tip} style={{ "--day": `${x(hover) / W * 100}%` } as React.CSSProperties} role={slider ? undefined : "status"} aria-hidden={slider ? true : undefined}
                 data-side={x(hover) > pad.left + plotW / 2 ? "left" : "right"}>
