@@ -160,3 +160,14 @@ test("the lamp steps walk left then right, keep one photo when stepping out, and
     const retake = resumeCapture({ startAt: "lamp-left", steps: LAMP_PLAN, shots: [shot("lamp-left"), shot("lamp-right")], at: AT });
     assert.equal(run(retake, { type: "take", shot: shot("lamp-left") }).screen, "review");
 });
+
+test("a removed photo comes back with Undo, unless a new one took its place", () => {
+    const both = run(resumeCapture({ startAt: "front", at: AT, reviewAfterFaces: true }), { type: "take", shot: shot("front") }, { type: "take", shot: shot("back") });
+    const without = captureReducer(both, { type: "remove", kind: "back" });
+    assert.equal(without.screen, "review");
+    assert.ok(!readyToSend(without));
+    assert.deepEqual(captureReducer(without, { type: "restore" }).shots, both.shots);
+    const retaken = run(without, { type: "retake", kind: "back" }, { type: "take", shot: shot("back", { retakes: 0, capturedAt: "2026-12-20T22:05:00.000Z" }) });
+    assert.equal(captureReducer(retaken, { type: "restore" }), retaken);
+    assert.equal(captureReducer(both, { type: "remove", kind: "tilt" }), both, "nothing there to remove");
+});

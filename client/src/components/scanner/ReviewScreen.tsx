@@ -2,6 +2,7 @@ import type { Dispatch } from "react";
 import { readyToSend, type CaptureAction, type CaptureState } from "../../../../shared/scanner/capture-session.ts";
 import { SCAN_ISSUE_TEXT } from "../../../../shared/scanner/quality.ts";
 import { CheckIcon, CloseIcon, TipIcon } from "./icons.tsx";
+import { RemovedPhoto, RemovePhoto } from "./RemovePhoto.tsx";
 import styles from "./GuidedCapture.module.css";
 import { MAX_NOTES_LENGTH } from "../../../../shared/scanner/grade-notes.ts";
 import type { CapturedShot } from "../../../../shared/scanner/capture-bundle.ts";
@@ -31,6 +32,7 @@ export function ReviewScreen({ state, dispatch, grade, onClose, onSend }: { stat
     const sendable = readyToSend(state) && !unchanged;
     // A needed photo still missing (the back, after stepping out early): offer it instead of a dead Send button.
     const missing = sendable ? undefined : state.plan.find(step => step.required && !state.shots[step.kind]);
+    const removed = state.removed && !state.shots[state.removed.kind] ? state.plan.find(step => step.kind === state.removed!.kind) : undefined;
     return <div className={styles.screen}>
         <header className={styles.top}>
             <button type="button" className={styles.round} onClick={onClose} aria-label="Close camera"><CloseIcon /></button>
@@ -50,11 +52,13 @@ export function ReviewScreen({ state, dispatch, grade, onClose, onSend }: { stat
                                 {shot ? <img src={shot.image.dataUrl} alt="" /> : <span className={styles.empty}>Add</span>}
                                 {shot && (soft || !grade) && <span className={styles.badge} data-tip={soft || undefined} aria-hidden="true">{soft ? <TipIcon /> : <CheckIcon />}</span>}
                             </button>
+                            {shot && <RemovePhoto name={step.shortLabel.toLowerCase()} onRemove={() => dispatch({ type: "remove", kind: step.kind })} />}
                             <p data-tip={soft || undefined}>{step.shortLabel}</p>
                             {soft && <span hidden id={"tip-" + step.kind}>{[...shot.quality.issues, ...shot.quality.warnings].map(issue => SCAN_ISSUE_TEXT[issue]).join(" ")}</span>}
                         </li>;
                     })}
                 </ul>
+                {removed && <RemovedPhoto key={removed.kind} name={removed.shortLabel} onUndo={() => dispatch({ type: "restore" })} />}
                 {tipStep && tipIssue && <p className={styles.tipBox}><strong>Tip for {tipStep.shortLabel.toLowerCase()}:</strong> {SCAN_ISSUE_TEXT[tipIssue]} Retake it if you like.</p>}
                 <p className={styles.info}>{unchanged ? grade?.unresolved?.reason : missing ? `The ${missing.shortLabel.toLowerCase()} is needed too. Tap any photo to redo it.` :
                     grade ? "Tap a photo to retake it. Front corner photos and a tilt are optional." : "Tap any photo to redo it. We use whatever you send."}</p>

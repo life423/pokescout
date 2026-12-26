@@ -58,7 +58,7 @@ const orderedShots = (shots: Shots) => GUIDE_STEPS.flatMap(kind => shots[kind] ?
 const shotName = (shot: CapturedShot) => shot.unassigned ? "close-up " + (GUIDE_STEPS.indexOf(shot.kind) - 1) : shot.kind.replaceAll("-", " ");
 /** Stays mounted while another page is open (`active` false), so photos taken for a grade and a grade in progress are kept. */
 export function PhotoGrader({ active = true }: { active?: boolean }) {
-    const [shots, setShots] = useState<Shots>({});
+    const [shots, setShots] = useState<Shots>({}), [removed, setRemoved] = useState<CapturedShot>();
     const [rejected, setRejected] = useState<CapturedShot>();
     const [unresolved, setUnresolved] = useState<GradeReview["unresolved"]>();
     const [notes, setNotes] = useState("");
@@ -189,7 +189,7 @@ export function PhotoGrader({ active = true }: { active?: boolean }) {
         // Starting over leaves My grades and the saved grade behind, so Back doesn't walk through them again.
         const { gradeView, gradeArchive } = entryState();
         if (gradeView) window.history.go((gradeView === "saved" ? -2 : -1) - (gradeArchive ? 1 : 0));
-        setShots({}); setRejected(undefined); setUnresolved(undefined); setNotes(""); setPreview(null); setCamera(null); setError(null); setResult(null); setFirst(null); setSent(null); setSaved(false); setPhase("setup");
+        setShots({}); setRemoved(undefined); setRejected(undefined); setUnresolved(undefined); setNotes(""); setPreview(null); setCamera(null); setError(null); setResult(null); setFirst(null); setSent(null); setSaved(false); setPhase("setup");
     }
     async function grade(current: Shots) {
         const front = current.front?.image.dataUrl, back = current.back?.image.dataUrl;
@@ -273,7 +273,8 @@ export function PhotoGrader({ active = true }: { active?: boolean }) {
             unresolved={unchangedEvidence(shots, unresolved) ? unresolved?.reason : undefined}
             onStart={() => mobile ? step(pending?.kind ?? GUIDE_STEPS.find(k => !shots[k]) ?? "front") : upload()}
             onUpload={() => upload()} onFiles={files => void place(files)} onGrade={() => void grade(shots)} busy={reading}
-            onRemove={kind => { setShots(current => ({ ...current, [kind]: undefined })); setError(null); }}
+            onRemove={kind => { setRemoved(shots[kind]); setShots(current => ({ ...current, [kind]: undefined })); setError(null); }}
+            removed={removed?.kind} onRestore={() => { setShots(current => ({ ...current, [removed!.kind]: current[removed!.kind] ?? removed })); setRemoved(undefined); }}
             allowance={allowanceText(allowance)} message={messages} myGrades={<button type="button" disabled={reading} className={guide.secondary} onClick={mine}>My grades</button>} />}
     </>;
 }

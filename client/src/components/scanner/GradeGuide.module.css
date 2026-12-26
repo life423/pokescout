@@ -41,8 +41,8 @@
 .stepHow { display: block; margin-top: 2px; color: var(--text-muted); font-size: var(--text-xs); line-height: 1.35; }
 .need { padding: 1px 8px; border-radius: var(--radius-pill); background: var(--section-grade); color: var(--on-primary); font-size: 11px; font-weight: 700; }
 .stepAction { display: inline-flex; align-items: center; gap: 6px; color: var(--text-soft); font-size: var(--text-sm); font-weight: 700; white-space: nowrap; }
-.stepAction[data-ok] { color: var(--chosen); }
-.stepAction svg { stroke: currentColor; stroke-width: 2.6; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.added { display: flex; align-items: center; gap: 4px; margin-top: 2px; color: var(--chosen); font-size: var(--text-sm); font-weight: 700; }
+.added svg { stroke: currentColor; stroke-width: 2.6; fill: none; stroke-linecap: round; stroke-linejoin: round; }
 .thumb { justify-self: center; width: 40px; height: 56px; border-radius: 5px; object-fit: cover; border: 1px solid var(--border); }
 
 .group + .group { margin-top: var(--space-4); }
@@ -105,8 +105,8 @@
 
 :where(.setup, .answers, .resultActions) :is(button, textarea):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 @media (forced-colors: active) { .diagram::after, .progress i[data-done] { background: Highlight; } }
-.photoAction { color: var(--text-soft); min-height: 44px; padding-inline: var(--space-3); background: transparent; border: none; cursor: pointer; text-decoration: underline; }
-.photoAction:hover { color: var(--text); }
+/* The × sits on the photo's own top right corner. */
+.steps li { position: relative; --remove-top: -8px; --remove-left: 36px; }
 .head .secondary { white-space: nowrap; padding-inline: var(--space-3); }
 .chip { min-height: 44px; }
 .answers li { overflow-wrap: anywhere; }

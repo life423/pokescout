@@ -17,6 +17,8 @@ export interface CaptureState {
     current: ShotKind | null;
     shots: Partial<Record<ShotKind, CapturedShot>>;
     skipped: ShotKind[];
+    /** The photo taken away last, kept so it can be put back. */
+    removed?: CapturedShot;
     /** True once the person has been to review, so a retake goes back there instead of on to the next step. */
     reviewed: boolean;
     /** The Grade page offers the optional angles at review. */
@@ -35,6 +37,9 @@ export type CaptureAction =
     /** "Done": the steps are a guide, so once the required photos are in, go straight to review. */
     | { type: "finish" }
     | { type: "retake"; kind: ShotKind }
+    | { type: "remove"; kind: ShotKind }
+    /** Undo: puts the last removed photo back, unless a new one took its place. */
+    | { type: "restore" }
     | { type: "back" }
     | { type: "cert"; text: string }
     | { type: "notes"; text: string }
@@ -101,7 +106,7 @@ export function captureReducer(state: CaptureState, action: CaptureAction): Capt
             if (repeatsOtherFace(state.shots, action.shot.kind, action.shot.image.dataUrl)) return state;
             const previous = state.shots[action.shot.kind];
             const shot = { ...action.shot, retakes: previous ? previous.retakes + 1 : action.shot.retakes };
-            return advance({ ...state, shots: { ...state.shots, [shot.kind]: shot }, skipped: state.skipped.filter(kind => kind !== shot.kind) });
+            return advance({ ...state, removed: state.removed?.kind === shot.kind ? undefined : state.removed, shots: { ...state.shots, [shot.kind]: shot }, skipped: state.skipped.filter(kind => kind !== shot.kind) });
         }
         case "skip": {
             const step = state.plan.find(item => item.kind === state.current);
@@ -116,6 +121,15 @@ export function captureReducer(state: CaptureState, action: CaptureAction): Capt
         case "retake":
             if (state.screen !== "review" || !state.plan.some(step => step.kind === action.kind)) return state;
             return { ...state, screen: "shoot", current: action.kind };
+        case "remove": {
+            const removed = state.shots[action.kind];
+            if (state.screen !== "review" || !removed) return state;
+            const { [action.kind]: _, ...shots } = state.shots;
+            return { ...state, shots, removed };
+        }
+        case "restore":
+            if (state.screen !== "review" || !state.removed || state.shots[state.removed.kind]) return state;
+            return { ...state, shots: { ...state.shots, [state.removed.kind]: state.removed }, removed: undefined };
         case "back":
             // Never throws photos away: with any taken, back goes to review (to send or retake); with none, to setup.
             if (state.screen === "shoot") return state.reviewed || Object.keys(state.shots).length

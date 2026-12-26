@@ -209,6 +209,85 @@ test("guided capture: the tilt turns green once the foil shines in color, and no
     assert.deepEqual(errors, []);
 });
 
+test("guided capture: a hand-held phone takes the front and the blue back by itself, never the same side twice, and says what is in the way", async t => {
+    const { origin, browser } = await setup(t);
+    const context = await browser.newContext({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 780 }, deviceScaleFactor: 2, reducedMotion: "reduce", permissions: ["camera"] });
+    const page = await context.newPage();
+    // A drawn card on a brown table about as dark as its back, sliding a little all the time like a hand does.
+    await page.addInitScript(() => {
+        window.scene = { side: "front", drift: 1, zoom: 1, right: 0 };
+        navigator.mediaDevices.getUserMedia = async () => {
+            const { guideRect } = await import("/client/src/components/scanner/frames.ts");
+            const canvas = Object.assign(document.createElement("canvas"), { width: 720, height: 1280 }), draw = canvas.getContext("2d");
+            let at = 0;
+            window.setInterval(() => {
+                at += .06;
+                const box = document.querySelector("video")?.parentElement.getBoundingClientRect() ?? { width: 390, height: 556 };
+                const k = Math.max(box.width / 720, box.height / 1280), guide = guideRect(box.width, box.height, "card"), { side, drift, zoom, right } = window.scene;
+                const w = guide.width / k * .97, h = guide.height / k * .97;
+                draw.fillStyle = "#4a3a30"; draw.fillRect(0, 0, 720, 1280);
+                draw.save();
+                draw.translate(360 + Math.sin(at * 1.7) * 9 * drift + right, 640 + Math.cos(at * 1.3) * 9 * drift); draw.rotate(.02); draw.scale(zoom, zoom);
+                const blue = side === "back";
+                draw.fillStyle = blue ? "#22406f" : "#e8c832"; draw.beginPath(); draw.roundRect(-w / 2, -h / 2, w, h, w * .05); draw.fill();
+                draw.beginPath(); draw.rect(-w * .44, -h * .455, w * .88, h * .91); draw.clip();
+                for (let i = 0; i < 500; i++) {
+                    draw.fillStyle = blue ? `hsl(${205 + i % 30} 50% ${30 + i * 7 % 45}%)` : `hsl(${i * 37 % 60} 60% ${40 + i % 4 * 10}%)`;
+                    draw.fillRect(-w / 2 + i * (blue ? 71 : 53) % w, -h / 2 + i * (blue ? 43 : 97) % h, w * .09, w * .06);
+                }
+                if (blue) { draw.fillStyle = "#c33"; draw.beginPath(); draw.arc(0, 0, w * .22, 0, 7); draw.fill(); }
+                draw.restore();
+            }, 40);
+            return canvas.captureStream(25);
+        };
+    });
+    const errors = await mount(page, origin, { holder: "none", holo: false });
+    const shot = name => page.screenshot({ path: fileURLToPath(new URL(`${name}-390.png`, OUT)) });
+    const says = text => page.locator("[role=status]").filter({ hasText: text }).waitFor();
+    const set = scene => page.evaluate(next => Object.assign(window.scene, next), scene);
+    await set({ drift: 8 });
+    await page.getByRole("button", { name: "Start" }).click();
+    await says("Hold still for a moment.");
+    await page.getByText("Front · 1 of 6").waitFor();
+    await set({ drift: 0, right: 44 });
+    await says(/Can't see the card's right edge/);
+    await shot("5b-auto-edge");
+    await page.waitForTimeout(1200);
+    await page.getByText("Front · 1 of 6").waitFor();
+    await set({ drift: 1, right: 0 });
+    await page.getByText("Back · 2 of 6").waitFor({ timeout: 4000 });
+    // Still the front, reframed: it asks for the other side and takes nothing.
+    await set({ zoom: .94 });
+    await says("Turn the card over to show the back.");
+    await page.waitForTimeout(1500);
+    await page.getByText("Back · 2 of 6").waitFor();
+    await shot("5c-auto-turn-over");
+    await set({ side: "back", zoom: 1 });
+    await page.getByText("3 of 6").waitFor({ timeout: 4000 });
+    await page.getByRole("button", { name: "Done" }).click();
+
+    // The × takes a photo away, and Undo puts the same one back.
+    const review = page.getByRole("dialog", { name: "Your photos" });
+    await review.getByRole("heading", { name: "2 photos ready" }).waitFor();
+    const before = await review.getByRole("button", { name: "Retake the back photo" }).locator("img").getAttribute("src");
+    const cross = review.getByRole("button", { name: "Remove back" }), touch = await cross.boundingBox();
+    assert.ok(touch.width >= 44 && touch.height >= 44);
+    await audit(page, "5d-review-remove");
+    await cross.click();
+    await review.getByText("Back photo removed").waitFor();
+    assert.equal(await review.getByRole("button", { name: /^Send/ }).count(), 0, "the back is needed");
+    assert.equal(await page.evaluate(() => document.activeElement.textContent), "Undo");
+    await audit(page, "5e-review-undo");
+    await review.getByRole("button", { name: "Undo" }).click();
+    assert.equal(await review.getByRole("button", { name: "Retake the back photo" }).locator("img").getAttribute("src"), before);
+    assert.equal(await review.getByText("Back photo removed").count(), 0);
+    await review.getByRole("button", { name: "Send 2 photos" }).click();
+    const bundle = await page.evaluate(() => window.__bundle);
+    assert.ok(validateCaptureBundle(bundle).ok);
+    assert.deepEqual(bundle.shots.map(item => item.source), ["camera-auto", "camera-auto"]);
+    assert.deepEqual(errors, []);
+});
+
 test("guided capture: slab label with a cert number", async t => {
     const { origin, browser } = await setup(t);
     const context = await browser.newContext({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 780 }, reducedMotion: "reduce", permissions: ["camera"] });

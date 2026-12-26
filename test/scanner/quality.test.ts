@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { analysisSize, assessShot, faceChange, headline, sidesOnGuide, toLuma, DEFAULT_INSET, ANALYSIS_LONG_SIDE, issueText } from "../../shared/scanner/quality.ts";
+import { handShift, sameSide } from "../../shared/scanner/card-edges.ts";
 import { frame, onGuide, WIDTH, HEIGHT } from "./fixtures.ts";
 import { likelySamePrint } from "../../shared/scanner/face-match.ts";
 
@@ -96,7 +97,7 @@ test("scanner quality: a sharp, bright card on the guide is good", () => {
     const report = assessShot(frame(), { kind: "front", holder: "none" });
     assert.equal(report.verdict, "good", JSON.stringify(report));
     assert.equal(report.metrics.sidesFound, 4);
-    assert.equal(report.checkVersion, "scanner-quality-4");
+    assert.equal(report.checkVersion, "scanner-quality-5");
     assert.equal(headline(report), null);
 });
 
@@ -233,4 +234,46 @@ test("scanner quality: a side lamp may be dim and shine on the card, but not bla
     assert.ok(!assessShot(dim, { kind: "lamp-right", holder: "none" }).issues.includes("too-dark"));
     assert.ok(assessShot(frame({ light: .05 }), { kind: "lamp-right", holder: "none" }).issues.includes("too-dark"));
     assert.match(issueText("lamp-left", "too-dark"), /lamp/);
+});
+
+/** A card with a colored border around busy print, on a table of its own color. Colors are red, green and blue. */
+function photo(options: { table: number[]; border: number[]; scale?: number; dx?: number; dy?: number; seed?: number }) {
+    const { table, border, scale = 1, dx = 0, dy = 0, seed = 1 } = options, rgba = new Uint8ClampedArray(WIDTH * HEIGHT * 4);
+    const w = (onGuide.right - onGuide.left) * scale, h = (onGuide.bottom - onGuide.top) * scale, left = (WIDTH - w) / 2 + dx, top = (HEIGHT - h) / 2 + dy;
+    for (let y = 0; y < HEIGHT; y++) for (let x = 0; x < WIDTH; x++) {
+        const u = (x - left) / w, v = (y - top) / h, card = u >= 0 && u <= 1 && v >= 0 && v <= 1, print = u > .06 && u < .94 && v > .045 && v < .955;
+        const cell = Math.sin((Math.floor(u * 9) * 12.9 + Math.floor(v * 12) * 78.2) * seed) * 60;
+        const color = print ? [120 + cell, 120 - cell / 2, 130 - cell] : card ? border : table.map(value => value + (x * 5 + y * 3) % 7);
+        rgba.set([...color, 255], (y * WIDTH + x) * 4);
+    }
+    return toLuma(rgba, WIDTH, HEIGHT);
+}
+const WOOD = [74, 58, 48], BLUE = [28, 64, 112], YELLOW = [232, 200, 50];
+
+test("a blue back shows on a table that is just as dark, because its color does", () => {
+    const back = photo({ table: WOOD, border: BLUE });
+    assert.equal(assessShot(back, { kind: "back", holder: "none" }).verdict, "good");
+});
+
+test("a card too close to fit isn't good framing, though its printed frame sits on the guide", () => {
+    for (const border of [BLUE, YELLOW]) {
+        const near = photo({ table: WOOD, border, scale: 1.14 });
+        assert.notEqual(assessShot(near, { kind: "front", holder: "none" }).verdict, "good");
+        const oneSide = photo({ table: WOOD, border, scale: 1.02, dx: 11 });
+        assert.notEqual(assessShot(oneSide, { kind: "front", holder: "none" }).verdict, "good");
+    }
+});
+
+test("the same side is recognized however it was framed, and another side isn't", () => {
+    const front = photo({ table: WOOD, border: YELLOW }), again = photo({ table: WOOD, border: YELLOW, scale: .93, dx: 3, dy: -3 });
+    assert.equal(sameSide(front, again, DEFAULT_INSET), true);
+    assert.equal(sameSide(front, photo({ table: WOOD, border: BLUE, seed: 2.3 }), DEFAULT_INSET), false);
+    assert.equal(sameSide(front, frame({ card: null }), DEFAULT_INSET), null);
+});
+
+test("a hand's drift is told from a phone on the move", () => {
+    const at = (dx: number) => photo({ table: WOOD, border: YELLOW, dx });
+    assert.equal(handShift(at(0), at(0)), 0);
+    assert.equal(handShift(at(0), at(1)), 1);
+    assert.equal(handShift(at(0), at(3)), 3);
 });

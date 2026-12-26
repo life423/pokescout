@@ -2,6 +2,7 @@ import { useState, type DragEvent } from "react";
 import { capturePlan, type ShotKind } from "../../../../shared/scanner/capture-plan.ts";
 import { imageFiles } from "../../photo-capture.ts";
 import { CheckIcon } from "./icons.tsx";
+import { RemovedPhoto, RemovePhoto } from "./RemovePhoto.tsx";
 import styles from "./GradeGuide.module.css";
 
 /** One line on how to take each photo, written for the page (the viewfinder has its own tips). */
@@ -34,13 +35,16 @@ export const GUIDE_STEPS: readonly ShotKind[] = STEPS.map(step => step.kind);
  * small drawing of which part to shoot, and a thumbnail marked Added once taken. On a phone the
  * steps open the guided camera; on a computer they open the file picker, and photos can be dropped.
  */
-export function PhotoGuide({ photos, camera, onStep, onStart, onUpload, onFiles, onRemove, ready = false, onGrade, gradeNote, generic }: {
+export function PhotoGuide({ photos, camera, onStep, onStart, onUpload, onFiles, onRemove, removed, onRestore, ready = false, onGrade, gradeNote, generic }: {
     generic?: ReadonlySet<ShotKind>;
     /** Taken photos by step, as image URLs. */
     photos: Partial<Record<ShotKind, string>>;
     /** True on a phone or tablet with a camera: steps say Take and the main button starts the guide. */
     camera: boolean;
     onRemove?: (kind: ShotKind) => void;
+    /** The photo taken away last, which Undo puts back. */
+    removed?: ShotKind;
+    onRestore?: () => void;
     onStep: (kind: ShotKind) => void;
     /** The main button: start (or continue) the guided camera on a phone, choose photos on a computer. */
     onStart: () => void;
@@ -94,14 +98,12 @@ export function PhotoGuide({ photos, camera, onStep, onStart, onUpload, onFiles,
                                 {photo ? <img className={styles.thumb} src={photo} alt="" /> : <span className={styles.diagram} data-part={extra ? undefined : DIAGRAM[step.kind]} aria-hidden="true" />}
                                 <span>
                                     <span className={styles.stepName}>{index + 1}. {extra ?? (mixed ? step.spoken : step.title)}{step.required && !photo && <span className={styles.need}>Needed</span>}</span>
-                                    <span className={styles.stepHow}>{extra ? "Show the same detail clearly" : HOW[step.kind]}</span>
+                                    {photo ? <span className={styles.added}><CheckIcon />Added</span> : <span className={styles.stepHow}>{extra ? "Show the same detail clearly" : HOW[step.kind]}</span>}
                                 </span>
-                                <span className={styles.stepAction} data-ok={photo ? true : undefined}>{photo ? <><CheckIcon />Added</> : camera ? "Take" : "Add"}</span>
+                                <span className={styles.stepAction}>{photo ? "Retake" : camera ? "Take" : "Add"}</span>
                             </button>
-                            {photo && onRemove && <>
-                                <button type="button" className={styles.photoAction} aria-label={"Retake " + (extra ?? step.spoken)} onClick={() => onStep(step.kind)}>Retake</button>
-                                <button type="button" className={styles.photoAction} aria-label={"Remove " + (extra ?? step.spoken)} onClick={() => onRemove(step.kind)}>Remove</button>
-                            </>}
+                            {photo && onRemove && <RemovePhoto name={extra ?? step.spoken} onRemove={() => onRemove(step.kind)} />}
+                            {!photo && removed === step.kind && onRestore && <RemovedPhoto name={extra ?? step.spoken} onUndo={onRestore} />}
                         </li>;
                     })}
                 </ol>

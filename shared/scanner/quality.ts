@@ -4,22 +4,26 @@
 // grader makes every condition call. Pure math on a small grey frame, so the same code
 // runs in the browser, in the Android WebView and in tests.
 
+import { cardEdges, SIDES } from "./card-edges.ts";
 import { isHardHolder, isLamp, type Holder, type ShotKind } from "./capture-plan.ts";
 
 /** Bumped whenever a threshold or rule changes, so a bundle says which checks passed it. */
-export const CHECK_VERSION = "scanner-quality-4";
+export const CHECK_VERSION = "scanner-quality-5";
 
 /** The client draws each photo's guide area into a frame this long on its long side before checking it. */
 export const ANALYSIS_LONG_SIDE = 192;
 
-/** Grey levels (0–255), row by row. */
-export interface LumaFrame { data: Float32Array; width: number; height: number }
+/** Grey levels (0–255), row by row, and how warm or cool each pixel is (red minus blue). A blue card back
+ * on a wood table or a grey mat is often no lighter than the table, but its color stands out. */
+export interface LumaFrame { data: Float32Array; tint?: Float32Array; width: number; height: number }
 
 export const SCAN_ISSUES = [
     "too-dark", "too-bright", "blurry", "glare", "glare-on-holder",
     "off-frame", "partly-off-frame", "corner-missing", "label-unreadable", "shine-unchanged",
 ] as const;
 export type ScanIssue = typeof SCAN_ISSUES[number];
+/** Worth a tip, but they still leave a photo the camera may take by itself. */
+export const SMALL_FLAWS: readonly ScanIssue[] = ["glare", "glare-on-holder", "too-bright"];
 export type Verdict = "good" | "warn" | "retake";
 
 export const SCAN_ISSUE_TEXT: Record<ScanIssue, string> = {
@@ -28,8 +32,8 @@ export const SCAN_ISSUE_TEXT: Record<ScanIssue, string> = {
     blurry: "Blurry. Hold steady, or move back a little so it can focus.",
     glare: "Glare on the card. Tilt it away from the light.",
     "glare-on-holder": "Glare on the plastic. Tilt the phone a little so the light slides off.",
-    "off-frame": "The card isn't in the guide. Fill the guide with the card.",
-    "partly-off-frame": "Show all four corners against a plain, contrasting background.",
+    "off-frame": "Line the card up with the guide, edge to edge.",
+    "partly-off-frame": "Show the whole card on a plain table.",
     "corner-missing": "Show both edges of the requested corner against a plain background.",
     "label-unreadable": "The label isn't sharp enough to read. Move closer and hold steady.",
     "shine-unchanged": "Keep tilting until the foil shines.",
@@ -81,11 +85,15 @@ const LIMITS = {
     edgeStep: 22, sideShare: 0.55,
 } as const;
 
-/** Grey levels from RGBA pixels (as getImageData gives them), Rec. 709 weights. */
+/** The checks' frame from RGBA pixels (as getImageData gives them), Rec. 709 weights. */
 export function toLuma(rgba: ArrayLike<number>, width: number, height: number): LumaFrame {
-    const data = new Float32Array(width * height);
-    for (let index = 0; index < data.length; index++) data[index] = 0.2126 * rgba[index * 4]! + 0.7152 * rgba[index * 4 + 1]! + 0.0722 * rgba[index * 4 + 2]!;
-    return { data, width, height };
+    const data = new Float32Array(width * height), tint = new Float32Array(width * height);
+    for (let index = 0; index < data.length; index++) {
+        const red = rgba[index * 4]!, blue = rgba[index * 4 + 2]!;
+        data[index] = 0.2126 * red + 0.7152 * rgba[index * 4 + 1]! + 0.0722 * blue;
+        tint[index] = red - blue;
+    }
+    return { data, tint, width, height };
 }
 
 /** The analysis size for a photo of this shape: long side ANALYSIS_LONG_SIDE, short side in proportion. */
@@ -284,9 +292,11 @@ export function assessShot(frame: LumaFrame, context: ShotContext): QualityRepor
             warn.push("corner-missing");
     } else if (context.checkFraming !== false && kind !== "tilt") { // A tilted card can't line up with a flat guide.
         // A hard holder's own edge sits just outside the card, so look a little wider for the card's.
-        metrics.sidesFound = sidesOnGuide(frame, inset, isHardHolder(holder) || holder === "slab" ? 0.13 : 0.09);
+        const wide = isHardHolder(holder) || holder === "slab";
+        const edges = wide ? null : cardEdges(frame, inset);
+        metrics.sidesFound = edges ? SIDES.filter(side => edges[side]).length : sidesOnGuide(frame, inset, 0.13);
         if (metrics.sidesFound <= 2) retake.push("off-frame");
-        else if (metrics.sidesFound === 3 || (kind === "front" || kind === "back") &&
+        else if (metrics.sidesFound === 3 || wide && (kind === "front" || kind === "back") &&
             [false, true].some(right => [false, true].some(bottom => !cornerInFrame(frame, right, bottom, false, inset))))
             warn.push("partly-off-frame");
     }

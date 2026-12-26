@@ -131,6 +131,33 @@ test("a generic bulk view stays generic through re-upload and a targeted mobile 
     assert.deepEqual(errors, []);
 });
 
+test("the × on a photo in the guide takes it away, and Undo puts it back", async t => {
+    for (const mobile of [true, false]) {
+        const { page, errors } = await openGrade(t, mobile);
+        const [front, , back, extra] = await prints(page);
+        await page.locator("input[type=file]").setInputFiles([front, back, extra]);
+        const row = button(page, /^2\. Back: taken, retake it/), cross = button(page, "Remove Back");
+        await row.waitFor();
+        const src = await row.locator("img").getAttribute("src"), box = await cross.boundingBox();
+        assert.ok(box.width >= 44 && box.height >= 44);
+        const look = async name => { for (const width of mobile ? [360, 390, 820] : [1440, 2560]) {
+            await page.setViewportSize({ width, height: mobile ? 1100 : 900 });
+            assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+            if (process.env.GRADE_FIXTURE_OUTPUT) await page.screenshot({ path: path.join(process.env.GRADE_FIXTURE_OUTPUT, name + "-" + width + ".png") });
+        } };
+        await look("guide-remove");
+        await cross.click();
+        await page.getByText("Back photo removed").waitFor();
+        assert.ok(await button(page, "Grade my card").last().isDisabled());
+        await look("guide-undo");
+        await button(page, "Undo").click();
+        await row.waitFor();
+        assert.equal(await row.locator("img").getAttribute("src"), src);
+        assert.equal(await page.getByText("Back photo removed").count(), 0);
+        assert.deepEqual(errors, []);
+    }
+});
+
 test("nobody is told to open a graded card's case, whatever the AI writes", async t => {
     const held = (problems, advice) => ({ ...retake, retake: { photo: 2, role: "back", problems, advice } });
     const { page, errors } = await openGrade(t, true, [held(["in-thick-holder"], "Retake both sides outside it."), held(["glare"], "If the holder opens safely, retake both sides outside it."), held(["glare"], "Reduce glare.")]);
