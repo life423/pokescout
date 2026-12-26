@@ -1,6 +1,7 @@
 import type { CardPrices, CardValue } from "./market-value.ts";
 import type { CardSearchRequest } from "./card-search.ts";
 import type { FlipMarket } from "./calculators/market.ts";
+import type { AreaNote } from "./copy-evidence.ts";
 import type { SavedCard } from "./saved-words.ts";
 
 // Past searches and grades: what a person looked up and what came back, exactly as it was then.
@@ -54,6 +55,10 @@ export interface PastCopy {
     totalCents: number;
     /** What the listing's words and photos were when it was graded (search/listing-source.ts). */
     fingerprint?: string;
+    /** Every seller photo, the front first. */
+    photos?: { url: string; caption?: string }[];
+    /** What our check found. `photos` are places in the photos above. A slab has only its holder's warning. */
+    notes?: { summary: string | null; warning: string | null; areas: (AreaNote & { photos: number[] })[] };
 }
 export type PastSearch =
     | { kind: "find"; criteria: CardSearchRequest; searched: number; complete: boolean; copies: PastCopy[] }

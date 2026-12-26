@@ -1,8 +1,12 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { listingsShown, type HistoryEntry, type PastSearch } from "../../../../shared/history.ts";
 import { targetLabel } from "../../../../shared/market-value.ts";
 import { CONDITION_NAMES } from "../../../../shared/photo-grade.ts";
 import { PAGE_ICONS } from "../../page-icons.tsx";
+import { StatusIcon } from "../common/StatusIcon.tsx";
+import { ConditionReport } from "../find/ConditionReport.tsx";
+import { SellerPhotoGallery } from "../find/SellerPhotoGallery.tsx";
+import { normalizedPhoto } from "../../../../shared/listing-evidence.ts";
 import { EbayLink } from "../flips/parts.tsx";
 import { conditionNames } from "../find/search-fields.ts";
 import { changeText, copiesText, dealCount, dealsNow, dealsText, lookups, rangeText, startFrom, targetFrom, type DealsNow } from "./deals.ts";
@@ -89,15 +93,41 @@ function Deals({ entry, search: { criteria, copies }, actions, onLeft }: { entry
         <Ask title={says.title} range={range} quiet={deals.best} onFind={start}>{says.text}</Ask>
         {deals.left.length > 0 && <Section title={dealCount(deals.left.length)} note={deals.read ? "checked just now" : `from ${at}`}>
             {deals.best && <Best {...deals.left[0]!} />}
-            {rows.length > 0 && <ul className={styles.rows}>{rows.map(({ copy, change }) => <li key={copy.itemId}><details>
+            {rows.length > 0 && <ul className={styles.rows}>{rows.map(({ copy, change }) => <li key={copy.itemId}><Opens>
                 <summary><CopyPhoto url={copy.imageUrl} /><span><b>{nameOf(copy)}</b>{!copy.slab && copy.psa !== null && <small>PSA {copy.psa}, our photo grade</small>}{change !== 0 && <small data-moved>{changeText(change)}</small>}</span><strong>{price(copy.totalCents)}</strong><Down /></summary>
-                <div><p>{copy.title}</p><p>With shipping, before tax.</p><EbayLink quiet url={copy.url} label={`View on eBay: ${nameOf(copy)}, ${price(copy.totalCents)}`} /></div></details></li>)}</ul>}
+                {open => <div>{open && <Evidence copy={copy} />}<p>{copy.title}</p><p>With shipping, before tax.</p><EbayLink quiet url={copy.url} label={`View on eBay: ${nameOf(copy)}, ${price(copy.totalCents)}`} /></div>}</Opens></li>)}</ul>}
         </Section>}
     </>;
+}
+/** Its photos are asked for only once it's opened. */
+function Opens({ children, ...more }: { children: [ReactNode, (open: boolean) => ReactNode]; className?: string }) {
+    const [open, setOpen] = useState(false);
+    return <details {...more} onToggle={event => { if (event.target === event.currentTarget) setOpen(event.currentTarget.open); }}>{children[0]}{children[1](open)}</details>;
 }
 type Copy = DealsNow["left"][number]["copy"];
 const nameOf = ({ slab, condition, title }: Copy) => slab ?? (condition && (conditionNames as Record<string, string>)[condition]) ?? title;
 const CopyPhoto = ({ url }: { url: string | null }) => url ? <img src={url} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={event => { event.currentTarget.style.visibility = "hidden"; }} /> : <i aria-hidden="true" />;
+
+const hasEvidence = ({ photos, notes }: Copy) => Boolean(photos?.length || notes);
+/** The seller's photos and what our check found in them, as the search showed them. */
+function Evidence({ copy: { title, photos = [], notes } }: { copy: Copy }) {
+    const [view, setView] = useState("all"), [asked, setAsked] = useState<{ url: string; requestId: number } | null>(null);
+    const urls = photos.map(({ url }) => url), area = notes?.areas.find(row => row.area === view && row.photos.length);
+    const gallery = useRef<HTMLDivElement>(null);
+    return <div className={styles.seen}>
+        {urls.length > 0 && <div ref={gallery} className={styles.photos}><SellerPhotoGallery images={urls} title={title} openPhoto={asked} activeView={view} onView={setView}
+            captions={Object.fromEntries(photos.flatMap(({ url, caption }) => caption ? [[normalizedPhoto(url), caption]] : []))}
+            views={[{ key: "all", label: "All", urls }, ...area ? [{ key: area.area, label: area.area[0]!.toUpperCase() + area.area.slice(1), urls: area.photos.map(place => urls[place]!) }] : []]} /></div>}
+        {notes && <div>
+            {notes.warning && <p className={styles.warning}><StatusIcon tone="warning" />{notes.warning}</p>}
+            {notes.summary && <ConditionReport summary={notes.summary} areas={notes.areas} shown={view} onShow={({ area, photos: [first] }) => {
+                if (first === undefined) return;
+                setView(area); setAsked(last => ({ url: urls[first]!, requestId: (last?.requestId ?? 0) + 1 }));
+                gallery.current?.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+            }} />}
+        </div>}
+    </div>;
+}
 
 function Best({ copy, change }: DealsNow["left"][number]) {
     return <div className={styles.best}>
@@ -106,6 +136,7 @@ function Best({ copy, change }: DealsNow["left"][number]) {
         <div><b>{nameOf(copy)}</b>{!copy.slab && copy.psa !== null && <span className={styles.grades} aria-label="Our photo grade"><i>PSA {copy.psa}</i>{copy.cgc !== null && <i>CGC {copy.cgc}</i>}</span>}
             <strong>{price(copy.totalCents)}</strong><small>with shipping, before tax</small>{change !== 0 && <small data-moved>{changeText(change)}</small>}</div>
         <a href={copy.url} target="_blank" rel="noopener noreferrer" aria-label={`View on eBay: best pick, ${price(copy.totalCents)}`}>View on eBay</a>
+        {hasEvidence(copy) && <Opens className={styles.evidence}><summary><span>Photos and condition</span><Down /></summary>{open => open && <Evidence copy={copy} />}</Opens>}
     </div>;
 }
 
