@@ -535,6 +535,21 @@ test("a finish the catalog overruled in the first look doesn't come back to rule
     }
 });
 
+test("an edition in the seller's Finish field doesn't bring back a foil the catalog overruled", async () => {
+    // Pidgeot 24/64, December 25: kept through both checks, then ruled out when the seller's full page, opened for the delivery cost, said "Finish: Unlimited".
+    const name = "Pidgeot", number = "24/64", set = "Jungle";
+    const reading: any = { ...identity(), unreadableFields: ["year", "grade"], printingAssessment: { release: "other", edition: "unlimited", confidence: "high", observations: [["anniversary-mark", "absent", "No Pikachu logo"],
+        ["expansion-symbol", "present", "Jungle symbol at lower right of artwork"], ["edition-stamp", "absent", "No stamp below artwork"], ["variant-stamp", "absent", "No extra stamp."]].map(([feature, value, evidence]) => ({ feature, value, photoIndices: [1], evidence })) },
+        observations: [...[["name", name], ["number", number], ["language", "English"], ["finish", "holo"]].map(([field, value]) => ({ field, value, source: "photo", photoIndex: 1, evidence: field === "finish" ? "Holofoil star pattern in artwork" : value })),
+            { field: "set", value: set, source: "title", photoIndex: null, evidence: set }] };
+    for (const [finish, kept] of [["Unlimited", true], ["Regular", true], ["Holo", false]] as const) {
+        const reviewer = createListingReviewer({ ...base, ...receiptStore(), ...analysisCache(() => reading), details: async () => ({ ...details, title: "Pidgeot (24) Unlimited Rare Jungle 24/64 MP", aspects: { Set: set, Finish: finish } }),
+            finishPrinting: async () => ({ name, number, set, year: 1999, catalogId: "base2-24", finishes: ["non-holo"], exclusiveFinish: "non-holo", sourceUrl: "https://api.tcgdex.net/v2/en/cards/base2-24" }) as any });
+        const first = await reviewer({ ...input, criteria: parseCardSearch({ name, set, number, finish: "non-holo", edition: "unlimited" }) });
+        assert.deepEqual([first.identityTriage, first.verdict], kept ? ["plausible", "likely-match"] : ["rejected", "conflicting-evidence"], finish);
+    }
+});
+
 test("the full gallery can reject a card accepted by lightweight triage", async () => {
     const wrong = { ...identity(), observations: identity().observations.map(item => item.field === "name" ? { ...item, value: "Charizard", evidence: "Printed name Charizard." } :
         item.field === "number" ? { ...item, value: "4/102", evidence: "Printed number 4/102." } : item) };

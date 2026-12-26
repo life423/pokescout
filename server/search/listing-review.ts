@@ -778,7 +778,8 @@ export function reconcileListingReading(reading: Extraction, details: ListingDet
         (stated.some(item => item.field === "set" && same("set", item.value, finishCard.set)) || catalogFinish === "holo" && !stated.some(item => item.field === "set")) &&
         !stated.some(item => item.field === "set" && conflicts("set", item.value, finishCard.set)) &&
         !otherSet && !printing?.conflict && stamp === "absent" && reading.issues.every(issue => issue === "special-printing") &&
-        !stated.some(item => item.field === "finish" && item.source !== "photo" && conflicts("finish", item.value, catalogFinish)) &&
+        // "Finish: Unlimited" names no finish, so it doesn't speak against the catalog's.
+        !stated.some(item => item.field === "finish" && item.source !== "photo" && normalizeObservedFinish(item.value) && conflicts("finish", item.value, catalogFinish)) &&
         (!stated.some(item => item.field === "finish" && item.source === "photo") || photographedFinish && (photographedSet || (catalogFinish === "holo" || plainOnly || !symbols.length) && symbols.every(item => item.photoIndices.every(index => holoViews.includes(index)) && !/\b(?:no|not|without)\b/i.test(item.evidence))))) {
         const prior = resolvedIdentity.findIndex(item => item.field === "finish");
         if (prior === -1 || conflicts("finish", resolvedIdentity[prior]!.value, catalogFinish)) {
@@ -788,7 +789,7 @@ export function reconcileListingReading(reading: Extraction, details: ListingDet
         }
     }
     if (slab?.catalogHolo && printing?.supported && !stated.some(item => item.field === "finish" && item.source === "photo") &&
-        !stated.some(item => item.field === "finish" && conflicts("finish", item.value, "holo"))) {
+        !stated.some(item => item.field === "finish" && normalizeObservedFinish(item.value) && conflicts("finish", item.value, "holo"))) {
         resolvedIdentity.push({ field: "finish", value: "holo", source: "catalog", photoIndices: [slab.index], sellerCorrections: [],
             evidence: `The photographed English Base Set card is a holo-only printing (https://api.tcgdex.net/v2/en/cards/base1-${slab.number}).` });
     }
