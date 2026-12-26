@@ -27,9 +27,11 @@ export function MoversPreview({ onOpen, onSeeAll }: Actions) {
             <h3 id="movers-preview-title">Biggest movers today</h3>
             {!wide && <button type="button" className={styles.all} aria-label={`See all ${DIRECTION_LABELS[direction].toLowerCase()}`} onClick={() => seeAll(direction)}>See all</button>}
         </header>
+        {/* Said before the prices: Recent cards and Check value show the Pokescout price, which differs. */}
+        <p className={`${styles.note} ${styles.source}`}>TCGplayer market prices, Near Mint</p>
         {wide ? <div className={styles.sides}>{side("up")}{side("down")}</div>
             : <><div className={`${list.page} ${styles.tabs}`} data-direction={direction}><DirectionTabs value={direction} onChange={choose} /></div>{side(direction)}</>}
-        <p className={styles.note}>Near Mint English cards, $20 and up, TCGplayer market price. {generatedAt && `${sinceText(generatedAt, "24h")} ${updatedText(generatedAt)}`}</p>
+        <p className={styles.note}>English cards, $20 and up. {generatedAt && `${sinceText(generatedAt, "24h")} ${updatedText(generatedAt)}`}</p>
     </section>;
 }
 
