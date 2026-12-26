@@ -6,6 +6,8 @@ import { byMonth, CHANGE_LABELS, cardName, dollarMoves, dollars, listEndText, mo
 import { CardDetails } from "./CardDetails.tsx";
 import { DirectionTabs, MoverCells, rowLabel } from "./parts.tsx";
 import { Picker } from "./Picker.tsx";
+import { SmartSearch } from "../common/SmartSearch.tsx";
+import { closeKeyboard } from "../../keyboard.ts";
 import { FLOORS, loadQuery, saveQuery } from "./settings.ts";
 import { Thumb } from "./Thumb.tsx";
 import styles from "./MoversPage.module.css";
@@ -38,9 +40,11 @@ function urlWith(card: string | null): string {
     return window.location.pathname + (query ? "?" + query : "") + window.location.hash;
 }
 
-export function MoversPage({ onCheckValue, onFindCard, load = fetchMovers }: {
+export function MoversPage({ onCheckValue, onSearch, onFindCard, load = fetchMovers }: {
     /** Opens Check value on a row's card. The details stay open behind it, for Back. */
     onCheckValue: (row: MoverRow) => void;
+    /** Looks up a typed card, on the lists or not, and shows how much its price moved. */
+    onSearch?: (text: string) => void;
     /** Starts a Find search for a row's card. Only the "Buy on eBay" action calls it. */
     onFindCard?: (row: MoverRow) => void;
     /** Injectable for tests and screenshots. */
@@ -51,6 +55,7 @@ export function MoversPage({ onCheckValue, onFindCard, load = fetchMovers }: {
     const [direction, setDirection] = useState(first.direction);
     const [period, setPeriod] = useState(first.window);
     const [minPrice, setMinPrice] = useState(first.minPrice);
+    const [text, setText] = useState("");
     const [showAll, setShowAll] = useState(false);
     const [attempt, setAttempt] = useState(0);
     const [result, setResult] = useState<Load>({ state: "loading" });
@@ -158,6 +163,12 @@ export function MoversPage({ onCheckValue, onFindCard, load = fetchMovers }: {
             </p>
             {data?.generatedAt && <p className={styles.updated}>{sinceText(data.generatedAt, period)} {updatedText(data.generatedAt)}</p>}
         </section>
+
+        {/* The lists hold only the biggest moves, so any other card is looked up by name. */}
+        {onSearch && <SmartSearch text={text} onText={setText} section="value" label="Look up any card's price change" placeholder="Look up any card" conditions editions
+            onSearch={query => { closeKeyboard(); if (query.trim()) onSearch(query.trim()); }}>
+            {() => <button type="submit" className={styles.lookUp}>Check</button>}
+        </SmartSearch>}
 
         {result.state === "loading" && <div className={styles.loading} aria-busy="true" aria-label="Loading movers">
             {[0, 1, 2, 3, 4, 5, 6, 7].map(i => <div key={i} className={styles.skeletonRow} data-top={i < 3 || undefined} />)}

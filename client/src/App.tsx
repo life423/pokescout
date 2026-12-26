@@ -242,7 +242,7 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
                     initialFound={valueSearch.printing && valueSearch.target && { printing: valueSearch.printing, target: valueSearch.target }}
                     start={<MoversPreview onOpen={showValue} onSeeAll={() => openPage("movers")} />} />}
                 {page === "flip" && <FlipPage key={flipStart} />}
-                {page === "movers" && <MoversPage onCheckValue={showValue}
+                {page === "movers" && <MoversPage onCheckValue={showValue} onSearch={query => openPage("value", { value: query })}
                     onFindCard={row => findFrom({ query: valueQuery(row) })} />}
                 {page === "history" && <HistoryPage key={historyStart} flips={canFlip} actions={{
                     find: again => findFrom({ again }),

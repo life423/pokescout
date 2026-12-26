@@ -129,8 +129,8 @@ export function ValueLookup({ initialQuery, initialCard, initialFound, start }: 
 
         <header className={styles.intro} data-answered={!idle || undefined}>
             <h2 id="value-title">Check a card's <span className={styles.gold}>value</span></h2>
-            <p className={styles.lede}>{scanner && phone ? "Scan it or type it to see what it's worth." : scanner ? "Scan or type a card to see what it's worth."
-                : "Type a name, set, card number or nickname to see what it's worth."}</p>
+            <p className={styles.lede}>{scanner && phone ? "Scan it or type it to see its price and how it's changed." : scanner ? "Scan or type a card to see its price and how it's changed."
+                : "Type a name, set, card number or nickname to see its price and how it's changed."}</p>
         </header>
         <div ref={ways} className={styles.ways} data-scan={scanner ? small ? "small" : "big" : undefined} data-typing={typing || undefined}>
             {scanner && <ScanButton small={small} again={!!scan} onScan={startScan} onMinimize={() => setSmallScan(true)} />}

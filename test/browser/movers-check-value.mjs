@@ -96,3 +96,54 @@ test("Check value and Buy on eBay leave Movers for the right page, and Back retu
     assert.equal(await page.getByRole("region", { name: /details$/ }).count(), 0);
     assert.deepEqual(errors, []);
 });
+
+test("Movers looks up a card that is on no list, and Back returns to the list", async t => {
+    const server = await fixtureServer(t);
+    const browser = await chromium.launch({ channel: "chrome" });
+    t.after(() => browser.close());
+    const origin = server.resolvedUrls.local[0], errors = [], finds = [];
+    for (const width of [360, 390, 1440]) {
+        const page = await browser.newPage({ viewport: { width, height: 844 }, reducedMotion: "reduce" });
+        page.setDefaultTimeout(7000);
+        page.on("pageerror", error => errors.push(error.message));
+        const today = new Date().toISOString().slice(0, 10), back = days => new Date(Date.parse(today) - days * 86_400_000).toISOString().slice(0, 10);
+        const printing = { catalogId: "pkmnprices-9", name: "Lapras", set: "Fossil", number: "10/62", finish: "holo", firstEdition: false, edition: null, image: null };
+        const tcgplayer = [{ condition: "NM", price: 60 }];
+        await page.route("**/*", route => {
+            const url = new URL(route.request().url()), body = () => route.request().postDataJSON();
+            if (url.origin !== new URL(origin).origin) return route.abort();
+            if (url.pathname === "/") return route.fulfill({ contentType: "text/html", body: '<meta name="viewport" content="width=device-width,initial-scale=1"><main id="root"></main>' });
+            if (url.pathname === "/api/movers") return route.fulfill({ json: { status: "ready", generatedAt: new Date().toISOString(), window: "24h", direction: "up", minPrice: 20, rows: [{ tcgplayerId: "2", name: "Claydol", set: "EX Hidden Legends",
+                number: "2/101", printing: "Holofoil", price: 57.59, previousPrice: 38.62, changePct: 49, changeUsd: 18.97, sales7d: 3, sales30d: 8 }] } });
+            if (url.pathname === "/api/value/find") { finds.push(body()); return route.fulfill({ json: { input: body().input, options: [printing], target: { kind: "raw", condition: "NM" }, notes: [], truncated: false } }); }
+            if (url.pathname === "/api/value/prices") return route.fulfill({ json: { printing, tcgplayer } });
+            if (url.pathname === "/api/value/history") return route.fulfill({ json: { days: Array.from({ length: 91 }, (_, i) => ({ date: back(i), price: i >= 90 ? 80 : i >= 30 ? 50 : 60 })) } });
+            if (url.pathname === "/api/value") return route.fulfill({ contentType: "application/x-ndjson", body: JSON.stringify({ value: { printing, tcgplayer, target: body().target, sales: [], salesCoverage: { sampled: 0, complete: true },
+                otherSaleIds: [], mix: {}, conditions: [], estimate: { price: 55, salesUsed: 3, inCondition: 3, windowDays: 30, basis: "" }, checkedAt: new Date().toISOString() } }) + "\n" });
+            if (url.pathname.startsWith("/api/value/")) return route.fulfill({ json: { days: [] } });
+            if (url.pathname.startsWith("/api/")) return route.fulfill({ json: { mode: "off", zip: "12345", signInRequired: true, isAdmin: true, searches: null, available: true, unlimited: true, account: { email: "tester@example.com", name: "Tester", picture: null } } });
+            return route.continue();
+        });
+        await page.goto(origin + "?view=movers");
+        await page.evaluate(async () => {
+            const { React, createRoot } = await import("/test/browser/raw-fixture.jsx");
+            const { App } = await import("/client/src/App.tsx");
+            createRoot(document.getElementById("root")).render(React.createElement(App));
+        });
+        const box = page.getByLabel("Look up any card's price change"), claydol = page.locator('[data-card="2-holofoil"]');
+        await claydol.waitFor();
+        if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/movers-${width}.png` });
+        await box.fill("lapras fossil"); await box.press("Enter");
+        const change = page.getByRole("region", { name: "Price change" }).and(page.locator(":not([aria-busy])"));
+        await change.waitFor();
+        if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/answer-${width}.png` });
+        assert.equal(finds.at(-1).input, "lapras fossil");
+        assert.deepEqual(await change.locator("dl > div").evaluateAll(cells => cells.map(cell => [cell.querySelector("dt").textContent, cell.querySelector("strong").textContent, cell.querySelector("small").textContent])),
+            [["7 days", "Same", "was $60.00"], ["30 days", "+20%", "was $50.00"], ["90 days", "\u221225%", "was $80.00"]]);
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
+        await page.goBack();
+        await claydol.waitFor();
+        await page.close();
+    }
+    assert.deepEqual(errors, []);
+});
