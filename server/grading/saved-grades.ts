@@ -61,7 +61,7 @@ export function savedGrades(directory = path.join(DATA_DIR, "my-grades"), settin
         /** A closer look changed a grade already saved. */
         async update(owner: string, id: string, result: PhotoGradeResult) {
             const kept = { ...result, costUsd: null, allowance: null, savedToGrades: true };
-            if (!settings) return update(owner, rows => rows.map(row => row.id === id ? { ...row, result: kept } : row));
+            if (!settings) return update(ownerKey(owner), rows => rows.map(row => row.id === id ? { ...row, result: kept } : row));
             await (await query(owner)).input("id", sql.UniqueIdentifier, id).input("result", sql.NVarChar(sql.MAX), JSON.stringify(kept))
                 .query("UPDATE dbo.photo_grades_saved SET result_json=@result WHERE owner_id=@owner AND grade_id=@id");
         },
@@ -98,7 +98,7 @@ export function gradeHistoryRoutes(store: Pick<ReturnType<typeof savedGrades>, "
         if (!res.locals.account?.id) { res.status(401).json({ error: "Sign in to see your grades." }); return; }
         next();
     });
-    router.get("/", async (_req, res) => { 
+    router.get("/", async (_req, res) => {
         const [grades, put] = await Promise.all([store.list(res.locals.account.id), marks.of(res.locals.account.id)]);
         res.json(grades.flatMap(grade => { const state = put.get(grade.id); return state === "deleted" ? [] : { ...grade, ...(state && { archived: true }) }; }));
     });
