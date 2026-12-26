@@ -77,7 +77,9 @@ export function usePutAway(page: RefObject<HTMLElement | null>, { onView, onCoun
         onLeft?.(ids);
         place(ids.map(id => [id, to]), change);
         setLanding(to === "archived" ? ghost ? "flying" : "lit" : null);
-        flushSync(() => setMessage({ key: Date.now(), text: `${what} ${to === "archived" ? "archived" : to === "deleted" ? "deleted" : "put back"}`, undo, view: to === "archived",
+        // A card's row stands for all its searches, so it says how many went.
+        const searches = items.length === 1 && ids.length > 1 ? `, ${ids.length} searches` : "";
+        flushSync(() => setMessage({ key: Date.now(), text: `${what} ${to === "archived" ? "archived" : to === "deleted" ? "deleted" : "put back"}${searches}`, undo, view: to === "archived",
             undoAway: () => saving.current.then(async () => { for (const [ids, put] of groups(from)) await save(ids, put); }) }));
         if (ghost) fly(ghost, start!);
         send([[ids, to]], () => { place(from, -change); setLanding(null); }, `${what} couldn't be ${to === "archived" ? "archived" : to === "deleted" ? "deleted" : "put back"}. Try again.`);
