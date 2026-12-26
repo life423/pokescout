@@ -30,7 +30,8 @@ import { CONDITION_CODES, valueConditionForFilter } from "../../shared/photo-gra
 import { checkSales, needsRead } from "./clean.ts";
 import { READ_BATCH, readTitles } from "./condition.ts";
 import { estimateValue } from "./estimate.ts";
-import { pokescoutPrice, pokescoutPriceInOrder } from "../../shared/pokescout-price.ts";
+import { nearbyDays, pokescoutPrice, pokescoutPriceInOrder } from "../../shared/pokescout-price.ts";
+import { salesToPrice } from "../../shared/sale-price.ts";
 import { isModernSet } from "../../shared/sets.ts";
 import { closedDayEstimate, dayObservation, daySeries, readDays } from "./daily-estimate.ts";
 import { loadConditionHistory, loadVolume, parseConditionPrices, VOLUME_PERIODS, volumeReads, volumeRowsPerDay } from "./market-data.ts";
@@ -167,7 +168,7 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
                 const copy = checked.map(sale => ({ ...sale }));
                 const each = estimateValue(copy, { kind: "raw", condition }, today, reads);
                 if (condition === "any") anySales = copy;
-                else salesIn.set(condition, copy.filter(sale => sale.counted));
+                else salesIn.set(condition, salesToPrice(copy));
                 return { condition, price: each.price, estimated: each.estimated, salesUsed: each.salesUsed, windowDays: each.windowDays };
             }) : [];
             const estimate = estimateValue(checked, request.target, today, reads);
@@ -178,9 +179,12 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
                 salesCoverage: { sampled: sales.length, complete, ...(rows !== undefined && rows < OLDER.most && { older: true }) }, tcgplayer, conditions, mix: raw ? conditionMix(anySales) : {}, checkedAt: new Date().toISOString(), notes: [] };
             // Our own price: from the sales now, then with the market price of each condition JustTCG has one for, once it answers.
             const priced = (market: readonly ConditionPrice[]) => {
-                if (request.target.kind === "graded") result.pokescout = pokescoutPrice(request.target, checked.filter(sale => sale.counted), today, null);
-                else if (request.target.condition !== "any") result.pokescout = pokescoutPriceInOrder(request.target.condition, code => salesIn.get(code) ?? [], today,
-                    code => market.find(row => row.condition === code)?.price ?? null, isModernSet(printing.set));
+                if (request.target.kind === "graded") result.pokescout = pokescoutPrice(request.target, salesToPrice(checked), today, null);
+                else if (request.target.condition !== "any") {
+                    const condition = request.target.condition, salesOf = (code: ConditionCode) => salesIn.get(code) ?? [], modern = isModernSet(printing.set);
+                    const price = pokescoutPriceInOrder(condition, salesOf, today, code => market.find(row => row.condition === code)?.price ?? null, modern);
+                    result.pokescout = price?.nearby ? { ...price, nearby: { ...price.nearby, days: nearbyDays(condition, salesOf, price.nearby, today, modern) } } : price;
+                }
             };
             priced([]);
             return { result, unread, usable, conditions, estimate, priced };

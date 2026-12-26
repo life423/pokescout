@@ -746,6 +746,52 @@ test("the sales store: a first read takes only what the value needs, and later l
     assert.match(slabs.paths[0]!, /grade_qualifier=none/);
 });
 
+test("a card that sold more than one top-up reads gets the rest later, each sale bought once", async () => {
+    const start = Date.parse("2026-12-18T00:00:00Z"), hour = 3_600_000;
+    let now = start + 12 * hour, broken = false, bought: number[] = [];
+    const listed: Json[] = [];
+    // One sale a minute from `from` on, so ids, sold order and collected order agree.
+    const sell = (from: number, count: number) => {
+        for (let n = 0; n < count; n++) {
+            const id = listed.length + 1, at = new Date(from + n * 60_000).toISOString();
+            listed.push({ id, title: `Charizard 4/102 ${id}`, price: 300, currency: "USD", sold_at: at.slice(0, 10), variant: "Holofoil", ingested_at: at, listing_url: `https://www.ebay.com/itm/${100000000000 + id}` });
+        }
+    };
+    const get = async (path: string) => {
+        const query = new URL(path, "https://x").searchParams, cursor = Number(query.get("cursor") ?? Infinity);
+        if (broken && query.get("cursor")) throw new Error("service down");
+        const rows = listed.filter(row => row.id < cursor && row.ingested_at > (query.get("since") ?? "")).reverse(), data = rows.slice(0, 20);
+        bought.push(...data.map(row => row.id));
+        return { data, pagination: { has_more: rows.length > 20, next_cursor: String(data.at(-1)?.id) } };
+    };
+    const store = createSalesStore({ get, store: memory(), now: () => now, keep: async () => true });
+    const query = { cardId: 12927, variant: "Holofoil", target: { kind: "raw", condition: "NM" } as const };
+    const load = async () => { bought = []; return store.load(query); };
+    sell(start, 10);
+    assert.equal((await load()).complete, true);
+
+    now += 24 * hour; sell(start + 24 * hour, 150);
+    const first = await load();
+    assert.equal(bought.length, 60);
+    assert.equal(first.complete, false, "sales are still missing");
+    // Next time: the 5 new ones, then 60 of the 90 left over.
+    now += 24 * hour; sell(start + 48 * hour, 5);
+    const second = await load();
+    assert.equal(bought.length, 65);
+    assert.equal(second.sales.length, 135);
+    // The page of new sales is kept when the older ones can't be read.
+    now += 24 * hour; sell(start + 72 * hour, 5); broken = true;
+    assert.equal((await load()).sales.length, 140);
+    broken = false; now += 24 * hour;
+    const last = await load();
+    assert.equal(bought.length, 30);
+    assert.equal(last.complete, true);
+    assert.deepEqual(last.sales.map(sale => sale.id).sort((x, y) => x - y), listed.map(row => row.id));
+    now += 24 * hour;
+    await load();
+    assert.equal(bought.length, 0, "nothing left to read");
+});
+
 test("value lookups pause when today's PKMNPrices credits run low", async () => {
     const router = valueRoutes({ value: (async () => { throw new Error("should not run"); }) as never, printings: (async () => []) as never, volume: (async () => []) as never, scan: (async () => { throw new Error("should not run"); }) as never,
         creditsLeft: async () => VALUE_CREDIT_RESERVE - 1 });

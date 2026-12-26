@@ -1,6 +1,7 @@
 import { createRoot } from "react-dom/client";
 import { CardValuePanel } from "../../client/src/components/value/CardValue";
 import { pokescoutPrice } from "../../shared/pokescout-price.ts";
+import { pickSales } from "../../shared/sale-price.ts";
 import "../../client/src/styles/tokens.css";
 import "../../client/src/styles/base.css";
 
@@ -48,18 +49,22 @@ function value(target) {
     const factor = target.kind === "raw" ? FACTOR[target.condition] : 2.4;
     const sales = saleDays.map((back, i) => ({ id: i, counted: true, condition: target.condition === "any" ? "LP" : target.condition, conditionFrom: "title", title: caseName === "busy" ? `Sample Dragon 1/100 Synthetic Set Holo ${["Near Mint", "NM", "NM/M Condition"][i % 3]}` : "Synthetic sale " + (i + 1),
         price: Math.round((trend(back) + (i * 7 % 11 - 5) * 3) * factor * (saleTypeOf(i) === "auction" ? .8 : 1) * 100) / 100, soldOn: dayAgo(back), saleType: saleTypeOf(i), url: null }));
+    // As the server marks them: a busy condition's eBay price needs only its newest sales.
+    const picked = pickSales(sales, TODAY), counting = new Set(picked.used);
+    for (const sale of sales) if (!counting.has(sale)) Object.assign(sale, { counted: false, reason: "outside-window" });
     const market = target.kind === "raw" && target.condition !== "any" ? tcgplayer.find(row => row.condition === target.condition).price / wrongBy(target.condition) : null;
     // One case has no sales in the condition asked for and no market price for it, but sales in others.
     if (caseName === "other-conditions" && target.condition === "LP") return { printing, pokescout: null, tcgplayer, target, sales: [], otherSaleIds: [], mix: { MP: 1 }, notes: [], checkedAt: TODAY + "T12:00:00Z",
         conditions: [["any", 21], ["NM", 0], ["LP", 0], ["MP", 12], ["HP", 1], ["DMG", 8]].map(([condition, salesUsed]) => ({ condition, salesUsed, price: salesUsed ? 10 : null, estimated: true, windowDays: 90 })),
         estimate: { price: null, estimated: true, basis: "", salesUsed: 0, inCondition: 0, windowDays: null } };
     // And one where sales in the conditions beside it can price it.
-    if (caseName === "nearby" && target.condition === "LP") return { printing, pokescout: pokescoutPrice(target, [], TODAY, null, { price: 412.5, lastSale: TODAY, from: [{ condition: "MP", sales: 15 }, { condition: "NM", sales: 9 }] }), tcgplayer, target, sales: [], otherSaleIds: [], mix: { MP: 1 }, notes: [],
+    if (caseName === "nearby" && target.condition === "LP") return { printing, pokescout: pokescoutPrice(target, [], TODAY, null, { price: 412.5, lastSale: TODAY, from: [{ condition: "MP", sales: 15 }, { condition: "NM", sales: 9 }],
+        days: Array.from({ length: 179 }, (_, i) => ({ date: dayAgo(179 - i), price: 412.5 * trend(179 - i) / trend(0) })) }), tcgplayer, target, sales: [], otherSaleIds: [], mix: { MP: 1 }, notes: [],
         checkedAt: TODAY + "T12:00:00Z", conditions: [], estimate: { price: null, estimated: true, basis: "", salesUsed: 0, inCondition: 0, windowDays: null } };
     const more = caseName === "busy" ? others() : [];
     return { printing, pokescout: pokescoutPrice(target, sales, TODAY, market), tcgplayer: target.kind === "raw" ? tcgplayer : [], target, sales: [...sales, ...more], otherSaleIds: more.map(sale => sale.id), mix: { LP: 1 },
         conditions: caseName === "over-sales" ? tcgplayer.map(({ condition }) => ({ condition, price: trend(0) * FACTOR[condition], estimated: false, salesUsed: sales.length, windowDays: 90 })) : [], notes: [], checkedAt: TODAY + "T12:00:00Z",
-        estimate: { price: trend(0) * factor, estimated: sales.length < 10, basis: "", salesUsed: sales.length, inCondition: sales.length, windowDays: caseName === "short-sample" ? 180 : 90 },
+        estimate: { price: trend(0) * factor, estimated: picked.used.length < 10, basis: "", salesUsed: picked.used.length, inCondition: picked.used.length, windowDays: picked.days },
         ...caseName === "busy" ? { salesCoverage: { sampled: 19 + otherCount, complete: false, older: true } } : caseName === "short-sample" ? { salesCoverage: { sampled: 120, complete: false } } : {} };
 }
 function valueStream(target) {

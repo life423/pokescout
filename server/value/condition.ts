@@ -25,6 +25,8 @@ const FLAW_ADJECTIVE = String.raw`(?:(?:major|visible|big|bad|deep|heavy|obvious
 const NOT_THE_CARD = new RegExp([
     String.raw`\b(?:no|not|non|never|zero|without|w\s?o|free (?:of|from))[\s-]+${FLAW_ADJECTIVE}${FLAW}\b(?:\s*(?:,|&|\+|\band\b|\bor\b|\bnor\b)?\s*${FLAW_ADJECTIVE}${FLAW}\b)*`,
     String.raw`\b${FLAW}[\s-]+free\b`,
+    // A pack is ripped open: "pack fresh rip".
+    String.raw`\b(?:pack[\s-]+fresh|fresh|pack)[\s-]+rips?\b`,
     String.raw`\b${FLAW}\s+(?:sleeve|case|holder|slab|top\s?loader|packaging|box)\b`,
 ].join("|"), "gi");
 const DAMAGED = new RegExp(String.raw`\b(?:${BROKEN}|poor)\b`, "i"), FLAWED = new RegExp(String.raw`\b(?:${MARKED})\b`, "i");

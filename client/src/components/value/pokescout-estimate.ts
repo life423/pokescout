@@ -1,6 +1,6 @@
 import { CONDITION_NAMES, type ConditionCode } from "../../../../shared/photo-grade.ts";
 import type { CheckedSale, DailyPrice, NearbyPrice, PokescoutPrice, ValueTarget } from "../../../../shared/market-value.ts";
-import { pokescoutPrice } from "../../../../shared/pokescout-price.ts";
+import { pokescoutPrice, salesBehind } from "../../../../shared/pokescout-price.ts";
 
 // Pokescout's line on the Value graph and the words for what each day rests on. The price itself is shared with the
 // server (shared/pokescout-price.ts).
@@ -24,19 +24,23 @@ function marketMoves(daily: readonly DailyPrice[]): Map<string, number> {
 }
 
 /** One price for every day from the first one that can be priced to today, so the line never breaks; it ends on the price
- * the server gave. The market price (or nearby conditions' price) behind each earlier day is today's, moved the way TCGplayer's daily price moved.
+ * the server gave. The market price behind each earlier day is today's, moved the way TCGplayer's daily price moved; a price from
+ * nearby conditions is what those conditions sold for by then.
  * A price moved to stay in order with the other conditions moves its earlier days as much, so the line has no jump at its end. */
-export function pokescoutLine(target: ValueTarget, counted: readonly CheckedSale[], today: PokescoutPrice, tcgplayer: readonly DailyPrice[], days: readonly string[]): PokescoutDay[] {
+export function pokescoutLine(target: ValueTarget, sales: readonly CheckedSale[], today: PokescoutPrice, tcgplayer: readonly DailyPrice[], days: readonly string[]): PokescoutDay[] {
     const moves = marketMoves(tcgplayer), inOrder = today.price / (today.alone ?? today.price);
     const point = (date: string, { price, basis, salesUsed, lastSale }: PokescoutPrice) => ({ date, price, basis, salesUsed, lastSale });
+    // A sale held out of today's price stays out of the earlier days too, which may have too few sales to tell.
+    const { held } = salesBehind(target, sales, days.at(-1) ?? ""), rest = sales.filter(sale => !held.has(sale));
+    const nearby = new Map(today.nearby?.days?.map(({ date, price }) => [date, price]));
     const line: PokescoutDay[] = [];
     days.forEach((date, index) => {
         if (index === days.length - 1) { line.push(point(date, today)); return; }
         const move = moves.get(date), known = move !== undefined;
-        const market = today.market === null ? null : today.market * (move ?? 1);
-        const price = pokescoutPrice(target, counted, date, market, today.nearby && { ...today.nearby, price: today.nearby.price * (move ?? 1) });
+        const beside = nearby.get(date), market = today.market === null ? null : today.market * (move ?? 1);
+        const price = pokescoutPrice(target, rest, date, market, beside === undefined ? null : { ...today.nearby!, price: beside });
         // Nothing sold yet and no price on record for the day: today's says nothing about it.
-        if (price && (price.salesUsed > 0 || known)) line.push(point(date, { ...price, price: Math.round(price.price * inOrder * 100) / 100 }));
+        if (price && (price.salesUsed > 0 || price.nearby || known)) line.push(point(date, { ...price, price: Math.round(price.price * inOrder * 100) / 100 }));
     });
     return line;
 }

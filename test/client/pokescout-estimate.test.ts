@@ -30,10 +30,13 @@ test("a price moved to keep the conditions in order moves its earlier days as mu
     assert.deepEqual(pokescoutLine(lp, [], today, [50, 100, 100].map((price, index) => ({ date: date(index + 1), price })), days(1, 3)).map(day => day.price), [22.75, 45.5, 45.5]);
 });
 
-test("a price worked out from nearby conditions moves the way the market price moved", () => {
-    const today = pokescoutPrice(lp, [], date(3), null, { price: 90, lastSale: date(3), from: [{ condition: "MP", sales: 4 }] })!;
+test("a price worked out from nearby conditions follows what those conditions sold for, not the missing condition's own market history", () => {
+    const today = pokescoutPrice(lp, [], date(3), null, { price: 90, lastSale: date(3), from: [{ condition: "MP", sales: 4 }],
+        days: [{ date: date(1), price: 60 }, { date: date(2), price: 75 }] })!;
     const tcgplayer = [{ date: date(1), price: 50 }, { date: date(2), price: 80 }, { date: date(3), price: 100 }];
-    assert.deepEqual(pokescoutLine(lp, [], today, tcgplayer, days(1, 3)).map(day => [day.price, day.basis]), [[45, "nearby"], [72, "nearby"], [90, "nearby"]]);
+    assert.deepEqual(pokescoutLine(lp, [], today, tcgplayer, days(1, 3)).map(day => [day.price, day.basis]), [[60, "nearby"], [75, "nearby"], [90, "nearby"]]);
+    // A day those conditions had no price yet has none here.
+    assert.deepEqual(pokescoutLine(lp, [], { ...today, nearby: { ...today.nearby!, days: [{ date: date(2), price: 75 }] } }, tcgplayer, days(1, 3)).map(day => day.price), [75, 90]);
 });
 
 test("a wrong market price that appears or is corrected overnight doesn't bend our line", () => {
