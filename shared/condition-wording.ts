@@ -9,8 +9,8 @@ const CONDITION_WORDS = new RegExp([
     String.raw`\b(?:lightly|moderately|heavily)\s+played\b`,
     String.raw`\bplayed\b`,
     String.raw`\b(?:lp|mp|dmg)\b\s*\+?`,
-    // HP is also hit points ("80 HP"); only a standalone HP is a condition word.
-    String.raw`(?<!\d\s?)\bhp\b`,
+    // HP is also hit points ("80 HP"), which have two or three digits. After a year it is a condition word.
+    String.raw`(?<!(?<!\/)\b\d{2,3}\s?)\bhp\b`,
     String.raw`\b(?:excellent|exc|very\s+good|vg|poor|damaged|pack\s+fresh)\b`,
     String.raw`\b(?:great|good|nice|perfect)\s+(?:condition|shape)\b`,
 ].join("|"), "gi");
@@ -37,11 +37,11 @@ export function listedAsDamaged(title: string, condition?: string | null): boole
     }));
 }
 
-/** The seller's own word for heavy play. "80 HP" is hit points, not a condition. */
+/** The seller's own word for heavy play. "80 HP" is hit points, not a condition, but "1999 HP" is a year and a condition. */
 export function heavyPlayWord(value: string): string | undefined {
-    const text = value.replace(/(?<!\/)\b\d+\s*hp\b|\bhp\s*\d+\b/gi, "")
-        .replace(/\b(?:not|no|without)\s+(?:heavily[ -]played|heavy play|hp)\b/gi, "");
-    return /\b(?:heavily[ -]played|heavy play|hp)\b/i.exec(text)?.[0];
+    const text = value.replace(/(?<!\/)\b\d{2,3}\s*hp\b|\bhp\s*\d{2,3}\b/gi, "")
+        .replace(/\b(?:not|no|without)\s+(?:heavily[ -]played|heavy play(?:ed)?|hp)\b/gi, "");
+    return /\b(?:heavily[ -]played|heavy play(?:ed)?|hp)\b/i.exec(text)?.[0];
 }
 
 /** Buyer-facing warning. Do not convert the seller's words into a photo grade. */

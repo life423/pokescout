@@ -8,6 +8,7 @@ test("condition words leave the title, card identity stays", () => {
     assert.equal(withoutConditionWording("Lugia 9/111 Neo Genesis PSA 10 GEM MINT"), "Lugia 9/111 Neo Genesis PSA 10");
     assert.equal(withoutConditionWording("Umbreon VMAX 215/203 Near Mint+ Great Condition"), "Umbreon VMAX 215/203");
     assert.equal(withoutConditionWording("Blastoise 2/102 Heavily Played (HP), Damaged"), "Blastoise 2/102 (),");
+    assert.equal(withoutConditionWording("Blastoise 2/102 100 HP Base Set 1999 HP"), "Blastoise 2/102 100 HP Base Set 1999");
 });
 
 test("condition item specifics are dropped, others stay", () => {
@@ -33,7 +34,7 @@ test("only a seller who says Heavily played or Damaged sets a ceiling, and a mix
     for (const [title, label, ceiling] of [["Pichu 12/111 HP", null, "heavily-played"], ["Pichu 12/111", "Heavily played (Poor)", "heavily-played"], ["Pichu 12/111 LP", "Heavily played (Poor)", "heavily-played"],
         ["Pichu 12/111 Damaged", "Ungraded", "damaged"], ["Pichu 12/111 DMG", null, "damaged"], ["Pichu 12/111 HP/DMG", null, "heavily-played"],
         ["Pichu 12/111 MP/HP", null, "moderately-played"], ["Pichu 12/111 MP-HP", "Heavily played (Poor)", "moderately-played"], ["Pichu HP/MP", "Ungraded", "moderately-played"],
-        ["Pichu Moderately Played/Damaged", null, "moderately-played"], ["Pichu LP/MP/HP", null, null], ["Pichu 12/111 HP, not MP", null, "heavily-played"], ["Pichu 30 HP MP", null, null], ["Pichu LP/DMG", null, null], ["Pichu 30 HP", null, null], ["Pichu 12/111 not damaged", null, null], ["Pichu, damaged case", null, null],
+        ["Pichu Moderately Played/Damaged", null, "moderately-played"], ["Pichu LP/MP/HP", null, null], ["Pichu 12/111 HP, not MP", null, "heavily-played"], ["Pichu 30 HP MP", null, null], ["Pichu LP/DMG", null, null], ["Pichu 30 HP", null, null], ["Pichu 12/111 Neo Genesis 2000 HP", null, "heavily-played"], ["1999 HP Pikachu 40 HP", null, "heavily-played"], ["Pichu 120HP", null, null], ["Pichu 12/111 Heavy Played", null, "heavily-played"], ["Pichu 12/111 not damaged", null, null], ["Pichu, damaged case", null, null],
         ["Pichu 12/111 MP", "Moderately played (Very good)", null], ["Pichu 12/111 Holo", "Near mint or better", null], ["Pichu 12/111 HP, not NM", null, "heavily-played"]] as const)
         assert.equal(sellerCeiling(title, label), ceiling, `${title} | ${label}`);
 });
