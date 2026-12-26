@@ -106,3 +106,28 @@ test("the live search script hands its spare money back before it ends", async (
     const script = await source("scripts/live-search.ts");
     assert.ok(script.indexOf("await aiSpending.returnUnused();") > script.indexOf("await report();"));
 });
+
+test("handing back two or three times at once returns the same money only once", async () => {
+    const { day, allocate } = sharedDay(), returns: number[] = [];
+    const release: Release = async (_day, amount) => { returns.push(amount); day.allocated -= amount; };
+    const guard = createAiSpendingGuard({ directory: path.join(isolatedDataDir, randomUUID()), holdWaitMs: 0, allocate, release });
+    await guard.configure({ paused: false, perSearchCapUsd: null });
+    await guard.settle(await guard.reserve(body, { searchId: randomUUID(), rawSearch: true }, "review"), NOT_SENT_RECEIPT);
+    await Promise.all([guard.returnUnused(), guard.returnUnused(), guard.returnUnused()]);
+    await guard.returnUnused();
+    assert.deepEqual(returns, [chunk]);
+    assert.equal(day.allocated, 0);
+});
+
+test("a search still draining after the early hand-back must claim again from the shared total to spend", async () => {
+    const { day, guard, reserve } = await program(chunk);
+    await guard.settle(await reserve(), NOT_SENT_RECEIPT);
+    await guard.returnUnused();
+    assert.equal(day.allocated, 0);
+    // Another program takes the whole day's room. The draining search now has nothing of its own to spend.
+    day.allocated = chunk;
+    await assert.rejects(reserve());
+    day.allocated = 0;
+    await reserve();
+    assert.equal(day.allocated, chunk, "the new hold came from a fresh shared grant");
+});
