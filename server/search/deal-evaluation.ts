@@ -292,7 +292,9 @@ function overpricedLeader(first: Candidate, pool: Candidate[], criteria: Require
     const tied = sound.filter(row => moreWornInPhotos(row, first) && looks(row) < looks(first) && (looksLevel(first) === 3 || looksLevel(row) < looksLevel(first)) && (strong(row) || !strong(first)) && most(row) < centsOf(first)).sort(byPrice(most))[0];
     const closer = nearMint[0] ?? tied, leader = closer ?? first;
     const worth = (row: Candidate) => centsOf(row) / LEAD_PREMIUM ** level(row);
-    const fair = sound.filter(row => level(row) < level(leader) && worth(row) < worth(leader));
+    // The same limit both ways: a copy in better condition that asks less than the limit over this one leads it. Only a strong grade can.
+    // Shining Gyarados 65/64, December 26: two searches at once compared the same copies, and one led with a grade 4 at $706 over a near mint one at $1,401.
+    const fair = sound.filter(row => worth(row) < worth(leader) && (level(row) < level(leader) || level(row) > level(leader) && strong(row)));
     const clean = fair.filter(row => level(row) >= 2);
     return (clean.length ? clean : fair).sort(byPrice(worth))[0] ?? closer;
 }

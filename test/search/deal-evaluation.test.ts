@@ -1847,6 +1847,25 @@ test("Koga's Beedrill 9/132: the $35 near mint copy leads, over the dearer 9 the
     assert.deepEqual(result.recommendations.map(row => row.listingId), [2, 1, 3, 4].map(id));
 });
 
+test("Shining Gyarados 65/64: the near mint copy leads whichever copy the comparison puts first", async () => {
+    // The two live searches that ran at once, December 26, at their prices and photo grades. One led with the $706.49 copy.
+    const copies = [[457.51, 1], [588.94, 4], [649.99, 3], [706.49, 4], [745.13, 4], [805.43, 4], [906.63, 6], [907.05, 5], [1357.55, 6], [1401.49, 8], [1899, 6]] as const;
+    for (const order of [[4, 7, 2, 10, 9], [10, 7, 5, 9, 2], [7, 10, 2, 4, 9], [2, 4, 7, 9, 10]]) {
+        const f = fixture(copies.map(([price], i) => listing(i + 1, price)), copies.map(([, grade]) => grade), { select: async () => ({ picks: order.map(n => pick(id(n), "quality-for-price", null, null)) }) });
+        for (const [key, value] of f.reviews) f.reviews.set(key, { ...value, strongGrade: true });
+        const result = await f.evaluate(request(copies.map((_, i) => id(i + 1))));
+        assert.equal(result.recommendations[0]!.listingId, id(10), order.join());
+    }
+});
+
+test("a better copy that asks more than its condition allows doesn't lead", async () => {
+    for (const [price, first] of [[170, 2], [185, 1]] as const) {
+        const f = fixture([listing(1, 100), listing(2, price)], [6, 7], { select: async () => ({ picks: [pick(id(1), "quality-for-price", null, null), pick(id(2), "quality-for-price", null, null)] }) });
+        for (const [key, value] of f.reviews) f.reviews.set(key, { ...value, strongGrade: true });
+        assert.equal((await f.evaluate(request([id(1), id(2)]))).recommendations[0]!.listingId, id(first), `$${price}`);
+    }
+});
+
 test("two copies level on their sellers' words: a lower price alone doesn't put the more worn one first", async () => {
     // Moltres 12/62, December 26: a bent corner at $29.51 replaced a sound copy at $35.99, both called moderately played.
     for (const [grades, first] of [[[6, 5], 1], [[6, 6], 2]] as const) {
