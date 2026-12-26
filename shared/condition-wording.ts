@@ -125,6 +125,13 @@ export function agreeingNotes<T extends Graded & { findings: { detail: string }[
     return summary === assessment.summary && findings.every((item, index) => item === assessment.findings[index]) ? assessment : { ...assessment, summary, findings };
 }
 
+/** The seller's words call it played or damaged, and nothing in them says near mint. Silence says nothing against a copy. */
+export function sellerNamesPlay(title: string, condition?: string | null): boolean {
+    const text = [title, condition ?? ""].join(" | ").replace(NO_CLAIM, "");
+    return !/\b(?:near[ -]?mint|nm|mint)\b/i.test(text) && (BETTER_CLAIM.test(text) || MODERATE_CLAIM.test(text) ||
+        [title, condition ?? ""].some(words => heavyPlayWord(words)) || listedAsDamaged(title, condition));
+}
+
 /** Said of a copy whose seller names a crease that our photo grade didn't find, so the buyer isn't surprised by it. */
 export const SELLER_CREASE = "Seller mentions a crease.";
 

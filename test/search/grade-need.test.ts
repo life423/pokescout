@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { byProspect, DRY_STREAK, missed, prospect, settled, type Rival } from "../../server/search/grade-need.ts";
+import { byProspect, DRY_STREAK, missed, prospect, rival, settled, type Rival } from "../../server/search/grade-need.ts";
 
 const any = { condition: "any" as const }, nearMint = { condition: "near-mint" as const };
 const copy = (title: string, dollars: number, criteria: Parameters<typeof prospect>[2] = any, condition = "Near mint or better") =>
@@ -25,9 +25,11 @@ test("a clean copy matters at any price until a clean one costs no more", () => 
 test("an unlabelled copy with a low first grade can only be a played pick or fill up the picks", () => {
     const first = (grade: number, title = "", criteria: Parameters<typeof prospect>[2] = any) => prospect({ title: `Pichu 12/111 Neo Genesis ${title}`, condition: "" }, 6000, criteria,
         { conditionAssessment: { grade } } as Parameters<typeof prospect>[3]);
-    assert.deepEqual([3, 4, 5, 7].map(grade => [first(grade).best, first(grade).lastResort]), [[0, true], [1, false], [2, false], [3, false]]);
+    assert.deepEqual([3, 4, 5, 7].map(grade => [first(grade).best, first(grade).lastResort]), [[0, true], [1, false], [3, false], [3, false]], "of 182 with a first grade of 5 or more, 47 came to 7 or better");
+    assert.equal(first(5, "MP").best, 2, "unless its own seller calls it played");
     assert.deepEqual([first(3, "NM").best, first(3, "NM").lastResort], [3, false], "the seller's title outweighs the first grade");
-    assert.equal(first(2, "", nearMint).lastResort, false, "a search for one condition keeps its own order");
+    assert.equal(first(2, "", nearMint).lastResort, true, "a search for clean copies grades it last too");
+    assert.equal(first(2, "", { condition: "lightly-played" }).lastResort, false, "a search for another single condition keeps its own order");
     assert.equal(settled(first(3), cheapWorn), true);
     assert.equal(settled(first(3), cheapWorn.slice(0, 4)), false, "still graded when fewer than five can be shown");
     assert.equal(settled(first(4), cheapWorn), false, "a played copy matters while it is the cheapest");
@@ -47,10 +49,12 @@ test("a copy whose full check looked better than played matters while every grad
     const played = [232, 306, 355, 400, 450].map(price => graded(price, 1)), found = [...played, graded(487, 2)];
     assert.equal(settled(lugia(6), new Map(found.map(row => [row.cents, row])).values()), false, "the best deal costs more and may be no better");
     assert.equal(settled(lugia(6), found, 2 * DRY_STREAK), false);
-    assert.equal(settled(lugia(5), found), true, "a first grade of 5 is no such promise");
+    assert.equal(settled(lugia(4), found), true, "a first grade of 4 is no such promise");
     assert.equal(settled(lugia(), found), true, "nobody has looked at this one closely yet");
-    assert.equal(settled(lugia(6), played), true, "no graded copy is as good, so the price of a played one decides");
-    assert.equal(settled(lugia(6), new Map([...found, graded(380, 2)].map(row => [row.cents, row])).values()), true, "one as good costs less");
+    assert.equal(settled(lugia(6), played), false, "it may be clean, and a played copy at $232 isn't cheap enough to beat that");
+    assert.equal(settled(lugia(6), [...played, graded(150, 1)], 0, false), true, "one at $150 is");
+    assert.equal(settled(lugia(6), new Map([...found, graded(380, 2)].map(row => [row.cents, row])).values()), false, "a 6 for $10 less doesn't rule out a clean one");
+    assert.equal(settled(lugia(6), new Map([...found, graded(380, 3)].map(row => [row.cents, row])).values()), true, "a clean one for less does");
 });
 
 test("no copy is settled until five can be shown, and damaged ones wait for that", () => {
@@ -87,7 +91,8 @@ test("a long run of misses never settles a copy that costs less than every grade
     assert.equal(settled(copy, played(900), 24), true);
     const hopeful = { ...copy, best: 3 as const };
     assert.equal(settled(hopeful, played(1500), 24), false, "nor one whose first grade was high, when only played copies are known");
-    assert.equal(settled(hopeful, played(900), 24), true);
+    assert.equal(settled(hopeful, played(900), 24), false, "nor one that may be clean: only its own price can settle it");
+    assert.equal(settled(hopeful, played(300), 24), true, "so played copies at a third of its price do");
     const unshown = played(1500).map(other => ({ ...other, level: null }));
     assert.equal(settled(copy, unshown, 24), true, "played copies can't be picks in this search, so another one doesn't matter");
 });
@@ -108,4 +113,26 @@ test("a first grade that counted the printed e-Reader logo as damage doesn't wri
     assert.equal(seen("Neo Destiny", logo), true, "a set without the logo");
     assert.equal(seen("Expedition Base Set", "Heavy whitening at the lower-left corner; curved crease at the top"), true);
     assert.equal(seen("Expedition Base Set", logo, "minor"), true, "the logo didn't lower this grade");
+});
+
+test("a copy whose own seller calls it played doesn't end the look at better ones, whatever grade it got", () => {
+    // Kangaskhan 21/64, December 26: a $3.10 copy sold as moderately played was graded 7, and a clean one at $4 was never graded.
+    const review = { conditionAssessment: { grade: 7, condition: "near-mint" } } as Parameters<typeof rival>[0];
+    const sold = (title: string, criteria: Parameters<typeof rival>[2] = any) => rival(review, 310, criteria, { title: `Kangaskhan 21/64 Jungle ${title}`, condition: "" });
+    assert.equal(sold("MP").level, 1);
+    assert.equal(sold("LP").level, 2);
+    assert.equal(sold("Heavily Played").level, 0);
+    assert.deepEqual([sold(""), sold("NM"), sold("NM/LP")].map(copy => copy.level), [3, 3, 3], "saying nothing counts against no copy");
+    assert.equal(sold("MP", nearMint).level, null, "in a search for clean copies it fills no place either");
+    const better = prospect({ title: "Kangaskhan 21/64 Jungle", condition: "" }, 420, any, { conditionAssessment: { grade: 6 } } as Parameters<typeof prospect>[3]);
+    assert.equal(settled(better, [sold("MP")], 0, false), false);
+    assert.equal(settled(better, [sold("")], 0, false), true, "a clean one at $3.10 does settle it");
+});
+
+test("a cheaper clean copy settles a dearer one only when no higher grade could make up for the price", () => {
+    const maybe = (cents: number) => prospect({ title: "Dark Machamp 27/82 NM", condition: "" }, cents, any);
+    const clean = (grade: number) => [{ cents: 1000, level: 3 as const, weight: 1, grade }];
+    assert.equal(settled(maybe(1300), clean(7), 0, false), false, "a 9 is worth two steps more than a 7");
+    assert.equal(settled(maybe(1330), clean(7), 0, false), true);
+    assert.equal(settled(maybe(1010), clean(9), 0, false), true);
 });

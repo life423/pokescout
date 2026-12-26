@@ -23,20 +23,16 @@ export function prioritizeRawListings(rows: SearchListing[], criteria: CardSearc
     // still reach the floor. Recheck every quote, including stale ones, in turn.
     const lower = Math.round((minimum ?? 0) * 100);
     const upper = Math.round((maximum ?? Infinity) * 100);
-    const within: SearchListing[] = [], unknown: SearchListing[] = [], outside: SearchListing[] = [];
+    const within: SearchListing[] = [], outside: SearchListing[] = [];
     for (const row of rows) {
-        if (row.total === null || !Number.isFinite(row.total)) {
-            unknown.push(row);
-            continue;
-        }
-        const cents = Math.round(row.total * 100);
-        (cents >= lower && cents <= upper ? within : outside).push(row);
+        // Copies eBay gave no delivery cost for take their place among the others by item price: most are ordinary offers.
+        // Dragonite 4/62, December 26: 110 of 235 copies with a cost were opened and 2 of 225 without, and a shopper's best buy was one of those.
+        const quoted = row.total !== null && Number.isFinite(row.total), cents = Math.round((quoted ? row.total! : row.price ?? 0) * 100);
+        ((!quoted || cents >= lower) && cents <= upper ? within : outside).push(row);
     }
-    // A missing delivery cost must not send a named early print to the back: its item price places it.
-    const early = [...within, ...unknown.filter(row => row.price == null || Math.round(row.price * 100) <= upper)]
-        .filter(row => namesEarlyPrint(row, criteria)).sort(byLowestCost);
+    const early = within.filter(row => namesEarlyPrint(row, criteria)).sort(byLowestCost);
     const first = new Set([...early.filter(row => numberInTitle(row.title).length), ...early]);
-    return [...first, ...[within, unknown, outside].flatMap(group => orderByPrinting(group.filter(row => !first.has(row)), criteria))];
+    return [...first, ...[within, outside].flatMap(group => orderByPrinting(group.filter(row => !first.has(row)), criteria))];
 }
 
 const namesCard = (row: SearchListing, criteria: CardSearchRequest) => row.title.toLowerCase().includes(criteria.name.trim().toLowerCase());
@@ -64,6 +60,8 @@ function byTotal(a: SearchListing, b: SearchListing) {
 
 /** What a copy costs at the least: delivery that eBay hasn't quoted can only add to the item price. */
 const atLeast = (row: SearchListing): SearchListing => row.total == null && row.price != null ? { ...row, total: row.price } : row;
+/** What it will probably cost: in saved searches a missing delivery cost was nearly always at most $1.36 on a card up to $20, and about $6 on a dearer one. */
+const likelyCost = (row: SearchListing): SearchListing => row.total == null && row.price != null ? { ...row, total: row.price + (row.price <= 20 ? 1.36 : 6) } : row;
 const byLowestCost = (a: SearchListing, b: SearchListing) => byTotal(atLeast(a), atLeast(b));
 
 // Broad discovery also brings back titles without the requested edition.
@@ -97,7 +95,7 @@ function interleave(preferred: SearchListing[], rest: SearchListing[], count: nu
 
 function orderByPrinting(rows: SearchListing[], criteria: CardSearchRequest): SearchListing[] {
     const number = criteria.number?.match(/^0*(\d+)\s*\/\s*0*(\d+)$/);
-    const sorted = [...rows].sort(byTotal);
+    const sorted = [...rows].sort((a, b) => byTotal(likelyCost(a), likelyCost(b)));
     if (!number) return sorted;
     const relevant: SearchListing[] = [], other: SearchListing[] = [];
     for (const row of sorted) (matchesPrintingTitle(row, criteria, number) ? relevant : other).push(row);
@@ -282,7 +280,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         if (graded || !readyToGrade(listing)) return;
         const review = reviews[listing.id]!.result!;
         // A grade the grader wasn't sure of never becomes a pick, so it settles nothing for the other copies either.
-        if (review.strongGrade) { if (recommendable(review)) rivals.set(listing.id, rival(review, outlook(listing).cents, criteria)); }
+        if (review.strongGrade) { if (recommendable(review)) rivals.set(listing.id, rival(review, outlook(listing).cents, criteria, listing)); }
         else if (!gradeTried.has(listing.id)) ungraded.set(listing.id, listing);
     };
     const recordAll = () => all.forEach(record);
@@ -441,6 +439,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         const checking = new Set<SearchListing>();
         /** Early grades need the exact card. Otherwise they wait until its printing is settled. */
         const exactCard = () => Boolean(criteria.set && criteria.number);
+        const needsDelivery = (row: SearchListing) => gradesCopies() && exactCard() && reviews[row.id]?.result?.refreshedTerms?.shipping == null;
         let decideBroadening = options.decideBroadening;
         const considerBroadPage = () => {
             if (!decideBroadening) return;
@@ -518,7 +517,14 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
                     const waits = exactCard() ? worthWaiting(ahead) : () => false, index = queue.findIndex(row => !waits(row));
                     return index < 0 ? undefined : queue.splice(index, 1)[0];
                 };
-                const nextCheck = () => assessing < conditionWorkers ? take(conditions, []) : undefined;
+                const nextCheck = () => {
+                    if (assessing >= conditionWorkers) return undefined;
+                    // Copies without a delivery cost take their turn, but no more of them than the lookups can choose from.
+                    if (checkedForDelivery.size >= DELIVERY_CHOICE) for (let i = conditions.length; i--;) if (needsDelivery(conditions[i]!)) conditions.splice(i, 1);
+                    const row = take(conditions, []);
+                    if (row && needsDelivery(row)) checkedForDelivery.add(row.id);
+                    return row;
+                };
                 const nextLook = () => take(identities, [...conditions, ...checking]);
                 let listing = nextCondition ? nextCheck() : nextLook(), condition = nextCondition && !!listing;
                 if (!listing) { listing = nextCondition ? nextLook() : nextCheck(); condition = !nextCondition && !!listing; }
@@ -570,8 +576,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
                         events.reviewed(listing.id, reviews[listing.id]!, ++completed);
                         if ((criteria.set && criteria.number || groupIdentifiedPrintings(reviews, criteria).length <= 1))
                         {
-                            // Copies eBay gave no delivery cost can't be graded or settle another copy until a lookup, so only a few at a time are checked, and last.
-                            if (!(gradesCopies() && exactCard())) conditions.push(...awaitingDelivery([listing]));
+                            conditions.push(...awaitingDelivery([listing]));
                             conditions.push(...rankOffers({ ...data, verified: [], candidates: [listing] }, reviews, criteria, false).provisional); conditions.sort(byPromise);
                         }
                     }

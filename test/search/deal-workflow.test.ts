@@ -683,7 +683,7 @@ test("a clean copy is graded however many cheap worn ones there are", async () =
     const asked = regraded(f, f.rows.map((_, i) => i >= 50 && i < 54 ? ["near-mint", 8] : ["moderately-played", 4]), criteria);
     const outcome = await runDealWorkflow(f.data, criteria, f.services, f.events, new AbortController().signal, { workers: 1 });
     const clean = f.rows.slice(50, 54).map(row => row.id);
-    assert.deepEqual(clean.filter(id => asked.includes(id)), clean.slice(0, 1), "the cheapest clean copy settles the dearer ones");
+    assert.deepEqual(clean.filter(id => asked.includes(id)), clean.slice(0, 2), "an 8 at $225 leaves the $240 copy a chance to be the better buy as a 9, and settles the dearer ones");
     assert.ok(outcome.evaluation!.evaluatedListingIds.includes(clean[0]!));
     assert.ok(asked.includes(f.rows[0]!.id), "the cheapest copy is graded too");
     assert.ok(asked.length < 20, `${asked.length} grades`);
@@ -1616,7 +1616,7 @@ test("a copy sold as near mint gets its delivery cost and a strong grade, whatev
     const outcome = await runDealWorkflow(f.data, criteria, f.services, f.events, new AbortController().signal);
     assert.deepEqual([...lookups].sort(), f.rows.slice(38).map(row => row.id).sort(), "the plain ones had missed often enough");
     assert.ok(asked.includes(last.id));
-    assert.equal(asked.length, 14, "both near mint ones, and the plain ones until twelve in a row missed");
+    assert.equal(asked.length, 15, "both near mint ones, the plain ones until twelve in a row missed, and one already checked that may be clean");
     assert.deepEqual([...outcome.evaluation!.evaluatedListingIds].sort(), f.rows.slice(38).map(row => row.id).sort());
 });
 
@@ -1855,7 +1855,7 @@ test("raw edition hints ignore contradictory claims, never override price bounds
         const input = [...ambiguous, unknown, exact];
         assert.deepEqual(prioritizeRawListings(input, criteria), [unknown, exact, ...ambiguous]);
         assert.deepEqual(prioritizeRawListings(input, { ...criteria, maxPrice: 108 }), [unknown, ...ambiguous, exact]);
-        assert.deepEqual(prioritizeRawListings(input, { ...criteria, maxPrice: 105 }), [...ambiguous, unknown, exact], "over the maximum before delivery");
+        assert.deepEqual(prioritizeRawListings(input, { ...criteria, maxPrice: 105 }), [...ambiguous, exact, unknown], "over the maximum before delivery");
     }
 });
 
@@ -1963,4 +1963,12 @@ test("a graded search asks once what its slab sells for, never waits for the ans
         assert.equal(events.at(-1)?.type, "outcome", name);
     }
     assert.ok(warn.mock.calls.some(call => call.arguments[0] === "Recent sales not shown"));
+});
+
+test("copies without a delivery cost are looked at in the order of their likely price, not after all the others", () => {
+    // Dragonite 4/62, December 26: 110 of 235 copies with a delivery cost were opened and 2 of 225 without, one of them the best buy.
+    const criteria = { ...broad, name: "Dragonite", number: "4/62", set: "Fossil" };
+    const row = (i: number, price: number, quoted = true) => ({ ...listing(i), title: "Dragonite 4/62 Fossil", price, shipping: quoted ? 0 : null, total: quoted ? price : null });
+    const rows = [row(1, 110), row(2, 135), row(3, 125, false), row(4, 128)];
+    assert.deepEqual(prioritizeRawListings(rows, criteria).map(item => item.price), [110, 128, 125, 135]);
 });

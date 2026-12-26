@@ -20,6 +20,7 @@ import { ambiguousGalleryIds, getCurrentOfferDetails, getFinalistDetails, OFFER_
 import { damagingWords, gradeEveryPhoto, sawEveryPhoto, sellerWordsAllow, unseenCrease } from "./strong-grade.ts";
 import { observedCrease, recommendable } from "./listing-condition.ts";
 import { gradeLevel } from "./grade-need.ts";
+import { GRADE_PREMIUM } from "./grade-premium.ts";
 import { pickWording } from "./pick-wording.ts";
 import { replayIgnoresCacheAge, replaySavedAiOnly } from "../lib/dev-replay.ts";
 import { EbayAuthenticationError, ebayRateLimited } from "../ebay/api.ts";
@@ -253,9 +254,6 @@ function visibleWear(row: Pick<Candidate, "review">, area: string) {
  * more than LEAD_PREMIUM for each step of condition gives way to the best value among the cheaper sound copies, a lightly played or
  * better one where there is one. In 38 logged searches 1.8 changed three leaders, all wrong by eye, and 1.6 also moved right ones. */
 const LEAD_PREMIUM = 1.8;
-/** Grades 7 to 10 are one step of condition, and settle each other when Find chooses what to grade. Among them a higher grade can
- * lead for at most this much more per grade. In 48 logged searches the AI mostly paid 5 to 16% a grade, but once 32%. */
-const GRADE_PREMIUM = 1.15;
 function overpricedLeader(first: Candidate, pool: Candidate[], criteria: Required<CardSearchRequest>): Candidate | undefined {
     const printing = marketPrinting(criteria, first.review), level = (row: Candidate) => gradeLevel(gradeOf(row));
     if (!printing) return;

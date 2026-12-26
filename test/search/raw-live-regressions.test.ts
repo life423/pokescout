@@ -91,18 +91,19 @@ for (const [card] of cards) test("raw scheduling keeps mislabeled copies: " + ca
     assert.deepEqual(new Set(order), new Set(input));
 });
 
-test("blank and whitespace Pixel bounds schedule delivered totals before missing quotes without overriding zero", () => {
+test("blank and whitespace Pixel bounds place a missing quote by its item price without overriding zero", () => {
     const criteria = parseCardSearch({ name: "Moltres", number: "12/62", set: "Fossil", grader: "raw" });
     const low = row("Moltres 12/62", 15), high = row("Moltres 12/62", 21);
     const unknown = { ...low, total: null, shipping: null, price: 1 };
     for (const value of ["", "  ", null, undefined]) {
         const bounds = { ...criteria, minPrice: value, maxPrice: value } as unknown as typeof criteria;
-        assert.deepEqual(prioritizeRawListings([unknown, high, low], bounds), [low, high, unknown]);
+        assert.deepEqual(prioritizeRawListings([unknown, high, low], bounds), [unknown, low, high]);
+        assert.deepEqual(prioritizeRawListings([{ ...unknown, price: 16 }, high, low], bounds), [low, { ...unknown, price: 16 }, high]);
     }
     assert.deepEqual(prioritizeRawListings([unknown, high, low], { ...criteria, maxPrice: 0 }), [unknown, low, high]);
 });
 
-test("exact price: prioritize delivered matches, then missing quotes, without dropping stale offers", () => {
+test("exact price: prioritize matches and missing quotes that could reach the price, without dropping stale offers", () => {
     const target = parseCardSearch({ name: "Raichu", set: "Base Set", number: "14/102", minPrice: 39.88, maxPrice: 39.88 });
     const tooCheap = row("Raichu 14/102", 19.99);
     const exact = { ...row("Raichu 14/102", 39.88), price: 34.88, shipping: 5 };
@@ -111,7 +112,7 @@ test("exact price: prioritize delivered matches, then missing quotes, without dr
     const unknown = { ...row("Raichu 14/102", 1), price: 30, shipping: null, total: null };
     const inventory = [tooCheap, tooHigh, bargain, unknown, exact];
     const scheduled = prioritizeRawListings(inventory, target);
-    assert.deepEqual(scheduled, [exact, bargain, unknown, tooCheap, tooHigh]);
+    assert.deepEqual(scheduled, [unknown, exact, bargain, tooCheap, tooHigh]);
     assert.deepEqual(inventory, [tooCheap, tooHigh, bargain, unknown, exact]);
 });
 
