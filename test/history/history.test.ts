@@ -18,7 +18,7 @@ import { sellerKey } from "../../server/db/observations.ts";
 import { flipsRouter } from "../../server/flips/router.ts";
 import { createFlipSearches } from "../../server/flips/saved.ts";
 import { findRecord, flipRecord, flipSettings, valueRecord, type SavedSearch } from "../../server/history/record.ts";
-import { eraseExpired, KEPT_DELETED_MS, ownerKey, putAway } from "../../server/history/put-away.ts";
+import { putAway } from "../../server/history/put-away.ts";
 import { historyRoutes } from "../../server/history/routes.ts";
 import { PAGE, pastSearches, remember } from "../../server/history/store.ts";
 import { localApi } from "../../server/lib/local-api.ts";
@@ -93,7 +93,7 @@ test("no saved eBay copy is ever deleted for its age, only by its owner or the s
     }
 });
 
-test("saving a search again keeps the copies it replaces, which only a seller's deletion or erasing clears", async () => {
+test("saving a search again keeps the copies it replaces, which only a seller's deletion clears", async () => {
     const directory = await temp(), store = pastSearches(directory, undefined, undefined, soon), first = flip(1);
     const [stays, goes] = first.copies as [SavedSearch["copies"][number], SavedSearch["copies"][number]];
     await store.save("me", first);
@@ -107,8 +107,6 @@ test("saving a search again keeps the copies it replaces, which only a seller's 
     assert.equal(search.kind === "flip" && search.market.cards[0]!.listings.length, 1, "only the newest version is shown");
     await store.purgeSellers([goes.seller]);
     assert.deepEqual((await saved()).replaced, [stays]);
-    await store.erase(ownerKey("me"), [uuid(1)]);
-    assert.equal(await saved(), undefined);
 });
 
 test("an auction search keeps what was asked and how many there were, never the auctions", async () => {
@@ -254,27 +252,6 @@ test("archived ones leave the list for the archive, a search still finds them, a
         await store.save("me", flip(1));
         assert.deepEqual(await list(), [["value", "flip"], 1]);
     } finally { app.close(); }
-});
-
-test("erasing takes only what was deleted more than 30 days ago, never an archived one", async () => {
-    let time = Date.parse("2026-12-23T18:00:00Z");
-    const marks = putAway(await temp(), undefined, undefined, () => time), store = pastSearches(await temp(), undefined, undefined, soon, marks);
-    for (const n of [1, 2, 3]) await store.save("me", flip(n));
-    await marks.put("me", [uuid(1)], "deleted");
-    await marks.put("me", [uuid(2)], "archived");
-    const ids = async () => (await store.list("me")).map(({ id }) => id).sort();
-    time += KEPT_DELETED_MS - 1000;
-    await eraseExpired(marks, [store]);
-    assert.deepEqual(await ids(), [uuid(1), uuid(2), uuid(3)]);
-    time += 2000;
-    await eraseExpired(marks, [store]);
-    assert.deepEqual(await ids(), [uuid(2), uuid(3)]);
-    assert.deepEqual([...await marks.of("me")], [[uuid(2), "archived"]]);
-    // A store that can't be reached keeps it for the next day.
-    await marks.put("me", [uuid(3)], "deleted");
-    time += KEPT_DELETED_MS + 1000;
-    await assert.rejects(eraseExpired(marks, [{ erase: async () => { throw new Error("offline"); } }]));
-    assert.equal((await marks.of("me")).get(uuid(3)), "deleted");
 });
 
 test("older entries come a page at a time with none missed or repeated", async () => {
