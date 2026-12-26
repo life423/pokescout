@@ -122,16 +122,20 @@ export function checkSales(input: readonly SoldSale[], printing: CardPrinting, t
         const inferred = read === "NM" && !/\b(?:pack[ -]?fresh|gem|minty|n\s*\.\s*m\.?)\b/i.test(sale.title) ? "unknown" : read;
         return stated.get(sale.id) ?? inferred ?? "unknown";
     };
-    const printings = decidePrintings(items, printing, sale => reads.get(sale.id)?.edition ?? null, conditionOf);
+    const problems = new Map(items.map(sale => [sale.id, identityProblem(sale, printing, target, reads.get(sale.id))]));
+    const itemKey = (sale: SoldSale) => sale.itemId ?? `id:${sale.id}`;
+    // The editions' prices are compared on this card's own sales, each once: a lot, a slab or a repeat would shift where one ends and the next begins.
+    const once = new Map(items.filter(sale => !problems.get(sale.id)).reverse().map(sale => [itemKey(sale), sale.id]));
+    const printings = decidePrintings(items, printing, sale => reads.get(sale.id)?.edition ?? null, conditionOf, sale => once.get(itemKey(sale)) === sale.id);
     const seenItems = new Set<string>();
     const checked: CheckedSale[] = items.map(sale => {
-        const read = reads.get(sale.id), condition = conditionOf(sale);
+        const condition = conditionOf(sale);
         const base = { ...sale, counted: false, note: null, weight: 0, condition, conditionFrom: stated.get(sale.id) ? "title" as const : condition && condition !== "unknown" ? "read" as const : null };
         const call = printings.get(sale.id);
         if (call && !call.ok) return { ...base, reason: call.reason, graph: false };
-        const problem = identityProblem(sale, printing, target, read);
+        const problem = problems.get(sale.id);
         if (problem) return { ...base, reason: problem, graph: false };
-        const key = sale.itemId ?? `id:${sale.id}`;
+        const key = itemKey(sale);
         if (seenItems.has(key)) return { ...base, reason: "duplicate" as const, graph: false };
         seenItems.add(key);
         return { ...base, reason: null, counted: true, graph: true };
