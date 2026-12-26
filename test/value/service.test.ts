@@ -947,3 +947,47 @@ test("the last name tried keeps the card's form", () => {
     assert.ok(!catalogQueries({ name: "Charizard VMAX shiny" }).some(query => query.name === "Charizard"));
     assert.ok(catalogQueries({ name: "Rayquaza EX Dragon" }).some(query => query.name === "Rayquaza" && query.set === "EX Dragon"));
 });
+
+// PKMNPrices files the original as "145" with no set total, so a search for 145/147 returns only its reprint.
+function garchompCatalog() {
+    const file = (id: number, setId: number, set: string, total: string | null) => ({ id, name: "Garchomp C Lv.X", number: "145", total_set_number: total,
+        set: { id: setId, name: set }, prices: [{ variant: "Holofoil", market_price: 30 }] });
+    const cards = [file(16880, 1, "Celebrations: Classic Collection", "147"), file(18833, 2, "Supreme Victors", null), file(5, 3, "DP Black Star Promos", null)];
+    const searches: (string | null)[] = [];
+    const get = async (path: string) => {
+        const url = new URL(path, "https://api.pkmnprices.com/v1"), id = Number(url.pathname.split("/")[2]);
+        if (url.pathname.startsWith("/sets/")) return { ...cards.find(card => card.set.id === id)!.set, language: "English" };
+        if (id) return cards.find(card => card.id === id);
+        const total = url.searchParams.get("total_set_number");
+        searches.push(total);
+        const data = cards.filter(card => !total || card.total_set_number === total);
+        return { data, pagination: { total: data.length, total_pages: 1 } };
+    };
+    const resolve: typeof resolvePkmnPricesCatalog = (request, signal) => resolvePkmnPricesCatalog(request, signal, { get });
+    const printings: typeof printingOptions = (card, signal) => printingOptions(card, signal, resolve, (async () => null) as never, get);
+    return { searches, get, resolve, printings };
+}
+const REPRINT = "Celebrations: Classic Collection";
+
+test("a card the price catalog files without its set total is offered beside its reprint", async () => {
+    const typed = { name: "Garchomp C LV.X", number: "145/147" };
+    const sets = async (card: Parameters<typeof printingOptions>[0]) => (await garchompCatalog().printings(card)).map(option => option.set);
+    assert.deepEqual(await sets(typed), ["Supreme Victors", REPRINT]);
+    assert.deepEqual(await sets({ ...typed, set: "Supreme Victors" }), ["Supreme Victors", REPRINT], "a scan that read the set");
+    // The reprint asked for by name is one card, and costs no second search.
+    const named = garchompCatalog();
+    assert.deepEqual((await named.printings({ ...typed, set: REPRINT })).map(option => option.set), [REPRINT]);
+    assert.deepEqual(named.searches, ["147"]);
+    // With no reprint and no set, nothing backs up the total, so the record isn't chosen.
+    assert.deepEqual(await sets({ ...typed, number: "145/150" }), []);
+});
+
+test("a typed search the planner matched to the reprint offers the original too", async () => {
+    const { get, resolve, printings } = garchompCatalog();
+    const find = (input: string, set = "") => findCardForValue(input, undefined, { get, printings, plan: createSearchPlanner({
+        interpret: async text => ({ input: text, criteria: { name: "Garchomp C LV.X", set, number: "145/147" }, year: null, source: "ai", notes: [], ambiguous: [] }),
+        catalog: async query => (await resolve(query))!, photoEditions: async items => items }) });
+    assert.deepEqual((await find("Garchomp C LV.X 145/147")).options.map(option => [option.catalogId, option.set]),
+        [["pkmnprices-18833", "Supreme Victors"], ["pkmnprices-16880", REPRINT]]);
+    assert.deepEqual((await find("Garchomp C LV.X 145/147 Celebrations Classic Collection", REPRINT)).options.map(option => option.set), [REPRINT]);
+});
