@@ -33,7 +33,7 @@ export function EntryRow({ entry, current = false, archived = false, left, onOpe
     const { figure, note, line } = rowText(entry, left), kinds = (["find", "value", "flip", "grade"] as const).filter(kind => entry.kind === kind || entry.also?.kind === kind);
     return <button type="button" className={styles.row} data-kind={kinds[0]} data-entry={entry.id} aria-current={current || undefined} onClick={onOpen}>
         <EntryPhoto entry={entry} className={styles.thumb} />
-        <span className={styles.what}><span className={styles.tags}>{kinds.map(kind => <KindTag key={kind} kind={kind} />)}{archived && <ArchivedTag />}</span><strong>{entry.name}</strong><span>{line}</span></span>
+        <span className={styles.what}><span className={styles.tags}>{kinds.map(kind => <KindTag key={kind} kind={kind} />)}{archived && <ArchivedTag />}</span><strong>{entry.name}</strong>{entry.limits && <span>{entry.limits}</span>}<span>{line}</span></span>
         <span className={styles.result} data-covered><strong>{figure}</strong><span>{note}</span><time dateTime={entry.at}>{timeText(entry.at)}</time></span>
     </button>;
 }

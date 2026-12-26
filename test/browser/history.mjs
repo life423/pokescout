@@ -3,7 +3,8 @@ import fs from "node:fs/promises";
 import test from "node:test";
 import { chromium } from "playwright-core";
 import { fitsSaved, readSaved, savedEntry } from "../../shared/saved-words.ts";
-import { current, lines } from "../../server/history/lines.ts";
+import { current, lines as joined } from "../../server/history/lines.ts";
+import { withAsked } from "../../server/history/record.ts";
 import { fixtureServer } from "./fixture-server.mjs";
 
 // Set POKESCOUT_SHOTS to a folder to keep a picture of each state, and POKESCOUT_ART to one with card pictures for them.
@@ -51,6 +52,7 @@ async function open(t, { width, touch = false, height = width < 700 ? 844 : 1300
     const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: scale, reducedMotion: touch ? "no-preference" : "reduce", hasTouch: touch, isMobile: touch, timezoneId: "America/Chicago" });
     page.setDefaultTimeout(8000);
     await page.clock.setFixedTime(new Date(NOW));
+    const lines = (items, apart) => joined(items.map(item => withAsked(item, state.searches[Number(item.id.slice(-12))] ?? null)), apart);
     const state = { calls: [], entries: [...entries], searches: { ...searches }, now: null, fail: false, bodies: {}, put: {}, flips: true, photos: [] }, errors = [];
     page.on("pageerror", error => errors.push(error.message));
     const font = art && await fs.readFile(`${art}/font.woff2`).catch(() => null);
@@ -224,27 +226,31 @@ test("A search that didn't finish says why, and can be tried again or put into o
     assert.deepEqual(errors, []);
 });
 
-test("Archiving or deleting an auction search takes its reruns along, never one that looked further or less far ahead", async t => {
-    const { page, state, errors, mount } = await open(t, { width: 390 });
-    const auctions = (id, at, windowHours) => entry(id, "find", at, "Haunter", "Fossil · 6/62 · PSA 9", { kind: "auctions", auctions: 3, windowHours });
-    state.entries = [auctions(21, "2026-12-24T19:00:00-06:00", 12), auctions(22, "2026-12-24T18:00:00-06:00", 12), auctions(23, "2026-12-24T17:00:00-06:00", 10)];
-    for (const [id, windowHours] of [[21, 12], [22, 12], [23, 10]]) state.searches[id] = { ...searches[5], windowHours };
+test("Every auction row stands for what it shows: archiving or deleting it takes only its reruns along", async t => {
+    const { page, state, errors, shot, mount } = await open(t, { width: 390, scale: shots ? 2 : 1 });
+    const saved = [[21, 12, 20], [22, 12, 20], [23, 12, 200], [24, 10, 20], [25, null, null]];
+    state.entries = saved.map(([id, windowHours], index) => entry(id, "find", `2026-12-24T${19 - index}:00:00-06:00`, "Haunter", "Fossil · 6/62 · PSA 9", { kind: "auctions", auctions: 3, windowHours }));
+    for (const [id, windowHours, maxPrice] of saved) state.searches[id] = { ...searches[5], criteria: { ...searches[5].criteria, maxPrice }, windowHours };
     await page.reload(); await mount();
-    const rows = page.locator("[data-entry]:visible"), within = hours => rows.filter({ hasText: `within ${hours} hours` });
-    await within(12).waitFor();
-    assert.equal(await rows.count(), 2);
-    await within(12).click();
-    await page.getByRole("button", { name: "Archive Haunter" }).filter({ visible: true }).click();
-    await page.getByText("Haunter archived").waitFor();
-    await within(10).waitFor();
-    assert.equal(await rows.count(), 1);
-    assert.deepEqual(state.bodies["/api/history"], { ids: [uuid(21), uuid(22)], put: "archived" });
-    await within(10).click();
-    await page.getByRole("button", { name: "Delete Haunter" }).filter({ visible: true }).click();
-    await page.getByText("Haunter deleted").waitFor();
-    await rows.first().waitFor({ state: "detached" });
-    assert.deepEqual(state.bodies["/api/history"], { ids: [uuid(23)], put: "deleted" });
-    assert.deepEqual(state.put, { [uuid(21)]: "archived", [uuid(22)]: "archived", [uuid(23)]: "deleted" });
+    const rows = page.locator("[data-entry]:visible"), like = (...words) => words.reduce((found, word) => found.filter({ hasText: word }), rows);
+    await like("Up to $200").waitFor();
+    assert.equal(await rows.count(), 4);
+    await shot("auction-rows");
+    const put = async (row, label, done, ids, state_) => {
+        await row.click();
+        await page.getByRole("button", { name: `${label} Haunter` }).filter({ visible: true }).click();
+        await page.getByText(`Haunter ${done}`).waitFor();
+        await rows.first().waitFor();
+        assert.deepEqual(state.bodies["/api/history"], { ids: ids.map(uuid), put: state_ });
+    };
+    await put(rows.filter({ hasText: /Up to \$20(?!0)/ }).filter({ hasText: "within 12 hours" }), "Archive", "archived", [21, 22], "archived");
+    assert.equal(await rows.count(), 3);
+    await put(like("within 10 hours"), "Delete", "deleted", [24], "deleted");
+    // One saved without its time window opens too.
+    await rows.last().click();
+    await page.getByText("Auctions found").waitFor();
+    assert.equal(await page.getByText("Ending within").count(), 0);
+    assert.deepEqual(state.put, { [uuid(21)]: "archived", [uuid(22)]: "archived", [uuid(24)]: "deleted" });
     assert.deepEqual(errors, []);
 });
 

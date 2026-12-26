@@ -71,6 +71,17 @@ export function auctionRecord(id: string, { criteria, catalogId, windowHours }: 
     };
 }
 
+const dollars = (amount: number) => amount.toLocaleString("en-US", { style: "currency", currency: "USD", minimumFractionDigits: Number.isInteger(amount) ? 0 : 2 });
+/** An entry of its own with everything its search asked for, read from the search itself so older ones have it too. The catalog
+ * card behind an auction search isn't part of it: that only decides which past sales its price guesses came from, and those aren't kept. */
+export function withAsked(entry: HistoryEntry, search: PastSearch | null): HistoryEntry {
+    if (search?.kind !== "auctions" && search?.kind !== "unfinished" || !search.criteria) return entry;
+    const { finish, year, minPrice, maxPrice } = search.criteria;
+    const range = minPrice != null && maxPrice != null ? `${dollars(minPrice)} to ${dollars(maxPrice)}` : maxPrice != null ? `Up to ${dollars(maxPrice)}` : minPrice != null ? `From ${dollars(minPrice)}` : null;
+    const limits = line(finish === "holo" && "Holo", !!year && String(year), range);
+    return { ...entry, ...(limits && { limits }), ...(search.kind === "auctions" && { same: JSON.stringify([dealCriteriaKey(search.criteria), search.windowHours ?? null]) }) };
+}
+
 const day = (at: Date) => at.toLocaleDateString("en-CA", { timeZone: "America/Chicago" });
 /** The same id for the same thing, in the form the database wants. */
 function stableId(...parts: unknown[]): string {
