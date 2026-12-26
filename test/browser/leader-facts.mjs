@@ -11,7 +11,7 @@ const inDays = days => new Date(Date.now() + days * 86_400_000).toISOString().sl
 const criteria = { name: "Growlithe", number: "28/102", set: "Base Set", condition: "any", grader: "PSA", grade: "9", finish: "non-holo", edition: "first-edition", maxPrice: null, minPrice: null };
 const art = "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="250" height="350"><rect width="250" height="350" fill="#b8522e"/><rect x="20" y="20" width="210" height="60" fill="#eee"/></svg>');
 const listings = [500, 407, 457.12, 610].map((total, i) => ({ id: `v1|12000000000${i}|0`, title: "1999 Pokemon Base Set 1st Edition Growlithe 28/102 PSA 9 MINT", url: `https://www.ebay.com/itm/12000000000${i}`,
-    image: art, images: [art], sourceFingerprint: String(i).repeat(64), price: total - (i === 1 ? 5 : 0), shipping: i === 1 ? 5 : 0, total, seller: { username: "fixture", feedbackPercentage: 99.8, feedbackScore: 100 },
+    image: art, images: [art], sourceFingerprint: String(i).repeat(64), price: total - (i === 1 ? 5 : 0), shipping: i === 1 ? 5 : 0, total, seller: { username: "fixture", feedbackPercentage: 99.8, feedbackScore: 12345 },
     condition: "Graded", checkedAt: at, detailStatus: "refreshed", match: "candidate", reasons: [], arrives: { from: inDays(4), to: inDays(8) }, returnDays: 30 }));
 const review = row => ({ listingId: row.id, checkedAt: at, sourceFingerprint: row.sourceFingerprint, verdict: "likely-match", identityStatus: "confirmed", analysisOutcome: "assessed",
     mode: "deep", reviewStage: "condition", conditionStatus: "not-required", reviewStatus: "complete", printingStatus: "not-required", summary: "Fixture", observations: [], warnings: [], remainingQuestions: [], unresolvedFields: [],
@@ -118,7 +118,7 @@ test("a graded search shows what its leader usually sells for and what comes wit
             assert.ok((await link.boundingBox()).height >= (width < 1000 ? 44 : 36));
             await link.scrollIntoViewIfNeeded();
             assert.ok(await link.evaluate(element => { const { x, y, width, height } = element.getBoundingClientRect(); return element.contains(document.elementFromPoint(x + width / 2, y + height / 2)); }), "something covers the link");
-            for (const words of ["$5", "99.8% positive", "30 days"]) await page.box.getByText(words, { exact: true }).waitFor();
+            for (const words of ["$5", "99.8% positive · 12,345 feedback", "30 days"]) await page.box.getByText(words, { exact: true }).waitFor();
             await page.send([reviewed(3, 4), outcome([0, 1, 2, 3])]);
             await page.box.getByText("✓ Best deal").waitFor();
             await page.box.getByText("$58 below").waitFor();
