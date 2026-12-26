@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { useBack } from "../../back.ts";
 import { cardLine, displayName, filterGrades, GRADE_SORTS, MAX_TITLE_LENGTH, renameTitle, SORT_LABELS, suggestGrades, type GradeSort, type SavedGrade } from "../../../../shared/collection/saved-grade.ts";
 import { CONDITION_NAMES } from "../../../../shared/photo-grade.ts";
@@ -10,12 +10,15 @@ import styles from "./MyGrades.module.css";
 const formatGrade = (value: number | null) => value === null ? "–" : Number.isInteger(value) ? String(value) : value.toFixed(1);
 const dateText = (iso: string, short: boolean) => new Date(iso).toLocaleDateString(undefined, short ? { month: "short", day: "numeric" } : { month: "short", day: "numeric", year: "numeric" });
 
+/** What Back from an opened grade returns to: how far down the list was, and what it showed. */
+export interface GradesPlace { top: number; query: string; sort: GradeSort }
+
 /**
  * My grades: every saved grade, with search, sort, a menu per grade (Open, Rename, Grade again,
  * Delete) and Select for deleting several. Delete always asks first. The page owns loading and
  * saving; this calls back and shows what it's given.
  */
-export function MyGrades({ grades, loading = false, error = null, onOpen, onRename, onDelete, onGradeAgain, onGradeNew }: {
+export function MyGrades({ grades, loading = false, error = null, onOpen, onRename, onDelete, onGradeAgain, onGradeNew, place }: {
     grades: readonly SavedGrade[];
     loading?: boolean;
     error?: string | null;
@@ -24,8 +27,10 @@ export function MyGrades({ grades, loading = false, error = null, onOpen, onRena
     onDelete: (ids: string[]) => Promise<void> | void;
     onGradeAgain: (grade: SavedGrade) => void;
     onGradeNew: () => void;
+    place?: RefObject<GradesPlace>;
 }) {
-    const [query, setQuery] = useState(""), [sort, setSort] = useState<GradeSort>("newest");
+    const [query, setQuery] = useState(place?.current.query ?? ""), [sort, setSort] = useState<GradeSort>(place?.current.sort ?? "newest");
+    useEffect(() => { if (place) Object.assign(place.current, { query, sort }); }, [place, query, sort]);
     const [selecting, setSelecting] = useState(false), [selected, setSelected] = useState<Set<string>>(new Set());
     const [menu, setMenu] = useState<string | null>(null), [renaming, setRenaming] = useState<string | null>(null);
     const list = useRef<HTMLElement>(null);
