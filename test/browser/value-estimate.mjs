@@ -32,7 +32,9 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
             const drawn = page.locator(`polyline[class*="${line}"]`);
             assert.equal(await drawn.count(), 1, line);
             assert.equal(await drawn.evaluate(element => getComputedStyle(element).strokeDasharray), "none");
-            assert.equal(await drawn.evaluate(element => element.points.numberOfItems), days, line);
+            // The eBay line waits for its tenth sale; ours covers the whole chart.
+            const points = await drawn.evaluate(element => element.points.numberOfItems);
+            if (line === "ebayLine") assert.ok(points > days * .9, line); else assert.equal(points, days, line);
         }
         assert.equal(await page.locator("polyline").count(), 3);
         // Each line is named once, at its end, with its latest price. Nothing else needs a key.
@@ -382,10 +384,11 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
         const points = name => page.locator(`polyline[class*="${name}"]`).evaluate(line => line.points.numberOfItems);
         assert.equal(await days(), 90);
         assert.equal(await points("line"), 91);
-        assert.ok(await points("ebayLine") < 25 && await points("pokescoutLine") < 25);
+        assert.ok(await points("ebayLine") < 25);
+        assert.equal(await points("pokescoutLine"), 91, "ours covers the whole chart");
         assert.match(await page.locator("figure > p").first().innerText(), /Last sold today\. The eBay line starts (?:Nov|Dec) \d+\.$/);
         await chart.press("Home");
-        assert.match(await reading(), /^Sep 21, Lightly Played\. TCGplayer Lightly Played \$[\d.]+\. The eBay line starts /);
+        assert.match(await reading(), /^Sep 21, Lightly Played\. Pokescout \$[\d.]+, from TCGplayer's price, before our eBay sales start\. TCGplayer Lightly Played \$[\d.]+\. The eBay line starts /);
         // Every range draws a longer chart than the one before.
         for (const [name, length] of [["30D", 30], ["180D", 180], ["1Y", 365]]) {
             await page.getByRole("button", { name, exact: true }).click();

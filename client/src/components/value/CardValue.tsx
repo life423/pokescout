@@ -429,8 +429,8 @@ function Choices({ phone, target, mint, onPick, onMint }: { phone: boolean; targ
 }
 
 const RANGES = [30, 90, 180, 365] as const;
-/** The lines share a start while the sales cover at least this much of the TCGplayer prices in the range. */
-const SHARED_START = 2 / 3;
+/** The chart says where the eBay line starts once it misses more than this much of the range. */
+const LATE_SHARE = 1 / 3;
 /** The chart's height on a phone, short enough to end above the tab bar. CardValue.module.css waits with the same number. */
 const PHONE_CHART = 192;
 /** The selection over time, in one of two views over the same days.
@@ -482,16 +482,15 @@ function TrendGraph({ phone, value, settling, view, onView, mix, tcgplayer, firs
         for (const sale of priceable) if (sale.counted || sale.reason === "outside-window") counts.set(sale.soldOn, (counts.get(sale.soldOn) ?? 0) + 1);
         return [...counts.entries()].map(([date, sales]) => ({ date, sales, median: null })).sort((a, b) => a.date.localeCompare(b.date));
     }, [volume, specific, priceable]);
-    // The lines share a start date within the selected range, or later when the history starts later. But a busy card's saved
-    // sales can reach back only weeks where TCGplayer's daily prices go back months: then each line starts where its own
-    // history does, and the chart says when the sales start. The eBay side starts on the first day with ten sales behind it (before PKMNPrices had gathered
+    // Each line starts as far back in the selected range as its own history goes: a busy card's saved sales can reach back only
+    // weeks, and TCGplayer's daily prices months. Pokescout's line covers both. The eBay side starts on the first day with ten sales behind it (before PKMNPrices had gathered
     // that many, a day's median would rest on one or two; a slab with fewer in all starts on its first sale), and the
     // TCGplayer side on its first recorded price.
     let running = 0;
     const firstSales = allDays.find(day => (running += day.sales) >= WINDOW_SALES)?.date ?? allDays[0]?.date;
     const tcgFirst = histories && histories !== "failed" ? (Object.keys(shares) as ConditionCode[]).map(code => histories[code]?.map(day => day.date).sort()[0]).filter((day): day is string => !!day).sort().at(-1) : undefined;
     const from = (first: string | undefined) => first && first > rangeStart && first <= today ? first : rangeStart;
-    const earliest = [from(firstSales), from(tcgFirst)].sort()[1]!;
+    const earliest = from(firstSales);
     const fullEbay = useMemo(() => specific ? priceLine(priceable, daysFrom(earliest, today), pricedOn)
         : rollingMedian(allDays.flatMap(day => day.median ? [{ date: day.date, price: day.median, count: day.sales }] : []), earliest, today).line, [specific, priceable, allDays, earliest, today, pricedOn]);
     // While PKMNPrices was still starting to collect a card's sales, it caught only a few a day and their medians swing: the
@@ -503,12 +502,11 @@ function TrendGraph({ phone, value, settling, view, onView, mix, tcgplayer, firs
     const sourceStart = usual >= WINDOW_SALES ? fullEbay.find(point => salesIn14(point.date) * 2 >= usual)?.date ?? earliest : earliest;
     const ebayLine = fullEbay.filter(point => point.date >= sourceStart);
     // The line ends on the price in the tile above it.
-    const daysTo = (day: string) => (Date.parse(today) - Date.parse(day)) / DAY_MS;
-    const apart = !!tcgFirst && daysTo(sourceStart) < daysTo(from(tcgFirst)) * SHARED_START, tcgStart = apart ? from(tcgFirst) : sourceStart;
+    const tcgStart = from(tcgFirst), lineStart = tcgFirst && tcgStart < sourceStart ? tcgStart : sourceStart;
     const tcgLine = useMemo(() => histories && histories !== "failed" ? combineHistories(endOn(histories, tcgplayer ?? [], today), shares, tcgStart, today) : [], [histories, tcgplayer, shares, tcgStart, today]);
     // Drawn with the price above it, once the market price that counts with it is in.
     const ours = settling ? null : value.pokescout;
-    const oursLine = useMemo(() => ours ? pokescoutLine(value.target, priceable, ours, tcgLine, daysFrom(sourceStart, today)) : [], [value, priceable, ours, tcgLine, sourceStart, today]);
+    const oursLine = useMemo(() => ours ? pokescoutLine(value.target, priceable, ours, tcgLine, daysFrom(lineStart, today), allDays.length ? sourceStart : undefined) : [], [value, priceable, ours, tcgLine, lineStart, sourceStart, allDays, today]);
     // Auctions and Buy It Now: the same sales, split by how they sold.
     const typeLines = useMemo(() => {
         const kinds = salesByType(priceable);
@@ -558,14 +556,14 @@ function TrendGraph({ phone, value, settling, view, onView, mix, tcgplayer, firs
         : dotSentence({ auction: dotsOf("auction"), fixed: dotsOf("fixed") }, rangeName)
         : noVolume ? "Sales volume unavailable" : specific ? paceSentence(allDays, paceStart, today, dayLabel)
         : volume ? paceSentence(allDays, isoDay(Date.parse(today) - 30 * DAY_MS), today, dayLabel) : "";
-    // Said so the eBay line's later start doesn't read as "no sales until then".
-    const lateSales = !comparing && apart && ebayLine.length > 0 ? ` The eBay line starts ${dayLabel(sourceStart)}.` : "";
+    // Said so the eBay line's later start doesn't read as "no sales until then". The other view keeps its place, so nothing below moves.
+    const late = ebayLine.length > 0 && !!lineStart && (Date.parse(sourceStart) - Date.parse(lineStart)) > (Date.parse(today) - Date.parse(lineStart)) * LATE_SHARE;
     // A slab's graph is its own sales, so a range past the first of them would draw the same chart again.
     const offered = graded ? RANGES.filter((_, index) => !index || isoDay(Date.parse(today) - RANGES[index - 1]! * DAY_MS) > (allDays[0]?.date ?? today)) : RANGES;
     const views = <div className={styles.views} role="group" aria-label="What the chart shows">{([["all", "Market price"], ["types", "Auction vs Buy It Now"]] as const).map(([key, name]) =>
         <button key={key} data-view={key} type="button" aria-pressed={view === key} onClick={() => { onView(key); setHover(null); }}>{name}</button>)}</div>;
     const ranges = offered.length > 1 && <div className={styles.ranges} role="group" aria-label="Range">{offered.map(days => <button key={days} type="button" aria-pressed={range === days} onClick={() => { setRange(days); setHover(null); }}>{days === 365 ? "1Y" : `${days}D`}</button>)}</div>;
-    const pace = <p className={styles.sentence}>{comparing && (["auction", "fixed"] as const).map(kind => dotsOf(kind) ? <i key={kind} className={styles.keyDot} data-kind={kind} /> : null)}{sentence}{lateSales}</p>;
+    const pace = <p className={styles.sentence}>{comparing && (["auction", "fixed"] as const).map(kind => dotsOf(kind) ? <i key={kind} className={styles.keyDot} data-kind={kind} /> : null)}{sentence}{late && <span data-hidden={comparing || undefined} aria-hidden={comparing || undefined}> The eBay line starts {dayLabel(sourceStart)}.</span>}</p>;
     // A phone keeps one line above the chart, its title and range, so the chart sits as high as it can. The rest follows it.
     const head = phone ? <div className={styles.graphHead} data-line><figcaption>{comparing ? "Sold on eBay" : "Price over time"}<span className={styles.srOnly}> · {what}</span></figcaption>{ranges}</div> : <>
         <div className={styles.graphHead}>
