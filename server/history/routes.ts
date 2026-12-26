@@ -1,17 +1,19 @@
 import { Router, type NextFunction, type Request, type Response } from "express";
 import type { CardSearchRequest } from "../../shared/card-search.ts";
 import { cardLine, displayName, type SavedGrade } from "../../shared/collection/saved-grade.ts";
-import { HISTORY_KINDS, type HistoryEntry, type HistoryKind, type HistoryCards, type HistoryPage, type HistoryPicture, type PutAway } from "../../shared/history.ts";
+import { HISTORY_KINDS, type CopyNow, type HistoryEntry, type HistoryCards, type HistoryPage, type HistoryPicture, type PastCopy, type Recheck } from "../../shared/history.ts";
 import { fitsSaved, readSaved, savedEntry } from "../../shared/saved-words.ts";
 import { savedGrades } from "../grading/saved-grades.ts";
+import { current, lines } from "./lines.ts";
 import { putAway, type PutAwayStore } from "./put-away.ts";
 import { PAGE, pastSearches, type PastSearches } from "./store.ts";
 
-// GET    /api/history?kind&q&before   the signed-in person's past searches and grades, newest first. A search (q) finds archived ones too;
+// GET    /api/history?kind&q&before   the signed-in person's past searches and grades, newest first, a card's Find and Value lookups on one line. A search (q) finds archived ones too;
 //                                     archived=1 lists only those
 //                                     hide=flip leaves saved flips out of it all, here and in /cards
 // GET    /api/history/cards           what the search box can finish and offer: every one's card, set and condition
 // GET    /api/history/:id             one Find, Check value or Flip result as it was (grades open from /api/my-grades)
+// POST   /api/history/:id/recheck     which of a recent Find search's copies eBay still offers, and for how much now. Nothing is saved
 // GET    /api/history/:id/picture     where to find the catalog picture of the card a Find search was for
 // PATCH  /api/history { ids, put }    puts searches and grades in the archive ("archived"), deletes them ("deleted"), or puts them back (null)
 
@@ -22,48 +24,43 @@ export const gradeEntry = (grade: SavedGrade): HistoryEntry => ({ id: grade.id, 
     imageUrl: grade.thumbnailUrl, result: { kind: "grade", psa: grade.psa, cgc: grade.cgc } });
 
 /** A Find search that named its card up front is saved without a picture, so the picture is looked up when it's shown. */
-const pictured = (entry: HistoryEntry): HistoryEntry => entry.kind === "find" ? { ...entry, imageUrl: `/api/history/${entry.id}/picture` } : entry;
+const pictured = <T extends HistoryEntry>(entry: T): T => entry.kind === "find" ? { ...entry, imageUrl: `/api/history/${entry.id}/picture` } : entry;
+const sent = (entry: HistoryEntry): HistoryEntry => ({ ...current(pictured(entry)), ...(entry.also && { also: current(pictured(entry.also)) }) });
+/** A Find search shows five. Each costs one eBay call. */
+const MOST_RECHECKED = 10, RECHECK_MS = 8_000;
 
-export function historyRoutes({ searches = pastSearches(), grades = savedGrades(), marks = putAway(), picture = async () => undefined }: { searches?: PastSearches; grades?: Pick<ReturnType<typeof savedGrades>, "list">; /** The free catalog picture of a searched card (search/catalog/past-picture.ts). */ marks?: Pick<PutAwayStore, "of" | "put">; picture?: (criteria: CardSearchRequest, signal: AbortSignal) => Promise<string | null | undefined> } = {}) {
+export function historyRoutes({ searches = pastSearches(), grades = savedGrades(), marks = putAway(), picture = async () => undefined, recheck = async () => { throw new Error("eBay can't be read here."); } }: { searches?: PastSearches; grades?: Pick<ReturnType<typeof savedGrades>, "list">; /** The free catalog picture of a searched card (search/catalog/past-picture.ts). */ marks?: Pick<PutAwayStore, "of" | "put">; picture?: (criteria: CardSearchRequest, signal: AbortSignal) => Promise<string | null | undefined>;
+    /** Asks eBay about one copy (search/copy-now.ts). `lookup` names the calls' own allowance. */ recheck?: (copy: PastCopy, lookup: string, signal: AbortSignal) => Promise<CopyNow> } = {}) {
     const router = Router();
     router.use((_req, res, next) => {
         res.set("Cache-Control", "private, no-store");
         if (!res.locals.account?.id) { res.status(401).json({ error: "Sign in to see your history." }); return; }
         next();
     });
-    /** Newest first. */
-    const everything = async (owner: string, hidden: ReadonlySet<string>) => {
-        const [past, graded] = await Promise.all([searches.list(owner, { limit: ALL, skip: [...hidden] }), grades.list(owner)]);
-        return [...past, ...graded.map(gradeEntry).filter(entry => !hidden.has(entry.id))].sort((a, b) => b.at.localeCompare(a.at));
-    };
     /** What the app isn't showing: every saved flip while Flip is hidden (client/src/components/flips/shown.ts). */
     const unshown = async (owner: string, req: Request) => req.query.hide === "flip" ? (await searches.list(owner, { kind: "flip", limit: ALL })).map(entry => entry.id) : [];
+    /** Every line that isn't deleted, archived ones too, newest first. They are joined before a filter or a page is cut, so a card's line is the same one wherever it shows. */
+    async function everyLine(owner: string, req: Request) {
+        const [put, flips] = await Promise.all([marks.of(owner), unshown(owner, req)]), hidden = new Set([...flips, ...[...put].flatMap(([id, is]) => is === "deleted" ? [id] : [])]);
+        const [past, graded] = await Promise.all([searches.list(owner, { limit: ALL, skip: [...hidden] }), grades.list(owner)]);
+        const entries = [...past, ...graded.map(gradeEntry).filter(entry => !hidden.has(entry.id))].sort((a, b) => b.at.localeCompare(a.at));
+        return { put, all: lines(entries, entry => put.get(entry.id)) };
+    }
     router.get("/", async (req, res) => {
         const owner: string = res.locals.account.id;
         const kind = HISTORY_KINDS.find(value => value === req.query.kind), text = typeof req.query.q === "string" ? req.query.q.slice(0, 240).trim() : "";
         const before = typeof req.query.before === "string" && Number.isFinite(Date.parse(req.query.before)) ? new Date(req.query.before).toISOString() : undefined;
-        const [put, flips] = await Promise.all([marks.of(owner), unshown(owner, req)]), gone = new Set(flips), are = (state: PutAway) => [...put].flatMap(([id, is]) => is === state && !gone.has(id) ? [id] : []);
-        const archive = req.query.archived === "1", archived = are("archived"), hidden = new Set([...flips, ...are("deleted"), ...archive || text ? [] : archived]), chosen = archive ? new Set(archived) : null;
-        const asked = (entry: HistoryEntry) => (!kind || entry.kind === kind) && (!chosen || chosen.has(entry.id)) && (!before || entry.at < before);
-        let all: HistoryEntry[];
-        if (text) {
-            // Read the way the box reads it, against the same cards, so its lit words are what is searched.
-            const found = await everything(owner, hidden), cards = found.map(savedEntry), reading = readSaved(text, cards);
-            all = found.filter((entry, index) => asked(entry) && fitsSaved(cards[index]!, reading));
-        } else {
-            // One extra says whether there are older ones.
-            const [past, graded] = await Promise.all([
-                kind === "grade" ? [] : searches.list(owner, { kind: kind as Exclude<HistoryKind, "grade"> | undefined, before, limit: PAGE + 1, skip: [...hidden], ...(archive && { only: archived }) }),
-                kind && kind !== "grade" ? [] : grades.list(owner)]);
-            all = [...past, ...graded.map(gradeEntry).filter(entry => !hidden.has(entry.id) && asked(entry))].sort((a, b) => b.at.localeCompare(a.at));
-        }
-        const entries = all.slice(0, PAGE);
-        res.json({ entries: entries.map(entry => ({ ...pictured(entry), ...(put.get(entry.id) === "archived" && { archived: true as const }) })), archived: archived.length, next: all.length > PAGE ? entries.at(-1)!.at : null } satisfies HistoryPage);
+        const { put, all } = await everyLine(owner, req), isArchived = (entry: HistoryEntry) => put.get(entry.id) === "archived";
+        const listed = req.query.archived === "1" ? all.filter(isArchived) : text ? all : all.filter(entry => !isArchived(entry));
+        // A search is read the way the box reads it, against the same cards, so its lit words are what is searched.
+        const reading = text ? readSaved(text, listed.map(savedEntry)) : null;
+        const fits = (entry: HistoryEntry) => [entry, ...entry.also ? [entry.also] : []].some(lookup => !reading || fitsSaved(savedEntry(lookup), reading));
+        const asked = listed.filter(entry => (!kind || entry.kind === kind || entry.also?.kind === kind) && (!before || entry.at < before) && fits(entry)), entries = asked.slice(0, PAGE);
+        res.json({ entries: entries.map(entry => ({ ...sent(entry), ...(isArchived(entry) && { archived: true as const }) })), archived: all.filter(isArchived).length, next: asked.length > PAGE ? entries.at(-1)!.at : null } satisfies HistoryPage);
     });
     router.get("/cards", async (req, res) => {
-        const owner: string = res.locals.account.id, [put, flips] = await Promise.all([marks.of(owner), unshown(owner, req)]);
-        const found = await everything(owner, new Set([...flips, ...[...put].flatMap(([id, is]) => is === "deleted" ? [id] : [])]));
-        res.json({ cards: found.map(entry => ({ ...savedEntry(pictured(entry)), kind: entry.kind, ...(put.get(entry.id) === "archived" && { archived: true as const }) })) } satisfies HistoryCards);
+        const { put, all } = await everyLine(res.locals.account.id, req);
+        res.json({ cards: all.map(entry => ({ ...savedEntry(pictured(entry)), kinds: [entry.kind, ...entry.also ? [entry.also.kind] : []], ...(put.get(entry.id) === "archived" && { archived: true as const }) })) } satisfies HistoryCards);
     });
     /** Null for one that isn't theirs or that they deleted. */
     async function saved(owner: string, id: string) {
@@ -74,7 +71,17 @@ export function historyRoutes({ searches = pastSearches(), grades = savedGrades(
     router.get("/:id", async (req, res) => {
         const found = await saved(res.locals.account.id, req.params.id);
         if (!found) { res.status(404).json({ error: "This search isn't in your history." }); return; }
-        res.json({ ...found, entry: pictured(found.entry) });
+        res.json({ ...found, entry: sent(found.entry) });
+    });
+    router.post("/:id/recheck", async (req, res) => {
+        const found = await saved(res.locals.account.id, req.params.id), gone = new AbortController();
+        if (found?.search.kind !== "find") { res.status(404).json({ error: "This search isn't in your history." }); return; }
+        res.once("close", () => gone.abort());
+        const signal = AbortSignal.any([gone.signal, AbortSignal.timeout(RECHECK_MS)]);
+        // Only copies that may still be shown are here. One that can't be read is no reason to doubt the others.
+        const copies = await Promise.all(found.search.copies.slice(0, MOST_RECHECKED).map(copy =>
+            recheck(copy, `${found.entry.id}-recheck`, signal).catch((): CopyNow => ({ itemId: copy.itemId, state: "unknown" }))));
+        if (!gone.signal.aborted) res.json({ copies } satisfies Recheck);
     });
     router.get("/:id/picture", async (req, res) => {
         const found = uuid.test(req.params.id) ? await searches.get(res.locals.account.id, req.params.id.toLowerCase()) : null;

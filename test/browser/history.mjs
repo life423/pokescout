@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import test from "node:test";
 import { chromium } from "playwright-core";
 import { fitsSaved, readSaved, savedEntry } from "../../shared/saved-words.ts";
+import { current, lines } from "../../server/history/lines.ts";
 import { fixtureServer } from "./fixture-server.mjs";
 
 // Set POKESCOUT_SHOTS to a folder to keep a picture of each state, and POKESCOUT_ART to one with card pictures for them.
@@ -39,7 +40,8 @@ const grade = { id: uuid(9), status: "graded", retake: null, card: { name: "Umbr
     reused: false, savedForTraining: false, costUsd: null, allowance: null };
 
 // Like the server: the list gives a Find search an address that answers where its picture is.
-const served = item => item.kind === "find" ? { ...item, imageUrl: `/api/history/${item.id}/picture` } : item;
+const served = item => ({ ...item, ...(item.kind === "find" && { imageUrl: `/api/history/${item.id}/picture` }), ...current(item, Date.parse(NOW)).result && { result: current(item, Date.parse(NOW)).result }, ...(item.also && { also: served(item.also) }) });
+const kindsOf = item => [item.kind, ...item.also ? [item.also.kind] : []];
 
 async function open(t, { width, touch = false, height = width < 700 ? 844 : 1300, query = "?view=history", scale = 1, flip = true }) {
     const server = await fixtureServer(t, { flip });
@@ -49,7 +51,7 @@ async function open(t, { width, touch = false, height = width < 700 ? 844 : 1300
     const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: scale, reducedMotion: touch ? "no-preference" : "reduce", hasTouch: touch, isMobile: touch, timezoneId: "America/Chicago" });
     page.setDefaultTimeout(8000);
     await page.clock.setFixedTime(new Date(NOW));
-    const state = { calls: [], entries: [...entries], fail: false, bodies: {}, put: {}, flips: true }, errors = [];
+    const state = { calls: [], entries: [...entries], searches: { ...searches }, now: null, fail: false, bodies: {}, put: {}, flips: true }, errors = [];
     page.on("pageerror", error => errors.push(error.message));
     const font = art && await fs.readFile(`${art}/font.woff2`).catch(() => null);
     await page.route("**/*", async route => {
@@ -66,20 +68,22 @@ async function open(t, { width, touch = false, height = width < 700 ? 844 : 1300
         if (url.pathname === "/api/account") return route.fulfill({ json: { signInRequired: true, isAdmin: true, flips: state.flips, available: true, searches: { unlimited: true, freeToday: false, paid: 0, nextFreeAt: "" }, account: { email: "tester@example.com", name: "Tester", picture: null } } });
         if (url.pathname === "/api/shipping-destination") return route.fulfill({ json: { zip: "12345" } });
         if (url.pathname === "/api/my-grades/" + uuid(9)) return route.fulfill({ json: grade });
-        if (url.pathname === "/api/history/cards") return route.fulfill({ json: { cards: [...state.entries, older].filter(item => state.put[item.id] !== "deleted" && item.kind !== url.searchParams.get("hide")).map(item => ({ ...savedEntry(served(item)), kind: item.kind, ...(state.put[item.id] === "archived" && { archived: true }) })) } });
+        if (url.pathname === "/api/history/cards") return route.fulfill({ json: { cards: lines([...state.entries, older]).filter(item => state.put[item.id] !== "deleted" && item.kind !== url.searchParams.get("hide")).map(item => ({ ...savedEntry(served(item)), kinds: kindsOf(item), ...(state.put[item.id] === "archived" && { archived: true }) })) } });
         if (url.pathname === "/api/history") {
             if (state.fail) return route.fulfill({ status: 503, json: { error: "Down." } });
             if (request.method() === "PATCH") { const { ids, put } = request.postDataJSON(); for (const id of ids) state.put[id] = put; return route.fulfill({ json: { ok: true } }); }
             if (url.searchParams.has("before")) return route.fulfill({ json: { entries: [served(older)], archived: 0, next: null } });
             const kind = url.searchParams.get("kind"), q = url.searchParams.get("q")?.toLowerCase();
             const archive = url.searchParams.has("archived"), is = (item, put) => state.put[item.id] === put;
-            const found = state.entries.filter(item => item.kind !== url.searchParams.get("hide") && !is(item, "deleted") && (archive ? is(item, "archived") : q || !is(item, "archived")) && (!kind || item.kind === kind) && (!q || fitsSaved(savedEntry(item), readSaved(q, state.entries.map(savedEntry)))));
-            return route.fulfill({ json: { entries: found.map(item => ({ ...served(item), ...(is(item, "archived") && { archived: true }) })), archived: state.entries.filter(item => is(item, "archived") && item.kind !== url.searchParams.get("hide")).length, next: archive || kind || q || !found.length ? null : found.at(-1).at } });
+            const all = lines(state.entries), found = all.filter(item => item.kind !== url.searchParams.get("hide") && !is(item, "deleted") && (archive ? is(item, "archived") : q || !is(item, "archived")) && (!kind || kindsOf(item).includes(kind)) && (!q || fitsSaved(savedEntry(item), readSaved(q, state.entries.map(savedEntry)))));
+            return route.fulfill({ json: { entries: found.map(item => ({ ...served(item), ...(is(item, "archived") && { archived: true }) })), archived: all.filter(item => is(item, "archived") && item.kind !== url.searchParams.get("hide")).length, next: archive || kind || q || !found.length ? null : found.at(-1).at } });
         }
         const pictured = [...entries, older].find(({ id }) => url.pathname === `/api/history/${id}/picture`);
         if (pictured) return route.fulfill({ json: { url: pictured.imageUrl } });
+        const again = /^\/api\/history\/([0-9a-f-]+)\/recheck$/.exec(url.pathname)?.[1];
+        if (again) return state.now ? route.fulfill({ json: { copies: state.now } }) : route.fulfill({ status: 503, json: { error: "Not now." } });
         const n = Number(/^\/api\/history\/0+-0000-4000-8000-0*(\d+)$/.exec(url.pathname)?.[1]);
-        if (searches[n]) return route.fulfill({ json: { entry: served(entries.find(({ id }) => id === uuid(n))), search: searches[n], listingsExpired: n === 4 || n === 6 } });
+        if (state.searches[n]) return route.fulfill({ json: { entry: served(state.entries.find(({ id }) => id === uuid(n))), search: state.searches[n], listingsExpired: n === 4 || n === 6 } });
         return route.fulfill({ status: 503, json: { error: "Not in this test." } });
     });
     const load = async (to = query) => {
@@ -123,7 +127,7 @@ test("A past Find search shows its card's picture in the list and when opened", 
     assert.deepEqual(errors, []);
 });
 
-test("On a phone, every old search and grade opens as it was saved, and none of them starts anything", async t => {
+test("On a phone, every old search and grade opens as it was saved, and none of them starts a search", async t => {
     const { page, state, errors, shot, overflow, row } = await open(t, { width: 390, scale: shots ? 2 : 1 });
     const heading = name => page.getByRole("heading", { level: 3, name, exact: true });
     await row("Charizard").waitFor();
@@ -140,8 +144,8 @@ test("On a phone, every old search and grade opens as it was saved, and none of 
     const before = new Set(state.calls);
     await shot("list");
 
-    for (const [name, says] of [["Charizard", "The 3 best copies then"], ["Gengar", "Each condition that day"], ["151", "The flip that meets your goals"], ["Umbreon VMAX", "Why this grade"],
-        ["Charizard ex", "eBay listings are only shown for 6 hours, so this is the summary."], ["Haunter", "Bids change by the minute, so the auctions aren't kept."], ["McDonald's Collection 2026", "What these cards resold for then"]]) {
+    for (const [name, says] of [["Charizard", "3 deals"], ["Gengar", "Every condition · checked today"], ["151", "The flip that meets your goals"], ["Umbreon VMAX", "Why this grade"],
+        ["Charizard ex", "Those 4 deals are out of date. A new search looks for PSA 10 copies again."], ["Haunter", "Bids change by the minute, so the auctions aren't kept."], ["McDonald's Collection 2026", "What these cards resold for then"]]) {
         await row(name).click();
         await heading(name).waitFor();
         await page.getByText(says, { exact: true }).waitFor();
@@ -154,11 +158,11 @@ test("On a phone, every old search and grade opens as it was saved, and none of 
         assert.equal(await row(name).evaluate(node => node === document.activeElement), true, `${name} keeps its place`);
     }
     assert.deepEqual(lookups(state), []);
-    assert.deepEqual([...new Set(state.calls)].filter(call => !before.has(call) && !READS.test(call)), []);
+    assert.deepEqual([...new Set(state.calls)].filter(call => !before.has(call) && !READS.test(call)), [`POST /api/history/${uuid(1)}/recheck`], "only the deals under six hours old are checked");
 
     await row("Charizard").click();
-    await page.getByText("Checked today at 7:12 PM").waitFor();
-    assert.equal(await page.getByRole("link", { name: "View on eBay: copy 1, $412.50" }).getAttribute("href"), "https://www.ebay.com/itm/11");
+    await page.getByText("Found today at 7:12 PM").waitFor();
+    assert.equal(await page.getByRole("link", { name: "View on eBay: best pick, $412.50" }).getAttribute("href"), "https://www.ebay.com/itm/11");
     assert.deepEqual(errors, []);
 });
 
@@ -249,17 +253,17 @@ for (const width of [360, 1440]) test(`The search box finishes and lights up wha
     assert.deepEqual(errors, []);
 });
 
-test("Search again asks for exactly what was asked before, and only then", async t => {
+test("Find deals now asks for exactly what was asked before, and only then", async t => {
     const { page, state, errors, row } = await open(t, { width: 390 });
     await row("Charizard").click();
-    await page.getByRole("button", { name: "Search again" }).click();
+    await page.getByRole("button", { name: "Find deals now" }).click();
     await page.waitForFunction(() => document.title.includes("Find a card"));
     await page.waitForTimeout(500);
     assert.deepEqual(state.bodies["/api/card-search/interpret"], { input: "Charizard", defaults: {},
         overrides: { number: "4/102", set: "Base Set", finish: "holo", condition: "near-mint", edition: "unlimited", maxPrice: "450" } });
     assert.equal(state.calls.filter(call => call === "POST /api/card-search/interpret").length, 1);
     await page.goBack();
-    await page.getByText("Checked today at 7:12 PM").waitFor();
+    await page.getByText("Found today at 7:12 PM").waitFor();
     await page.goBack();
 
     // An auction search goes back to auctions.
@@ -288,20 +292,100 @@ test("Search again asks for exactly what was asked before, and only then", async
     assert.deepEqual(errors, []);
 });
 
+/** Charizard's price, checked before and after the deals were found. */
+const worth = (id, at) => entry(id, "value", at, "Charizard", "Base Set · 4/102 · Unlimited · Near Mint", { kind: "value", pokescoutCents: 43_329, tcgplayerCents: 57_923, estimateCents: 41_114 }, "base-base1-4");
+const worthNow = { ...searches[2], value: { ...searches[2].value, printing: { ...printing, name: "Charizard", number: "4/102", set: "Base Set", image: picture("base-base1-4") }, target: { kind: "raw", condition: "NM" }, estimate: { price: 411.14 }, pokescout: { price: 433.29 } } };
+const now = (...prices) => prices.map((totalCents, index) => ({ itemId: `v1|${11 + index}|0`, ...(typeof totalCents === "number" ? { state: "here", totalCents } : { state: totalCents }) }));
+
+for (const width of [390, 2560]) test(`One card's deals and price are one page, with what is gone left out, at ${width}`, async t => {
+    const { page, state, errors, shot, overflow, row, mount } = await open(t, { width, flip: false, ...shots && width < 700 && { scale: 2, height: 1270 } });
+    const card = () => row("Charizard"), ask = page.getByRole("button", { name: "Find deals now" }), best = page.getByText("Best pick", { exact: true });
+    const filled = () => ask.evaluate(button => !button.dataset.quiet);
+    const reopen = async (name, wanted) => { await page.reload(); await mount(); await page.getByText(wanted, { exact: true }).first().waitFor(); await page.waitForTimeout(100); assert.ok(await overflow() <= 0, name); await shot(name); };
+    state.entries.splice(1, 0, worth(12, "2026-12-24T18:50:00-06:00"));
+    state.searches[12] = worthNow;
+    state.now = now(41_250, 42_800, 43_999);
+    await page.reload(); await mount();
+    await card().waitFor();
+    assert.equal(await card().count(), 1, "one line");
+    assert.deepEqual(await card().locator("[data-kind]").evaluateAll(tags => tags.map(tag => tag.textContent)), ["Find", "Value"]);
+    await card().click();
+    await page.getByText("All 3 are still for sale at the same price.").waitFor();
+    await page.getByText("$433.29").waitFor();
+    await page.getByText("A new search keeps your price limit, up to $450.").waitFor();
+    assert.equal(await filled(), false, "View on eBay is the one filled button");
+    await shot("card-fresh");
+    // Another deal opens in its place.
+    await page.getByText("$439.99").click();
+    assert.equal(await page.getByRole("link", { name: "View on eBay: Near mint, $439.99" }).getAttribute("href"), "https://www.ebay.com/itm/13");
+    await page.getByText("Every condition · checked today").click();
+    await page.getByRole("rowheader", { name: "Lightly Played" }).waitFor();
+    assert.ok(await overflow() <= 0);
+
+    state.now = now("gone", 42_800, 44_999);
+    await reopen("card-some-gone", "2 of 3 deals are left");
+    await page.getByText("Price went up $10").waitFor();
+    assert.equal(await page.getByText("$412.50").filter({ visible: true }).count(), 0, "a deal that is gone is nowhere");
+    if (width > 700) await card().getByText("best of 2 left").waitFor();
+    // Another got cheaper, so which is best is anyone's guess until a new search.
+    state.now = now(41_250, 40_000, 43_999);
+    await reopen("card-moved", "All 3 are still for sale. 1 has a new price.");
+    assert.equal(await best.count(), 0);
+    assert.equal(await filled(), true);
+    state.now = now("gone", "gone", "changed");
+    await reopen("card-all-gone", "All 3 deals are gone");
+    assert.equal(await filled(), true);
+    state.now = null;
+    await reopen("card-unread", "Prices are from 7:12 PM.");
+    assert.equal(await best.count(), 1);
+
+    // Past six hours no listing's price is left, on the page or in the list.
+    state.entries[0] = { ...entries[0], at: "2026-12-23T20:15:00-06:00" };
+    state.entries.sort((a, b) => b.at.localeCompare(a.at));
+    state.searches[1] = { ...searches[1], copies: [] };
+    const asked = state.calls.length;
+    await reopen("card-old", "Last searched yesterday at 8:15 PM");
+    await page.getByText("Those 3 deals are out of date. A new search looks for near mint copies again.").waitFor();
+    assert.equal(await page.getByText("$412.50").count(), 0);
+    assert.equal(await filled(), true);
+    assert.deepEqual(state.calls.slice(asked).filter(call => call.includes("recheck")), []);
+    // Archiving the card takes both of its lookups.
+    await page.getByRole("button", { name: "Archive Charizard" }).filter({ visible: true }).last().click();
+    await page.getByText("Charizard archived").waitFor();
+    await page.waitForTimeout(100);
+    assert.deepEqual(state.bodies["/api/history"], { ids: [uuid(12), uuid(1)], put: "archived" });
+    await page.getByRole("button", { name: /^Archived\W*1\b/ }).waitFor();
+    assert.deepEqual(lookups(state), []);
+    assert.deepEqual(errors, []);
+});
+
+test("A card whose price was checked is searched for in that printing and condition", async t => {
+    const { page, state, errors, row, shot } = await open(t, { width: 390 });
+    await row("Gengar").click();
+    await page.getByText("No deals searched yet").waitFor();
+    await page.getByText("Looks on eBay for near mint copies of this card.").waitFor();
+    await shot("card-value-only");
+    await page.getByRole("button", { name: "Find deals now" }).click();
+    await page.waitForFunction(() => document.title.includes("Find a card"));
+    await page.waitForTimeout(500);
+    assert.deepEqual(state.bodies["/api/card-search/interpret"], { input: "Gengar", defaults: {}, overrides: { number: "5/62", set: "Fossil", finish: "holo", condition: "near-mint", edition: "unlimited" } });
+    assert.deepEqual(errors, []);
+});
+
 test("Where there is room, what is open sits beside the list", async t => {
     const { page, state, errors, shot, overflow, mount, row } = await open(t, { width: 2560 });
-    await page.getByText("The 3 best copies then").waitFor();
+    await page.getByText("3 deals", { exact: true }).waitFor();
     assert.equal(await row("Charizard").getAttribute("aria-current"), "true");
     await shot("list");
     await row("Gengar").click();
-    await page.getByText("Each condition that day").waitFor();
+    await page.getByText("Every condition · checked today").waitFor();
     await shot("open-gengar");
     // A refresh keeps it open.
     await page.reload(); await mount();
-    await page.getByText("Each condition that day").waitFor();
+    await page.getByText("Every condition · checked today").waitFor();
     for (const name of ["151", "Umbreon VMAX", "Charizard ex"]) { await row(name).click(); await page.getByRole("heading", { level: 3, name, exact: true }).waitFor(); await page.waitForTimeout(200); await shot("open-" + name.toLowerCase().replace(/\W+/g, "-")); }
     await row("Charizard").click();
-    await page.getByText("The 3 best copies then").waitFor();
+    await page.getByText("3 deals", { exact: true }).waitFor();
     for (const width of [1920, 1440, 1280, 1279, 820, 641, 390, 360]) {
         await page.setViewportSize({ width, height: 900 });
         await page.waitForTimeout(150);
@@ -369,7 +453,7 @@ test("Find's start screen on a phone shows the last three cards, and Back from o
 
     // One opens as it was, one step from Find.
     await rows.first().click();
-    await page.getByText("Checked today at 7:12 PM").waitFor();
+    await page.getByText("Found today at 7:12 PM").waitFor();
     assert.equal(await page.evaluate(() => window.__pokescoutBack()), true);
     await rows.first().waitFor();
     assert.equal(await rows.first().evaluate(node => node === document.activeElement), true, "Back lands on the card it was opened from");
@@ -472,7 +556,7 @@ test("On a phone, a swipe shows Archive and Delete, and an archived card can be 
     assert.equal(await page.locator("[data-entry]:visible").count(), 1);
     await shot("archive");
     await row("Gengar").tap();
-    await page.getByText("Each condition that day").waitFor();
+    await page.getByText("Every condition · checked today").waitFor();
     await page.goBack();
     await page.goBack();
     await page.getByRole("button", { name: "Archived, 1" }).waitFor();
@@ -519,7 +603,7 @@ test("On a phone, a swipe shows Archive and Delete, and an archived card can be 
 
 test("With a mouse or keys, the same two choices show on the card and beside what is open", async t => {
     const { page, state, errors, shot, overflow, row } = await open(t, { width: 2560 });
-    await page.getByText("The 3 best copies then").waitFor();
+    await page.getByText("3 deals", { exact: true }).waitFor();
     const archive = page.locator("[data-put-buttons]").getByRole("button", { name: "Archive Gengar" });
     const seen = () => archive.evaluate(node => getComputedStyle(node.closest("[data-put-buttons]")).opacity);
     assert.equal(await seen(), "0");

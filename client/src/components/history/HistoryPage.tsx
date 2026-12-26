@@ -5,10 +5,11 @@ import { useWide } from "../../phone.ts";
 import { SavedSearch } from "../common/SavedSearch.tsx";
 import { SwipeRow } from "../put-away/SwipeRow.tsx";
 import { ArchiveTitle, usePutAway } from "../put-away/usePutAway.tsx";
+import { lookups } from "./deals.ts";
 import { loadCards, loadHistory, type HistoryPlace } from "./load.ts";
 import { OpenedEntry, type HistoryActions } from "./OpenedEntry.tsx";
 import { EntryRow } from "./parts.tsx";
-import { dayText, HISTORY_NAME, KINDS } from "./words.ts";
+import { dayText, HISTORY_NAME, KINDS, type Left } from "./words.ts";
 import styles from "./History.module.css";
 
 type List = { state: "loading" } | { state: "error" } | { state: "ready"; entries: HistoryEntry[]; next: string | null; more?: "loading" | "error" };
@@ -18,6 +19,8 @@ const savedPlace = (flips: boolean): HistoryPlace => {
     return flips || place.kind !== "flip" && place.open?.kind !== "flip" ? place : { archived: place.archived, text: place.text };
 };
 const TYPING_MS = 250;
+const idsOf = (entry: HistoryEntry) => entry.ids ?? [entry.id];
+const leftOf = (left: ReadonlyMap<string, Left>, entry: HistoryEntry) => { const id = lookups(entry).find?.id; return id ? left.get(id) : undefined; };
 
 /** Every past search and grade, newest first, and the archive of the ones put away. Opening one shows it as it was: beside the list where there is room, on its own elsewhere. */
 export function HistoryPage({ flips, actions }: { flips: boolean; actions: HistoryActions }) {
@@ -26,6 +29,8 @@ export function HistoryPage({ flips, actions }: { flips: boolean; actions: Histo
     const [list, setList] = useState<List>({ state: "loading" });
     const [cards, setCards] = useState<HistoryCards["cards"]>([]), readingCards = useRef<AbortController | null>(null);
     const [attempt, setAttempt] = useState(0), [archived, setArchived] = useState(0);
+    // What a recheck of an opened card found, so its row doesn't go on showing a deal that is gone.
+    const [left, setLeft] = useState<ReadonlyMap<string, Left>>(new Map());
     const wide = useWide();
     const shownArchive = useRef(place.archived);
     const paging = useRef<AbortController | null>(null), scrolled = useRef(0), search = useRef<HTMLDivElement>(null), page = useRef<HTMLDivElement>(null);
@@ -66,7 +71,7 @@ export function HistoryPage({ flips, actions }: { flips: boolean; actions: Histo
     }
     useEffect(() => { if (place.text) readCards(); return () => readingCards.current?.abort(); }, []);
     // Under a filter or in the archive, only what is there.
-    const offered = useMemo(() => cards.filter(card => (!place.kind || card.kind === place.kind) && (!place.archived || card.archived)), [cards, place.kind, place.archived]);
+    const offered = useMemo(() => cards.filter(card => (!place.kind || card.kinds.includes(place.kind)) && (!place.archived || card.archived)), [cards, place.kind, place.archived]);
     async function more() {
         if (list.state !== "ready" || !list.next || list.more === "loading") return;
         const controller = paging.current = new AbortController();
@@ -83,7 +88,8 @@ export function HistoryPage({ flips, actions }: { flips: boolean; actions: Histo
         return state !== "deleted" && (place.archived ? state === "archived" : Boolean(place.text) || state !== "archived");
     });
     // Beside the list, something is always open: the newest until one is chosen.
-    const open = place.open ?? (wide ? entries[0] : undefined), alone = !wide && Boolean(open);
+    // A card looked up again since it was opened shows the newest of it.
+    const open = place.open ? entries.find(entry => idsOf(entry).includes(place.open!.id)) ?? place.open : wide ? entries[0] : undefined, alone = !wide && Boolean(open);
     function openEntry(entry: HistoryEntry) {
         if (wide) { show({ ...place, open: entry, stepped: false }); return; }
         scrolled.current = window.scrollY;
@@ -117,7 +123,7 @@ export function HistoryPage({ flips, actions }: { flips: boolean; actions: Histo
         <div hidden={alone}>
             <header className={styles.intro}>
                 {place.archived ? <><BackButton onClick={() => window.history.back()}>{HISTORY_NAME}</BackButton><h2>Archived</h2><p>Cards you put away. They stay here until you put them back or delete them.</p></>
-                    : <><ArchiveTitle count={archived} landing={away.landing} onOpen={openArchive}><h2>{HISTORY_NAME}</h2></ArchiveTitle><p>Every search and grade you've done. Opening one is free.</p></>}
+                    : <><ArchiveTitle count={archived} landing={away.landing} onOpen={openArchive}><h2>{HISTORY_NAME}</h2></ArchiveTitle><p>Every card you've searched, priced or graded. Opening one is free.</p></>}
             </header>
             <div className={styles.tools}>
                 <div ref={search}><SavedSearch text={text} onText={setText} cards={offered} label={place.archived ? "Search archived cards" : "Search your recent cards"} placeholder={place.archived ? "Search archived cards" : "Card, set or grade"} state="Condition" noun={count => `${count} saved`} onEngage={readCards} /></div>
@@ -132,14 +138,14 @@ export function HistoryPage({ flips, actions }: { flips: boolean; actions: Histo
                 {list.state === "ready" && !entries.length && (place.text ? <Message title={`Nothing matches “${place.text}”`} text="Try the card's name or its set."><button type="button" onClick={() => { setText(""); search.current?.querySelector("textarea")?.focus(); }}>Clear search</button></Message>
                     : <Message title={place.archived ? "Nothing archived" : place.kind ? `Nothing under ${KINDS[place.kind].short} yet` : "Nothing here yet"} text={place.archived ? "Cards you archive wait here." : place.kind === "grade" ? "Cards you grade show up here." : "What you look up shows up here."} />)}
                 {[...days].map(([day, rows]) => <section key={day}><h3 className={styles.day} data-put-day>{day}</h3>
-                    <ul className={styles.rows}>{rows.map(entry => <SwipeRow key={entry.id} item={entry} away={away}><EntryRow entry={entry} current={wide && open?.id === entry.id} archived={!place.archived && away.stateOf(entry) === "archived"} onOpen={() => openEntry(entry)} /></SwipeRow>)}</ul></section>)}
+                    <ul className={styles.rows}>{rows.map(entry => <SwipeRow key={entry.id} item={entry} away={away}><EntryRow entry={entry} current={wide && open?.id === entry.id} left={leftOf(left, entry)} archived={!place.archived && away.stateOf(entry) === "archived"} onOpen={() => openEntry(entry)} /></SwipeRow>)}</ul></section>)}
                 {list.state === "ready" && list.next && <div className={styles.more}>
                     {list.more === "error" && <p role="alert">Older ones didn't load.</p>}
                     <button type="button" disabled={list.more === "loading"} onClick={() => void more()}>{list.more === "loading" ? "Loading…" : "Show older"}</button></div>}
             </div>
-            {open && <div className={styles.opened} data-kind={open.kind}>
+            {open && <div className={styles.opened} data-kind={lookups(open).find ? "find" : open.kind}>
                 {alone && <BackButton onClick={close}>{place.stepped && place.from === "find" ? KINDS.find.long : place.archived ? "Archived" : HISTORY_NAME}</BackButton>}
-                <OpenedEntry key={open.id} entry={open} focus={alone} actions={actions} away={away} />
+                <OpenedEntry key={open.id} entry={open} focus={alone} actions={actions} away={away} onLeft={(id, found) => setLeft(known => new Map(known).set(id, found))} />
             </div>}
         </div>
         {away.message}

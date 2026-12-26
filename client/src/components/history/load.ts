@@ -1,7 +1,8 @@
-import type { HistoryCards, HistoryEntry, HistoryKind, HistoryPage, HistoryPicture, PastSearchDetails, PutAway } from "../../../../shared/history.ts";
+import type { Recheck, HistoryCards, HistoryEntry, HistoryKind, HistoryPage, HistoryPicture, PastSearchDetails, PutAway } from "../../../../shared/history.ts";
 import { request, type PhotoGradeResult } from "../../api.ts";
 
-// History reads what was saved and nothing else: opening an old search never starts or resumes one.
+// Recent cards reads what was saved. Opening one never starts or resumes a search; a Find search from the last six hours
+// only has eBay asked whether the copies it showed are still for sale.
 
 /** What History is showing, kept with the browser's history entry so Back and a refresh return to it. */
 export interface HistoryPlace { kind?: HistoryKind; text?: string; /** The archive, which is a step of its own. */ archived?: true; open?: HistoryEntry; /** `open` is a step of its own, so Back closes it. */ stepped?: boolean; /** The page it was opened from, when that is where Back goes. */ from?: "find" }
@@ -20,6 +21,7 @@ export async function openEntry({ id, kind }: Pick<HistoryEntry, "id" | "kind">,
     return { kind: "search", details: await request<PastSearchDetails>(`/api/history/${id}`, { signal, cache: "no-store" }) };
 }
 export const loadCards = async (flips: boolean, signal: AbortSignal) => (await request<HistoryCards>(`/api/history/cards?${new URLSearchParams({ ...without(flips) })}`, { signal, cache: "no-store" })).cards;
+export const recheck = async (id: string, signal: AbortSignal) => (await request<Recheck>(`/api/history/${id}/recheck`, { method: "POST", signal, cache: "no-store" })).copies;
 /** The server answers only requests carrying the app's marker, so an image tag can't use this address itself. */
 export const loadPicture = async (address: string, signal: AbortSignal) => (await request<HistoryPicture>(address, { signal })).url;
 /** Archives or deletes past searches and grades; null puts them back. */
