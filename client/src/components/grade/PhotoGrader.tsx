@@ -17,6 +17,7 @@ import { referenceFor, stillFromFile } from "../scanner/frames";
 import { NotesAnswered, GradeResultActions } from "../scanner/NotesAnswered";
 import { GradePhoto } from "../collection/GradePhoto";
 import { GradeHistory } from "../collection/GradeHistory";
+import type { GradesPlace } from "../collection/MyGrades";
 import guide from "../scanner/GradeGuide.module.css";
 import { ScanValue } from "../value/ScanValue";
 import styles from "./PhotoGrader.module.css";
@@ -45,6 +46,9 @@ function allowanceText(allowance: PhotoGradeAllowance | null): string | null {
     return "No photo grades left today. More at midnight Central.";
 }
 
+/** My grades opened afresh starts at its top, newest first. */
+const NEW_PLACE = (): GradesPlace => ({ top: 0, query: "", sort: "newest" });
+
 type Shots = Partial<Record<ShotKind, CapturedShot>>;
 const orderedShots = (shots: Shots) => [...GUIDE_STEPS, ...LAMP_KINDS].flatMap(kind => shots[kind] ?? []);
 const withoutLamps = (shots: Shots): Shots => Object.fromEntries(Object.entries(shots).filter(([kind]) => !isLamp(kind)));
@@ -65,6 +69,7 @@ export function PhotoGrader({ active = true }: { active?: boolean }) {
     const [result, setResult] = useState<PhotoGradeResult | null>(null);
     /** The result on screen was opened from My grades, so Back returns there. */
     const [saved, setSaved] = useState(false);
+    const gradesPlace = useRef(NEW_PLACE());
     const phaseRef = useRef(phase), resultRef = useRef(result), savedRef = useRef(saved);
     phaseRef.current = phase; resultRef.current = result; savedRef.current = saved;
     // My grades and a saved grade are browser history steps too, so Back works in browsers as well as Android.
@@ -235,10 +240,11 @@ export function PhotoGrader({ active = true }: { active?: boolean }) {
     }
     const mine = () => {
         if (phase === "result" && saved && entryState().gradeView === "saved") { window.history.back(); return; }
+        gradesPlace.current = NEW_PLACE();
         if (entryState().gradeView !== "history") pushEntry(window.location.href, { gradeView: "history" });
         setPhase("history");
     };
-    if (phase === "history") return <GradeHistory onNew={reset} onOpen={(opened, url) => {
+    if (phase === "history") return <GradeHistory place={gradesPlace} onNew={reset} onOpen={(opened, url) => {
         pushEntry(window.location.href, { gradeView: "saved" });
         setResult(opened); setSaved(true); setPreview(url); setPhase("result");
     }} />;

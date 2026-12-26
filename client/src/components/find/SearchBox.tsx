@@ -25,7 +25,7 @@ export function SearchBox({ boxRef, fieldRef, text, words, prompts, covers, read
         <span className={styles.glow} aria-hidden="true" />
         <div className={styles.request} onClick={event => { if (event.target === event.currentTarget) fieldRef.current?.focus(); }}>
             <label className={styles.field}><span className={styles.hidden}>{label}</span>
-                <div ref={drawn} className={styles.drawn} aria-hidden="true">{pieces}{text.slice(at)}{"\u200b"}</div>
+                <div ref={drawn} className={styles.drawn} aria-hidden="true">{pieces}{text.slice(at)}{/* The box is as tall as this layer, so an example that wraps at a large text size needs its room here. */}{text ? "\u200b" : <i>{placeholder}</i>}</div>
                 <textarea id={id} ref={fieldRef} name={id} rows={1} enterKeyHint="search" autoComplete="off" placeholder={placeholder} maxLength={240} required value={text}
                     aria-autocomplete={list && "list"} aria-controls={list?.id} aria-activedescendant={list?.active} aria-describedby={describedBy}
                     onFocus={onEngage}

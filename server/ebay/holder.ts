@@ -51,7 +51,8 @@ export function holderWarning(seller: Disclosure | undefined, photo?: PhotoWear)
     const wear = photo && (!seller || wearKinds.indexOf(photo.kind) > wearKinds.indexOf(seller.kind)) ? photo : seller;
     if (!wear) return undefined;
     const source = "photoIndex" in wear ? "Photo " + wear.photoIndex + " shows " : "Seller reports ";
-    const location = wear.side === "unknown" ? "on the holder" : "on the " + wear.side + " of the holder";
+    // Whoever reads a photo's warning can see which side it shows, and the reader sometimes names the wrong one.
+    const location = "photoIndex" in wear || wear.side === "unknown" ? "on the holder" : "on the " + wear.side + " of the holder";
     if (wear.kind === "obscured") return source + "wear " + location + " that obscures the card. Check the photos.";
     return source + (wear.kind === "deep-scratch" ? "a deep scratch " : "scuffs or scratches ") + location + ".";
 }

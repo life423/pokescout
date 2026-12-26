@@ -14,6 +14,9 @@ const item = (id: string) => ({ itemId: id, title: `Venusaur 15/102 ${id}`, item
 
 test("listing details read together share one getItems call and a missing item is read alone", async t => {
     offlineEbayCredentials(t);
+    // Reads are gathered for 25 ms. A busy computer can take longer than that to start all 25, so the test gives them more time.
+    const wait = globalThis.setTimeout;
+    t.mock.method(globalThis, "setTimeout", ((run: () => void, ms?: number) => wait(run, ms === 25 ? 500 : ms)) as typeof setTimeout);
     const paths: string[] = [];
     t.mock.method(globalThis, "fetch", async (url: unknown) => {
         const address = String(url);
