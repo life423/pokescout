@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { CheckedSale, SaleType, ValueTarget } from "../../shared/market-value.ts";
-import { nearbyPrice, pokescoutPrice, pokescoutPriceInOrder } from "../../shared/pokescout-price.ts";
+import { nearbyDays, nearbyPrice, pokescoutPrice, pokescoutPriceInOrder } from "../../shared/pokescout-price.ts";
 
 const DAY = "2026-12-20";
 const lp: ValueTarget = { kind: "raw", condition: "LP" }, psa: ValueTarget = { kind: "graded", grader: "PSA", grade: "9", qualifier: null };
@@ -114,4 +114,46 @@ test("modern cards lose less to wear when a nearby condition sets the price", ()
     const sales = (code: string) => code === "NM" ? many(10, 700) : [];
     assert.deepEqual([false, true].map(modern => Math.round(nearbyPrice("DMG", sales, DAY, modern)!.price)), [203, 406]);
     assert.equal(pokescoutPriceInOrder("DMG", sales, DAY, () => null, true)!.price, 406);
+});
+
+const each = (count: number, price: number, type: SaleType, soldOn: string) => Array.from({ length: count }, () => sale(price, type, soldOn));
+
+test("cheap auctions can't push Buy It Now sales out of the price", () => {
+    // Together the $280 copies look far too dear and the auctions fill the 30 days; by themselves they are the going rate.
+    const auctions = Array.from({ length: 45 }, (_, index) => sale(95 + index % 10, "auction", "2026-12-15"));
+    const price = pokescoutPrice(nm, [...each(3, 280, "fixed_price", "2026-12-10"), ...each(3, 280, "fixed_price", "2026-11-01"), ...auctions], DAY, null)!;
+    assert.deepEqual([price.price, price.basis, price.salesUsed, price.auction!.sales], [280, "buy-it-now", 6, 45]);
+});
+
+test("a refused market price isn't replaced by nearby conditions: enough copies sold to know", () => {
+    const nearby = { price: 68, lastSale: "2026-07-20", from: [{ condition: "NM" as const, sales: 3 }] };
+    const price = pokescoutPrice(lp, many(6, 900), DAY, 105, nearby)!;
+    assert.deepEqual([price.price, price.market, price.nearby], [900, null, undefined]);
+});
+
+test("cheap auctions alone don't get a market price refused, and a wrong one still is", () => {
+    const auctions = many(10, 30, "auction");
+    assert.equal(pokescoutPrice(nm, [...many(3, 110), ...auctions], DAY, 120)!.market, 120, "the Buy It Now sales agree with it");
+    assert.equal(pokescoutPrice(nm, [...many(3, 110), ...auctions], DAY, 500)!.market, null, "they don't");
+    assert.equal(pokescoutPrice(nm, [...many(1, 110), ...auctions], DAY, 120)!.market, null, "one sale is no proof");
+    assert.equal(pokescoutPrice(nm, auctions, DAY, 120)!.market, null, "nor are auctions");
+    assert.equal(pokescoutPrice(nm, [...many(5, 30), ...auctions], DAY, 120)!.market, null, "with enough Buy It Now sales they decide alone");
+});
+
+test("conditions out of order: the one resting on more sales stands, not the one with more on file", () => {
+    const by: Record<string, CheckedSale[]> = { NM: many(10, 100), LP: [...many(5, 130), ...many(15, 60, "auction")] };
+    const priced = (condition: "NM" | "LP") => pokescoutPriceInOrder(condition, code => by[code] ?? [], DAY, code => code === "NM" ? 100 : code === "LP" ? 140 : null)!.price;
+    assert.deepEqual([priced("NM"), priced("LP")], [99.82, 99.82]);
+});
+
+test("a nearby condition is priced the way its own price is", () => {
+    const sales = [...each(4, 100, "fixed_price", "2026-12-10"), ...each(3, 100, "fixed_price", "2026-10-05"), ...each(10, 50, "auction", "2026-12-10")];
+    const own = pokescoutPrice(lp, sales, DAY, null)!;
+    assert.equal(own.price, 100);
+    const near = nearbyPrice("MP", code => code === "LP" ? sales : [], DAY)!;
+    assert.equal(Math.round(near.price * 100) / 100, Math.round(own.price * .52 / .68 * 100) / 100);
+    // The chart's earlier days follow the same sales, from the first one on.
+    const days = nearbyDays("MP", code => code === "LP" ? sales : [], near, DAY);
+    assert.deepEqual([days[0]!.date, days.at(-1)!.date], ["2026-10-05", "2026-12-19"]);
+    assert.equal(days.at(-1)!.price, near.price);
 });

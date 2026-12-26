@@ -59,6 +59,8 @@ export function MoversPage({ onCheckValue, onFindCard, load = fetchMovers }: {
     const pushed = useRef(false);
     /** A link's card is scrolled into view once, when the list first shows it. */
     const scrolled = useRef(false);
+    /** Where Back should return to. The browser tries before the list has loaded, when the page is still short. */
+    const [top] = useState(() => openKey ? undefined : entryState().top);
 
     // The page remembers its list, so Back from Check value returns to the one the card was opened in.
     useEffect(() => {
@@ -93,6 +95,12 @@ export function MoversPage({ onCheckValue, onFindCard, load = fetchMovers }: {
         scrolled.current = true;
         requestAnimationFrame(() => document.querySelector(`[data-card="${openKey}"]`)?.scrollIntoView({ block: "center" }));
     }, [openIndex, openKey, shown.length]);
+    const loaded = rows.length > 0;
+    useEffect(() => {
+        if (!loaded || !top || entryState().top !== top) return;
+        window.history.replaceState({ ...entryState(), top: undefined }, "");
+        window.scrollTo({ top, behavior: "instant" });
+    }, [loaded, top]);
     const closeDetails = useCallback(() => {
         const key = openKey;
         if (pushed.current) { pushed.current = false; window.history.back(); }

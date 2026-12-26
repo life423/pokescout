@@ -22,10 +22,15 @@ export const sameSet = (left: string, right: string) => setKey(left) === setKey(
     [left, right].every(value => /^(?:celebrations(?: classic collection)?|classic collection)$/.test(setKey(value)));
 /** A lookup for a card whose photos are already checked. A name often leaves off the EX or GX printed after it. The set
  * and the full number belong to one card, so with both of them known that word doesn't have to be written. */
-export type PriceQuery = CatalogQuery & { formOptional?: boolean };
+export type PriceQuery = CatalogQuery & { formOptional?: boolean;
+    /** Only records filed without a set total: Supreme Victors' Garchomp C LV.X is "145", so a search for 145/147 can't return it.
+     * The total typed goes unchecked, so the caller offers these as choices or checks the set. */
+    totalMissing?: boolean };
 export function namesCatalogCard(found: string, query: Pick<PriceQuery, "name" | "set" | "number" | "formOptional">) {
-    return sameCatalogName(found, query.name) || Boolean(query.formOptional && query.set && query.number?.includes("/")) &&
-        sameCatalogName(found.replace(/[\s-]+(?:ex|gx|v|vmax|vstar)$/i, ""), query.name);
+    // A gold star's Delta Species label is the catalog's: no Pokémon has a gold star both with and without it.
+    const name = /\bstar\s+\(delta species\)$/i.test(found) ? found.replace(/\s+\(delta species\)$/i, "") : found;
+    return sameCatalogName(found, query.name) || sameCatalogName(name, query.name) || Boolean(query.formOptional && query.set && query.number?.includes("/")) &&
+        sameCatalogName(name.replace(/[\s-]+(?:ex|gx|v|vmax|vstar|star)$/i, ""), query.name);
 }
 export interface PkmnCatalogDependencies { get: (path: string) => Promise<unknown> }
 
@@ -150,7 +155,7 @@ export async function resolvePkmnPricesCatalog(query: PriceQuery, signal?: Abort
             if (query.number) {
                 const parts = query.number.trim().replace(/^#/, "").split("/");
                 params.set("number", parts[0]!.replace(/^0+(?=\d)/, ""));
-                if (parts[1]) params.set("total_set_number", parts[1].replace(/^0+(?=\d)/, ""));
+                if (parts[1] && !query.totalMissing) params.set("total_set_number", parts[1].replace(/^0+(?=\d)/, ""));
             }
             if (holoFirst) params.set("rarity", "Holo Rare");
             let listed = page(await get("/cards?" + params), perPage);
@@ -165,6 +170,12 @@ export async function resolvePkmnPricesCatalog(query: PriceQuery, signal?: Abort
                 params.set("name", spaced);
                 listed = page(await get("/cards?" + params), perPage);
             }
+            // "H9/H32" is filed as "H09/H32": the catalog matches a number as written.
+            const short = /^([a-z]+)(\d)$/i.exec(params.get("number") ?? "");
+            if (!listed.rows.length && short) {
+                params.set("number", `${short[1]}0${short[2]}`);
+                listed = page(await get("/cards?" + params), perPage);
+            }
             truncated ||= listed.truncated;
             for (const brief of listed.rows) {
                 if (!card(brief)) throw new ProviderError("The card catalog returned invalid card identity.");
@@ -172,7 +183,8 @@ export async function resolvePkmnPricesCatalog(query: PriceQuery, signal?: Abort
                 const edition = catalogEdition(brief.set.name);
                 if (query.edition && query.edition !== "any" && edition && edition !== query.edition) continue;
                 const number = collectorNumber(brief);
-                if (!number || query.number && !sameNumber(query.number, number)) continue;
+                if (!number || query.number && !(query.totalMissing ? normalizeCardNumber(number)?.total == null && compareCardNumbers(query.number, number) === true
+                    : sameNumber(query.number, number))) continue;
                 if (candidates.some(value => value.catalogId === `pkmnprices-${brief.id}`)) continue;
                 if (candidates.length === MAX_CARDS) { truncated = true; break; }
                 let set = setDetails.get(brief.set.id);

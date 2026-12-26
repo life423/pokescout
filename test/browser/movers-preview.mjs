@@ -28,6 +28,7 @@ async function openApp(t, { width, movers, touch = width < 1000, hold = false })
                 set: "EX Hidden Legends", number: `${i + 1}/101`, printing: "Holofoil", price: 1234.5 - i, previousPrice: 1000, changePct: sign * (40 - i), changeUsd: sign * 234.5, sales7d: 9, sales30d: 30 }));
             return route.fulfill({ json: { status: state.movers === "pending" ? "pending" : "ready", generatedAt: state.movers === "pending" ? null : "2026-12-23T13:10:00Z", window: query.window, direction: query.direction, minPrice: 20, rows } });
         }
+        if (url.pathname.startsWith("/api/flips")) return route.fulfill({ status: 503, json: { error: "Flips are unavailable right now." } });
         if (url.pathname === "/api/value/scan") return route.fulfill({ status: 503, json: { error: "Scanning is unavailable right now." } });
         if (url.pathname === "/api/value/find") { state.finds.push(route.request().postDataJSON()); return route.fulfill({ json: { input: "card", options: [], target: null, notes: [], truncated: false } }); }
         if (url.pathname.startsWith("/api/")) return route.fulfill({ json: { mode: "off", zip: "12345", signInRequired: true, isAdmin: true, flips: true, searches: null, available: true,
@@ -161,4 +162,32 @@ test("a slow, failed or empty list says so and keeps See all", async t => {
     assert.equal(await preview.getByRole("button", { name: "See all gainers" }).count(), 1);
     assert.deepEqual(state.errors, []);
     await page.close();
+});
+
+test("Movers keeps its place, and Flip its unsearched words, while another page is open", async t => {
+    const { page, tabs, state } = await openApp(t, { width: 390, movers: "ready" });
+    await page.setViewportSize({ width: 390, height: 420 });
+    const go = async (tab, title) => { await tabs.getByRole("button", { name: tab }).click(); await page.waitForFunction(title => document.title.endsWith(title), title); };
+    await page.getByRole("button", { name: /^See all/ }).click();
+    const last = page.locator('[data-card^="up-12"], [data-card^="down-12"]');
+    await last.waitFor();
+    const top = await page.evaluate(() => { window.scrollTo(0, document.documentElement.scrollHeight); return window.scrollY; });
+    assert.ok(top > 500);
+    await go("Find", "Find a card");
+    await page.goBack();
+    await last.waitFor();
+    await page.waitForFunction(top => Math.abs(window.scrollY - top) < 2, top);
+
+    await go("Flip", "Flip a card");
+    const box = page.getByLabel("Set or card name");
+    // The bar is away while someone types.
+    await box.fill("gym heroes"); await box.blur();
+    await go("Find", "Find a card");
+    await go("Flip", "Flip a card");
+    assert.equal(await box.inputValue(), "gym heroes");
+    await box.fill(""); await box.blur();
+    await go("Find", "Find a card");
+    await go("Flip", "Flip a card");
+    assert.equal(await box.inputValue(), "");
+    assert.deepEqual(state.errors, []);
 });

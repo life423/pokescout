@@ -1,6 +1,6 @@
 import type { CardValue, CheckedSale } from "../../../../shared/market-value.ts";
 import { centralDay } from "../../central-day.ts";
-import { daysBetween, priceOn } from "../../../../shared/sale-price.ts";
+import { daysBetween, pickSales, priceOn } from "../../../../shared/sale-price.ts";
 import { KIND_SALES, salesByType } from "../../../../shared/pokescout-price.ts";
 
 // The one-line readings on the Value page: what the eBay price rests on, how auctions compare with Buy It Now, and how often the card sells.
@@ -10,8 +10,8 @@ export const dollars = (value: number) => value < 10 ? `$${value.toFixed(2)}` : 
 export const axisMoney = (value: number) => value >= 1000 ? `$${(value / 1000).toLocaleString("en-US", { maximumFractionDigits: 2 })}k`
     : `$${value.toFixed(Number.isInteger(value) ? 0 : 2)}`;
 /** What the auction and Buy It Now lines say, in one sentence. Empty with too few sales of either kind: those are dots, which dotSentence explains. */
-export function typeSentence(counted: CheckedSale[], today: string): string {
-    const { auction, fixed } = salesByType(counted);
+export function typeSentence(sales: CheckedSale[], today: string): string {
+    const kinds = salesByType(sales), auction = pickSales(kinds.auction, today).used, fixed = pickSales(kinds.fixed, today).used;
     if (auction.length < KIND_SALES || fixed.length < KIND_SALES) return "";
     const low = priceOn(auction, today)!.price, high = priceOn(fixed, today)!.price, gap = Math.abs(high - low);
     return gap < high * 0.03 ? "Auctions and Buy It Now sell for about the same."

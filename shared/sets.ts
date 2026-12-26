@@ -15,7 +15,7 @@ register("Sun & Moon", "SM Base Set", "SM Base", "Sun & Moon Base Set", "Sun & M
 register("Wizards Black Star Promos", "Wizards Black Star Promo", "WoTC Promo", "WoTC Promos", "WoTC Black Star Promo",
     "WoTC Black Star Promos", "Wizards of the Coast Black Star Promo", "Wizards of the Coast Black Star Promos");
 /** Every set from the XY era on, by its registered name. */
-const modernSets = new Set<string>(["SM Black Star Promos", "SWSH Black Star Promos", "XY Black Star Promos"]);
+const modernSets = new Set<string>(["SM Black Star Promos", "SWSH Black Star Promos", "XY Black Star Promos", "SVP Black Star Promos", "MEP Black Star Promos"]);
 // Main English expansions in release order, so the position is the printed code.
 for (const { code, era, names } of [
     { code: "SM", era: "Sun & Moon", names: ["Sun & Moon", "Guardians Rising", "Burning Shadows", "Crimson Invasion", "Ultra Prism", "Forbidden Light",
@@ -54,6 +54,19 @@ for (const [name, ...eras] of [["SM", "Sun & Moon"], ["SWSH", "Sword & Shield", 
     CODED_PROMOS.set(promo, plainText(name));
     register(promo, ...[name, ...eras].flatMap(era => ["Black Star Promo", "Black Star Promos", "Promo", "Promos", "Promo Cards"].map(kind => `${era} ${kind}`)));
 }
+// Scarlet & Violet and Mega Evolution promos print a plain number (085) beside "SVP EN" or "MEP EN". Without the era in the number,
+// a bare "Promo" doesn't fit them: it could be the Wizards or Nintendo card with that number.
+const PLAIN_PROMOS: [code: string, short: string, era: string][] = [["SVP", "SV", "Scarlet & Violet"], ["MEP", "ME", "Mega Evolution"]];
+for (const [code, short, era] of PLAIN_PROMOS) {
+    const kinds = ["Black Star Promo", "Black Star Promos", "Promo", "Promos", "Promo Card", "Promo Cards"], printed = [code, `${code} EN`];
+    register(`${code} Black Star Promos`, ...printed, ...[short, era, `${short} ${era}`, ...printed, ...printed.flatMap(mark => [`${mark} ${short}`, `${mark} ${code}`, `${mark} ${era}`])]
+        .flatMap(name => kinds.map(kind => `${name} ${kind}`)), ...printed.flatMap(mark => kinds.map(kind => `${era} ${kind} ${mark}`)));
+}
+/** The words sellers and labels use for an era's promo set, whose catalog name almost no title spells out. */
+export function promoWords(set: string): string[] | undefined {
+    const name = knownExpansionName(set) ?? "", code = PLAIN_PROMOS.some(([plain]) => name === `${plain} Black Star Promos`) || CODED_PROMOS.has(name) ? name.split(" ")[0]! : null;
+    return code ? ["Promo", code] : undefined;
+}
 
 export function knownExpansionName(value: string): string | undefined {
     return expansionNames.get(plainText(value).replace(/^pokemon /, "").replace(/\b(sun|sword) and (moon|shield)\b/, "$1 $2"));
@@ -61,7 +74,14 @@ export function knownExpansionName(value: string): string | undefined {
 
 /** Whether a catalog set is from the XY era (2013) or later. A set it can't place counts as older. */
 export function isModernSet(name: string): boolean {
-    return /^(?:XY|SM|SWSH|SV|ME)\d*\s*[:-]|^Celebrations\b/i.test(name.trim()) || modernSets.has(knownExpansionName(name) ?? "");
+    const set = name.trim();
+    if (/^(?:XY|SM|SWSH|SV|ME)\d*\s*[:-]|^(?:Celebrations|Pok[eé]mon GO)\b/i.test(set)) return true;
+    // Black Star Promos go by their era or its code: "SV: Scarlet & Violet Promo Cards", "SVP Black Star Promos", "Sword & Shield Promo".
+    if (/^(?:XY|SMP?|SWSHP?|SVP?|MEP?|Sun (?:&|and) Moon|Sword (?:&|and) Shield|Scarlet (?:&|and) Violet|Mega Evolution)(?: EN)? (?:Black Star )?Promos?\b/i.test(set)) return true;
+    // McDonald's has had a set nearly every year since 2011, named by the year; the 25th anniversary one is from 2021.
+    if (/^McDonald['’]?s\b/i.test(set)) return /\b25th\b/i.test(set) || Number(/\b20\d\d\b/.exec(set)?.[0] ?? 0) > 2013;
+    // A subset ("Hidden Fates: Shiny Vault") is as old as the set it came in.
+    return [set, set.split(":")[0]!].some(known => modernSets.has(knownExpansionName(known) ?? ""));
 }
 
 // Early sets have no code, era or other spelling to register, only a name.

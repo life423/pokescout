@@ -15,7 +15,8 @@ import { PriceResearchBudgetError } from "../pricing/research-budget.ts";
 // so the first read takes newest first, 20 a page, until MAX_ROWS is reached or the card's 180 days
 // run out (a quiet card). Later lookups ask only for sales PKMNPrices collected since the newest one held (`since`):
 // a sale is never bought twice.
-// Credits: a busy raw card at most 120 sales once, a quiet one what it has, a repeat 0 to a few.
+// Credits: a busy raw card at most 120 sales once, a quiet one what it has, a repeat 0 to a few. A lookup may ask to go on
+// past that from where the last read stopped (`maxRows`; service.ts does when the chosen condition has few sales).
 // Every sale read is also kept in the database's sold_sales when one is set up (sales-db.ts); this store stays the working copy.
 
 type Get = (path: string, maxAgeHours?: number) => Promise<unknown>;
@@ -47,9 +48,12 @@ interface Saved {
     unmirrored?: number[];
     /** Oldest page boundary and number of provider rows already bought. */
     backfill?: { cursor: string; rows: number } | null;
+    /** New sales a top-up had no pages left for, newest first: where each unfinished read stopped. Later top-ups go on from there. */
+    gaps?: Gap[];
 }
-/** `first`: this card's sales were read for the first time. */
-export interface StoredSales { sales: SoldSale[]; complete: boolean; first?: boolean }
+interface Gap { since: string; cursor: string }
+/** `first`: this card's sales were read for the first time. `rows`: how many rows have been read, when older ones can still be. */
+export interface StoredSales { sales: SoldSale[]; complete: boolean; first?: boolean; rows?: number }
 interface Store { read(key: string): Promise<Saved | null>; write(key: string, value: Saved): Promise<void> }
 const cacheStore: Store = { read: key => readCache<Saved>(key, Infinity), write: (key, value) => writeCache(key, value) };
 const shared = createSharedWork();
@@ -150,21 +154,37 @@ export function createSalesStore({ get = pkmnPricesGet as Get, store = cacheStor
     async function refresh(query: SalesQuery, saved: Saved): Promise<Saved> {
         const params = baseQuery(query);
         params.set("since", saved.checkpoint!);
-        const { rows, end } = await readPages(get, cursor => pathFor(query, params, cursor), () => false, REFRESH_PAGES);
+        const { rows, end, nextCursor } = await readPages(get, cursor => pathFor(query, params, cursor), () => false, REFRESH_PAGES);
+        const checkpoint = newest(rows) ?? saved.checkpoint;
+        const gaps: Gap[] = !end && nextCursor ? [{ since: saved.checkpoint!, cursor: nextCursor }] : [];
+        // Then the sales earlier top-ups stopped short of, with as many pages again between them.
+        let pages = REFRESH_PAGES;
+        for (const gap of saved.gaps ?? []) {
+            if (pages <= 0) { gaps.push(gap); continue; }
+            const behind = baseQuery(query);
+            behind.set("since", gap.since);
+            // The new sales above are paid for, so a page that fails here only leaves this gap for the next top-up.
+            const more = await readPages(get, cursor => { pages--; return pathFor(query, behind, cursor ?? gap.cursor); }, () => false, pages)
+                .catch(() => ({ rows: [], end: false, nextCursor: null }));
+            rows.push(...more.rows);
+            if (!more.end) gaps.push({ since: gap.since, cursor: more.nextCursor ?? gap.cursor });
+        }
         // A sale the database hasn't taken yet is never let go, whatever else is: it was paid for and it isn't saved anywhere else.
         const pending = new Set(saved.unmirrored ?? saved.sales.map(sale => sale.id));
         // Preserve previously purchased rows even if the top-up has more pages.
-        if (!end) return { ...saved, checkpoint: newest(rows) ?? saved.checkpoint, refreshedAt: new Date(now()).toISOString(), complete: false, sales: merge(saved.sales, parsed(rows, query.variant)) };
+        const topped = { ...saved, checkpoint, refreshedAt: new Date(now()).toISOString(), gaps, complete: saved.complete && (end || gaps.length > 0) };
+        if (!end) return { ...topped, sales: merge(saved.sales, parsed(rows, query.variant)) };
         const cutoff = new Date(now() - KEEP_DAYS * DAY).toISOString().slice(0, 10);
         const sales = merge(saved.sales, parsed(rows, query.variant)).filter(sale => sale.soldOn >= cutoff || pending.has(sale.id));
-        return { ...saved, checkpoint: newest(rows) ?? saved.checkpoint, refreshedAt: new Date(now()).toISOString(), sales };
+        return { ...topped, sales };
     }
     /** The card's sales, newest first: from the store when fresh, else topped up with only the new ones. A card is read
      * from scratch only the first time, or when it had no sales at all (that read costs nothing). `onSales` gets the sales
-     * of a read from scratch page by page, so work on them can start before the last page is in. */
-    async function load(query: SalesQuery, onSales?: (sales: SoldSale[]) => void): Promise<StoredSales> {
+     * of a read from scratch page by page, so work on them can start before the last page is in. `maxRows` past the usual
+     * limit goes on into older sales, buying only the pages not held yet. */
+    async function load(query: SalesQuery, onSales?: (sales: SoldSale[]) => void, maxRows = rowLimit(query)): Promise<StoredSales> {
         const key = storeKey(query);
-        return shared(key, () => locked(key, () => lease(key, async () => {
+        return shared(`${key}:${maxRows}`, () => locked(key, () => lease(key, async () => {
             const saved = await store.read(key);
             const age = (stamp: string) => now() - Date.parse(stamp);
             let next: Saved;
@@ -184,7 +204,7 @@ export function createSalesStore({ get = pkmnPricesGet as Get, store = cacheStor
             }
             const stored = next;
             // Resume short samples from the saved cursor. Persist every page.
-            while (!next.complete && next.backfill && next.backfill.rows < rowLimit(query)) {
+            while (!next.complete && next.backfill && next.backfill.rows < maxRows) {
                 const boundary = next.backfill;
                 let body: unknown;
                 // A cursor page already purchased is immutable for this
@@ -212,7 +232,7 @@ export function createSalesStore({ get = pkmnPricesGet as Get, store = cacheStor
                 await store.write(key, next);
             }
             mirror(key, query.cardId, next);
-            return { sales: next.sales, complete: next.complete, ...(!saved && { first: true }) };
+            return { sales: next.sales, complete: next.complete && !next.gaps?.length, ...(!saved && { first: true }), ...(!next.complete && next.backfill && { rows: next.backfill.rows }) };
         })));
     }
     /** Sends the sales the database hasn't taken, in the background; once it has, they're marked so they aren't sent again. */

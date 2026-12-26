@@ -1,4 +1,5 @@
 import type { CheckedSale } from "./market-value.ts";
+import { median } from "./median.ts";
 
 // How eBay sales become one price: the weighted median, newer sales counting more. The server uses it for the
 // value, and the page for the chart's eBay line and for auctions or Buy It Now alone, so the three always agree.
@@ -53,10 +54,58 @@ export function saleTrust(sale: CheckedSale, confidence = 0.5) {
 export const weightOn = (sale: CheckedSale, day: string, trust = sale.trust ?? saleTrust(sale)) =>
     Math.pow(0.5, Math.max(0, daysBetween(sale.soldOn, day)) / HALF_LIFE_DAYS) * trust;
 
+/** A price looks back over the shortest of these that holds enough sales. */
+export const WINDOWS = [30, 90, 180] as const;
+export const WINDOW_ENOUGH = 40;
+/** Sales further than this from the median (as a multiple, or 3.5 spreads) are held out. */
+export const OUTLIER_RATIO = 2.5;
+type Outlier = "outlier-high" | "outlier-low";
+
+/** Sales whose price is far from the rest. Needs 5 or more to judge. */
+function outliers(sales: readonly CheckedSale[]): Map<CheckedSale, Outlier> {
+    const held = new Map<CheckedSale, Outlier>();
+    if (sales.length < 5) return held;
+    const logs = sales.map(sale => Math.log(sale.price)), middle = median(logs);
+    const spread = Math.max(Math.log(OUTLIER_RATIO), 3.5 * 1.4826 * median(logs.map(value => Math.abs(value - middle))));
+    sales.forEach((sale, index) => {
+        if (logs[index]! > middle + spread) held.set(sale, "outlier-high");
+        else if (logs[index]! < middle - spread) held.set(sale, "outlier-low");
+    });
+    return held;
+}
+
+/** The sales a price on a day rests on: those in the shortest window that holds enough of them, the ones far from the rest held out. */
+export function pickSales(sales: readonly CheckedSale[], day: string): { used: CheckedSale[]; days: number; held: Map<CheckedSale, Outlier> } {
+    for (const days of WINDOWS) {
+        const from = new Date(Date.parse(day) - days * 86_400_000).toISOString().slice(0, 10);
+        const inside = sales.filter(sale => sale.soldOn >= from), held = outliers(inside), used = inside.filter(sale => !held.has(sale));
+        if (used.length >= WINDOW_ENOUGH || days === WINDOWS.at(-1)) return { used, days, held };
+    }
+    throw new Error("No sales window is set.");
+}
+
+/** Every sale of the chosen condition or grade: those that count in today's eBay price, and those only its window or the
+ * other prices held out. Our own price and each day of the chart pick from these for themselves. */
+export const salesToPrice = (sales: readonly CheckedSale[]) =>
+    sales.filter(sale => sale.counted || sale.reason === "outside-window" || sale.reason === "outlier-high" || sale.reason === "outlier-low");
+
 /** The price on a day from the sales up to it. Null before the first one. */
 export function priceOn(sales: readonly CheckedSale[], day: string): { price: number; count: number } | null {
     const known = sales.filter(sale => sale.soldOn <= day);
     const weights = capWeights(known.map(sale => weightOn(sale, day)));
     const middle = weightedMedian(known.map((sale, index) => ({ price: sale.price, weight: weights[index]! })));
     return middle === null ? null : { price: Math.round(middle * 100) / 100, count: known.length };
+}
+
+/** The price on each of `days` (the last is today), worked out the way today's is; `asOf` is the
+ * server's date for today's price. A sale held out today stays out of the
+ * earlier days too, which may have too few sales to tell. */
+export function priceLine(sales: readonly CheckedSale[], days: readonly string[], asOf = days.at(-1)): { date: string; price: number; count: number }[] {
+    const today = days.at(-1);
+    if (!today || !asOf) return [];
+    const now = pickSales(sales, asOf), rest = sales.filter(sale => !now.held.has(sale));
+    return days.flatMap(date => {
+        const price = date === today ? priceOn(now.used, asOf) : priceOn(pickSales(rest.filter(sale => sale.soldOn <= date), date).used, date);
+        return price ? [{ date, ...price }] : [];
+    });
 }

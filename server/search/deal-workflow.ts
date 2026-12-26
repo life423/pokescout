@@ -9,8 +9,8 @@ import { replaySavedAiOnly } from "../lib/dev-replay.ts";
 import { plainText } from "../../shared/text.ts";
 import { claimsFirstEdition, foreignLanguageTitle, numberInTitle, titleNumberConflict } from "./listing-title.ts";
 import { titleNamesOtherCard } from "./title-screen.ts";
-import { DELIVERY_LOOKUP_CAP } from "../ebay/search-budget.ts";
-import { byProspect, expected, missed, onlyOneCondition, PICKS_WANTED, prospect, rival, settled, type Prospect, type Rival } from "./grade-need.ts";
+import { DELIVERY_LOOKUP_CAP, LEADER_LOOKUPS } from "../ebay/search-budget.ts";
+import { byProspect, couldLead, expected, missed, onlyOneCondition, PICKS_WANTED, prospect, rival, settled, type Prospect, type Rival } from "./grade-need.ts";
 import { recommendable } from "./listing-condition.ts";
 import { beforeGrade, confirmedCard, sellerNamesDamage, STRONG_GRADE_WORKERS } from "./strong-grade.ts";
 
@@ -354,17 +354,19 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
     const lookUpDelivery = async () => {
         // Once the money for grades is spent, only graded copies are compared, so another delivered price changes nothing.
         // With no grade at all the first ones stand in, and those still need delivered prices.
-        while (metrics.attempted < DELIVERY_LOOKUP_CAP && !reviewTimedOut && !(gradesLimited && rivals.size)) {
+        while (metrics.attempted < DELIVERY_LOOKUP_CAP + LEADER_LOOKUPS && !reviewTimedOut && !(gradesLimited && rivals.size)) {
             signal.throwIfAborted();
+            // Erika's Clefable, December 25: a clean $34.99 copy never had its delivery looked up, and the best deal cost $55.33.
+            const leadersOnly = metrics.attempted >= DELIVERY_LOOKUP_CAP, limit = DELIVERY_LOOKUP_CAP + (leadersOnly ? LEADER_LOOKUPS : 0);
             // The first grade can't say which copies are clean, so any copy that could be one of the graded ones is looked up.
             const ready = awaitingDelivery(all).filter(row => {
                 const review = reviews[row.id]!.result!, terms = review.refreshedTerms!;
                 return review.awaitingDelivery && !lookedUp.has(row.id) && (!selectedCandidates || selectedCandidates.has(row.id)) && !sellerNamesDamage([row.title]) &&
-                    !irrelevant(row) && confirmedCard(withDelivery(review, { ...terms, shipping: 0, total: terms.price }), criteria);
+                    !irrelevant(row) && (!leadersOnly || couldLead(outlook(row), rivals.values())) && confirmedCard(withDelivery(review, { ...terms, shipping: 0, total: terms.price }), criteria);
             }).sort(byPromise);
-            const unchecked = takeForDelivery(ready.length < DELIVERY_GROUP ? DELIVERY_CHOICE - ready.length : 0);
+            const unchecked = takeForDelivery(!leadersOnly && ready.length < DELIVERY_GROUP ? DELIVERY_CHOICE - ready.length : 0);
             if (unchecked.length) { await assess(unchecked, true); continue; }
-            const next = ready.slice(0, Math.min(DELIVERY_GROUP, DELIVERY_LOOKUP_CAP - metrics.attempted));
+            const next = ready.slice(0, Math.min(DELIVERY_GROUP, limit - metrics.attempted));
             if (!next.length) return;
             await Promise.all(next.map(async row => {
                 const review = reviews[row.id]!.result!;
