@@ -58,3 +58,20 @@ export const releaseDaily: Release = async (day, amount) => {
         WHERE budget_day = @today AND @day = CONVERT(varchar(10), @today, 23) AND @amount > 0 AND allocated >= @amount;
     `);
 };
+
+export type SpentDaily = (day: string) => Promise<number>;
+
+/** What every process has really booked for a Central day, in USD, from the cost receipts they all save.
+ * The shared row minus this is money set aside and not yet spent: calls on their way, unused shares a
+ * process still holds, and shares stranded by a crash or a lost hand-back. Receipts reach the database a
+ * few seconds after a call settles, so a busy moment can show a little extra set aside. */
+export const spentDaily: SpentDaily = async day => {
+    const settings = dbSettings();
+    if (!settings) throw Error("Shared spending database unavailable");
+    const pool = await getPool(settings);
+    const result = await pool.request().input("day", sql.VarChar(10), day).query(`
+        SELECT COALESCE(SUM(TRY_CAST(JSON_VALUE(payload,'$.actual') AS decimal(19,9))), 0) AS spent
+        FROM dbo.ai_costs WHERE JSON_VALUE(payload,'$.budgetDay') = @day;
+    `);
+    return Number(result.recordset[0].spent);
+};

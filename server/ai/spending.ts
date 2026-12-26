@@ -1,7 +1,7 @@
 import { digest, observe, recordCharge } from "../db/observations.ts";
 import { requireSpendingLeaseAsync } from "../lib/spending-lease.ts";
 import { centralDay } from "../accounts/balance.ts";
-import { allocateDaily, releaseDaily, type Allocate, type Release } from "../db/ai-budget.ts";
+import { allocateDaily, releaseDaily, spentDaily, type Allocate, type Release, type SpentDaily } from "../db/ai-budget.ts";
 import { dailyPool } from "./daily-pool.ts";
 import { aiLimitsOff, dailyAiLimit } from "../accounts/provider-budget.ts";
 import { withFileLease } from "../lib/file-lease.ts";
@@ -232,8 +232,8 @@ export function chargeBasis(model: string, result: any, bounded: boolean) {
 
 export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now,
     allocate = process.env.NODE_TEST_CONTEXT ? undefined : allocateDaily, holdWaitMs = HOLD_WAIT_MS,
-    release = allocate === allocateDaily ? releaseDaily : undefined, idleMs,
-}: { directory?: string; now?: () => number; holdWaitMs?: number; allocate?: Allocate; release?: Release; idleMs?: number } = {}) {
+    release = allocate === allocateDaily ? releaseDaily : undefined, idleMs, spent = allocate === allocateDaily ? spentDaily : undefined,
+}: { directory?: string; now?: () => number; holdWaitMs?: number; allocate?: Allocate; release?: Release; idleMs?: number; spent?: SpentDaily } = {}) {
     const pool = allocate && dailyPool(allocate, now, release, idleMs);
     const unavailable = (error: unknown) => accounting("Shared AI spending could not be verified. No paid request was sent.", error);
     const controlFile = path.join(directory, "ai-spending.json"), bookFile = path.join(directory, "ai-spending-v2.json");
@@ -433,7 +433,11 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now,
             const daily = await dailyBudget(await book());
             const global = pool ? await pool.committed(daily.day).catch(unavailable) : 0;
             if (pool && centralDay(now()) !== daily.day) return accounting("The spending day changed. Please retry.");
-            return { ...daily, committedUsd: Math.max(global, daily.committedUsd), limitUsd: dailyAiLimit(process.env, now()) };
+            const committedUsd = Math.max(global, daily.committedUsd);
+            // Only a view: an unreadable total leaves it out and never blocks anything.
+            const spentUsd = spent ? await spent(daily.day).then(money, () => null) : null;
+            return { ...daily, committedUsd, limitUsd: dailyAiLimit(process.env, now()),
+                spentUsd, setAsideUsd: spentUsd === null ? null : money(Math.max(0, committedUsd - spentUsd)) };
         },
         async status() {
             const value = await control();

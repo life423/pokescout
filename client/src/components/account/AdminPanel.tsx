@@ -8,7 +8,7 @@ interface Member {
     recentCount: number; unlimited: boolean; environmentUnlimited: boolean; self: boolean; status: "active" | "blocked";
 }
 interface Summary {
-    sharedDailyBudget: { committedUsd: number; limitUsd: number };
+    sharedDailyBudget: { committedUsd: number; limitUsd: number; spentUsd?: number | null; setAsideUsd?: number | null };
     totalAccounts: number; newAccounts: number; freeSearches: number; paidSearches: number; unlimitedSearches: number;
     searchStartDay: string; settledUsd: Record<string, number>;
 }
@@ -109,6 +109,10 @@ export function AdminPanel({ onChange }: { onChange: () => void }) {
             <section><h3>Today <small>{summary.searchStartDay} · Central</small></h3>
                 <dl className={styles.cards}>{Object.entries({
                     "Daily AI budget used or reserved": money(summary.sharedDailyBudget.committedUsd) + " of " + money(summary.sharedDailyBudget.limitUsd),
+                    ...(typeof summary.sharedDailyBudget.setAsideUsd === "number" && {
+                        "Spent today": money(summary.sharedDailyBudget.spentUsd!),
+                        "Set aside, not spent": money(summary.sharedDailyBudget.setAsideUsd),
+                    }),
                     Accounts: `${summary.totalAccounts} · ${summary.newAccounts} new`, "Free searches": summary.freeSearches,
                     "Paid searches": summary.paidSearches, "Unlimited searches": summary.unlimitedSearches,
                     "AI cost of these searches": money(Object.values(summary.settledUsd).reduce((a, b) => a + b, 0))
