@@ -156,6 +156,36 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
             const usable = sales.filter(sale => !unread.has(sale.id));
             return { unread, usable, checked: checkSales(usable, printing, request.target, reads) };
         };
+        const raw = request.target.kind === "raw";
+        /** The whole answer from the sales in hand. TCGplayer's current prices join later. */
+        const answer = () => {
+            const { unread, usable, checked } = judged();
+            // Every condition from the same sales, each worked out on its own copy (an estimate marks the sales it used).
+            let anySales: CheckedSale[] = [];
+            const salesIn = new Map<ConditionCode, CheckedSale[]>();
+            const conditions: ConditionEstimate[] = raw ? (["any", ...CONDITION_CODES] as const).map(condition => {
+                const copy = checked.map(sale => ({ ...sale }));
+                const each = estimateValue(copy, { kind: "raw", condition }, today, reads);
+                if (condition === "any") anySales = copy;
+                else salesIn.set(condition, copy.filter(sale => sale.counted));
+                return { condition, price: each.price, estimated: each.estimated, salesUsed: each.salesUsed, windowDays: each.windowDays };
+            }) : [];
+            const estimate = estimateValue(checked, request.target, today, reads);
+            if (!complete && estimate.price !== null) estimate.basis += "; based on a limited saved sample, so older sales may be missing";
+            const result: CardValue = { printing, target: request.target, estimate, sales: checked,
+                // The mixed estimate judges the sales of every condition, so its copy knows which prices are far from the rest.
+                otherSaleIds: (raw ? anySales : checked).filter((sale, index) => !checked[index]!.counted && (sale.counted || LISTED.has(sale.reason))).map(sale => sale.id),
+                salesCoverage: { sampled: sales.length, complete, ...(rows !== undefined && rows < OLDER.most && { older: true }) }, tcgplayer, conditions, mix: raw ? conditionMix(anySales) : {}, checkedAt: new Date().toISOString(), notes: [] };
+            // Our own price: from the sales now, then with the market price of each condition JustTCG has one for, once it answers.
+            const priced = (market: readonly ConditionPrice[]) => {
+                if (request.target.kind === "graded") result.pokescout = pokescoutPrice(request.target, checked.filter(sale => sale.counted), today, null);
+                else if (request.target.condition !== "any") result.pokescout = pokescoutPriceInOrder(request.target.condition, code => salesIn.get(code) ?? [], today,
+                    code => market.find(row => row.condition === code)?.price ?? null, isModernSet(printing.set));
+            };
+            priced([]);
+            return { result, unread, usable, conditions, estimate, priced };
+        };
+        let shown = false;
         // A saved list can hold sales from before its cursor, so what is held counts too, and a step that brings nothing new is the last.
         let failed = answers.some(answer => answer.failed);
         const readOlder = async (most: number): Promise<boolean> => {
@@ -178,28 +208,19 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
             return sales.length > held;
         };
         if (request.older && rows !== undefined && rows < OLDER.most) await readOlder(Math.min(rows + OLDER.step, OLDER.most));
-        else if (request.deeper && band) while (!failed && rows !== undefined && Math.max(rows, sales.length) < DEEPER.most && estimateValue(judged().checked, request.target, today, reads).salesUsed < DEEPER.enough)
+        else if (request.deeper && band) while (!failed && rows !== undefined && Math.max(rows, sales.length) < DEEPER.most && estimateValue(judged().checked, request.target, today, reads).salesUsed < DEEPER.enough) {
+            // Twenty more pages take several seconds: the page gets what is in hand first, and our own price once they are read.
+            if (!shown && request.onPrimary) {
+                const { result } = answer();
+                result.sold = await soldSummaries(result, null);
+                request.onPrimary(result);
+                shown = true;
+            }
             if (!await readOlder(Math.min(rows + DEEPER.step, DEEPER.most))) break;
+        }
         const titlesDone = performance.now();
         printing.image = await photo;
-        const { unread, usable, checked } = judged();
-        const raw = request.target.kind === "raw";
-        // Every condition from the same sales, each worked out on its own copy (an estimate marks the sales it used).
-        let anySales: CheckedSale[] = [];
-        const salesIn = new Map<ConditionCode, CheckedSale[]>();
-        const conditions: ConditionEstimate[] = raw ? (["any", ...CONDITION_CODES] as const).map(condition => {
-            const copy = checked.map(sale => ({ ...sale }));
-            const each = estimateValue(copy, { kind: "raw", condition }, today, reads);
-            if (condition === "any") anySales = copy;
-            else salesIn.set(condition, copy.filter(sale => sale.counted));
-            return { condition, price: each.price, estimated: each.estimated, salesUsed: each.salesUsed, windowDays: each.windowDays };
-        }) : [];
-        const estimate = estimateValue(checked, request.target, today, reads);
-        if (!complete && estimate.price !== null) estimate.basis += "; based on a limited saved sample, so older sales may be missing";
-        const result: CardValue = { printing, target: request.target, estimate, sales: checked,
-            // The mixed estimate judges the sales of every condition, so its copy knows which prices are far from the rest.
-            otherSaleIds: (raw ? anySales : checked).filter((sale, index) => !checked[index]!.counted && (sale.counted || LISTED.has(sale.reason))).map(sale => sale.id),
-            salesCoverage: { sampled: sales.length, complete, ...(rows !== undefined && rows < OLDER.most && { older: true }) }, tcgplayer, conditions, mix: raw ? conditionMix(anySales) : {}, checkedAt: new Date().toISOString(), notes: [] };
+        const { result, unread, usable, conditions, estimate, priced } = answer();
         if (band) {
             const liveDay = result.checkedAt.slice(0, 10);
             const prior = await history ?? [];
@@ -215,19 +236,12 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
             result.pokescoutDays = prior;
         }
         result.sold = await soldSummaries(result, null);
-        // Our own price: from the sales now, then with the market price of each condition JustTCG has one for, once it answers.
-        const priced = (market: readonly ConditionPrice[]) => {
-            if (request.target.kind === "graded") result.pokescout = pokescoutPrice(request.target, checked.filter(sale => sale.counted), today, null);
-            else if (request.target.condition !== "any") result.pokescout = pokescoutPriceInOrder(request.target.condition, code => salesIn.get(code) ?? [], today,
-                code => market.find(row => row.condition === code)?.price ?? null, isModernSet(printing.set));
-        };
-        priced([]);
         observe(() => ({ table: "value_snapshots", key: digest(JSON.stringify([id, printing.variant, request.target, result.checkedAt])),
             data: { printing: projectPrinting(printing), variant: printing.variant, target: request.target, checkedAt: result.checkedAt,
                 price: estimate.price, salesUsed: estimate.salesUsed, conditions, tcgplayer } }));
         const primaryDone = performance.now();
+        if (opinion || shown) request.onPrimary?.(result);
         if (opinion) {
-            request.onPrimary?.(result);
             result.sold = await soldSummaries(result, opinion);
             // The same reply prices every condition and grade of this printing, more than the page shows. Already in hand: no wait, no call.
             const quotes = await opinion.quotes(printing).catch(() => []);
