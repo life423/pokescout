@@ -78,6 +78,13 @@ test("1999 Charizard holo gets catalog-backed number and set, then reuses saved 
     assert.equal(f.calls.length, 4); assert.equal(f.ready(), 1);
 });
 
+test("Scarlet & Violet 151 finds the set that TCGdex calls 151", async () => {
+    for (const name of ["Scarlet & Violet 151", "SV: Scarlet & Violet 151", "151"]) {
+        const f = fixtures({}, [brief("sv03.5-6", "Charizard ex", "6")], [set("sv03.5", "151", 2023, 165)]);
+        const found = await resolveCatalog({ name: "Charizard ex", number: "6/165", set: name }, f.deps);
+        assert.deepEqual([found.status, found.candidates[0]?.number, f.calls[0]!.searchParams.get("name")], ["matched", "6/165", "151"], name);
+    }
+});
 test("a number without a set keeps multiple verified printings ambiguous", async () => {
     const f = fixtures({}, [brief(), brief("base4-4")], [set(), set("base4", "Base Set 2", 2000, 130)]);
     const result = await resolveCatalog({ name: "Charizard", number: "4" }, f.deps);

@@ -329,7 +329,9 @@ export async function backupCatalogPhoto(card: CatalogChoice, signal?: AbortSign
  * Public API reference: https://tcgdex.dev/rest/filtering-sorting-pagination
  * At most 2 lists + 8 card details + 8 set details, all within one 20s deadline.
  */
-async function resolveTcgDexCatalog(query: CatalogQuery, options: Partial<CatalogDependencies> & { signal?: AbortSignal } = {}, scope?: string[]): Promise<CatalogResolution> {
+async function resolveTcgDexCatalog(asked: CatalogQuery, options: Partial<CatalogDependencies> & { signal?: AbortSignal } = {}, scope?: string[]): Promise<CatalogResolution> {
+    // TCGdex files this set as plain "151" and found no card under its full name.
+    const query = asked.set && /^(?:sv )?scarlet violet 151$/.test(setKey(asked.set)) ? { ...asked, set: "151" } : asked;
     const dependencies = { ...catalogDefaults, ...options };
     const empty = (status: CatalogResolution["status"], truncated = false): CatalogResolution => ({ status, candidates: [], truncated });
     // A name alone is looked up once (TCGdex is free). Exactly one printing
