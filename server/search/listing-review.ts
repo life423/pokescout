@@ -10,7 +10,7 @@ import type { IdentityField, IdentityObservation, ListingReview, ResolvedListing
 import type { CardSearchRequest } from "../../shared/card-search.ts";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
 import { lookupFinishPrinting } from "./catalog/catalog.ts";
-import { foilFinish, isFoilFinish, soldInBothFoils } from "./foil-area.ts";
+import { foilFinish, isFoilFinish, reverseByMark, reverseInPhotos, soldInBothFoils } from "./foil-area.ts";
 import { createHash } from "node:crypto";
 import { normalizeCardNumber, sameCardNumber } from "../../shared/card-number.ts";
 import { DETAILS_MAX_AGE_HOURS, getCurrentOfferDetails, getListingDetails, readSellerPage, searchSummaryDetails, type ListingDetails } from "../ebay/listings.ts";
@@ -40,7 +40,7 @@ import { cents, money } from "../../shared/money.ts";
 import { resolveObservedIdentity, normalizeObservedEdition } from "./catalog/observed-catalog.ts";
 import { labelEdition, psaBaseSetLabel, SLAB_LABEL_INSTRUCTIONS, SLAB_STATUSES, type SlabStatus } from "./graded/label-read.ts";
 import { plainText as norm } from "../../shared/text.ts";
-import { namesAnotherExpansion, promoNumber, titleNamesPromo } from "../../shared/sets.ts";
+import { foilsArtworkOfReverses, namesAnotherExpansion, namesReverseStamp, promoNumber, reverseIsOnlyFoil, stampsItsReverses, titleNamesPromo } from "../../shared/sets.ts";
 import { claimsFirstEdition, numberInTitle } from "./listing-title.ts";
 import { conflicts, disagree, explicitBaseSetEdition, normalizedValue, normalizeObservedFinish, same, TITLE_FINISH } from "./identity-values.ts";
 import { baseSlabEvidence, prepareSlabReading, slabAsLabelled, tidySlabAnswer, twoPrintings } from "./graded/slab-evidence.ts";
@@ -522,11 +522,12 @@ function withEarlyPrintUnsettled(reading: Extraction, title: string): Extraction
 }
 
 /** An anniversary logo that the same first look places beside the requested set's own symbol is left to the full check: a Neo Genesis
- * Pichu 12/111 was removed for a logo that isn't on it. */
+ * Pichu 12/111 was removed for a logo that isn't on it. So is a logo on a card it doesn't call an anniversary reprint: a Mewtwo ex 101/109,
+ * which was never reprinted, was removed for the foil in its border. */
 function withLogoUnsettled(reading: Extraction, criteria: Required<CardSearchRequest>): Extraction {
     const printing = reading.printingAssessment, set = normalizedValue("set", criteria.set);
     if (criteria.grader !== "raw" || !printing || !set || isAnniversarySet(set) || anniversaryMarkState(printing) !== "present" ||
-        !printing.observations.some(item => item.feature === "expansion-symbol" && item.value === "present" && (" " + norm(item.evidence) + " ").includes(" " + set + " ") && !/\b(?:no|not|without)\b/i.test(item.evidence))) return reading;
+        printing.release !== "other" && !printing.observations.some(item => item.feature === "expansion-symbol" && item.value === "present" && (" " + norm(item.evidence) + " ").includes(" " + set + " ") && !/\b(?:no|not|without)\b/i.test(item.evidence))) return reading;
     return { ...reading, printingAssessment: { ...printing, release: "unknown", observations: printing.observations.map(item =>
         item.feature === "anniversary-mark" && item.value === "present" ? { ...item, value: "unreadable" as const } : item) } };
 }
@@ -589,6 +590,19 @@ function readerLogoRead(reading: Extraction, { grader, set }: Pick<Required<Card
     const marked = printingAssessment.observations.some(item => (item.feature === "variant-stamp" || item.feature === "anniversary-mark") && item.value === "present");
     return { ...reading, printingAssessment, issues: marked ? reading.issues : reading.issues.filter(issue => issue !== "special-printing") };
 }
+/** The EX sets from Team Rocket Returns on print their name in the picture of every reverse holo. That is no added stamp, and it names the finish. */
+const OWN_STAMP = "Only the reverse holo's own mark: ";
+function setStampRead(reading: Extraction, { grader, set }: Pick<Required<CardSearchRequest>, "grader" | "set">): Extraction {
+    const printing = reading.printingAssessment, stamp = grader === "raw" && printing?.observations.find(item => isAddedStamp(item) && namesReverseStamp(item.evidence, set));
+    if (!printing || !stamp || printing.observations.some(item => isAddedStamp(item) && !namesReverseStamp(item.evidence, set))) return reading;
+    return { ...reading, issues: reading.issues.filter(issue => issue !== "special-printing"),
+        printingAssessment: { ...printing, observations: printing.observations.map(item => isAddedStamp(item) ? { ...item, value: "absent" as const, evidence: `${OWN_STAMP}${item.evidence}`.slice(0, 220) } : item) },
+        unreadableFields: reading.unreadableFields?.filter(field => field !== "finish"),
+        observations: [...reading.observations.filter(item => item.field !== "finish" || item.source !== "photo"),
+            { field: "finish", value: "reverse-holo", source: "photo", photoIndex: stamp.photoIndices[0]!, evidence: `The set's name is printed in the picture: ${stamp.evidence}`.slice(0, 160) }] };
+}
+/** The reading without the marks that belong to the card itself. */
+const ownMarksRead = (reading: Extraction, criteria: Pick<Required<CardSearchRequest>, "grader" | "set">) => setStampRead(readerLogoRead(reading, criteria), criteria);
 /** The same reading as if it had seen no added stamp. */
 const withoutStamp = (reading: Extraction): Extraction => ({ ...reading, issues: reading.issues.filter(issue => issue !== "special-printing"),
     printingAssessment: reading.printingAssessment && { ...reading.printingAssessment, observations: reading.printingAssessment.observations.map(item =>
@@ -611,7 +625,7 @@ function catalogFrontViews(reading: Extraction, photos: ListingReview["photos"],
 
 export function reconcileListingReading(reading: Extraction, details: ListingDetails, criteria: Required<CardSearchRequest>, photos: ListingReview["photos"], at: string, destination: string | null = null, catalogCard?: CatalogChoice, views: LabelView[] = [], finishCard: CatalogChoice | null | undefined = catalogCard): ListingReview {
     const requiresBaseSet = normalizedValue("set", criteria.set) === "base set", stamped = requiresBaseSet && alwaysStamped(criteria.name, criteria.number);
-    reading = readerLogoRead(reading, criteria);
+    reading = ownMarksRead(reading, criteria);
     // The Pokédex number ("LV. 28 #141") in place of the collector number. Jungle to Neo Destiny have no card that far past their
     // printed total, so it says nothing about which card this is.
     const wantedNumber = normalizeCardNumber(criteria.number), plainOnly = twoPrintings(criteria.set) && finishCard?.exclusiveFinish === "non-holo";
@@ -663,7 +677,8 @@ export function reconcileListingReading(reading: Extraction, details: ListingDet
         // The printing gate still decides whether the photos support that release.
         .map(item => requiresBaseSet && item.field === "set" && (psaBaseSetLabel(item.value) || stamped && /^deck exclusives?$/i.test(item.value.trim())) ? { ...item, value: "Base Set" } :
             item.field === "set" && item.source !== "photo" && titleNamesPromo(details.title, item.value, criteria.set) ? { ...item, value: criteria.set } :
-            item.field === "number" ? { ...item, value: promoNumber(item.value, criteria.set) } : item);
+            item.field === "number" ? { ...item, value: promoNumber(item.value, criteria.set) } :
+            item.field === "finish" && normalizeObservedFinish(item.value) === "holo" && reverseIsOnlyFoil(criteria.set, wantedNumber?.number) ? { ...item, value: "reverse-holo" } : item);
     // “Black Star Promo” spans several eras. A photographed promo mark and
     // Wizards copyright on the same front identify the Wizards release.
     if (stated.some(item => item.field === "set" && /^black star promos?$/.test(norm(item.value)))) {
@@ -948,6 +963,7 @@ interface Dependencies {
     finishPrinting: typeof lookupFinishPrinting;
     /** Where the foil in a photo is, asked only when the reading and the search disagree about it. */
     foil: typeof foilFinish;
+    mark: typeof reverseByMark;
     readSaved: typeof readReviewContext;
     now: () => Date;
     save: typeof saveReviewContext;
@@ -1062,6 +1078,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
         catalog: overrides.read && !overrides.catalog ? async () => ({ status: "not-found", candidates: [], truncated: false }) : resolveObservedIdentity,
         finishPrinting: overrides.read ? async () => undefined : lookupFinishPrinting,
         foil: overrides.read ? async () => null : foilFinish,
+        mark: overrides.read ? async () => null : reverseByMark,
         readSaved: overrides.read && !overrides.readSaved ? async () => null : readReviewContext,
         now: () => new Date(), save: saveReviewContext, ...overrides };
     /** secondLook: the graded queue's one extra label read of a copy whose first
@@ -1138,33 +1155,40 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 return completePrinting(name, number);
             };
             /** The first look reads one small photo. A number it read that no card of this name has, on the wanted card's own total, is a
-             * misreading unless the seller names it too: Alakazam 1/110 read as 3/110, which is Charizard. The full check then reads it again. */
-            const withoutMisreadNumber = async (reading: Extraction): Promise<Extraction> => {
+             * misreading unless the seller names it too: Alakazam 1/110 read as 3/110, which is Charizard. The full check then reads it again.
+             * Its own reading of such a number is dropped only when the first look had read the wanted one: Mewtwo ex 101/109, then 10/109. */
+            const withoutMisreadNumber = async (reading: Extraction, first?: Extraction): Promise<Extraction> => {
+                if (first && !same("number", independentValue(first, "number") ?? "", criteria.number)) return reading;
                 const name = independentValue(reading, "name"), number = independentValue(reading, "number"), read = normalizeCardNumber(number), wanted = normalizeCardNumber(criteria.number);
                 if (graded || receiptOnly || !name || !number || !read?.total || read.total !== wanted?.total || !conflicts("number", number, criteria.number) || !same("name", name, criteria.name) ||
                     numberInTitle(details.title).some(stated => !conflicts("number", stated, number)) || sellerReadings(details, criteria).some(item => item.field === "number" && !conflicts("number", item.value, number))) return reading;
                 const [card, other] = await Promise.all([completePrinting(name, criteria.number), completePrinting(name, number)]).catch(() => { signal?.throwIfAborted(); return []; });
                 if (!card || other || criteria.set && !same("set", card.set, criteria.set)) return reading;
-                console.info("first-look-number-misread", { searchId, listingId, read: number, wanted: criteria.number });
+                console.info(first ? "full-check-number-misread" : "first-look-number-misread", { searchId, listingId, read: number, wanted: criteria.number });
                 return { ...reading, observations: reading.observations.filter(item => item.field !== "number" || item.source !== "photo"),
                     unreadableFields: [...new Set([...reading.unreadableFields ?? [], "number" as const])] };
             };
             /** A holo read as a reverse holo, or the other way round, is ruled out. Before that, a separate look decides where its foil
-             * is, unless the seller names the same finish as the reading or the card is sold in only one of them. When that look can't tell
+             * is, unless the seller names the same finish as the reading or the card is sold in only one of them. The EX sets have the foil of
+             * both in the artwork, so "holo" says nothing there: their printed set name does, or a catalog without a holo. When that look can't tell
              * either, a first look leaves the finish open for the full check. */
             const settleFoil = async (reading: Extraction, photos: ListingReview["photos"], firstLook = false): Promise<Extraction> => {
                 const read = normalizeObservedFinish(independentValue(reading, "finish")), wanted = criteria.finish, number = independentValue(reading, "number");
                 if (graded || receiptOnly || replaySavedAiOnly() || !isFoilFinish(wanted) || !isFoilFinish(read) || read === wanted || !criteria.number || (number ? !same("number", number, criteria.number) : !firstLook) ||
-                    [...reading.observations, ...titleReadings(details.title)].some(item => item.field === "finish" && item.source !== "photo" && same("finish", item.value, read))) return reading;
-                const url = photos.find(photo => reading.observations.some(item => item.field === "finish" && item.source === "photo" && item.photoIndex === photo.index))?.url;
+                    reading.printingAssessment?.observations.some(item => item.evidence.startsWith(OWN_STAMP)) ||
+                    !(read === "holo" && foilsArtworkOfReverses(criteria.set)) && [...reading.observations, ...titleReadings(details.title)].some(item => item.field === "finish" && item.source !== "photo" && same("finish", item.value, read))) return reading;
+                const urls = photos.filter(photo => reading.observations.some(item => item.field === "finish" && item.source === "photo" && item.photoIndex === photo.index)).map(photo => photo.url), url = urls[0];
                 let cataloged = false;
                 try {
                     const card = await completePrinting(criteria.name, criteria.number);
                     // Rayquaza ex 97/97 has foil in its artwork and its border, and no reverse holo was printed. No look is needed then. Only
                     // these forms count, because the catalog lacks the reverse holos of some ordinary cards, such as those of Holon Phantoms.
                     cataloged = Boolean(card && same("set", criteria.set, card.set) && ONE_FOIL.test(`${card.name} ${card.number}`) && card.finishes.includes(wanted) && !card.finishes.includes(read));
-                    if (!cataloged && (!url || !soldInBothFoils(card))) return reading;
-                    const seen = cataloged ? wanted : await dependencies.foil(url!, signal);
+                    cataloged ||= Boolean(card && read === "holo" && foilsArtworkOfReverses(card.set) && same("set", criteria.set, card.set) && card.finishes.includes(wanted) && !card.finishes.includes(read));
+                    const stamped = !cataloged && stampsItsReverses(criteria.set);
+                    if (!cataloged && (!url || !stamped && !soldInBothFoils(card))) return reading;
+                    const mark = stamped ? await reverseInPhotos(urls, item => dependencies.mark(item, "stamp", signal)) : null;
+                    const seen = cataloged ? wanted : !stamped ? await dependencies.foil(url!, signal) : mark === null ? null : mark ? "reverse-holo" : "holo";
                     if (seen === null && firstLook) {
                         console.info("foil-area-open", { searchId, listingId, read, wanted });
                         return { ...reading, observations: reading.observations.filter(item => item.field !== "finish" || item.source !== "photo"), unreadableFields: [...new Set([...reading.unreadableFields ?? [], "finish" as const])] };
@@ -1177,7 +1201,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                     return reading;
                 }
                 console.info("foil-area-corrected", { searchId, listingId, read, wanted, ...(cataloged && { cataloged }) });
-                const evidence = cataloged ? `The catalog lists this card as ${wanted} and not as ${read}` : wanted === "holo" ? "Holo: the foil is in the artwork, not around it" : "Reverse holo: the foil is around the artwork, not in it";
+                const evidence = cataloged ? `The catalog lists this card as ${wanted} and not as ${read}` : stampsItsReverses(criteria.set) ? wanted === "holo" ? "Holo: no set name is printed in the picture" : "Reverse holo: the set's name is printed in the picture" : wanted === "holo" ? "Holo: the foil is in the artwork, not around it" : "Reverse holo: the foil is around the artwork, not in it";
                 return { ...reading, observations: reading.observations.map(item => item.field === "finish" && item.source === "photo" ? { ...item, value: wanted, evidence } : item) };
             };
             /** The listing as read. A closer look adds the item specifics from the seller's full page. */
@@ -1278,7 +1302,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                     reading = recoverIdentityEvidence(output.identityReading, details, images.length);
                     incomplete = true;
                 }
-                reading = readerLogoRead(reading, criteria);
+                reading = ownMarksRead(reading, criteria);
                 const earlierFinish = graded.resolvedIdentity?.find(item => item.field === "finish" && item.source === "photo");
                 const latestFinish = independentValue(reading, "finish");
                 const corrects = earlierFinish && latestFinish && conflicts("finish", earlierFinish.value, latestFinish);
@@ -1708,6 +1732,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                     if (!again) return finish({ ...priorIdentity, summary: "The full photo assessment could not be validated. Earlier usable evidence was retained.", eligibleForComparison: false }, unknownCondition("Assessment unavailable: the response could not be validated. This is a processing failure, not a condition finding."), "invalid-response", "condition");
                     ({ output, reading } = again);
                 }
+                if (receipt) reading = await withoutMisreadNumber(reading, receipt.extraction);
                 reading = await settleFoil(reading, photos);
                 const firstFinish = receipt && independentValue(receipt.extraction, "finish"), fullFinish = independentValue(reading, "finish");
                 fullCorrectedFinish = Boolean(firstFinish && fullFinish && conflicts("finish", firstFinish, fullFinish));
@@ -1857,7 +1882,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 const again = await askAgain(identityRequest, identityPhotoInput, readFirstLook);
                 reading = again ?? recoverIdentityEvidence(output, details, images.length); valid = Boolean(again);
             }
-            reading = readerLogoRead(reading, criteria);
+            reading = ownMarksRead(reading, criteria);
             if (!reusedReading) reading = await withoutMisreadNumber(reading);
             reading = await settleFoil(reading, identityPhotos, !reusedReading);
             const firstLook = identityAnalysis === "full-photo-assessment" ? reading : withEditionUnsettled(withLogoUnsettled(reading, criteria), criteria, details.title);

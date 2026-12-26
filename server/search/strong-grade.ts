@@ -14,7 +14,7 @@ import { withProviderContext } from "../lib/provider-context.ts";
 import { lookupFinishPrinting } from "./catalog/catalog.ts";
 import { cautiousAssessment, hiddenInHolder, showsNoSingleCard } from "./cautious-grade.ts";
 import { cornersHidden, withoutCorners } from "./cropped-photos.ts";
-import { type FoilFinish, foilFinish, isFoilFinish, plainCard, soldInBothFoils, soldPlainOrReverse } from "./foil-area.ts";
+import { type FoilFinish, foilFinish, isFoilFinish, plainCard, reverseByMark, reverseInPhotos, reverseMark, soldInBothFoils, soldPlainOrReverse } from "./foil-area.ts";
 import { promoNumber } from "../../shared/sets.ts";
 import { observedCrease, recommendable } from "./listing-condition.ts";
 import { loadListingImages } from "./listing-images.ts";
@@ -208,7 +208,7 @@ export async function strongLook(review: ListingReview, searchId: string, signal
     return { photos, status: "graded", numbers, assessment: images && await cornersHidden(images) ? withoutCorners(result.assessment) : result.assessment };
 }
 
-const live = { ...look, number: printedNumber, foil: foilFinish, plain: plainCard, printing: lookupFinishPrinting, read: readReviewContext, save: saveReviewContext };
+const live = { ...look, number: printedNumber, foil: foilFinish, mark: reverseByMark, plain: plainCard, printing: lookupFinishPrinting, read: readReviewContext, save: saveReviewContext };
 /** How many photos of the front are enlarged to read its number. */
 const NUMBER_PHOTOS = 3;
 /** How many photos of the front are looked at to see where its foil is. */
@@ -272,10 +272,15 @@ export function createStrongGrader(overrides: Partial<typeof live> = {}, everyPh
             const wanted = saved.criteria.number ?? saved.review.resolvedCriteria?.number;
             if (wanted && normalizeCardNumber(wanted)?.number != null) {
                 const plain = (number: string) => promoNumber(number, saved.criteria.set ?? saved.review.resolvedCriteria?.set ?? "");
-                const { agrees, printed, enlarged } = await numberAgrees(saved.review, wanted, numbers.map(plain), photos, async url => {
+                let { agrees, printed, enlarged } = await numberAgrees(saved.review, wanted, numbers.map(plain), photos, async url => {
                     const read = await charged(searchId, listingId, () => deps.number(url, signal));
                     return read && plain(read);
                 });
+                // One enlarged reading alone, of a number that no card of this name has, is a misreading: Mewtwo ex 101/109, dark on dark, as 006/165.
+                if (!agrees && printed && !numbers.length && enlarged?.length === 1 && normalizeCardNumber(printed)?.total != null) {
+                    const [card, other] = await Promise.all([wanted, printed].map(number => deps.printing(saved.criteria.name, number, signal))).catch(() => { signal.throwIfAborted(); return []; });
+                    if (card && !other) { agrees = true; enlarged = []; printed = undefined; }
+                }
                 if (printed || !numbers.length) console.info("strong-grade-number", { searchId, listingId, wanted, numbers, enlarged, printed, agrees });
                 // The catalog's one finish or set stood in for what the photos or the seller say. That holds only with a number read without the title.
                 const assumed = saved.review.observations.some(item => item.supersededByCatalog) ||
@@ -289,7 +294,13 @@ export function createStrongGrader(overrides: Partial<typeof live> = {}, everyPh
                 let seen: FoilFinish | "non-holo" | null = null;
                 try {
                     const card = await deps.printing(saved.criteria.name, wanted, signal), plainOrReverse = finish === "reverse-holo" && soldPlainOrReverse(card);
-                    if (plainOrReverse || soldInBothFoils(card)) for (const url of frontUrls(saved.review, "finish", photos).slice(0, FOIL_PHOTOS)) {
+                    const mark = reverseMark(saved.criteria.set || card?.set || "", normalizeCardNumber(wanted)?.number, card);
+                    const fronts = frontUrls(saved.review, "finish", photos);
+                    if (mark) {
+                        // The listing's first photo is nearly always the front, and neither the grade nor the notes need to name it.
+                        const reverse = await reverseInPhotos([...new Set([...fronts.slice(0, 1), ...saved.review.photos.slice(0, 1).map(photo => photo.url), ...fronts])], url => charged(searchId, listingId, () => deps.mark(url, mark, signal)));
+                        seen = reverse === null ? null : reverse ? "reverse-holo" : finish === "holo" || card?.finishes.includes("holo") ? "holo" : "non-holo";
+                    } else if (plainOrReverse || soldInBothFoils(card)) for (const url of fronts.slice(0, FOIL_PHOTOS)) {
                         const plain = plainOrReverse ? await charged(searchId, listingId, () => deps.plain(url, signal)) : null;
                         seen = !plainOrReverse ? await charged(searchId, listingId, () => deps.foil(url, signal)) : plain === null ? null : plain ? "non-holo" : "reverse-holo";
                         if (seen) break;
@@ -302,7 +313,7 @@ export function createStrongGrader(overrides: Partial<typeof live> = {}, everyPh
                 }
                 console.info("strong-grade-foil", { searchId, listingId, wanted: finish, seen });
                 if (seen && seen !== finish) return await deps.save(searchId, saved.criteria, anotherCard(saved.review, "finish", seen,
-                    seen === "holo" ? "Holo: the foil is in the artwork." : seen === "non-holo" ? "Non-holo: this card has no foil." : "Reverse holo: the foil is around the artwork."));
+                    seen === "holo" ? "Holo: this is not the reverse holo." : seen === "non-holo" ? "Non-holo: this card has no foil." : "Reverse holo: this is not the holo."));
             }
             const strong = assessment && { ...withStrongGrade(saved.review, saved.criteria, assessment, photos), strongGradePhotos: [...photos] };
             // A grade and condition that contradict each other are no grade.
