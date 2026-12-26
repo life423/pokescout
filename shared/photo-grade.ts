@@ -73,6 +73,16 @@ export function conditionCode(condition: ConditionAssessment["condition"]): Cond
     }
 }
 
+/** The lowest PSA number called near mint, in Find and on the Grade page alike. */
+export const NEAR_MINT_FROM = 7;
+/** Find's rule on the Grade page: a 7 or higher is near mint, and anything lower is lightly played at best.
+ * The number was checked against graded slabs, so where the two disagree the word follows it. */
+export function conditionForGrade(condition: ConditionCode | null, psa: number | null): ConditionCode | null {
+    if (psa === null) return condition;
+    if (psa >= NEAR_MINT_FROM) return condition === "LP" || condition === "MP" ? "NM" : condition;
+    return condition === "NM" ? "LP" : condition;
+}
+
 /** Sold data groups raw Mint and Near Mint together. Broader filters have no single price band. */
 export function valueConditionForFilter(filter?: RawConditionFilter): ConditionCode | null {
     if (!filter || filter === "any" || filter === "exclude-damaged") return null;

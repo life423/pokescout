@@ -107,6 +107,17 @@ test("In a store? opens the offer from the Pokescout price: a sheet on a phone, 
         await page.close();
     });
 
+    await t.test("the phone's Back closes the sheet and keeps the price", async () => {
+        const page = await open(390);
+        const button = page.getByRole("button", { name: "In a store?" });
+        await button.click();
+        await sheet(page).waitFor();
+        assert.equal(await page.evaluate(() => window.__pokescoutBack()), true);
+        await sheet(page).waitFor({ state: "detached" });
+        assert.equal(await button.getAttribute("aria-expanded"), "false");
+        await page.close();
+    });
+
     await t.test("Any condition: no button, and an open sheet asks for a condition", async () => {
         const page = await open(1440);
         await page.getByRole("button", { name: "In a store?" }).click();
