@@ -107,7 +107,7 @@ function gradedFixture(totals: (number | null)[], printing = card(), grader: Car
         return specs.find(q => q.id === row.id)!;
     };
     const clock = { now: Date.parse(at) };
-    const hooks: { fallback?: () => Promise<SearchListing[]>; check?: (row: SearchListing) => Promise<{ plausible: boolean; reason?: string }> } = {};
+    const hooks: Pick<Parameters<typeof runGradedSelection>[2], "caseLook"> & { fallback?: () => Promise<SearchListing[]>; check?: (row: SearchListing) => Promise<{ plausible: boolean; reason?: string }> } = {};
     // The server queue runs under the saved search's criteria.
     f.services.graded = (data, emit, signal) => runGradedSelection(data, target, {
         ...f.services, now: () => clock.now, quote, ...hooks,
@@ -230,6 +230,34 @@ test("a last-minute comparison rejection refills the top three without re-readin
     const result = await runDealWorkflow(f.data, f.target, f.services, f.events, new AbortController().signal);
     assert.deepEqual(f.visited, f.ids);
     assert.deepEqual(result.evaluation?.recommendations.map(p => p.total), [400, 425, 450]);
+});
+
+test("a copy with a bad case is never shown and the next good one takes its place", async () => {
+    const f = gradedFixture([400, 410, 420, 430, 440, 450]);
+    const looks: string[] = [], shown = new Set<string>();
+    f.hooks.caseLook = async review => {
+        looks.push(review.listingId);
+        if (review.listingId === f.ids[1]) throw new Error("The look failed.");
+        const kind = review.listingId === f.ids[0] ? "cracked" as const : review.listingId === f.ids[2] ? "light" as const : null;
+        return kind ? { kind, side: "front", photoIndex: 1 } : { state: "unclear" };
+    };
+    f.events.preview = e => { for (const pick of e?.recommendations ?? []) shown.add(pick.listingId); };
+    const result = await runDealWorkflow(f.data, f.target, f.services, f.events, new AbortController().signal);
+    assert.equal(result.status, "complete", result.note);
+    assert.deepEqual(result.evaluation?.recommendations.map(p => p.total), [410, 420, 430]);
+    assert.ok(!shown.has(f.ids[0]!), "the cracked copy never appears, not even early");
+    assert.ok(looks.length <= 5 && !looks.includes(f.ids[5]!), "only copies about to be shown get a look");
+    assert.equal(f.completed[f.ids[1]!]!.result!.slabLabel!.holderWarning, undefined, "a failed look leaves the copy alone");
+    assert.match(f.completed[f.ids[2]!]!.result!.slabLabel!.holderWarning!, /light scratches/);
+});
+
+test("bad cases only mean fewer picks, and a title that says cracked costs nothing", async () => {
+    const f = gradedFixture([400, 410, 420]);
+    f.data.candidates[0]!.title = "Charizard PSA 9 cracked slab";
+    f.hooks.caseLook = async review => review.listingId === f.ids[1] ? { kind: "heavy", side: "back", photoIndex: 1 } : { state: "clean" };
+    const result = await runDealWorkflow(f.data, f.target, f.services, f.events, new AbortController().signal);
+    assert.deepEqual(result.evaluation?.recommendations.map(p => p.total), [420]);
+    assert.deepEqual(f.visited, f.ids.slice(1));
 });
 
 test("only a fresh item price can skip a quote, even when the summary includes expensive delivery", async () => {

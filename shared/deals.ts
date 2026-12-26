@@ -13,6 +13,8 @@ export function sameSlabPrinting(a: Slab, b: Slab) {
  * supported copy, using the same tie order for scheduling and final results. */
 export function leadingGradedOffers(reviews: ListingReview[]): ListingReview[] {
     const ordered = [...reviews].sort((a, b) => cents(a.refreshedTerms!.total!) - cents(b.refreshedTerms!.total!) ||
+        // At one price, the case without a known scratch goes first.
+        Number(Boolean(a.slabLabel?.holderWarning)) - Number(Boolean(b.slabLabel?.holderWarning)) ||
         Number(Boolean(b.refreshedTerms?.authenticityGuarantee)) - Number(Boolean(a.refreshedTerms?.authenticityGuarantee)) ||
         (b.refreshedTerms?.seller?.feedbackScore ?? 0) - (a.refreshedTerms?.seller?.feedbackScore ?? 0) ||
         a.listingId.localeCompare(b.listingId));

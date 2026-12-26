@@ -171,4 +171,20 @@ test("a graded search shows what its leader usually sells for and what comes wit
         await page.shot("limited");
         await page.close();
     });
+
+    await t.test("a scratched case is told on the leader, the pick and a runner-up", async () => {
+        const marks = { 1: "Photo 2 shows light scratches on the case.", 2: "Seller reports scratches on the case." };
+        for (const [i, text] of Object.entries(marks)) reviews[listings[i].id].result.slabLabel.holderWarning = text;
+        await Promise.all([360, 390, 820, 1440, 2560].map(async width => {
+            const page = await start(width), all = [0, 1, 2, 3];
+            await page.send([...all.map(i => reviewed(i, i + 1)), { type: "preview", evaluation: evaluation(all) }, { type: "sales", sales }]);
+            await page.leader.getByText("Scratches", { exact: true }).waitFor();
+            await page.send([outcome(all)]);
+            for (const text of Object.values(marks)) await page.getByText(text).waitFor();
+            await clean(page);
+            await page.shot("scratched-case");
+            await page.close();
+        }));
+        for (const i of Object.keys(marks)) delete reviews[listings[i].id].result.slabLabel.holderWarning;
+    });
 });

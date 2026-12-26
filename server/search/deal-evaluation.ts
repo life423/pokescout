@@ -32,7 +32,7 @@ import { withProviderContext } from "../lib/provider-context.ts";
 import { createLimiter } from "../lib/concurrency.ts";
 import { assertSqlStorageReady, StorageUnavailableError } from "../storage/index.ts";
 import { readReviewContext, type ReviewContext } from "./review-context.ts";
-import { rankSlabs } from "./graded/rank.ts";
+import { aboutSamePrice, rankSlabs } from "./graded/rank.ts";
 import { photographedEdition } from "./listing-printing.ts";
 import { createListingReviewer, currentTerms } from "./listing-review.ts";
 import { inspectDetails, inspectDetailsForReview, parseCardSearch, SearchInputError } from "./card-search.ts";
@@ -589,6 +589,9 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
             }
             signal?.throwIfAborted();
             if (criteria.grader !== "raw") {
+                // How far this slab's own sales spread says which prices are about the same, and so when a clean case comes first.
+                const market = result.marketComparisons.find(row => row.applicability === "certified-grade");
+                if (market) result.recommendations = rankSlabs(reviews, aboutSamePrice(market.sales, market.median));
                 result.status = "complete";
                 result.notice = "The best deal and any runner-up share the same printing, grader and grade." +
                     (marketUnavailable ? " Some recorded sales are unavailable." : "");

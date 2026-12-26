@@ -10,6 +10,7 @@ import { aiSpendingFailure, SearchCostLimitError } from "../../ai/spending.ts";
 import { ebayRateLimited, EbayAuthenticationError } from "../../ebay/api.ts";
 import { ebayBudgetFailure } from "../../ebay/daily-budget.ts";
 import { searchCapReached } from "../../ebay/search-budget.ts";
+import { badCase, caseWarning, sellerHolderIssue } from "../../ebay/holder.ts";
 import { OFFER_QUOTE_MAX_AGE_MS } from "../../ebay/listings.ts";
 import { configuredShippingZip, withShippingDestination } from "../../ebay/shipping-destination.ts";
 import { withProviderContext } from "../../lib/provider-context.ts";
@@ -21,6 +22,7 @@ import { refreshListingOffer, reviewListing } from "../listing-review.ts";
 import { readReviewContext } from "../review-context.ts";
 import { loadGradedInventory, scheduleGradedBatch } from "../search-work-plan.ts";
 import { rankSlabs } from "./rank.ts";
+import { lookAtCase, saveCase, withCase, type CaseReading } from "./case-check.ts";
 import { checkListingPhoto, type PhotoCheck } from "./photo-check.ts";
 import { lacksRequestedEdition, sellerSuggestsOtherPrinting, titleNamesOtherProduct } from "./title-rules.ts";
 
@@ -34,6 +36,9 @@ interface Services {
     /** secondLook asks for a fresh, focused label read of a copy the first read left unsure. */
     review(row: SearchListing, criteria: CardSearchRequest, mode: "initial", signal: AbortSignal, secondLook?: ListingReview["labelUnsure"]): Promise<ListingReview>;
     refresh(row: SearchListing, criteria: CardSearchRequest, signal: AbortSignal): Promise<ListingOfferRefresh>;
+    /** One look at the plastic case of a copy about to be shown. Null when the photos can't tell. */
+    caseLook?(review: ListingReview, signal: AbortSignal): Promise<CaseReading | null>;
+    saveCase?(id: string, reading: CaseReading): Promise<void>;
     compare(criteria: CardSearchRequest, ids: string[], signal: AbortSignal): Promise<DealEvaluation | null>;
     schedule?(ids: string[], changed: string[]): Promise<void>;
     fallback?(signal: AbortSignal): Promise<SearchListing[]>;
@@ -56,9 +61,11 @@ export async function runGradedSelection(data: CardSearchResponse, input: CardSe
     function enqueue(rows: SearchListing[]) {
         for (const row of rows) {
             if ((row.gradedQuote || row.detailStatus !== "summary") && !meetsSellerFeedbackFloor(row)) continue;
-            const product = titleNamesOtherProduct(row, criteria);
+            const product = titleNamesOtherProduct(row, criteria), titleCase = sellerHolderIssue([row.title]);
             if (product) {
                 emit({ type: "screened", id: row.id, reason: `The title names ${product}, a different product.` });
+            } else if (badCase(titleCase)) {
+                emit({ type: "screened", id: row.id, reason: caseWarning(titleCase!) });
             } else if (services.check) {
                 unchecked.push(row);
                 if (sellerSuggestsOtherPrinting(row, criteria)) doubtful.add(row.id);
@@ -130,6 +137,16 @@ export async function runGradedSelection(data: CardSearchResponse, input: CardSe
         secondLooks++;
         return true;
     };
+    /** A look that fails says nothing about the copy, which then stays as it is. */
+    const caseOf = async (review: ListingReview) => {
+        if (limited) return null;
+        try { return await services.caseLook?.(review, signal) ?? null; } catch (error) {
+            signal.throwIfAborted();
+            if (fatal(error)) throw error;
+            console.warn("Slab case look failed", JSON.stringify({ searchId: data.searchId, id: review.listingId, message: String(error).slice(0, 160) }));
+            return null;
+        }
+    };
     const inspect = async (row: SearchListing) => {
         const retries = changed.has(row.id) ? [row.id] : [];
         await services.schedule?.([row.id], retries);
@@ -159,9 +176,18 @@ export async function runGradedSelection(data: CardSearchResponse, input: CardSe
         }
         if (review.analysisOutcome !== "assessed") failures.add(row.id);
         if (!supportedReview(review, criteria, true)) { misses++; return publish(review, false); }
-        const offer = await services.refresh(row, criteria, signal);
+        // The case is looked at while the offer refreshes, so a marked copy is known before anyone sees it.
+        const [offer, slabCase] = await Promise.all([services.refresh(row, criteria, signal), couldPlace(row) ? caseOf(review) : null]);
         signal.throwIfAborted();
         if (offer.listingId !== row.id) throw new Error("Mismatched offer.");
+        if (slabCase) {
+            const looked = withCase(review, slabCase);
+            if (looked !== review) await services.saveCase?.(row.id, slabCase);
+            signal.throwIfAborted();
+            review = looked;
+            // Another copy takes this place, and its read can start at once.
+            if (!review.eligibleForComparison) misses++;
+        }
         update(review, offer);
         // Publish immediately, even if another worker is waiting for a photo.
         preview();
@@ -378,6 +404,8 @@ export const selectGradedOffers = createGradedStream((searchId, emit, signal) =>
             return reviewListing({ searchId, criteria, listingId: row.id, mode }, signal, { secondLook });
         },
         refresh: (row, criteria, signal) => refreshListingOffer({ searchId, criteria, listingId: row.id }, signal),
+        caseLook: (review, signal) => lookAtCase(searchId, review, signal),
+        saveCase: (id, reading) => saveCase(searchId, id, reading),
         compare: (criteria, listingIds, signal) => evaluateCurrentDeals({ searchId, criteria, listingIds }, signal),
     }, emit, signal);
 }));

@@ -44,9 +44,11 @@ function Terms({ terms, label, alone }: { terms: CopyTerms; label: string; alone
         arrives && ["Arrives", arrives],
         terms.feedback !== null && ["Seller", `${terms.feedback}% positive${terms.feedbackScore === null ? "" : ` · ${terms.feedbackScore.toLocaleString("en-US")} feedback`}`],
         terms.returnDays !== undefined && ["Returns", terms.returnDays ? `${terms.returnDays} days` : "Not accepted"],
+        // The pick below says who saw them.
+        terms.caseWarning && ["Case", "Scratches"],
     ].filter(row => Array.isArray(row));
     return <div className={styles.terms} data-alone={alone || undefined}>
-        <dl>{rows.map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>
+        <dl>{rows.map(([name, value]) => <div key={name}><dt>{name}</dt><dd data-warning={name === "Case" || undefined}>{value}</dd></div>)}</dl>
         <a href={terms.url} target="_blank" rel="noopener noreferrer" aria-label={label.replace("Open the listing", "See it on eBay")}>See it on eBay <span aria-hidden="true">↗</span></a>
     </div>;
 }

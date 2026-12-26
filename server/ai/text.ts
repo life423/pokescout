@@ -115,7 +115,7 @@ export async function runTextStructured(request: TextRequest, signal?: AbortSign
 }
 
 /** Inline bytes keep exact token counting, dispatch and cached evidence identical. */
-export async function runVisualStructured(request: VisualRequest, signal?: AbortSignal, step: "Review listing photos" | "Check listing photo" = "Review listing photos"): Promise<unknown> {
+export async function runVisualStructured(request: VisualRequest, signal?: AbortSignal, step: "Review listing photos" | "Check listing photo" | "Check slab case" = "Review listing photos"): Promise<unknown> {
     if (!Array.isArray(request.images) || request.images.length < 1 || request.images.length > 3 || request.images.some(image => {
         if (typeof image !== "string") return true;
         const match = /^data:image\/(jpeg|png|webp);base64,([a-z0-9+/]+={0,2})$/i.exec(image);
@@ -131,7 +131,7 @@ export async function runVisualStructured(request: VisualRequest, signal?: Abort
     };
     // The graded photo check runs once per listing during review. Its spend
     // counts against the review ceiling, not the small one for preparing a search.
-    return runStructured(body, "card-listing-photo-review:v1", step, "Listing photo review", step === "Check listing photo" ? "review" : "prepare", signal);
+    return runStructured(body, "card-listing-photo-review:v1", step, "Listing photo review", step === "Review listing photos" ? "prepare" : "review", signal);
 }
 
 /** Only this bounded, publicly sourced listing shape may use the shared namespace.
@@ -344,7 +344,7 @@ const FLEX_TIMEOUT_MS = 45_000;
 // Calls that gate everything after them: Flex queues them for seconds to save
 // fractions of a cent. The finalist checks and comparison are a handful of
 // calls at the end of a search; on Flex they added about 90 seconds for under a cent.
-const STANDARD_TIER_STEPS = new Set(["Interpret card search", "Check listing photo", "Verify finalist condition", "Compare card offers", "Grade card photo", "Scan card for value", "Read sale titles"]);
+const STANDARD_TIER_STEPS = new Set(["Interpret card search", "Check listing photo", "Check slab case", "Verify finalist condition", "Compare card offers", "Grade card photo", "Scan card for value", "Read sale titles"]);
 const CONDITION_FLEX_TIMEOUT_MS = 65_000;
 
 async function flexCapacityRejection(response: Response): Promise<boolean> {

@@ -1217,7 +1217,7 @@ test("promo slabs pass on their printed label, whatever the photos make of the f
         assert.notEqual((await run({ ...unread, ...change })).verdict, "likely-match", JSON.stringify(change));
 });
 
-test("a seller's deep scratch disclosure survives a saved label replay at the same grade and price", async () => {
+test("a seller's scratch disclosure survives a saved label replay at the same grade and price", async () => {
     const target = { ...input, criteria: parseCardSearch({ ...criteria, grader: "PSA", grade: "9" }) };
     const offer = { ...details, condition: "Graded", conditionNotes: [
         "Seller description: Slab has micro scratches on the surface but there is a deeper scratch on the back pictured",
@@ -1226,8 +1226,7 @@ test("a seller's deep scratch disclosure survives a saved label replay at the sa
     const cache = analysisCache(request => {
         assert.deepEqual(JSON.parse(request.prompt).conditionNotes, []);
         assert.doesNotMatch(request.prompt, /scratch/i);
-        assert.match(request.instructions, /holderWear/);
-        return slabReading(); // Existing label receipts predate holder observations.
+        return slabReading();
     });
     const reviewer = createListingReviewer({ ...base, ...receiptStore(), ...cache, details: async () => offer });
     for (let i = 0; i < 2; i++) {
@@ -1236,28 +1235,9 @@ test("a seller's deep scratch disclosure survives a saved label replay at the sa
         assert.equal(review.eligibleForComparison, true);
         assert.equal(review.slabLabel?.grade, "9");
         assert.equal(review.refreshedTerms?.total, 29);
-        assert.equal(review.slabLabel?.holderWarning, "Seller reports a deep scratch on the back of the holder.");
+        assert.equal(review.slabLabel?.holderWarning, "Seller reports scratches on the case.");
     }
     assert.equal(cache.calls.length, 1);
-});
-
-test("a holder observation uses the label call and keeps its source photo on replay", async () => {
-    const target = { ...input, criteria: parseCardSearch({ ...criteria, grader: "PSA", grade: "9" }) };
-    const cache = analysisCache(() => ({ ...slabReading(), holderWear: { kind: "obscured", side: "front", photoIndex: 2 } }));
-    let swap = false;
-    const reviewer = createListingReviewer({ ...base, ...receiptStore(), ...cache, images: async urls =>
-        base.images(swap ? [urls[1]!, urls[0]!, ...urls.slice(2)] : urls) });
-    const first = await reviewer(target);
-    assert.equal(first.eligibleForComparison, true);
-    assert.equal(first.slabLabel?.holderWarning, "Photo 2 shows wear on the holder that obscures the card. Check the photos.");
-    swap = true;
-    cache.accepted.clear();
-    assert.match((await reviewer(target)).slabLabel?.holderWarning ?? "", /^Photo 1 shows/);
-    assert.equal(cache.calls.length, 1);
-    const invalid = await createListingReviewer({ ...base, ...receiptStore(), read: async () =>
-        ({ ...slabReading(), holderWear: { kind: "scuff", side: "front", photoIndex: 80 } }) })(target);
-    assert.equal(invalid.eligibleForComparison, true);
-    assert.equal(invalid.slabLabel?.holderWarning, undefined);
 });
 
 test("a cracked holder prevents a pick without mistaking the disclosure for a change in grade", async () => {
@@ -1266,7 +1246,7 @@ test("a cracked holder prevents a pick without mistaking the disclosure for a ch
         read: async () => slabReading() })(target);
     assert.equal(seller.slabLabel?.grade, "9");
     assert.equal(seller.eligibleForComparison, false);
-    assert.match(seller.summary, /holder/);
+    assert.match(seller.summary, /case/);
     const photographed = await createListingReviewer({ ...base, read: async () => slabReading("PSA", "9", "damaged-holder") })(target);
     assert.equal(photographed.eligibleForComparison, false);
 });
@@ -1473,7 +1453,7 @@ test("a seller grade is never a substitute for an ordinary matching label in a s
 
 test("graded offers separate editions and finishes, preserve ties and reject stale or absent label proof", async () => {
     const { supportedReview } = await import("../../shared/deals.ts");
-    const { rankSlabs } = await import("../../server/search/graded/rank.ts");
+    const { aboutSamePrice, rankSlabs } = await import("../../server/search/graded/rank.ts");
     const target = parseCardSearch({ ...criteria, grade: "8.5", grader: "PSA", finish: "any", edition: "any" });
     const review = await createListingReviewer({ ...base, read: async () => slabReading("psa", "8.5") })({ ...input, criteria: target });
     assert.equal(supportedReview(review, target, true), true, JSON.stringify(review.warnings));
@@ -1495,6 +1475,17 @@ test("graded offers separate editions and finishes, preserve ties and reject sta
     assert.match(single[0]!.reason, /Only matching/);
     const first = rankSlabs([row("first", 70, { edition: "first-edition" }), row("first-high", 76.25, { edition: "first-edition" })]);
     assert.match(first[0]!.reason, /\$6\.25/);
+    // Light scratches settle a tie, and a small gap only within what counts as about the same price.
+    const scratched = { holderWarning: "Seller reports scratches on the case." };
+    assert.deepEqual(rankSlabs([row("a", 50, scratched), row("b", 50)]).map(pick => pick.listingId), ["b", "a"]);
+    assert.deepEqual(rankSlabs([row("a", 50, scratched), row("b", 52)]).map(pick => pick.listingId), ["a", "b"]);
+    const cleaner = rankSlabs([row("a", 50, scratched), row("c", 60), row("b", 52)], 200);
+    assert.deepEqual(cleaner.map(pick => [pick.listingId, pick.label, pick.alternative]), [["b", "best-overall", undefined], ["a", "good-deal", "next"], ["c", "good-deal", "third"]]);
+    assert.match(cleaner[0]!.reason, /Clean case for \$2\.00 more/);
+    assert.match(cleaner[1]!.reason, /\$2\.00 less.*scratched/);
+    assert.equal(aboutSamePrice([48, 50, 51, 58].map(price => ({ price })), 50.5), 50);
+    assert.equal(aboutSamePrice([400, 900].map(price => ({ price })), 650), 2500, "never more than a new case costs");
+    assert.equal(aboutSamePrice([], 50), 0);
 });
 
 test("PSA 1999 Pokemon Game label and photographed Unlimited features corroborate a partial copyright reading", async () => {
