@@ -93,7 +93,7 @@ async function checkRecovery(t: import("node:test").TestContext, shipping: numbe
     for (const [index, change] of cases.entries()) {
         const id = "v1|12345678901" + index + "|0";
         const item = { ...base, itemId: id };
-        live = { ...item, shippingOptions: [{ shippingCost: usd(String(shipping)) }], estimatedAvailabilities: [{ estimatedAvailabilityStatus: "IN_STOCK" }], ...change };
+        live = { ...item, shippingOptions: [{ shippingCost: usd(String(shipping)) }], estimatedAvailabilities: [{ estimatedAvailabilityStatus: "IN_STOCK", estimatedAvailableQuantity: index === 0 ? 4 : 1 }], ...change };
         await rememberSearchSummaries([item]);
         const held = (await searchSummaryDetails(id))!;
         assert.equal(held.shipping, null);
@@ -101,6 +101,7 @@ async function checkRecovery(t: import("node:test").TestContext, shipping: numbe
         await rememberSearchSummaries([item]);
         if (!index) {
             assert.equal(recovered?.shipping, shipping);
+            assert.equal(recovered?.copies, 4, "how many are for sale");
             assert.equal((await searchSummaryDetails(id))?.shipping, shipping);
             assert.equal((await getFinalistDetails(id, signal)).shipping, shipping);
             const script = `
