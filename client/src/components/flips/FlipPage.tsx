@@ -43,14 +43,18 @@ type Load = { state: "loading" } | { state: "error" } | { state: "ready"; market
 /** A search under way, and how to end it with what it has. */
 interface Run { progress: FlipProgress | null; stop: AbortController; stopping: boolean }
 
+/** Words typed on the start page but not searched yet, kept while another page is open. */
+let draft = "";
+
 /** Flip a card: search a set or card, see what to buy now, what it resells for and the most to pay. */
 export function FlipPage({ load = loadFlips }: {
     /** Injectable for tests. */
     load?: (query: string, signal: AbortSignal, options?: LoadOptions) => Promise<FlipMarket>;
 }) {
     const [place, setPlace] = useState(placeInUrl);
-    const [text, setText] = useState(place.query), [empty, setEmpty] = useState(false);
+    const [text, setText] = useState(place.query || draft), [empty, setEmpty] = useState(false);
     const [result, setResult] = useState<Load>({ state: "loading" });
+    useEffect(() => { draft = place.query ? "" : text; }, [place.query, text]);
     const [attempt, setAttempt] = useState(0);
     /** The next load reads eBay again instead of taking the server's recent answer. */
     const again = useRef(false);
