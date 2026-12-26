@@ -137,3 +137,14 @@ export function withinSellerCeiling<T extends Graded>(assessment: T, title: stri
     return { ...assessment, condition: lower, grade: Math.min(assessment.grade!, psa), ...(cgcGrade !== undefined && { cgcGrade }),
         summary: assessment.summary.includes(reason) ? assessment.summary : `${assessment.summary} ${reason}`.trim() };
 }
+
+/** With several copies for sale, the photos show one of them and the buyer may get another. So the listing counts as near mint
+ * at best, or lightly played when its seller says so. Alakazam 1/110, December 26: a photo graded 9 led with 4 for sale. */
+export function withinSeveralCopies<T extends Graded>(assessment: T, copies: number | undefined, title: string, label?: string | null): T {
+    if (!copies || copies < 2 || !assessment.condition || assessment.grade === null) return assessment;
+    const played = [label ?? "", title].some(text => /\b(?:lightly[ -]played|lp)\b/i.test(text.replace(NO_CLAIM, "")));
+    const [psa, cgc, condition] = played ? [6, 6.5, "lightly-played"] as const : [7, 7.5, "near-mint"] as const;
+    if (assessment.grade <= psa) return assessment;
+    return { ...assessment, condition, grade: psa, ...(typeof assessment.cgcGrade === "number" && { cgcGrade: Math.min(assessment.cgcGrade, cgc) }),
+        summary: `${assessment.summary} The seller has several of these, so the one you get may not be the one in the photos.`.trim() };
+}
