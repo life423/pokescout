@@ -539,7 +539,7 @@ async function findTypedCard(input: string, signal: AbortSignal | undefined, dep
             options = [...originals.filter(option => !explicit || optionEdition(option) === explicit), ...options];
         }
         const notes: string[] = [];
-        if (plan.year == null && !options.length && criteria.set && !/\bpromos?\b/i.test(criteria.set)) {
+        if (plan.year == null && !options.length && !/\bpromos?\b/i.test(input)) {
             const near = await nearbyCards(criteria, input, signal, deps.printings);
             options = near.options.filter(option => (!explicit || optionEdition(option) === explicit)
                 && (!criteria.finish || criteria.finish === "any" || option.finish === criteria.finish));
@@ -556,6 +556,7 @@ async function findTypedCard(input: string, signal: AbortSignal | undefined, dep
 /** "Neo" and "Gym" name a series, not a set: "umbreon neo" is in Neo Discovery. */
 const SERIES: [RegExp, string[]][] = [[/\bneo\b(?!\s+(?:genesis|discovery|revelation|destiny)\b)/i, ["Neo Genesis", "Neo Discovery", "Neo Revelation", "Neo Destiny"]],
     [/\bgym\b(?!\s+(?:heroes|challenge)\b)/i, ["Gym Heroes", "Gym Challenge"]]];
+const SHORT_SETS: [RegExp, string][] = [[/\bbase\b(?!\s+(?:set\s+)?2\b)(?:\s+set\b)?/i, "Base Set"], [/\b(?:team\s+)?rocket\b(?!['’]?s\b|\s+returns\b)/i, "Team Rocket"]];
 /** When nothing matches: the card in every set of a typed series, then, for a number the set doesn't have on that card, the
  * card's real ones there ("charizard 5/102 base" is 4/102). The note says which number was wrong. */
 async function nearbyCards({ name, number, set }: { name: string; number?: string; set?: string }, input: string, signal: AbortSignal | undefined, printings: typeof printingOptions): Promise<{ options: PrintingOption[]; note?: string }> {
@@ -565,10 +566,12 @@ async function nearbyCards({ name, number, set }: { name: string; number?: strin
         const found = options.filter((option, index) => series.includes(option.set) && options.findIndex(other => other.catalogId === option.catalogId && other.finish === option.finish && other.firstEdition === option.firstEdition) === index);
         if (found.length) return { options: found };
     }
-    if (!number || !set) return { options: [] };
-    const options = await printings({ name, number: null, set }, signal);
-    const one = new Set(options.map(option => option.catalogId)).size === 1;
-    return { options, note: `${set} has no ${name} ${number}. ${one ? `It’s ${options[0]!.number}.` : "These are the ones it has."}` };
+    // "base" and "rocket" are how people say Base Set and Team Rocket; the word can also be left in the name, or nowhere.
+    const short = SHORT_SETS.find(([typed]) => typed.test(set || input)), where = short?.[1] ?? set;
+    if (!number?.includes("/") || !where) return { options: [] };
+    const options = await printings({ name: short && !set ? name.replace(short[0], " ").replace(/\s+/g, " ").trim() || name : name, number: null, set: where }, signal);
+    const plain = (printed: string) => printed.replace(/^0+(?=\d)/, ""), numbers = [...new Set(options.map(option => plain(option.number)))];
+    return { options, note: `${where} has no ${options[0]?.name ?? name} ${number}. ${numbers.length === 1 ? `It’s ${numbers[0]}.` : "These are the ones it has."}` };
 }
 
 /** The exact card a price list named, by TCGplayer id, so nothing is read from text and no AI is used. Its printing comes
