@@ -465,8 +465,9 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
         let preparationId = selection?.plan.preparationId;
         let catalogId = selection ? selection.catalogId ?? selectedCatalogId : null;
         setSubmitted(JSON.stringify(input));
-        // Bring the progress into view. A search that is already over has none, and the page stays put.
-        requestAnimationFrame(() => { if (statusPanel.current?.dataset.state === "running") progressPanel()?.scrollIntoView({ block: "nearest", behavior: "auto" }); });
+        // Bring the progress into view. A search that is already over has none, and someone already scrolling down is not pulled back: the page stays put.
+        const from = window.scrollY;
+        requestAnimationFrame(() => { if (statusPanel.current?.dataset.state === "running" && window.scrollY <= from) progressPanel()?.scrollIntoView({ block: "nearest", behavior: "auto" }); });
         try {
             // Every submitted search is interpreted by AI, including repeated
             // names and manually completed fields. A catalog selection only

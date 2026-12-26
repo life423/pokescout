@@ -59,7 +59,19 @@ test("an ungraded search shows its best copy so far, keeps it when stopped, and 
         });
         const field = page.getByRole("textbox", { name: "Card name" });
         await field.fill(criteria.name);
+        // Someone who scrolls down before the search's first frame is not pulled back to the progress. The frame is held until the scroll is in.
+        await page.evaluate(() => {
+            const space = document.createElement("div"); space.id = "space"; space.style.height = "3000px"; document.body.append(space);
+            const real = window.requestAnimationFrame; window.held = [];
+            window.requestAnimationFrame = run => window.held.push(run);
+            window.release = () => { window.requestAnimationFrame = real; for (const run of window.held) real(run); };
+        });
         await field.press("Enter");
+        await page.getByRole("list", { name: "Search progress" }).waitFor();
+        await page.evaluate(() => { window.scrollTo(0, 1500); window.release(); });
+        await page.waitForTimeout(150);
+        assert.ok(await page.evaluate(() => scrollY) > 1000, "the page stays where they scrolled");
+        await page.evaluate(() => { document.getElementById("space").remove(); window.scrollTo(0, 0); });
         const send = events => page.evaluate(list => window.send(list), events), reviewed = (i, completed) => ({ type: "reviewed", listingId: listings[i].id, entry: entries[i], completed });
         const preview = ids => ({ type: "preview", evaluation: ids && evaluation(ids) });
         const results = page.getByRole("region", { name: "Search results" }), heading = results.getByRole("heading", { name: "Leading", exact: true }), card = results.getByRole("article");
