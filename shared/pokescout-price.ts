@@ -28,7 +28,7 @@ const MARKET_LEVEL: Record<ConditionCode, number> = { NM: 0.98, LP: 0.91, MP: 1.
 /** What a copy in each condition sells for as a share of a Near Mint one, measured on past sales. */
 export const CONDITION_STEP: Record<ConditionCode, number> = { NM: 1, LP: 0.68, MP: 0.52, HP: 0.38, DMG: 0.29 };
 /** The same for modern cards, which lose less to wear: measured on 14 of them, each checked against the other 13. */
-const MODERN_STEP: Record<ConditionCode, number> = { NM: 1, LP: 0.82, MP: 0.66, HP: 0.6, DMG: 0.58 };
+export const MODERN_STEP: Record<ConditionCode, number> = { NM: 1, LP: 0.82, MP: 0.66, HP: 0.6, DMG: 0.58 };
 /** A condition says something about the ones beside it once this many of its copies sold in this many days. With none that
  * recent, the older sales its own price rests on speak too, but only where there is no market price. */
 const NEARBY_SALES = 3, NEARBY_DAYS = 60;
