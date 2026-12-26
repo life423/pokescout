@@ -16,12 +16,10 @@
 /* The page dims behind the open menu. */
 .scrim { position: fixed; inset: 0; z-index: 29; background: var(--dock-scrim); opacity: 0; pointer-events: none; touch-action: none; transition: opacity 220ms; }
 .scrim[data-open] { opacity: 1; pointer-events: auto; transition-duration: 280ms; }
-/* Measured from the bottom up: solid at the phone's own gesture line, an even see-through shade behind the names and icons, then gone.
-   The shade alone keeps the names readable over a white card picture (color-tokens.test.ts). */
+/* From the bottom up: solid at the phone's own gesture line, nearly solid behind the names so a listing's words don't tangle with them,
+   see-through behind the icons, then gone. The shade alone keeps both readable over a white card picture (color-tokens.test.ts). */
 .fade { --safe: env(safe-area-inset-bottom); position: fixed; inset: auto 0 0; z-index: 28; height: calc(116px + var(--safe)); pointer-events: none;
-    background: linear-gradient(to top, var(--bg), var(--dock-fade) calc(14px + var(--safe)), var(--dock-fade) calc(60px + var(--safe)), var(--dock-fade-top) calc(86px + var(--safe)), transparent); }
-/* What scrolls under the tabs also goes soft, so a listing's own words never tangle with their names. */
-.fade::before { content: ""; position: absolute; inset: 0; z-index: -1; backdrop-filter: blur(12px); mask-image: linear-gradient(transparent, var(--bg) 44px); }
+    background: linear-gradient(to top, var(--bg), var(--dock-fade-name) calc(18px + var(--safe)), var(--dock-fade-name) calc(28px + var(--safe)), var(--dock-fade-icon) calc(38px + var(--safe)), var(--dock-fade-icon) calc(58px + var(--safe)), var(--dock-fade-top) calc(84px + var(--safe)), transparent); }
 
 .menu { min-height: 0; overflow: hidden auto; overscroll-behavior: contain; padding: 16px 10px 10px; opacity: 0; transform: translateY(10px); transition: opacity 120ms, transform 220ms; }
 .shell[data-open] .menu { opacity: 1; transform: none; transition: opacity 200ms 50ms, transform 240ms 50ms var(--ease-out); }
@@ -39,13 +37,15 @@
 
 .bar { position: relative; z-index: 0; flex: none; display: grid; min-height: 64px; padding: 4px 4px calc(4px + env(safe-area-inset-bottom)); }
 .tabs { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
-.tab { display: grid; align-content: center; justify-items: center; gap: 4px; min-width: 0; min-height: 56px; padding: 2px 0; border: 0; border-radius: 18px; background: none; color: var(--text-muted); font-size: min(var(--text-xs), 5.3vw); font-weight: 500; line-height: 1.3; cursor: pointer; transition: color var(--dur-fast), background-color var(--dur-base); -webkit-tap-highlight-color: transparent; }
+.tab { display: grid; align-content: center; justify-items: center; gap: 4px; min-width: 0; min-height: 56px; padding: 2px 0; border: 0; border-radius: 18px; background: none; color: var(--dock-tab); font-size: min(var(--text-xs), 5.3vw); font-weight: 500; line-height: 1.3; cursor: pointer; transition: color var(--dur-fast), background-color var(--dur-base); -webkit-tap-highlight-color: transparent; }
 .icon, .menuIcon { width: 24px; height: 24px; }
 .icon { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.tab:is([aria-current], [data-here]) { color: var(--primary); font-weight: 600; }
+/* The open page: its icon in a calmer blue with a faint tint inside, over a near-white name. */
+.tab:is([aria-current], [data-here]) { color: var(--dock-lit); font-weight: 600; }
 .tab:is([aria-current], [data-here]) span { color: var(--text); }
-.tab[aria-current] .icon { stroke-width: 2.4; }
-.tab[aria-current] .icon [data-solid] { fill: currentColor; fill-rule: evenodd; stroke-width: 1.8; }
+.tab[aria-current] .icon { stroke-width: 2.1; }
+.tab[aria-current] .icon :is([data-body], circle) { fill: currentColor; fill-opacity: .2; }
+.tab[aria-current] .icon [data-body] ~ circle { fill: none; }
 .menuIcon path { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; transform-origin: 12px 12px; transition: transform 240ms var(--ease-out), opacity 120ms; }
 .menuIcon path:nth-child(1) { transform: translateY(-6px); }
 .menuIcon path:nth-child(3) { transform: translateY(6px); }

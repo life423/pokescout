@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useBack } from "../../back.ts";
-import { PAGE_ICONS, SOLID_ICONS } from "../../page-icons.tsx";
+import { PAGE_ICONS } from "../../page-icons.tsx";
 import type { MenuItem } from "../account/AccountMenu";
 import { HISTORY_NAME } from "../history/words.ts";
 import { LINK_ICONS } from "./HeaderLinks";
@@ -84,7 +84,7 @@ export function PhoneDock({ tabs, tab, onTab, items, onSignOut }: {
             <div ref={bar} className={styles.bar} style={{ gridTemplateColumns: `${tabs.length}fr${onSignOut ? " 1fr" : ""}` }}>
                 <nav className={styles.tabs} aria-label="Workspace" data-section={tabs.some(item => item.view === tab) ? tab : undefined}>
                     {tabs.map(item => <button key={item.view} type="button" className={styles.tab} aria-current={tab === item.view ? "page" : undefined} onClick={() => { close(); onTab(item.view); }}>
-                        <svg className={styles.icon} viewBox="0 0 24 24" aria-hidden="true">{(tab === item.view && SOLID_ICONS[item.view]) || PAGE_ICONS[item.view]}</svg><span>{item.short}</span>
+                        <svg className={styles.icon} viewBox="0 0 24 24" aria-hidden="true">{PAGE_ICONS[item.view]}</svg><span>{item.short}</span>
                     </button>)}
                 </nav>
                 {/* `detail` is 0 when a keyboard or a screen reader presses it; only they get the focus moved. */}
