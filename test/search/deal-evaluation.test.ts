@@ -3,6 +3,7 @@ import { clearStampArea } from "./printing-fixture.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createDealEvaluator, parseDealSales, loadDealMarketComparisons, MARKET_CONTEXT_BUDGET_MS } from "../../server/search/deal-evaluation.ts";
+import { sentComparisons } from "../../server/db/search-audit.ts";
 import { parseCardSearch } from "../../server/search/card-search.ts";
 import { BenchmarkEvidence, benchmarkEvidence } from "../../server/search/benchmark-evidence.ts";
 import { listingSourceFingerprint } from "../../server/search/listing-source.ts";
@@ -1835,6 +1836,9 @@ test("a copy its seller calls LP no longer pulls ahead of a clean one the compar
         const result = await f.evaluate(request(rows.map(row => row.id)));
         assert.equal(result.recommendations[0]!.listingId, id(first), title);
         assert.deepEqual(JSON.parse(String(info.mock.calls.findLast(call => call.arguments[0] === "final-comparison")!.arguments[1])).aiOrder, [id(2), id(1)]);
+        const sent = sentComparisons.get(result)!.at(-1)!;
+        assert.deepEqual(sent.order, [id(2), id(1)]);
+        assert.deepEqual(sent.copies.map(copy => [copy.id, copy.total, copy.psa]), [[id(1), 22, title ? 6 : 7], [id(2), 35, 8]], "in the order sent");
     }
 });
 

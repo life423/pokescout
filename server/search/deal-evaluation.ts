@@ -4,7 +4,7 @@ import { trackMarket } from "../value/market-calibration.ts";
 import { agreeingNotes, SELLER_CREASE, sellerDamageWarning, withinSellerCeiling, withinSeveralCopies } from "../../shared/condition-wording.ts";
 import { observe, type Observation } from "../db/observations.ts";
 import { finalistForecast, rememberPaidPage, type VerifiedPeer } from "../value/market-evidence.ts";
-import { droppedFinalists } from "../db/search-audit.ts";
+import { droppedFinalists, sentComparisons } from "../db/search-audit.ts";
 import { PHOTO_GRADES_SHOWN } from "../../shared/photo-grades.ts";
 import type { CardSearchRequest } from "../../shared/card-search.ts";
 import { photosShowNoStamp, type ListingReview } from "../../shared/listing-review.ts";
@@ -674,6 +674,9 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                 signal?.throwIfAborted();
                 const chosen = (output as { picks?: { listingId?: unknown }[] } | null)?.picks;
                 aiOrder = Array.isArray(chosen) ? chosen.map(pick => String(pick?.listingId)) : [];
+                const before = sentComparisons.get(result) ?? [], context = new Set(offers.filter(offer => "contextOnly" in offer).map(offer => offer.listingId));
+                sentComparisons.set(result, [...before, { order: aiOrder, copies: pool.map(row => ({ id: row.details.id, total: row.review.refreshedTerms!.total,
+                    psa: gradeOf(row), cgc: cgcGradeOf(row), ...(context.has(row.details.id) && { contextOnly: true }) })) }]);
                 return recommendations(output, pool, criteria);
             };
             // Second opinion: the stronger model re-grades the copies closest to the best value

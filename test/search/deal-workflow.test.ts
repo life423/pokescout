@@ -15,7 +15,7 @@ import type { CardSearchRequest, CardSearchResponse, SearchListing } from "../..
 import type { CatalogChoice } from "../../shared/search-plan.ts";
 import { CONDITION_OUTSIDE_SEARCH, type ConditionAssessment, type ListingReview } from "../../shared/listing-review.ts";
 import { withCautiousGrade, withStrongGrade } from "../../server/search/strong-grade.ts";
-import { prospect, rival, settled } from "../../server/search/grade-need.ts";
+import { prospect, rival, settled, type GradeStep } from "../../server/search/grade-need.ts";
 import { normalizeSavedCondition } from "../../server/search/review-context.ts";
 import { dealCriteriaKey, dealEvidenceKey, type DealEvaluation } from "../../shared/deals.ts";
 import { rankSlabs } from "../../server/search/graded/rank.ts";
@@ -788,6 +788,58 @@ test("a first grade outside the searched condition can't hide a clean copy, and 
     assert.deepEqual(outcome.evaluation!.evaluatedListingIds, [f.rows[0]!.id]);
     assert.equal(outcome.reviews[f.rows[0]!.id]!.result!.eligibleForComparison, true);
     assert.equal(outcome.reviews[f.rows[1]!.id]!.result!.eligibleForComparison, false);
+});
+
+test("a search keeps the order its strong grades ran in and what was known at each start", async () => {
+    const f = harness(Array.from({ length: 6 }, () => card())), criteria = exact(card()), steps = new Map<string, GradeStep>();
+    f.rows.forEach((row, i) => { row.price = row.total = 20 + 10 * i; });
+    f.rows[1]!.title += " NM";
+    const asked = regraded(f, [["moderately-played", 4], ["near-mint", 8], null, ["damaged", 2], ["near-mint", 9], ["near-mint", 9]], criteria);
+    await runDealWorkflow(f.data, criteria, f.services, f.events, new AbortController().signal, { workers: 1, gradeSteps: steps });
+    const started = [...steps].filter(([, step]) => step.start !== undefined).sort(([, a], [, b]) => a.start! - b.start!);
+    assert.deepEqual(started.map(([id]) => id), asked);
+    for (const [id, step] of started) {
+        const i = f.rows.findIndex(row => row.id === id);
+        assert.ok(step.ready <= step.start! && step.start! <= step.end!);
+        assert.equal(step.cents, 2000 + 1000 * i);
+        assert.equal(step.claimed, i === 1, "read before the strong grade replaced the first");
+        assert.equal(typeof step.dry, "number");
+        if (i < 4) assert.equal(step.level, [1, 3, undefined, 0][i], `copy ${i}`);
+    }
+    for (const [, step] of steps) if (step.start === undefined) assert.equal(step.level, undefined);
+    // The search does the same without anywhere to keep them, and a stopped one keeps what it had.
+    const g = harness(Array.from({ length: 6 }, () => card())), stop = new AbortController(), kept = new Map<string, GradeStep>();
+    regraded(g, g.rows.map(() => ["near-mint", 8]), criteria);
+    g.services.regrade = async () => { stop.abort(); return null; };
+    await assert.rejects(runDealWorkflow(g.data, criteria, g.services, g.events, stop.signal, { workers: 1, gradeSteps: kept }));
+    const [stopped] = [...kept.values()].filter(step => step.start !== undefined);
+    assert.ok(stopped!.end! >= stopped!.start!);
+    assert.equal(stopped!.level, undefined, "no grade came back");
+});
+
+test("a search keeps why each copy was left alone and how its delivery lookup went, without changing what it grades", async () => {
+    const play = async (steps?: Map<string, GradeStep>) => {
+        const f = harness(Array.from({ length: 60 }, () => card())), criteria = exact(card());
+        f.rows.forEach((row, i) => { row.price = row.total = 100 + 3 * i; });
+        f.rows[2]!.title += " DMG";
+        const lookups = undelivered(f, 5, f.rows.slice(0, 2)), recover = f.services.recover!;
+        f.services.recover = async (...args) => args[0] === f.rows[1]!.id ? { ...await recover(...args)!, price: 500 } as any : recover(...args);
+        const asked = regraded(f, f.rows.map(() => ["lightly-played", 6]), criteria);
+        await runDealWorkflow(f.data, criteria, f.services, f.events, new AbortController().signal, { workers: 1, gradeSteps: steps });
+        return { ids: f.rows.map(row => row.id), asked, lookups, calls: f.calls.length };
+    };
+    const steps = new Map<string, GradeStep>(), kept = await play(steps);
+    assert.deepEqual(await play(), kept);
+    const left = kept.ids.slice(10).map(id => steps.get(id)!.skip);
+    assert.deepEqual([...new Set(left.map(skip => skip?.why))], ["beaten"]);
+    assert.ok(left.some(skip => skip!.stage === "look"));
+    for (const id of kept.asked) assert.equal(steps.get(id)!.skip, undefined);
+    assert.ok(kept.lookups.length);
+    for (const id of kept.lookups) {
+        const { ready, start, end, result } = steps.get(id)!.delivery!;
+        assert.ok(ready <= start! && start! <= end!);
+        assert.equal(result, id === kept.ids[1] ? "price-changed" : "quoted");
+    }
 });
 
 test("the first grades stand in only when no strong grade comes back", async () => {
