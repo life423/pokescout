@@ -224,6 +224,30 @@ test("A search that didn't finish says why, and can be tried again or put into o
     assert.deepEqual(errors, []);
 });
 
+test("Archiving or deleting an auction search takes its reruns along, never one that looked further or less far ahead", async t => {
+    const { page, state, errors, mount } = await open(t, { width: 390 });
+    const auctions = (id, at, windowHours) => entry(id, "find", at, "Haunter", "Fossil · 6/62 · PSA 9", { kind: "auctions", auctions: 3, windowHours });
+    state.entries = [auctions(21, "2026-12-24T19:00:00-06:00", 12), auctions(22, "2026-12-24T18:00:00-06:00", 12), auctions(23, "2026-12-24T17:00:00-06:00", 10)];
+    for (const [id, windowHours] of [[21, 12], [22, 12], [23, 10]]) state.searches[id] = { ...searches[5], windowHours };
+    await page.reload(); await mount();
+    const rows = page.locator("[data-entry]:visible"), within = hours => rows.filter({ hasText: `within ${hours} hours` });
+    await within(12).waitFor();
+    assert.equal(await rows.count(), 2);
+    await within(12).click();
+    await page.getByRole("button", { name: "Archive Haunter" }).filter({ visible: true }).click();
+    await page.getByText("Haunter archived").waitFor();
+    await within(10).waitFor();
+    assert.equal(await rows.count(), 1);
+    assert.deepEqual(state.bodies["/api/history"], { ids: [uuid(21), uuid(22)], put: "archived" });
+    await within(10).click();
+    await page.getByRole("button", { name: "Delete Haunter" }).filter({ visible: true }).click();
+    await page.getByText("Haunter deleted").waitFor();
+    await rows.first().waitFor({ state: "detached" });
+    assert.deepEqual(state.bodies["/api/history"], { ids: [uuid(23)], put: "deleted" });
+    assert.deepEqual(state.put, { [uuid(21)]: "archived", [uuid(22)]: "archived", [uuid(23)]: "deleted" });
+    assert.deepEqual(errors, []);
+});
+
 test("Search, filters, older entries and deleting one", async t => {
     const { page, state, errors, shot, row } = await open(t, { width: 390 });
     const chip = name => page.getByRole("group", { name: "Show" }).getByRole("button", { name, exact: true });
