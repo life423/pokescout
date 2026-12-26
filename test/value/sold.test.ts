@@ -117,3 +117,32 @@ test("our records keep every English condition and grade of the printing, with 9
     assert.notEqual(at("2026-12-25T01:00:00.000Z").key, saved.key);
     assert.notEqual(at("2026-12-24T01:00:00.000Z", { variant: "Reverse Holofoil" }).key, saved.key);
 });
+
+test("a second answer, sent once older sales are in, reaches the page with the final price after it", async t => {
+    const { default: express } = await import("express");
+    const { valueRoutes } = await import("../../server/value/routes.ts");
+    let fail = false;
+    const router = valueRoutes({
+        creditsLeft: async () => 5000,
+        value: async request => {
+            request.onPrimary({ ...value, sales: [1] });
+            if (fail) throw new Error("older sales broke");
+            request.onPrimary({ ...value, sales: [1, 2] });
+            return { ...value, sold: [primary], pokescout: { price: 30.84 } };
+        },
+    });
+    const server = express().use(express.json()).use("/value", router).listen(0, "127.0.0.1");
+    t.after(() => { server.closeAllConnections(); server.close(); });
+    await new Promise(resolve => server.once("listening", resolve));
+    const lines = async () => (await (await fetch("http://127.0.0.1:" + server.address().port + "/value", {
+        method: "POST", headers: { Accept: "application/x-ndjson", "Content-Type": "application/json" },
+        body: JSON.stringify({ catalogId: "pkmnprices-2", target: value.target }),
+    })).text()).trim().split("\n").map(line => JSON.parse(line));
+    const [first, second, last, ...rest] = await lines();
+    assert.deepEqual([first.value.sales, second.value.sales, last.pokescout.price, rest.length], [[1], [1, 2], 30.84, 0]);
+    // A failure after the first sales keeps them, and is logged: nothing else shows it.
+    fail = true;
+    const logged = t.mock.method(console, "error", () => {});
+    assert.equal((await lines()).length, 1);
+    assert.match(String(logged.mock.calls[0]!.arguments), /older sales broke/);
+});

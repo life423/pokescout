@@ -110,7 +110,8 @@ export function valueRoutes(deps = { value: valueCard, prices: cardPrices, find:
         const stream = req.get("accept") === "application/x-ndjson";
         const onPrimary = (value: CardValue) => {
             if (signal.aborted) return;
-            res.set({ "Content-Type": "application/x-ndjson", "X-Accel-Buffering": "no" });
+            // Called again once older sales are in, when the headers are already on their way.
+            if (!res.headersSent) res.set({ "Content-Type": "application/x-ndjson", "X-Accel-Buffering": "no" });
             res.write(JSON.stringify({ value }) + "\n");
         };
         try {
@@ -121,8 +122,10 @@ export function valueRoutes(deps = { value: valueCard, prices: cardPrices, find:
             if (res.headersSent) res.end(JSON.stringify({ sold: value.sold, pokescout: value.pokescout, tcgplayer: value.tcgplayer }) + "\n");
             else res.json(value);
         } catch (error) {
-            if (res.headersSent) res.end();
-            else failure(res, error, signal);
+            if (!res.headersSent) { failure(res, error, signal); return; }
+            // The page keeps the sales it already has, so the log is the only place this shows.
+            if (!signal.aborted) console.error("Card value stopped after its first sales:", error instanceof Error ? error.message : error);
+            res.end();
         }
     });
     router.get("/prices", async (req: Request, res: Response) => {
