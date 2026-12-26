@@ -53,13 +53,14 @@ test("an ungraded search shows its best copy so far, keeps it when stopped, and 
         await field.press("Enter");
         const send = events => page.evaluate(list => window.send(list), events), reviewed = (i, completed) => ({ type: "reviewed", listingId: listings[i].id, entry: entries[i], completed });
         const preview = ids => ({ type: "preview", evaluation: ids && evaluation(ids) });
-        const results = page.getByRole("region", { name: "Search results" }), heading = results.getByRole("heading", { name: "Best so far" }), card = results.getByRole("article");
+        const results = page.getByRole("region", { name: "Search results" }), heading = results.getByRole("heading", { name: "Leading", exact: true }), card = results.getByRole("article");
         await send([{ type: "batch", criteria, data: { searchId, query: criteria.name, checkedAt: at, shippingDestination: zip, totalFound: 8, searched: 8, detailChecks: 8, excluded: 0, verified: [], candidates: listings,
             identityCandidateIds: listings.map(row => row.id), best: null, notice: "" } }, { type: "phase", phase: "assessing", total: 8 }, ...listings.map(row => ({ type: "started", listingId: row.id })), reviewed(3, 1)]);
         await results.getByText("Your best deals appear here once the matching copies are checked.").waitFor();
         assert.equal(await heading.count(), 0, "nothing graded yet");
         await send([preview([3])]);
         await heading.waitFor();
+        await page.getByText("The leading copy is below · still checking the rest").first().waitFor();
         await results.getByText("Still checking 7 more copies, so a better one may take its place.").waitFor();
         await send([reviewed(0, 2), preview([0])]);
         await card.getByText("$55.33", { exact: true }).first().waitFor();
