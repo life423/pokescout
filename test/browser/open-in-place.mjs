@@ -5,6 +5,7 @@ import test from "node:test";
 import { chromium } from "playwright-core";
 import { dealCriteriaKey, dealEvidenceKey } from "../../shared/deals.ts";
 import { pokescoutPrice } from "../../shared/pokescout-price.ts";
+import { clearStampArea } from "../search/printing-fixture.ts";
 import { fixtureServer } from "./fixture-server.mjs";
 
 const searchId = "a23e726a-0323-442a-bd36-e57d5bed6015", zip = "60601", at = new Date().toISOString(), today = at.slice(0, 10);
@@ -36,20 +37,34 @@ const run = [{ type: "batch", criteria, data: { searchId, query: "Ninetales", ch
     ...listings.map((row, i) => ({ type: "reviewed", listingId: row.id, entry: reviews[row.id], completed: i + 1 })),
     { type: "outcome", outcome: { status: "complete", note: "", criteria, reviews, groups: [], evaluation } }].map(event => JSON.stringify(event) + "\n").join("");
 
+// The same three as an ungraded search in any condition and edition. The best one is a lightly played 1st Edition.
+const rawCriteria = { ...criteria, grader: "raw", grade: "" };
+const rawReviews = Object.fromEntries(listings.map((row, i) => { const { slabLabel: _, ...rest } = reviews[row.id].result; return [row.id, { screened: true, offerChecked: true, result: { ...rest, conditionStatus: "complete", printingAssessment: clearStampArea(), identityAnalysis: "full-photo-assessment",
+    resolvedIdentity: [{ field: "edition", source: "photo", value: i ? "unlimited" : "first-edition", photoIndices: [1], evidence: "The stamp area.", sellerCorrections: [] }],
+    conditionAssessment: { condition: "lightly-played", grade: 6, cgcGrade: 6.5, summary: "Light wear.", confidence: "high", coverage: { front: true, back: true, surface: true }, findings: [{ area: "corners", severity: "minor", detail: "Light wear", photoIndices: [1] }] } } }]; }));
+const rawRun = run.trim().split("\n").map(line => {
+    const event = JSON.parse(line);
+    if (event.criteria) event.criteria = rawCriteria;
+    if (event.type === "reviewed") event.entry = rawReviews[event.listingId];
+    if (event.type === "outcome") Object.assign(event.outcome, { criteria: rawCriteria, reviews: rawReviews, evaluation: { ...evaluation, criteriaKey: dealCriteriaKey(rawCriteria), evidence: listings.map(row => ({ listingId: row.id, key: dealEvidenceKey(rawReviews[row.id].result) })) } });
+    return JSON.stringify(event) + "\n";
+}).join("");
+
 test("the price lookup opens in the page, and fills the screen on a phone", async t => {
     const server = await fixtureServer(t), root = server.resolvedUrls.local[0], origin = new URL(root).origin;
     const browser = await chromium.launch({ channel: "chrome" });
     t.after(() => browser.close());
-    const start = async (width, search = true, lateFrames = false) => {
+    const start = async (width, search = true, lateFrames = false, raw = false) => {
         const phone = width <= 640, page = await browser.newPage({ viewport: { width, height: phone ? 844 : 1300 }, hasTouch: phone, reducedMotion: "reduce", deviceScaleFactor: process.env.POKESCOUT_SHOTS && phone ? 2 : 1 });
         page.setDefaultTimeout(8000);
-        page.errors = []; page.on("pageerror", error => page.errors.push(error.message));
+        page.asked = []; page.errors = []; page.on("pageerror", error => page.errors.push(error.message));
         await page.route("**/*", route => {
             const url = new URL(route.request().url());
             if (url.origin !== origin) return route.abort();
             if (url.pathname === "/") return route.fulfill({ contentType: "text/html", body: '<meta name="viewport" content="width=device-width,initial-scale=1"><main id="root" style="max-width:1784px;margin:auto;padding:16px"></main>' });
-            if (url.pathname === "/api/card-search/interpret") return route.fulfill({ json: { input: "Ninetales", criteria, choices: [card], catalogStatus: "complete", requiresReview: false, truncated: false } });
-            if (url.pathname === "/api/card-search/run") return route.fulfill({ contentType: "application/x-ndjson", body: run });
+            if (url.pathname === "/api/card-search/interpret") return route.fulfill({ json: { input: "Ninetales", criteria: raw ? rawCriteria : criteria, choices: [card], catalogStatus: "complete", requiresReview: false, truncated: false } });
+            if (url.pathname === "/api/card-search/run") return route.fulfill({ contentType: "application/x-ndjson", body: raw ? rawRun : run });
+            if (url.pathname === "/api/value") page.asked.push(route.request().postDataJSON());
             if (url.pathname === "/api/value") return route.fulfill({ json: value(route.request().postDataJSON().target) });
             if (url.pathname === "/api/value/prices") return route.fulfill({ json: { printing, tcgplayer: [] } });
             if (url.pathname === "/api/value/history" || url.pathname === "/api/value/volume") return route.fulfill({ json: { days: [] } });
@@ -106,6 +121,18 @@ test("the price lookup opens in the page, and fills the screen on a phone", asyn
         assert.ok(await focused(page.link), "focus goes back to the link");
         const y = (await page.link.boundingBox()).y;
         assert.ok(y >= 0 && y < 1300, "and the link is in view");
+        await page.close();
+    })));
+
+    await t.test("the value opens on the best pick's condition and printing", () => Promise.all([390, 1440].map(async width => {
+        const page = await start(width, true, false, true);
+        await page.link.click();
+        await page.getByText("Lightly Played").first().waitFor();
+        await page.getByText("Buy It Now, today").waitFor();
+        assert.ok(page.asked.length > 0);
+        for (const { target, firstEdition } of page.asked) assert.deepEqual([target, firstEdition], [{ kind: "raw", condition: "LP" }, true]);
+        assert.deepEqual(page.errors, []);
+        await page.shot("pick-value");
         await page.close();
     })));
 

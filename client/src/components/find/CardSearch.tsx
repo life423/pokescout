@@ -1,4 +1,4 @@
-import { valueConditionForFilter } from "../../../../shared/photo-grade.ts";
+import { CONDITION_NAMES, valueConditionForFilter } from "../../../../shared/photo-grade.ts";
 import type { RawConditionFilter } from "../../../../shared/card-search.ts";
 import { catalogPhotosForEdition, isAppImage, isOneEditionSet, isVerifiedCatalogPhoto, referenceEdition } from "../../../../shared/catalog-photo.ts";
 import { StockPhoto, useStockPhoto } from "../common/StockPhoto.tsx";
@@ -42,6 +42,7 @@ import { OpenInPlace } from "../common/OpenInPlace";
 import { usePhone } from "../../phone";
 import { AnyCardValue } from "../value/CardValue";
 import { CardValueLookup } from "../value/ScanValue";
+import { pickedPrinting, salesLikePick, type PickedPrinting } from "./pick-price.ts";
 import { editionOf, SearchListingCard as ListingCard, type ReviewState, type ReviewControls } from "./SearchListingCard";
 import { explainPicks, type PickExplanation } from "./pick-explanation.ts";
 import { listingChatReady, selectedReference, interpretationText, photoCheckNote, checkCounts, cardTitle, splitTitle } from "./search-workflow";
@@ -165,6 +166,8 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
     const auctionWindow = useRef<AuctionWindow>(10);
     const showAuctionWindow = (windowHours: AuctionWindow) => { auctionWindow.current = windowHours; void auctions.start({ ...auctions.state.request!, windowHours, preparationId: undefined }); };
     const [valueOpen, setValueOpen] = useState(false);
+    /** The best pick when the price lookup was opened, so a later pick doesn't change the price being read. */
+    const [valuedPick, setValuedPick] = useState<PickedPrinting | null>(null);
     const [favoriteValue, setFavoriteValue] = useState<Favorite | null>(null);
     // The price lookup opens in the page: in place of the card's box, or under the favorites.
     const phone = usePhone();
@@ -818,6 +821,12 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
     const neverOpened = Math.max(0, plannedChecks - settledCount), notWorthOpening = completion === "complete" ? neverOpened : Math.min(skipped.looks, neverOpened);
     const conditionLabel = !slab ? conditionNames[shown.condition as RawConditionFilter] : `${slab.grader} ${slab.grade}`;
     const editionLabel = editionLabels[form.edition] ?? form.edition;
+    const bestPick = freshResults && recommendations[0] ? pickedPrinting(reviewStates[recommendations[0].listing.id]?.result) : null;
+    const pickSales = freshResults ? salesLikePick(dealEvaluation?.marketComparisons ?? [], bestPick) : [];
+    // The value shown is for a copy like the best pick: its condition, and its printing where the search left that open.
+    const pricedPick = freshResults ? valuedPick : null;
+    const valueEdition = form.edition === "first-edition" || form.edition === "shadowless" || form.edition === "unlimited" ? form.edition : pricedPick?.edition;
+    const valueFinish = form.finish !== "any" ? form.finish as "holo" : pricedPick?.finish ?? undefined;
     const valueCard = plan && !choicesOpen && selectedCard?.catalogId.startsWith("pkmnprices-") ? selectedCard : null;
     const selectedArt = selectedCard && catalogArtwork(selectedCard, form.edition, form.finish);
     const known = peek.card ?? selectedCard, knownSet = known?.set || shown.set || filledSet, finishes = known?.finishes ?? [];
@@ -953,7 +962,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
                         <span>{card.name}, {card.set} {card.number}</span></button>)}
                     {plan.choices.length > 4 ? <button type="button" className={styles.quietButton} onClick={() => setChoicesOpen(true)}>See all {plan.choices.length}</button> : plan.choices.length <= 1 && <button type="button" className={styles.quietButton} onClick={() => { searchField.current?.focus(); searchField.current?.select(); }}>Edit the search</button>}
                 </div>
-                {!gate?.signedOut && selectedCard.catalogId.startsWith("pkmnprices-") && <button ref={valueLink} type="button" className={`${styles.quietButton} ${styles.goLink} ${styles.valueLink}`} onClick={() => setValueOpen(true)}>See its value</button>}
+                {!gate?.signedOut && selectedCard.catalogId.startsWith("pkmnprices-") && <button ref={valueLink} type="button" className={`${styles.quietButton} ${styles.goLink} ${styles.valueLink}`} onClick={() => { setValuedPick(bestPick); setValueOpen(true); }}>See its value</button>}
                 {plan.requiresReview && !busy && !result && (form.finish === "any" && selectedCard.finishes.length > 1
                     ? <div className={styles.notThis} role="group" aria-labelledby="which-finish"><span id="which-finish">Which finish?</span>
                         {selectedCard.finishes.map(finish => <button key={finish} type="button" className={styles.altCard} {...orbitHandlers} onClick={() => chooseCard(selectedCard, finish)}><span>{finishLabels[finish]}</span></button>)}</div>
@@ -964,12 +973,12 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
             label="The card you're after" closeLabel="Close price lookup" className={styles.lookupRoom} returnFocus={valueLink}>
             {/* The card's own light, as in the box this takes the place of, but dimmer: there is small text all over it. */}
             {selectedArt && !phone && <StockPhoto {...selectedArt} where="find" className={`${styles.artGlow} ${styles.artGlowDim}`} alt="" aria-hidden="true" referrerPolicy="no-referrer" />}
-            <AnyCardValue key={JSON.stringify([valueCard.catalogId, form.finish, form.edition])} foldSales={!phone}
+            <AnyCardValue key={JSON.stringify([valueCard.catalogId, valueFinish, valueEdition])} foldSales={!phone}
                 catalogId={valueCard.catalogId} finishes={valueCard.finishes}
-                edition={form.edition === "first-edition" || form.edition === "shadowless" || form.edition === "unlimited" ? form.edition : valueCard.edition}
-                finish={form.finish !== "any" ? form.finish as "holo" : undefined}
+                edition={valueEdition ?? valueCard.edition}
+                finish={valueFinish}
                 target={slab && ["PSA", "CGC", "BGS"].includes(slab.grader) ? { kind: "graded", grader: slab.grader as "PSA", grade: slab.grade, qualifier: null }
-                    : { kind: "raw", condition: valueConditionForFilter(form.condition as RawConditionFilter) ?? "any" }} />
+                    : { kind: "raw", condition: pricedPick?.condition ?? valueConditionForFilter(form.condition as RawConditionFilter) ?? "any" }} />
         </OpenInPlace>}
         {plan && !choosingPrinting && !(selectedCard && !choicesOpen) && <section className={`${styles.interpretation} ${plan.choices.length && !selectedCard ? styles.pickPrompt : ""}`} aria-label="Choose your card">
             <div className={styles.selectionHeader}><h3 ref={planHeading} tabIndex={-1}>{plan.choices.length > 0 && !selectedCard && <span className={styles.pickBadge}>Step 2</span>}{plan.choices.length ? "Which card is yours?" : "Check your search"}</h3>
@@ -1042,14 +1051,14 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
                 compact={index > 0 && !busy && freshResults} rank={index + 1} pickTotal={recommendations[0]?.listing.total ?? null}
                 pickGrade={reviewStates[recommendations[0]?.listing.id ?? ""]?.result?.conditionAssessment?.grade ?? null}
                 pickEdition={editionOf(reviewStates[recommendations[0]?.listing.id ?? ""]?.result)} reveal={revealId === listing.id} />)}</LiveRanking>
-            {freshResults && recommendations.length > 0 && !!dealEvaluation?.marketComparisons.length && <details className={styles.searchCoverage}>
-                <summary>Recent sales for this printing</summary>
-                <p>{graded ? "Sales are grouped by printing, grading company and grade. Sale prices may exclude shipping." : "Ungraded sales are separate from graded sales. Our photo grades are not certified grades."}</p>
-                {dealEvaluation.marketComparisons.map(comparison => <section key={JSON.stringify([comparison.identity, comparison.grader, comparison.grade])} aria-label={`${comparison.label}, ${comparison.identity.set}, ${comparison.identity.edition}`}>
-                    <h3>{comparison.label} · {money(comparison.median)} median</h3>
+            {pickSales.length > 0 && <details className={styles.searchCoverage}>
+                <summary>Recent {graded ? `${slab.grader} ${slab.grade}` : CONDITION_NAMES[bestPick!.condition!]} sales for this printing</summary>
+                <p>{graded ? "Sales are grouped by printing, grading company and grade. Sale prices may exclude shipping." : "Only ungraded sales whose title gives the same condition as the best pick. Sale prices may exclude shipping."}</p>
+                {pickSales.map(comparison => <section key={JSON.stringify([comparison.identity, comparison.grader, comparison.grade])} aria-label={`${comparison.grader === "raw" ? CONDITION_NAMES[bestPick!.condition!] : comparison.label}, ${comparison.identity.set}, ${comparison.identity.edition}`}>
+                    <h3>{comparison.grader === "raw" ? CONDITION_NAMES[bestPick!.condition!] : comparison.label} · {money(comparison.median)} median</h3>
                     <p>{comparison.identity.name} · {comparison.identity.set} · {comparison.identity.number} · {isOneEditionSet(comparison.identity.set) ? "" : `${{ unlimited: "Unlimited", "first-edition": "1st Edition", shadowless: "Shadowless" }[comparison.identity.edition]} · `} {{ holo: "Holo", "non-holo": "Non-holo", "reverse-holo": "Reverse holo" }[comparison.identity.finish]}</p>
                     <p>{comparison.sampleSize} recorded sale{comparison.sampleSize === 1 ? "" : "s"} · last {comparison.periodDays} days · checked {time(comparison.checkedAt)}</p>
-                    <p>{comparison.note}</p>
+                    {comparison.grader !== "raw" && <p>{comparison.note}</p>}
                     <ul>{comparison.sales.slice(0, 3).map(sale => <li key={sale.id}><a href={sale.url} target="_blank" rel="noopener noreferrer">{money(sale.price)} · {new Date(sale.soldAt).toLocaleDateString()} · {sale.title}</a></li>)}</ul>
                 </section>)}
             </details>}
