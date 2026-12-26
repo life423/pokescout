@@ -121,6 +121,7 @@ test("a card printed in two finishes asks which one right on the card, and the a
     await box.fill("Milotic 8/106 Emerald");
     await box.press("Enter");
     const question = page.getByRole("group", { name: "Which finish?" });
+    await question.waitFor();
     assert.deepEqual(await question.getByRole("button").allTextContents(), ["Holo", "Reverse holo"]);
     assert.equal(runs.length, 0);
     await question.getByRole("button", { name: "Reverse holo" }).click();
