@@ -1,4 +1,4 @@
-import type { HistoryEntry, HistoryKind, HistoryPage, HistoryPicture, PastSearchDetails, PutAway } from "../../../../shared/history.ts";
+import type { HistoryCards, HistoryEntry, HistoryKind, HistoryPage, HistoryPicture, PastSearchDetails, PutAway } from "../../../../shared/history.ts";
 import { request, type PhotoGradeResult } from "../../api.ts";
 
 // History reads what was saved and nothing else: opening an old search never starts or resumes one.
@@ -16,6 +16,7 @@ export async function openEntry({ id, kind }: Pick<HistoryEntry, "id" | "kind">,
     if (kind === "grade") return { kind, result: await request<PhotoGradeResult>(`/api/my-grades/${id}`, { signal, cache: "no-store" }) };
     return { kind: "search", details: await request<PastSearchDetails>(`/api/history/${id}`, { signal, cache: "no-store" }) };
 }
+export const loadCards = async (signal: AbortSignal) => (await request<HistoryCards>("/api/history/cards", { signal, cache: "no-store" })).cards;
 /** The server answers only requests carrying the app's marker, so an image tag can't use this address itself. */
 export const loadPicture = async (address: string, signal: AbortSignal) => (await request<HistoryPicture>(address, { signal })).url;
 /** Archives or deletes past searches and grades; null puts them back. */

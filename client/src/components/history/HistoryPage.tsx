@@ -1,11 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { HistoryEntry, HistoryKind } from "../../../../shared/history.ts";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { HistoryCards, HistoryEntry, HistoryKind } from "../../../../shared/history.ts";
 import { entryState, pushEntry, useBack } from "../../back.ts";
-import { PAGE_ICONS } from "../../page-icons.tsx";
 import { useWide } from "../../phone.ts";
+import { SavedSearch } from "../common/SavedSearch.tsx";
 import { SwipeRow } from "../put-away/SwipeRow.tsx";
 import { ArchiveTitle, usePutAway } from "../put-away/usePutAway.tsx";
-import { loadHistory, type HistoryPlace } from "./load.ts";
+import { loadCards, loadHistory, type HistoryPlace } from "./load.ts";
 import { OpenedEntry, type HistoryActions } from "./OpenedEntry.tsx";
 import { EntryRow } from "./parts.tsx";
 import { dayText, HISTORY_NAME, KINDS } from "./words.ts";
@@ -20,10 +20,11 @@ export function HistoryPage({ flips, actions }: { flips: boolean; actions: Histo
     const [place, setPlace] = useState<HistoryPlace>(savedPlace);
     const [text, setText] = useState(place.text ?? "");
     const [list, setList] = useState<List>({ state: "loading" });
+    const [cards, setCards] = useState<HistoryCards["cards"]>([]), readingCards = useRef<AbortController | null>(null);
     const [attempt, setAttempt] = useState(0), [archived, setArchived] = useState(0);
     const wide = useWide();
     const shownArchive = useRef(place.archived);
-    const paging = useRef<AbortController | null>(null), scrolled = useRef(0), field = useRef<HTMLInputElement>(null), page = useRef<HTMLDivElement>(null);
+    const paging = useRef<AbortController | null>(null), scrolled = useRef(0), search = useRef<HTMLDivElement>(null), page = useRef<HTMLDivElement>(null);
 
     /** Writes the place into this step of the browser's history, or a new one. */
     function show(next: HistoryPlace, step = false) {
@@ -53,6 +54,15 @@ export function HistoryPage({ flips, actions }: { flips: boolean; actions: Histo
             () => { if (!controller.signal.aborted) setList({ state: "error" }); });
         return () => { controller.abort(); paging.current?.abort(); };
     }, [place.kind, place.text, place.archived, attempt]);
+    /** What the box can finish and offer, read again each time it is used. Without it, the box still searches. */
+    function readCards() {
+        readingCards.current?.abort();
+        const { signal } = readingCards.current = new AbortController();
+        away.settled().then(() => loadCards(signal)).then(found => { if (!signal.aborted) setCards(found); }, () => {});
+    }
+    useEffect(() => { if (place.text) readCards(); return () => readingCards.current?.abort(); }, []);
+    // Under a filter or in the archive, only what is there.
+    const offered = useMemo(() => cards.filter(card => (!place.kind || card.kind === place.kind) && (!place.archived || card.archived)), [cards, place.kind, place.archived]);
     async function more() {
         if (list.state !== "ready" || !list.next || list.more === "loading") return;
         const controller = paging.current = new AbortController();
@@ -106,11 +116,7 @@ export function HistoryPage({ flips, actions }: { flips: boolean; actions: Histo
                     : <><ArchiveTitle count={archived} landing={away.landing} onOpen={openArchive}><h2>{HISTORY_NAME}</h2></ArchiveTitle><p>Every search and grade you've done. Opening one is free.</p></>}
             </header>
             <div className={styles.tools}>
-                <label className={styles.search}>
-                    <svg viewBox="0 0 24 24" aria-hidden="true">{PAGE_ICONS.search}</svg><span className={styles.hidden}>{place.archived ? "Search archived cards" : "Search your recent cards"}</span>
-                    <input ref={field} type="search" value={text} placeholder={place.archived ? "Search archived cards" : "Search by card or set"} enterKeyHint="search" autoComplete="off" maxLength={100} onChange={event => setText(event.target.value)}
-                        onKeyDown={event => { if (event.key === "Enter") event.currentTarget.blur(); }} />
-                </label>
+                <div ref={search}><SavedSearch text={text} onText={setText} cards={offered} label={place.archived ? "Search archived cards" : "Search your recent cards"} placeholder={place.archived ? "Search archived cards" : "Card, set or grade"} state="Condition" noun={count => `${count} saved`} onEngage={readCards} /></div>
                 <div className={styles.chips} role="group" aria-label="Show">{chips.map(kind => <button key={kind ?? "all"} type="button" aria-pressed={place.kind === kind}
                     onClick={() => show({ kind, archived: place.archived, text: place.text })}>{kind ? KINDS[kind].short : "All"}</button>)}</div>
             </div>
@@ -119,7 +125,7 @@ export function HistoryPage({ flips, actions }: { flips: boolean; actions: Histo
             <div hidden={alone} className={styles.list} aria-busy={list.state === "loading" || undefined}>
                 {list.state === "loading" && <ul className={styles.rows} aria-label="Loading your recent cards">{[0, 1, 2, 3, 4].map(n => <li key={n} className={styles.waiting} />)}</ul>}
                 {list.state === "error" && <Message title="Your recent cards didn't load" text="Nothing is lost. Try again in a moment."><button type="button" onClick={() => { setList({ state: "loading" }); setAttempt(n => n + 1); }}>Try again</button></Message>}
-                {list.state === "ready" && !entries.length && (place.text ? <Message title={`Nothing matches “${place.text}”`} text="Try the card's name or its set."><button type="button" onClick={() => { setText(""); field.current?.focus(); }}>Clear search</button></Message>
+                {list.state === "ready" && !entries.length && (place.text ? <Message title={`Nothing matches “${place.text}”`} text="Try the card's name or its set."><button type="button" onClick={() => { setText(""); search.current?.querySelector("textarea")?.focus(); }}>Clear search</button></Message>
                     : <Message title={place.archived ? "Nothing archived" : place.kind ? `Nothing under ${KINDS[place.kind].short} yet` : "Nothing here yet"} text={place.archived ? "Cards you archive wait here." : place.kind === "grade" ? "Cards you grade show up here." : "What you look up shows up here."} />)}
                 {[...days].map(([day, rows]) => <section key={day}><h3 className={styles.day} data-put-day>{day}</h3>
                     <ul className={styles.rows}>{rows.map(entry => <SwipeRow key={entry.id} item={entry} away={away}><EntryRow entry={entry} current={wide && open?.id === entry.id} archived={!place.archived && away.stateOf(entry) === "archived"} onOpen={() => openEntry(entry)} /></SwipeRow>)}</ul></section>)}

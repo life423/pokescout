@@ -1,17 +1,21 @@
 import { Router, type NextFunction, type Request, type Response } from "express";
 import type { CardSearchRequest } from "../../shared/card-search.ts";
 import { cardLine, displayName, type SavedGrade } from "../../shared/collection/saved-grade.ts";
-import { HISTORY_KINDS, type HistoryEntry, type HistoryKind, type HistoryPage, type HistoryPicture, type PutAway } from "../../shared/history.ts";
+import { HISTORY_KINDS, type HistoryEntry, type HistoryKind, type HistoryCards, type HistoryPage, type HistoryPicture, type PutAway } from "../../shared/history.ts";
+import { fitsSaved, readSaved, savedEntry } from "../../shared/saved-words.ts";
 import { savedGrades } from "../grading/saved-grades.ts";
 import { putAway, type PutAwayStore } from "./put-away.ts";
-import { matches, PAGE, pastSearches, type PastSearches } from "./store.ts";
+import { PAGE, pastSearches, type PastSearches } from "./store.ts";
 
 // GET    /api/history?kind&q&before   the signed-in person's past searches and grades, newest first. A search (q) finds archived ones too;
 //                                     archived=1 lists only those
+// GET    /api/history/cards           what the search box can finish and offer: every one's card, set and condition
 // GET    /api/history/:id             one Find, Check value or Flip result as it was (grades open from /api/my-grades)
 // GET    /api/history/:id/picture     where to find the catalog picture of the card a Find search was for
 // PATCH  /api/history { ids, put }    puts searches and grades in the archive ("archived"), deletes them ("deleted"), or puts them back (null)
 
+/** More than anyone has, so a search looks through everything. */
+const ALL = 20_000;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const gradeEntry = (grade: SavedGrade): HistoryEntry => ({ id: grade.id, kind: "grade", at: grade.gradedAt, name: displayName(grade), detail: cardLine(grade),
     imageUrl: grade.thumbnailUrl, result: { kind: "grade", psa: grade.psa, cgc: grade.cgc } });
@@ -26,19 +30,37 @@ export function historyRoutes({ searches = pastSearches(), grades = savedGrades(
         if (!res.locals.account?.id) { res.status(401).json({ error: "Sign in to see your history." }); return; }
         next();
     });
+    /** Newest first. */
+    const everything = async (owner: string, hidden: ReadonlySet<string>) => {
+        const [past, graded] = await Promise.all([searches.list(owner, { limit: ALL, skip: [...hidden] }), grades.list(owner)]);
+        return [...past, ...graded.map(gradeEntry).filter(entry => !hidden.has(entry.id))].sort((a, b) => b.at.localeCompare(a.at));
+    };
     router.get("/", async (req, res) => {
         const owner: string = res.locals.account.id;
-        const kind = HISTORY_KINDS.find(value => value === req.query.kind), text = typeof req.query.q === "string" ? req.query.q.slice(0, 100) : undefined;
+        const kind = HISTORY_KINDS.find(value => value === req.query.kind), text = typeof req.query.q === "string" ? req.query.q.slice(0, 240).trim() : "";
         const before = typeof req.query.before === "string" && Number.isFinite(Date.parse(req.query.before)) ? new Date(req.query.before).toISOString() : undefined;
         const put = await marks.of(owner), are = (state: PutAway) => [...put].flatMap(([id, is]) => is === state ? [id] : []);
         const archive = req.query.archived === "1", archived = are("archived"), hidden = new Set([...are("deleted"), ...archive || text ? [] : archived]), chosen = archive ? new Set(archived) : null;
-        // One extra says whether there are older ones.
-        const [past, graded] = await Promise.all([
-            kind === "grade" ? [] : searches.list(owner, { kind: kind as Exclude<HistoryKind, "grade"> | undefined, text, before, limit: PAGE + 1, skip: [...hidden], ...(archive && { only: archived }) }),
-            kind && kind !== "grade" ? [] : grades.list(owner)]);
-        const all = [...past, ...graded.map(gradeEntry).filter(entry => !hidden.has(entry.id) && (!chosen || chosen.has(entry.id)) && (!before || entry.at < before) && matches(entry, text))].sort((a, b) => b.at.localeCompare(a.at));
+        const asked = (entry: HistoryEntry) => (!kind || entry.kind === kind) && (!chosen || chosen.has(entry.id)) && (!before || entry.at < before);
+        let all: HistoryEntry[];
+        if (text) {
+            // Read the way the box reads it, against the same cards, so its lit words are what is searched.
+            const found = await everything(owner, hidden), cards = found.map(savedEntry), reading = readSaved(text, cards);
+            all = found.filter((entry, index) => asked(entry) && fitsSaved(cards[index]!, reading));
+        } else {
+            // One extra says whether there are older ones.
+            const [past, graded] = await Promise.all([
+                kind === "grade" ? [] : searches.list(owner, { kind: kind as Exclude<HistoryKind, "grade"> | undefined, before, limit: PAGE + 1, skip: [...hidden], ...(archive && { only: archived }) }),
+                kind && kind !== "grade" ? [] : grades.list(owner)]);
+            all = [...past, ...graded.map(gradeEntry).filter(entry => !hidden.has(entry.id) && asked(entry))].sort((a, b) => b.at.localeCompare(a.at));
+        }
         const entries = all.slice(0, PAGE);
         res.json({ entries: entries.map(entry => ({ ...pictured(entry), ...(put.get(entry.id) === "archived" && { archived: true as const }) })), archived: archived.length, next: all.length > PAGE ? entries.at(-1)!.at : null } satisfies HistoryPage);
+    });
+    router.get("/cards", async (_req, res) => {
+        const owner: string = res.locals.account.id, put = await marks.of(owner);
+        const found = await everything(owner, new Set([...put].flatMap(([id, is]) => is === "deleted" ? [id] : [])));
+        res.json({ cards: found.map(entry => ({ ...savedEntry(pictured(entry)), kind: entry.kind, ...(put.get(entry.id) === "archived" && { archived: true as const }) })) } satisfies HistoryCards);
     });
     /** Null for one that isn't theirs or that they deleted. */
     async function saved(owner: string, id: string) {

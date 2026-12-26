@@ -65,10 +65,10 @@ export function PhoneDock({ tabs, tab, onTab, items, onSignOut }: {
         if (event.key === "Tab" && document.activeElement === (event.shiftKey ? all[0] : all.at(-1))) step(all, event.shiftKey ? -1 : 1);
         if ((event.key === "ArrowDown" || event.key === "ArrowUp") && menu.current!.contains(document.activeElement)) step([...menu.current!.querySelectorAll<HTMLElement>("button")], event.key === "ArrowDown" ? 1 : -1);
     };
-    const row = (item: MenuItem, look = "") => <button type="button" className={`${styles.row} ${look}`} aria-current={item.current ? "page" : undefined}
+    const row = (item: MenuItem) => <button type="button" className={styles.row} aria-current={item.current ? "page" : undefined}
         /* The row goes away with the menu, so the focus moves to the button first: closing Settings returns it there. */
         onClick={() => { button.current?.focus({ preventScroll: true }); close(); item.onSelect(); }}>
-        {item.label}<span className={styles.tile}><svg viewBox="0 0 24 24" aria-hidden="true">{ICONS[item.label]}</svg></span>
+        <svg viewBox="0 0 24 24" aria-hidden="true">{ICONS[item.label]}</svg>{item.label}
     </button>;
 
     return <>
@@ -78,7 +78,7 @@ export function PhoneDock({ tabs, tab, onTab, items, onSignOut }: {
             <nav ref={menu} id={menuId} className={styles.menu} aria-label="Menu" inert={!open} aria-hidden={!open}>
                 <ul className={styles.rows}>
                     {items.map(item => <li key={item.label}>{row(item)}</li>)}
-                    {onSignOut && <li className={styles.apart}>{row({ label: "Sign out", onSelect: onSignOut }, styles.signOut)}</li>}
+                    {onSignOut && <li className={styles.apart}>{row({ label: "Sign out", onSelect: onSignOut })}</li>}
                 </ul>
             </nav>
             <div ref={bar} className={styles.bar} style={{ gridTemplateColumns: `${tabs.length}fr${onSignOut ? " 1fr" : ""}` }}>

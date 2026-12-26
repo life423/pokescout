@@ -6,11 +6,6 @@
 .hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 .tools { display: grid; gap: var(--space-3); margin-top: var(--space-4); }
-.search { position: relative; display: block; }
-.search svg { position: absolute; left: 16px; top: 50%; width: 18px; height: 18px; translate: 0 -50%; fill: none; stroke: var(--text-muted); stroke-width: 1.8; stroke-linecap: round; pointer-events: none; }
-.search input { width: 100%; min-height: 48px; padding: 0 var(--space-4) 0 46px; border: 1px solid var(--border-control); border-radius: 12px; background: var(--surface-panel); color: var(--text); }
-.search input::placeholder { color: var(--text-muted); opacity: 1; }
-.search input:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .chips { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .chips button { flex: 1; min-height: var(--tap); padding: 0 var(--space-2); border: 1px solid var(--border-control); border-radius: var(--radius-pill); background: var(--surface-panel); color: var(--text); font-size: var(--text-sm); font-weight: 650; cursor: pointer; }
 .chips button[aria-pressed="true"] { border-color: var(--chosen); background: var(--chosen-fill); color: var(--chosen); }
@@ -112,7 +107,8 @@
 }
 @media (min-width: 60rem) {
     .intro h2 { font-size: var(--text-hero); }
-    .tools { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+    .tools { grid-template-columns: minmax(0, 1fr) auto; align-items: start; }
+    .chips { padding-top: 4px; }
 }
 @media (min-width: 80rem) {
     .split { display: grid; grid-template-columns: minmax(0, 41fr) minmax(0, 57fr); gap: var(--space-6); align-items: start; }
