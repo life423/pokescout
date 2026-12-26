@@ -89,20 +89,30 @@ export function agreesWithSeller(label: string | null | undefined, condition: st
 }
 
 type Graded = { condition: ConditionClass | null; grade: number | null; cgcGrade?: number | null; summary: string };
-/** A mixed title counts as the better of its words: "HP/DMG" as heavily played, "MP/HP" as moderately played. Any better word sets no limit. */
-const BETTER_CLAIM = /\b(?:near[ -]?mint|nm|mint|excellent|lightly[ -]played|lp)\b/i, MODERATE_CLAIM = /\b(?:moderately[ -]played|mp)\b/i;
+/** A mixed title counts as the better of its words: "HP/DMG" as heavily played, "LP/MP" as lightly played. A near mint word sets no limit. */
+const CLEAN_CLAIM = /\b(?:near[ -]?mint|nm|mint)\b/i, LIGHT_CLAIM = /\b(?:light(?:ly)?[ -]play(?:ed)?|lp)\b/i, MODERATE_CLAIM = /\b(?:moderate(?:ly)?[ -]play(?:ed)?|mp)\b/i;
+/** "MP or better" leaves the copy room to be better than it says, and so does "Excellent" on its own. */
+const OPEN_CLAIM = /\bexcellent\b|\b(?:played|play|lp|mp)\+?\s*(?:or|and|&)\s*(?:better|up|above)\b/i;
 /** The highest PSA and CGC grades the photo rules allow a copy in each condition. */
-const CEILING_GRADES = { "moderately-played": [5, 5.5], "heavily-played": [4, 4.5], damaged: [3, 3] } as const;
+const CEILING_GRADES = { "lightly-played": [6, 6.5], "moderately-played": [5, 5.5], "heavily-played": [4, 4.5], damaged: [3, 3] } as const;
 type SellerCeiling = keyof typeof CEILING_GRADES;
-const WORST_FIRST: (ConditionClass | null)[] = ["damaged", "heavily-played", "moderately-played"];
+const WORST_FIRST: (ConditionClass | null)[] = ["damaged", "heavily-played", "moderately-played", "lightly-played"];
 const NO_CLAIM = /\b(?:not|no|non|isn'?t|never)\s+(?:quite\s+)?(?:near[ -]?mint|nm|mint|lp|mp)\b/gi;
-/** The best class left open by a seller who says "Heavily played" or "Damaged", in the condition field or the title. */
+/** The best class one text leaves open. */
+function claimedCeiling(text: string): SellerCeiling | null {
+    const claim = text.replace(NO_CLAIM, "");
+    if (CLEAN_CLAIM.test(claim) || OPEN_CLAIM.test(claim.replace(/\(excellent\)/i, ""))) return null;
+    return LIGHT_CLAIM.test(claim) ? "lightly-played" : MODERATE_CLAIM.test(claim) ? "moderately-played"
+        : heavyPlayWord(text) ? "heavily-played" : listedAsDamaged(text) ? "damaged" : null;
+}
+const SAYS: Record<SellerCeiling, (text: string) => boolean> = { "lightly-played": text => LIGHT_CLAIM.test(text), "moderately-played": text => MODERATE_CLAIM.test(text),
+    "heavily-played": text => heavyPlayWord(text) !== undefined, damaged: text => listedAsDamaged(text) };
+/** The best class left open by a seller who calls the copy played or damaged, in the title or the condition field: the lower of the two,
+ * so a kinder word in one never takes back the other. A title that names the field's word as part of a range ("MP-HP") says it better. Koga's Beedrill 9/132, December 26: a $22 copy titled "LP" was graded 7
+ * from two photos and led over a clean $35 one shown in ten. */
 export function sellerCeiling(title: string, label?: string | null): SellerCeiling | null {
-    const field = label ?? "", texts = [field, title].filter(text => heavyPlayWord(text) || listedAsDamaged(text));
-    const claims = texts.map(text => text.replace(NO_CLAIM, ""));
-    if (!texts.length || claims.some(text => BETTER_CLAIM.test(text))) return null;
-    if (claims.some(text => MODERATE_CLAIM.test(text))) return "moderately-played";
-    return texts.some(text => heavyPlayWord(text)) ? "heavily-played" : "damaged";
+    const field = claimedCeiling(label ?? ""), claims = [claimedCeiling(title), field && SAYS[field](title) ? null : field];
+    return WORST_FIRST.find((ceiling): ceiling is SellerCeiling => ceiling !== null && claims.includes(ceiling as SellerCeiling)) ?? null;
 }
 
 const CLASS_NAME = "near[ -]?mint|mint|(?:lightly|moderately|heavily)[ -]played|damaged|NM|LP|MP";
@@ -136,9 +146,9 @@ export function agreeingNotes<T extends Graded & { findings: { detail: string }[
 /** Said of a copy whose seller names a crease that our photo grade didn't find, so the buyer isn't surprised by it. */
 export const SELLER_CREASE = "Seller mentions a crease.";
 
-/** A copy its seller calls Heavily played or Damaged is never shown as better than that. No seller's word raises a grade. */
+/** A copy its seller calls played or damaged is never shown as better than that. No seller's word raises a grade. */
 export function withinSellerCeiling<T extends Graded>(assessment: T, title: string, label?: string | null): T {
-    const ceiling = assessment.condition && assessment.grade !== null ? sellerCeiling(title, label) : null;
+    const ceiling = assessment.condition && assessment.grade ? sellerCeiling(title, label) : null;
     if (!ceiling) return assessment;
     const [psa, cgc] = CEILING_GRADES[ceiling], shown = WORST_FIRST.indexOf(assessment.condition);
     const lower = shown >= 0 && shown < WORST_FIRST.indexOf(ceiling) ? assessment.condition : ceiling;

@@ -38,6 +38,8 @@ export interface Prospect {
     ruledOut?: boolean;
     /** Nothing but its photos could make it fit a search for one condition. */
     longShot: boolean;
+    /** Its seller calls it lightly played, so it is shown as that at best however clean its photos are. */
+    held?: boolean;
     /** Its title promises nothing, but its full check found it lightly played or better. Counting a first grade of 5 too cost
      * five cents more a search in replays, for no better best deals. */
     promising?: boolean;
@@ -64,7 +66,7 @@ export function prospect(listing: Pick<SearchListing, "title" | "condition" | "i
         return { cents, best: 3, claimed, lastResort, longShot: !claimed, rivals: PICKS_WANTED };
     }
     const ceiling = sellerCeiling(title, condition);
-    if (ceiling) return { cents, best: ceiling === "damaged" ? 0 : 1, claimed: false, lastResort: lastResort || ceiling === "damaged", longShot: false, rivals: 1 };
+    if (ceiling && ceiling !== "lightly-played") return { cents, best: ceiling === "damaged" ? 0 : 1, claimed: false, lastResort: lastResort || ceiling === "damaged", longShot: false, rivals: 1 };
     const claimed = sellerSaysWithin(title, condition, { condition: "near-mint" });
     // A first grade that counted the printed e-Reader logo as damage says nothing, so the copy waits for the stronger one like any other.
     const assessment = review?.conditionAssessment;
@@ -75,12 +77,13 @@ export function prospect(listing: Pick<SearchListing, "title" | "condition" | "i
         const worn = first <= WORN_GRADE;
         return { cents, best: worn ? 0 : 1, claimed, lastResort: lastResort || worn, longShot: false, rivals: 1 };
     }
-    return { cents, best: claimed || (first ?? 0) >= 7 ? 3 : 2, claimed, lastResort, longShot: false, promising: !claimed && gradeLevel(first ?? 0) >= 2, rivals: 1 };
+    return { cents, best: !ceiling && (claimed || (first ?? 0) >= 7) ? 3 : 2, claimed, lastResort, longShot: false, held: Boolean(ceiling), promising: !claimed && gradeLevel(first ?? 0) >= 2, rivals: 1 };
 }
 
 /** Whether a graded copy counts toward the dry streak: true for a miss, false for a find, null when its title already said what to expect. */
 export function missed(copy: Prospect, graded: Rival): boolean | null {
-    return copy.claimed || copy.lastResort || copy.best < 2 ? null : (graded.level ?? -1) < copy.best;
+    // One held to its seller's "lightly played" may be cleaner than it is shown, so it says nothing about the copies still to come.
+    return copy.claimed || copy.lastResort || copy.best < 2 || copy.held && graded.level === copy.best ? null : (graded.level ?? -1) < copy.best;
 }
 
 /** A strongly graded copy as the others have to beat it. */

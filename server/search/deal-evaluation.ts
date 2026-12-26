@@ -196,6 +196,15 @@ const cgcGradeOf = (candidate: Candidate): number | null => {
     return typeof grade === "number" && grade >= 1 && grade <= 10 && Number.isInteger(grade * 2) ? grade : null;
 };
 const gradeOf = (candidate: Candidate) => candidate.review.conditionAssessment!.grade!;
+/** What the photos earned, before the seller's word lowered it. */
+const inPhotos = (candidate: Candidate) => candidate.review.photoAssessment ?? candidate.review.conditionAssessment!;
+const looksAsGood = (row: Candidate, other: Candidate) => conditionOrder[inPhotos(row).condition!] >= conditionOrder[inPhotos(other).condition!];
+/** Two copies level on their sellers' words aren't level when the photos show this one more worn. Then its lower price or clearer
+ * view alone doesn't put it first. Moltres 12/62, December 26: a bent corner at $29.51 replaced a sound copy at $35.99, both held to 5. */
+function moreWornInPhotos(row: Candidate, other: Candidate): boolean {
+    const mine = inPhotos(row), theirs = inPhotos(other);
+    return gradeOf(row) === gradeOf(other) && (mine.grade! < theirs.grade! || (mine.cgcGrade ?? 0) < (theirs.cgcGrade ?? 0) || !looksAsGood(row, other));
+}
 // A limited view is not damage. Keep the offer in the comparison, but
 // don't let price or a grade shortcut override better back-edge evidence.
 function losesBackVisibility(challenger: Candidate, baseline: Candidate) {
@@ -211,7 +220,7 @@ function strongerOffers(candidate: Candidate, candidates: Candidate[], criteria:
     for (const other of candidates) {
         const acceptablePrice = priceRule === "upgrade" ? withinUpgradePremium(other, candidate) :
             priceRule === "same" ? centsOf(other) === centsOf(candidate) : centsOf(other) < centsOf(candidate);
-        if (!acceptablePrice || gradeOf(other) < gradeOf(candidate) || losesBackVisibility(other, candidate)) continue;
+        if (!acceptablePrice || gradeOf(other) < gradeOf(candidate) || moreWornInPhotos(other, candidate) || losesBackVisibility(other, candidate)) continue;
         if (criteria.finish === "holo" && candidate.review.conditionAssessment!.coverage.surface && !other.review.conditionAssessment!.coverage.surface) continue;
         const otherEdition = photographedEdition(other.review);
         const otherPrinting = otherEdition && marketPrinting({ ...criteria, edition: otherEdition }, other.review), otherFeedback = other.details.seller?.feedbackPercentage;
@@ -307,7 +316,7 @@ function valueChallenger(leader: Candidate, pool: Candidate[], criteria: Require
         if (row === leader || losesBackVisibility(row, leader) || photographedEdition(row.review) !== edition ||
             (row.details.seller?.feedbackPercentage ?? 0) < MIN_SELLER_FEEDBACK ||
             (a.confidence === "high" && b.confidence !== "high") ||
-            gradeOf(row) < gradeOf(leader) - 1 || otherCgc === null || otherCgc < cgc - 1 ||
+            gradeOf(row) < gradeOf(leader) - 1 || inPhotos(row).grade! < inPhotos(leader).grade! - 1 || otherCgc === null || otherCgc < cgc - 1 ||
             b.findings.some(f => f.severity === "major")) return false;
         const surface = visibleWear(row, "surface");
         if (!Number.isFinite(surface)) return false;
@@ -315,7 +324,7 @@ function valueChallenger(leader: Candidate, pool: Candidate[], criteria: Require
         if (criteria.finish === "holo" && !a.coverage.surface) {
             const overpriced = a.condition === "lightly-played" && b.condition === "moderately-played" &&
                 !withinUpgradePremium(leader, row) && surface === 0;
-            return (a.condition === b.condition || overpriced) && centsOf(row) * 100 <= centsOf(leader) * 105;
+            return (a.condition === b.condition && looksAsGood(row, leader) && !moreWornInPhotos(row, leader) || overpriced) && centsOf(row) * 100 <= centsOf(leader) * 105;
         }
         const perimeter = ["corners", "edges"];
         if (!perimeter.every(area => Number.isFinite(visibleWear(row, area)))) return false;
@@ -601,6 +610,7 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                 const offers = pool.flatMap(row => rawOffer(row.review, row.details.seller?.username) ?? []);
                 return rankRaw(offers, deps.rawBands ?? [], pool.length, deps.rawReferences).map(item => rows.get(item.id)!);
             };
+            let aiOrder: string[] = [];
             const choose = async (pool: Candidate[]) => {
                 if (deterministic) {
                     const picks: DealRecommendation[] = ranked(pool).slice(0, 5).map((row, i) => ({
@@ -648,6 +658,8 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                     prompt: JSON.stringify({ criteria, currency: "USD", priceBasis: "current item plus quoted destination shipping before tax",
                         candidates: offers }) }, signal);
                 signal?.throwIfAborted();
+                const chosen = (output as { picks?: { listingId?: unknown }[] } | null)?.picks;
+                aiOrder = Array.isArray(chosen) ? chosen.map(pick => String(pick?.listingId)) : [];
                 return recommendations(output, pool, criteria);
             };
             // Second opinion: the stronger model re-grades the copies closest to the best value
@@ -997,8 +1009,8 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                 });
             }
             result.omittedAlternativeCount = selected.omittedAlternatives + redundant.size;
-            // What each compared copy cost and was graded, so a cheaper copy that wasn't picked can be explained later.
-            if (criteria.grader === "raw") console.info("final-comparison", JSON.stringify({ searchId, copies: pool.map(row => ({ id: row.details.id, total: row.review.refreshedTerms!.total,
+            // What each compared copy cost and was graded, and the order the comparing AI gave, so a cheaper copy that wasn't picked can be explained later.
+            if (criteria.grader === "raw") console.info("final-comparison", JSON.stringify({ searchId, aiOrder, copies: pool.map(row => ({ id: row.details.id, total: row.review.refreshedTerms!.total,
                 psa: gradeOf(row), cgc: cgcGradeOf(row), ...(row.review.backBorderRisk && { backEdge: "hard to see" }),
                 pick: result.recommendations.findIndex(pick => pick.listingId === row.details.id) + 1 || undefined })) }));
             result.status = result.recommendations.length ? "complete" : "insufficient-evidence";

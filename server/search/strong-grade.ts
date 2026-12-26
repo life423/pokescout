@@ -77,7 +77,7 @@ export function sellerRulesOut(title: string, label: string | null | undefined, 
     if (sellerNamesDamage([title])) return true;
     // The photos show the crease and it counts as damage, or they don't and the copy is only kept at a grade of 4 or less.
     if (sellerDisclosesCardCrease([title]) && ["mint", "near-mint", "mint-or-near-mint"].includes(criteria.condition ?? "any")) return true;
-    const ceiling = sellerCeiling(title, label), worse = ["moderately-played", "heavily-played", "damaged"];
+    const ceiling = sellerCeiling(title, label), worse = ["lightly-played", "moderately-played", "heavily-played", "damaged"];
     return ceiling !== null && !worse.slice(worse.indexOf(ceiling)).some(condition => matchesRawCondition(criteria.condition, { condition, grade: 4 }));
 }
 

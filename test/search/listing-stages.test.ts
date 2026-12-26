@@ -995,11 +995,11 @@ test("seller wear labels and missing shipping never prevent photographic assessm
         const result = await reviewer({ ...input, mode: "deep", criteria: { ...criteria, condition: "near-mint" } });
         assert.equal(result.preflightExcluded, undefined);
         assert.equal(result.conditionStatus, "complete"); assert.equal(result.analysisOutcome, "assessed");
-        assert.equal(result.conditionAssessment?.condition, "near-mint"); assert.equal(result.conditionAssessment?.confidence, "low");
-        assert.equal(result.conditionAssessment?.grade, 8); assert.equal(result.conditionAssessment?.cgcGrade, 8.5);
+        assert.equal(result.conditionAssessment?.condition, "moderately-played"); assert.equal(result.conditionAssessment?.confidence, "low");
+        assert.deepEqual([result.photoAssessment?.condition, result.photoAssessment?.grade, result.photoAssessment?.cgcGrade], ["near-mint", 8, 8.5], "the photo grade is kept beside the seller's word");
         assert.equal(result.refreshedTerms?.total, shipping === null ? null : 29);
         assert.equal(result.listingSnapshot?.condition, "Moderately played");
-        assert.equal(result.eligibleForComparison, shipping !== null);
+        assert.equal(result.eligibleForComparison, false, "so it doesn't fit a search for near mint");
     }
 });
 

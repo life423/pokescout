@@ -1684,7 +1684,7 @@ test("a listing with several copies for sale can't lead on the grade of the one 
         const result = await f.evaluate(request(rows.map(row => row.id)));
         const held = result.verifiedReviews!.findLast(row => row.listingId === id(1))!;
         assert.deepEqual([held.conditionAssessment!.grade, held.conditionAssessment!.condition], [grade, condition]);
-        assert.match(held.conditionAssessment!.summary, /The seller has several of these/);
+        assert.match(held.conditionAssessment!.summary, title ? /The seller calls it lightly played/ : /The seller has several of these/);
         assert.equal(result.recommendations[0]!.listingId, id(2), `${condition}, all photos ${looks}`);
         assert.equal(result.evidence.find(row => row.listingId === id(1))!.key, dealEvidenceKey(held), "the page accepts the lower grade");
         assert.equal(new Set(live).size, live.length, "no copy is read twice");
@@ -1824,8 +1824,32 @@ function labelledPicks(labels: string[], order: number[], deterministic = false,
     return { ...f, checked, run: () => f.evaluate(request(order.map(id))) };
 }
 
+test("a copy its seller calls LP no longer pulls ahead of a clean one the comparison put first, and the log keeps that order", async t => {
+    // Koga's Beedrill 9/132, December 26: $22 titled "LP" with two photos, graded 7, led over a $35 near mint copy graded 8.
+    const info = t.mock.method(console, "info", () => {});
+    for (const [title, first] of [["", 1], [" LP", 2]] as const) {
+        const rows = [{ ...listing(1, 22), title: listing(1, 22).title + title }, { ...listing(2, 35), title: `${listing(2, 35).title} - NM` }];
+        const f = fixture(rows, [7, 8], { select: async () => ({ picks: [pick(id(2), "quality-for-price", null, null), pick(id(1), "quality-for-price", null, null)] }) });
+        for (const [key, value] of f.reviews) f.reviews.set(key, { ...value, strongGrade: true });
+        const result = await f.evaluate(request(rows.map(row => row.id)));
+        assert.equal(result.recommendations[0]!.listingId, id(first), title);
+        assert.deepEqual(JSON.parse(String(info.mock.calls.findLast(call => call.arguments[0] === "final-comparison")!.arguments[1])).aiOrder, [id(2), id(1)]);
+    }
+});
+
+test("two copies level on their sellers' words: a lower price alone doesn't put the more worn one first", async () => {
+    // Moltres 12/62, December 26: a bent corner at $29.51 replaced a sound copy at $35.99, both called moderately played.
+    for (const [grades, first] of [[[6, 5], 1], [[6, 6], 2]] as const) {
+        const rows = [36, 30].map((price, i) => ({ ...listing(i + 1, price), title: `${listing(i + 1, price).title} MP` }));
+        const f = fixture(rows, [...grades], { select: async () => ({ picks: [pick(id(1), "quality-for-price", null, null), pick(id(2), "quality-for-price", null, null)] }) });
+        for (const saved of f.reviews.values()) saved.conditionAssessment!.cgcGrade = saved.conditionAssessment!.grade! + 0.5;
+        const result = await f.evaluate(request(rows.map(row => row.id)));
+        assert.equal(result.recommendations[0]!.listingId, id(first), String(grades));
+    }
+});
+
 test("a seller's better condition words never change the order of the picks", async () => {
-    const mp = "Moderately played (Very good)", lp = "Lightly played (Excellent)";
+    const nm = "Near mint or better", lp = "Lightly played (Excellent)";
     const run = async (labels: string[], prices: number[], deterministic: boolean, title = "") => {
         const f = labelledPicks(labels, labels.map((_, i) => i + 1), deterministic);
         for (const [i, row] of f.rows.entries()) {
@@ -1837,11 +1861,11 @@ test("a seller's better condition words never change the order of the picks", as
         }
         return (await f.run()).recommendations;
     };
-    // An exact tie, and a cheaper copy its seller marks down, with the app grading every copy the same.
+    // An exact tie, and a cheaper copy its seller praises more, with the app grading every copy the same.
     for (const prices of [[1.49, 1.49, 1.49], [1.49, 2.49, 3.49]]) for (const deterministic of [false, true]) {
         const plain = (await run([lp, lp, lp], prices, deterministic)).map(p => p.listingId);
         assert.equal(plain.length, 3);
-        for (const labels of [[mp, lp, lp], [lp, mp, lp], [mp, mp, lp]]) {
+        for (const labels of [[nm, lp, lp], [lp, nm, lp], [nm, nm, lp]]) {
             const picks = await run(labels, prices, deterministic);
             assert.deepEqual(picks.map(p => p.listingId), plain);
             // The label itself still reaches the page, for reference.
