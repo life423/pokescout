@@ -10,7 +10,7 @@ import { withFileLease } from "../lib/file-lease.ts";
 import { DATA_DIR } from "../lib/paths.ts";
 import { trackSharedWork } from "../lib/shared-work.ts";
 import { historyDatabase, ownerKey, putAway } from "./put-away.ts";
-import { restore, type SavedCopy, type SavedSearch } from "./record.ts";
+import { restore, withAsked, type SavedCopy, type SavedSearch } from "./record.ts";
 
 // Each person's past searches: in the app's database, or in one file per person where there is none.
 
@@ -91,7 +91,7 @@ export function pastSearches(directory = DIRECTORY, settings = dbSettings(), con
         /** Newest first. */
         async list(owner: string, { kind, before, limit = PAGE, only, skip = [] }: HistoryQuery = {}): Promise<HistoryEntry[]> {
             if (only && !only.length) return [];
-            if (!settings) return (await local(file(owner))).map(row => row.entry)
+            if (!settings) return (await local(file(owner))).map(row => withAsked(row.entry, row.search))
                 .filter(entry => (!only || only.includes(entry.id)) && !skip.includes(entry.id) && (!kind || entry.kind === kind) && (!before || entry.at < before))
                 .sort((a, b) => b.at.localeCompare(a.at)).slice(0, limit);
             const query = (await request(owner)).input("limit", sql.Int, limit);
@@ -100,8 +100,8 @@ export function pastSearches(directory = DIRECTORY, settings = dbSettings(), con
             if (only) query.input("only", sql.NVarChar(sql.MAX), JSON.stringify(only));
             if (skip.length) query.input("skip", sql.NVarChar(sql.MAX), JSON.stringify(skip));
             const listed = (name: string) => `(SELECT CONVERT(uniqueidentifier,value) FROM OPENJSON(@${name}))`;
-            const rows = await query.query<{ entry_json: string }>(`SELECT TOP (@limit) entry_json FROM dbo.saved_searches WHERE owner_id=@owner${kind ? " AND kind=@kind" : ""}${before ? " AND searched_at<@before" : ""}${only ? ` AND search_id IN ${listed("only")}` : ""}${skip.length ? ` AND search_id NOT IN ${listed("skip")}` : ""} ORDER BY searched_at DESC`);
-            return rows.recordset.map(row => JSON.parse(row.entry_json));
+            const rows = await query.query<{ entry_json: string; asked: Buffer | null }>(`SELECT TOP (@limit) entry_json, CASE WHEN entry_json LIKE '%"result":{"kind":"auctions"%' OR entry_json LIKE '%"result":{"kind":"unfinished"%' THEN result_gz END AS asked FROM dbo.saved_searches WHERE owner_id=@owner${kind ? " AND kind=@kind" : ""}${before ? " AND searched_at<@before" : ""}${only ? ` AND search_id IN ${listed("only")}` : ""}${skip.length ? ` AND search_id NOT IN ${listed("skip")}` : ""} ORDER BY searched_at DESC`);
+            return Promise.all(rows.recordset.map(async row => withAsked(JSON.parse(row.entry_json), row.asked && JSON.parse((await unpack(row.asked)).toString("utf8")))));
         },
         async get(owner: string, id: string): Promise<PastSearchDetails | null> {
             if (!settings) {

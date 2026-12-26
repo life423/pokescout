@@ -13,7 +13,7 @@ import type { ListingDetails } from "../../server/ebay/listings.ts";
 import { sellerKey } from "../../server/db/observations.ts";
 import { cardOf, lines } from "../../server/history/lines.ts";
 import { putAway } from "../../server/history/put-away.ts";
-import type { SavedSearch } from "../../server/history/record.ts";
+import { withAsked, type SavedSearch } from "../../server/history/record.ts";
 import { historyRoutes } from "../../server/history/routes.ts";
 import { pastSearches } from "../../server/history/store.ts";
 import { getProviderContext } from "../../server/lib/provider-context.ts";
@@ -60,13 +60,38 @@ test("a search for any condition shares a line with its card's newest price out 
     assert.deepEqual(ids([value(1, near, 1), find(2, "Fossil · 5/62", 2), find(3, any, 3)]), [[1, 3], [2]]);
 });
 
+const auctions = (n: number, hours: number, asked: Partial<CardSearchRequest> = {}, windowHours: number | null = 12): HistoryEntry => withAsked({ ...find(n, "151 · 232/091", hours, "Mew ex"), result: { kind: "auctions", auctions: 0, windowHours } },
+    { kind: "auctions", criteria: { name: "Mew ex", set: "151", number: "232/091", ...asked }, catalogId: null, windowHours, auctions: 0, complete: true });
+const idsOf = (entries: HistoryEntry[]) => lines(entries).map(line => line.ids?.map(id => Number(id.slice(-4))) ?? [Number(line.id.slice(-4))]);
+
 test("the same auction search run again is one line, showing the newest, and joins nothing else", () => {
-    const auctions = (n: number, detail: string, hours: number, windowHours = 12): HistoryEntry => ({ ...find(n, detail, hours, "Mew ex"), result: { kind: "auctions", auctions: 0, windowHours } }), mew = "151 · 232/091";
-    const joined = lines([value(1, `${mew} · Near Mint`, 1, "Mew ex"), auctions(2, mew, 2), auctions(3, mew, 3), find(4, mew, 4, "Mew ex"), auctions(5, `${mew} · PSA 10`, 5)]);
-    assert.deepEqual(joined.map(line => line.ids?.map(id => Number(id.slice(-4))) ?? [Number(line.id.slice(-4))]), [[1, 4], [2, 3], [5]]);
-    // How many hours ahead it looked is on the line, so a line never stands for a search with another window.
-    const windows = lines([auctions(1, mew, 1), auctions(2, mew, 2), auctions(3, mew, 3, 10)]);
-    assert.deepEqual(windows.map(({ ids, id, result }) => [ids ?? [id], result.kind === "auctions" && result.windowHours]), [[[uuid(1), uuid(2)], 12], [[uuid(3)], 10]]);
+    const mew = "151 · 232/091";
+    assert.deepEqual(idsOf([value(1, `${mew} · Near Mint`, 1, "Mew ex"), auctions(2, 2), auctions(3, 3, { finish: "any", maxPrice: null, name: "MEW ex" }), find(4, mew, 4, "Mew ex")]), [[1, 4], [2, 3]]);
+});
+
+test("an auction search that asked for anything else is a line of its own, and says what", () => {
+    for (const [asked, says] of [[{ maxPrice: 20 }, "Up to $20"], [{ maxPrice: 200 }, "Up to $200"], [{ minPrice: 5.5 }, "From $5.50"], [{ minPrice: 5, maxPrice: 1_200 }, "$5 to $1,200"], [{ finish: "holo" }, "Holo"], [{ year: 2023 }, "2023"]] as const) {
+        const other = auctions(2, 2, asked);
+        assert.deepEqual(idsOf([auctions(1, 1), other, auctions(3, 3, asked)]), [[1], [2, 3]], says);
+        assert.equal(other.limits, says);
+    }
+    assert.deepEqual(idsOf([auctions(1, 1), auctions(2, 2, {}, 10), auctions(3, 3)]), [[1, 3], [2]]);
+    assert.deepEqual(idsOf([auctions(1, 1, { maxPrice: 20 }), auctions(2, 2, { maxPrice: 200 })]), [[1], [2]]);
+    // One whose search can't be read may have asked for anything.
+    const { same: _same, ...unread } = auctions(2, 2);
+    assert.deepEqual(idsOf([auctions(1, 1), unread, { ...unread, id: uuid(3) }]), [[1], [2], [3]]);
+    assert.deepEqual(idsOf([auctions(1, 1, {}, null), auctions(2, 2)]), [[1], [2]]);
+});
+
+test("the list reads what each auction and unfinished search asked for from the saved search, older ones included", async () => {
+    const store = pastSearches(await fs.mkdtemp(path.join(os.tmpdir(), "asked-")), undefined);
+    const criteria = { name: "Mew ex", maxPrice: 20 }, bare = (n: number, result: HistoryEntry["result"]) => ({ ...find(n, "", n), result });
+    await store.save("me", { entry: bare(1, { kind: "auctions", auctions: 1, windowHours: 12 }), search: { kind: "auctions", criteria, catalogId: null, windowHours: 12, auctions: 1, complete: true }, copies: [] });
+    await store.save("me", { entry: bare(2, { kind: "unfinished" }), search: { kind: "unfinished", criteria, reason: "" }, copies: [] });
+    await store.save("me", { entry: find(3, "", 3), search: { kind: "find", criteria, searched: 1, complete: true, copies: [] }, copies: [] });
+    const rows = await store.list("me");
+    assert.deepEqual(rows.map(row => row.limits), ["Up to $20", "Up to $20", undefined]);
+    assert.deepEqual(rows.map(row => row.same !== undefined), [true, false, false]);
 });
 
 const copy = (n: number): PastCopy => ({ itemId: `v1|${n}|0`, title: `Copy ${n}`, url: `https://www.ebay.com/itm/${n}`, imageUrl: null, condition: "near-mint", psa: 8, cgc: 8, slab: null, totalCents: 68_900 });

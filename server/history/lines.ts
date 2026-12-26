@@ -13,8 +13,8 @@ const VERSION = /^(?:1st edition|shadowless|reverse holo|non-holo)$/i, SLAB = /^
 
 /** Which card an entry is about, and the condition or grade asked for, empty when any would do. Lookups that are the same in both are one line. */
 export function cardOf(entry: HistoryEntry): { card: string; state: string } {
-    // The same auction search run again is one line, showing the newest. The line says how many hours ahead it looked, so another window is another line.
-    if (entry.result.kind === "auctions") return { card: JSON.stringify(["auctions", plain(entry.name), plain(entry.detail), entry.result.windowHours]), state: "" };
+    // The same auction search run again is one line, showing the newest. One that asked for anything else is another line.
+    if (entry.result.kind === "auctions") return { card: entry.same ? JSON.stringify(["auctions", entry.same]) : entry.id, state: "" };
     if (entry.result.kind !== "find" && entry.result.kind !== "value") return { card: entry.id, state: "" };
     // The detail is written "set · number · edition · finish · condition", with what isn't known left out.
     const { set } = savedEntry(entry), [, number = "", ...rest] = entry.detail.split(" · "), read = /\s/.test(number) ? null : normalizeCardNumber(number);

@@ -24,6 +24,10 @@ export interface HistoryEntry {
     /** Set, number, and the condition or grade asked for. */
     detail: string;
     imageUrl: string | null;
+    /** What else was asked for that the detail leaves out, such as "Up to $20". Set on searches that aren't part of a card's line, so two of them never look the same. */
+    limits?: string;
+    /** The same for auction searches that asked for exactly the same. Without it one is never joined with another. */
+    same?: string;
     /** Set on an archived one, which the list shows only in the archive or in a search. */
     archived?: true;
     /** The newest lookup of the other kind for the same card in the same condition: a Find search's price check, or the other way round. */
@@ -33,7 +37,7 @@ export interface HistoryEntry {
     result:
         /** `bestCents` is left out of what the app is sent once its listing may no longer be shown (listingsShown). */
         | { kind: "find"; bestCents: number | null; copies: number }
-        | { kind: "auctions"; auctions: number; windowHours: number }
+        | { kind: "auctions"; auctions: number; /** Null when it wasn't saved. */ windowHours: number | null }
         /** A Find search that ended without an answer. */
         | { kind: "unfinished" }
         /** Pokescout's own price leads the page; it needs one condition or grade. */
@@ -65,7 +69,7 @@ export interface PastCopy {
 export type PastSearch =
     | { kind: "find"; criteria: CardSearchRequest; searched: number; complete: boolean; copies: PastCopy[] }
     /** Bids move by the minute, so an auction search keeps what was asked and how many there were, never the auctions. */
-    | { kind: "auctions"; criteria: CardSearchRequest; catalogId: string | null; windowHours: number; auctions: number; complete: boolean }
+    | { kind: "auctions"; criteria: CardSearchRequest; catalogId: string | null; windowHours: number | null; auctions: number; complete: boolean }
     /** `reason` is what the page said. `refused`: its words weren't understood, so they are to be changed before trying again. */
     | { kind: "unfinished"; criteria: CardSearchRequest; reason: string; refused?: true }
     | { kind: "value"; value: Pick<CardValue, "printing" | "target" | "estimate" | "conditions" | "sold" | "pokescout" | "checkedAt"> & Pick<CardPrices, "tcgplayer"> }
