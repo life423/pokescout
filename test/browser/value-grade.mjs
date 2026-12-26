@@ -34,7 +34,8 @@ test("Value keeps price context through loading and retry, defaults to sales and
             const sold = [{ source: "justtcg", periods: [{ days: 7, sales: 1, average: 410, low: 410, high: 410 }, { days: 30, sales: 43, average: 431.2, low: 380, high: 1475 }],
                 conditions: [{ condition: "LP", windows: [{ days: 7, sales: 1, average: 410, low: 410, high: 410 }, { days: 30, sales: 43, average: 431.2, low: 380, high: 1475 }] },
                     { condition: "HP", windows: [{ days: 7, sales: 0, average: null, low: null, high: null }, { days: 30, sales: null, average: null, low: null, high: null }] }] }];
-            return route.fulfill({ contentType: "application/x-ndjson", body: JSON.stringify({ value: { ...answer, sold: [] } }) + "\n" + JSON.stringify({ sold }) + "\n" });
+            return route.fulfill({ contentType: "application/x-ndjson", // The sales in hand come first, then the same card with the older ones read too.
+                body: JSON.stringify({ value: { ...answer, sold: [], sales: answer.sales.slice(0, 1) } }) + "\n" + JSON.stringify({ value: { ...answer, sold: [] } }) + "\n" + JSON.stringify({ sold }) + "\n" });
         }
         if (url.pathname.startsWith("/api/")) return route.fulfill({ json: { days: [] } });
         return route.continue();
