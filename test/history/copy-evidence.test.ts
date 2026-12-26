@@ -52,6 +52,8 @@ test("the page says what the photos show, and leaves out what our check couldn't
         // What a buyer needs to know stays: found wear, a possible crease, and several copies for sale.
         ["Back edge whitening limits both grades.", "Back edge whitening limits both grades."],
         ["A possible crease crosses the lower corner.", "A possible crease crosses the lower corner."],
+        ["A crease is visible despite glare.", "A crease is visible despite glare."],
+        ["No crease is visible, but glare crosses the holo.", "No crease is visible."],
         ["The seller has several of these, so the one you get may not be the one in the photos.", "The seller has several of these, so the one you get may not be the one in the photos."],
     ] as const) assert.equal(settledText(said), shown);
 });

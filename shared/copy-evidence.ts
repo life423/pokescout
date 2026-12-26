@@ -16,9 +16,9 @@ const GLARE = /glare|reflection/i;
 const DOUBT = new RegExp(["\\b(?:uncertain|unclear|inconclusive|ambiguous|possibl[ey]|(?:un)?assessable)\\b", "\\b(?:not?|nor|cannot|can[’']t|without|rather than)\\b[^.;]*\\bconfirm(?:ed)?\\b",
     "\\b(?:may|might|could)\\s+(?:also\\s+)?(?:be|have|affect|reflect|hide)\\b", "\\b(?:hard|difficult|cannot|can[’']t|unable|impossible)\\s+(?:to\\s+)?(?:be\\s+)?(?:fully\\s+)?(?:rule|distinguish|assess|see|confirm|judge|verify|tell|resolve)", "\\b(?:assessments?|inspection|details?|condition|estimates?)\\b[^.;]*\\b(?:is|are|be) (?:partly |somewhat )?limited\\b", "\\b(?:(?:do|does) not|doesn[’']t|don[’']t) (?:establish|confirm)\\b", "\\blimits? the check\\b", "\\b(?:may|might) (?:not be visible|show)\\b",
     "\\blimit(?:s|ed|ing)?\\b[^.;]*\\b(?:assessments?|inspection|details?|detection|visibility|view|certainty|precision|confidence|scrutiny)\\b", "\\b(?:obscur|prevent)\\w*"].join("|"), "i");
-/** A crease or other damage that may be there is still worth knowing before buying. */
+/** A crease or other damage, seen or only suspected, is worth knowing before buying, whatever else its sentence says. */
 const DAMAGE = /\b(?:creas|dent|tear|torn|rip|fold|bend|bent|stain|peel|water|ink|writing)\w*/i, NONE = /\b(?:no|not|without|nor)\b/i;
-const unsettled = (clause: string) => GLARE.test(clause) || DOUBT.test(clause) && !(DAMAGE.test(clause) && !NONE.test(clause));
+const unsettled = (clause: string) => (GLARE.test(clause) || DOUBT.test(clause)) && !(DAMAGE.test(clause) && !NONE.test(clause));
 /** The text without the clauses that only say what couldn't be seen, or "" when nothing else is left. */
 export function settledText(text: string): string {
     const kept = text.split(/(?<=[.!?;])\s+/).flatMap(sentence => {
