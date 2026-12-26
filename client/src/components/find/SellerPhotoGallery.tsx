@@ -25,12 +25,12 @@ function GalleryImage({ url, alt, eager = false, onReady, style }: { url: string
         onLoad={event => { setLoaded(true); onReady?.({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight }); }} onError={() => setFailed(true)} /></>;
 }
 
-/** One photo at its own shape. The first is the one a listing's thumbnail flies to. */
+/** One photo at its own shape, never larger than the seller's file. The first is the one a listing's thumbnail flies to. */
 function PairPhoto({ url, caption, stage, title, position, count, onEnlarge }: { url: string; caption?: string; stage: boolean; title: string; position: number; count: number; onEnlarge: () => void }) {
-    const [ratio, setRatio] = useState(3 / 4);
-    return <figure className={styles.photo} style={{ "--ratio": Math.min(1.5, Math.max(.5, ratio)) } as CSSProperties}>
+    const [size, setSize] = useState<{ width: number; height: number } | null>(null);
+    return <figure className={styles.photo} style={{ "--ratio": Math.min(1.5, Math.max(.5, size ? size.width / size.height : 3 / 4)), maxWidth: size?.width } as CSSProperties}>
         <div className={styles.preview} data-photo-stage={stage || undefined}>
-            <GalleryImage url={url} eager alt={`Seller photo ${position} of ${count}: ${title}`} onReady={size => { if (size.width && size.height) setRatio(size.width / size.height); }} />
+            <GalleryImage url={url} eager alt={`Seller photo ${position} of ${count}: ${title}`} onReady={loaded => { if (loaded.width && loaded.height) setSize(loaded); }} />
             <button type="button" className={styles.enlarge} onClick={onEnlarge} aria-label={`Enlarge seller photo ${position}`} />
         </div>
         {caption && <figcaption>{caption}</figcaption>}
@@ -63,7 +63,7 @@ export function SellerPhotoGallery({ images, title, captions = {}, loading = fal
     const index = Math.max(0, urls.findIndex(photo => selectedUrl !== null && normalizedPhoto(photo) === normalizedPhoto(selectedUrl)));
     const url = urls[index];
     const dimensions = naturalSize?.url === url ? naturalSize : null;
-    const fitScale = dimensions ? Math.min(viewportSize.width / dimensions.width, viewportSize.height / dimensions.height) : 1;
+    const fitScale = dimensions ? Math.min(1, viewportSize.width / dimensions.width, viewportSize.height / dimensions.height) : 1;
     const fitWidth = dimensions ? dimensions.width * fitScale : viewportSize.width;
     const fitHeight = dimensions ? dimensions.height * fitScale : viewportSize.height;
     const choose = (next: number) => { setSelectedUrl(urls[(next + urls.length) % urls.length] ?? null); setZoom(1); };
@@ -129,22 +129,25 @@ export function SellerPhotoGallery({ images, title, captions = {}, loading = fal
         event.currentTarget.scrollTop = origin.top - (event.clientY - origin.y);
     };
     const pointerUp = () => { drag.current = null; setDragging(false); };
+    // The front and the back stand side by side. Every other photo has the room to itself.
+    const labeled = (photo?: string) => photo !== undefined && Boolean(captions[normalizedPhoto(photo)]);
+    const pair = urls.length === 2 || labeled(urls[0]) && labeled(urls[1]), paired = pair && index < 2;
+    const first = paired ? 0 : index, shown = urls.slice(first, first + (paired ? 2 : 1));
     const controls = (modal = false) => <div className={styles.navigation}>
-        <button type="button" disabled={urls.length < 2} onClick={() => choose(index - 1)} aria-label="Previous seller photo">← <span>Previous</span></button>
-        <span className={styles.count} role="status" aria-live={modal ? "polite" : "off"}>{urls.length ? `${index + 1} / ${urls.length}` : "No photos"}</span>
-        <button type="button" disabled={urls.length < 2} onClick={() => choose(index + 1)} aria-label="Next seller photo"><span>Next</span> →</button>
+        <button type="button" disabled={urls.length < 2} onClick={() => choose((modal ? index : first) - 1)} aria-label="Previous seller photo">← <span>Previous</span></button>
+        <span className={styles.count} role="status" aria-live={modal ? "polite" : "off"}>{urls.length ? `${paired && !modal ? "1–2" : index + 1} / ${urls.length}` : "No photos"}</span>
+        <button type="button" disabled={urls.length < 2} onClick={() => choose(modal ? index + 1 : first + shown.length)} aria-label="Next seller photo"><span>Next</span> →</button>
     </div>;
-    // Two photos side by side, the front and the back when a listing has both.
-    const first = Math.max(0, Math.min(index, urls.length - 2));
     return <div className={styles.gallery}>
         <h4 className={styles.heading}>Seller photos</h4>
         {url ? <>
-            <div className={styles.pair}>{urls.slice(first, first + 2).map((photo, offset) => <PairPhoto key={photo} url={photo} caption={captions[normalizedPhoto(photo)]}
-                stage={offset === 0} title={title} position={first + offset + 1} count={urls.length} onEnlarge={() => { choose(first + offset); setOpen(true); }} />)}</div>
+            {/* Above the photos: they differ in height, and Next has to stay under the finger. */}
             {urls.length > 2 && controls()}
+            <div className={styles.pair}>{shown.map((photo, offset) => <PairPhoto key={photo} url={photo} caption={captions[normalizedPhoto(photo)]}
+                stage={offset === 0} title={title} position={first + offset + 1} count={urls.length} onEnlarge={() => { choose(first + offset); setOpen(true); }} />)}</div>
             {views && views.length > 1 && <div className={styles.views} role="group" aria-label="Show photos">{views.map(option => <button key={option.key} type="button"
                 aria-pressed={(view?.key ?? "all") === option.key} onClick={() => onView?.(option.key)}>{option.label}<span>{option.urls.length}</span></button>)}</div>}
-            {urls.length > 2 && <div className={styles.thumbnails} aria-label="Choose a seller photo">{urls.map((photo, position) => <button key={photo} type="button" aria-pressed={photo === url} aria-label={`Show seller photo ${position + 1} of ${urls.length}`} onClick={() => choose(position)}>
+            {urls.length > 2 && <div className={styles.thumbnails} aria-label="Choose a seller photo">{urls.map((photo, position) => <button key={photo} type="button" aria-pressed={shown.includes(photo)} aria-label={`Show seller photo ${position + 1} of ${urls.length}`} onClick={() => choose(position)}>
                 <img src={photo} alt="" loading="lazy" decoding="async" onError={event => { event.currentTarget.style.visibility = "hidden"; }} />
                 <span>{position + 1}</span>
             </button>)}</div>}
