@@ -304,7 +304,7 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
     const slabPrinting = slab && [...(slab.edition !== "unlimited" || !slabCard?.[2] || isTwoEditionSet(slabCard[2]) ? [valueLabel("edition", slab.edition)] : []), valueLabel("finish", slab.finish)].join(" · ");
     // A pick's reason compares it with the other copies, so it waits for the finished search.
     const pickReason = provisional || !whyThisPick ? undefined : slab ? whyThisPick : conditionNote(whyThisPick, assessment?.condition);
-    const told = assessment ? conditionNote(assessment.summary ?? "", assessment.condition) : "";
+    const told = assessment ? conditionNote(conditionSummary(assessment), assessment.condition) : "";
     const eligible = report ? report.eligibleForComparison === true && !conflict : false;
     const resolved = report?.resolvedQuestions ?? [];
     const answered = new Set(resolved.map(item => item.question));
