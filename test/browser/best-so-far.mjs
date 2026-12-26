@@ -69,6 +69,22 @@ test("an ungraded search shows its best copy so far, keeps it when stopped, and 
         const [top, spots] = await Promise.all([card.boundingBox(), page.getByRole("region", { name: "Cards to beat" }).boundingBox()]);
         assert.ok(top.y + top.height <= spots.y, "it comes before the other conditions");
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "the page scrolls sideways");
+        // Scrolled past, a phone keeps one slim line of the search over the copy; it leads back. Larger screens keep the whole panel in place.
+        const slim = page.getByRole("button", { name: "Back to the search's progress" }), stages = page.getByRole("list", { name: "Search progress" });
+        const shot = name => process.env.POKESCOUT_SHOTS && page.screenshot({ path: `${process.env.POKESCOUT_SHOTS}/${name}-${width}.png` });
+        assert.equal(await slim.count(), 0);
+        await shot("top");
+        await card.evaluate(node => window.scrollTo(0, node.getBoundingClientRect().top + scrollY - 90));
+        await page.waitForTimeout(150);
+        await shot("scrolled");
+        if (width < 640) {
+            const box = await slim.boundingBox();
+            assert.ok(box.y >= 0 && box.height >= 44 && box.y + box.height <= 82, `${box.height} px tall`);
+            for (const size of ["200%", ""]) { await page.evaluate(size => { document.documentElement.style.fontSize = size; }, size); assert.ok(await slim.evaluate(node => node.scrollWidth <= node.clientWidth && node.offsetHeight < innerHeight / 5)); }
+            await slim.click();
+            await slim.waitFor({ state: "detached" });
+        } else assert.equal(await slim.count(), 0);
+        assert.ok(await stages.evaluate(node => { const { top, bottom } = node.getBoundingClientRect(); return bottom > 0 && top < innerHeight; }), "the panel is in view");
         if (width === 820) {
             await page.getByRole("button", { name: "Stop checking" }).click();
             await page.getByText("Search stopped.").waitFor();
