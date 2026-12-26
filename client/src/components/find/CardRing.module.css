@@ -1,6 +1,6 @@
 /* Cards to beat on a phone. The stage keeps one height for the whole search, whatever turns inside it.
    Sizes capped by the screen's width keep each line whole at twice the text size. */
-.ring { --card: 138px; --beside: 112px; display: grid; gap: 10px; min-width: 0; }
+.ring { --card: 138px; --beside: 112px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; min-width: 0; }
 .head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 12px; min-height: 28px; }
 .head h4 { margin: 0; white-space: nowrap; font-size: 1.0625rem; font-weight: 700; letter-spacing: -.01em; }
 .head p { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--quiet-action); font-size: var(--text-sm); font-variant-numeric: tabular-nums; text-align: right; }
@@ -44,7 +44,7 @@
 @keyframes turn { from { transform: rotateY(-70deg); } }
 @keyframes sweep { from { opacity: .95; background-position: 0 0, 160% 0; } }
 
-.now { display: grid; justify-items: center; align-content: start; gap: 2px; min-height: 58px; }
+.now { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; align-content: start; gap: 2px; min-height: 58px; }
 .now p { display: flex; align-items: baseline; gap: 8px; margin: 0; white-space: nowrap; }
 .now p:first-child { flex-wrap: wrap; justify-content: center; align-items: center; gap: 2px 8px; }
 .now p + p { min-height: 24px; align-items: center; color: var(--quiet-action); font-size: min(var(--text-sm), 4.4vw); }
@@ -75,5 +75,5 @@
 
 /* The smallest phones: the count goes under the title, and the ring draws in. */
 @media (max-width: 23rem) { .head { flex-direction: column; align-items: flex-start; } .head p { min-height: 26px; text-align: left; } }
-@media (max-width: 22rem) { .ring { --card: 124px; --beside: 84px; } .seat, .flight, .stage > .open { top: 22px; } }
+@media (max-width: 22rem) { .ring { --card: 124px; --beside: 84px; } .seat, .flight, .stage > .open { top: 22px; } .now p + p { font-size: min(var(--text-sm), 3.9vw); } }
 @media (prefers-reduced-motion: reduce) { .seat, .stack, .stack img, .foil, .prices button { transition: none; } .seat[data-won] .stack, .seat[data-won] .foil, .now [data-count] { animation: none; } }
