@@ -1955,6 +1955,33 @@ test("near mint leads a lightly played copy for at most 70% more", async () => {
     assert.equal(await lead([32.41, 10], [8, 5]), id(2));
 });
 
+test("a lightly played copy that takes over from near mint isn't too dear itself", async () => {
+    const search = (prices: number[], grades: number[], extra: object = {}) => {
+        const rows = prices.map((price, i) => listing(i + 1, price)), f = fixture(rows, grades, { select: async () => ({ picks: rows.map(row => pick(row.id)) }), ...extra });
+        return { f, rows, first: async () => (await f.evaluate(request(rows.map(row => row.id)))).recommendations[0]!.listingId };
+    };
+    assert.equal(await search([17.5, 10, 5], [8, 6, 5]).first(), id(3));
+    assert.equal(await search([17.5, 10, 5.45], [8, 6, 5]).first(), id(1), "the played copy doesn't justify a change either");
+    assert.equal(await search([17.5, 10, 5.56], [8, 6, 5]).first(), id(2), "within 1.8 times the played copy");
+    assert.equal(await search([20, 10, 5], [8, 6, 5]).first(), id(2), "more than 1.8 times: as before");
+    // The first leader has sold by its live read, so the next near mint copy is compared the same way.
+    const sold = (row: ReturnType<typeof listing>) => ({ ...row, availability: "OUT_OF_STOCK" as const });
+    for (const [prices, winner] of [[[17.4, 17.5, 10, 5], 4], [[17.4, 17.5, 10, 5.56], 3]] as const) {
+        const rows = prices.map((price, i) => listing(i + 1, price));
+        const f = search([...prices], [9, 8, 6, 5], { finalist: async (listingId: string) => { const row = rows.find(item => item.id === listingId)!; return listingId === id(1) ? sold(row) : row; } });
+        assert.equal(await f.first(), id(winner));
+    }
+});
+
+test("a price that falls during the last check is compared at its new price", async () => {
+    for (const [now, winner] of [[11.05, 1], [11.06, 2]] as const) {
+        const rows = [listing(1, 12), listing(2, 6.5)];
+        const f = fixture(rows, [8, 6], { select: async () => ({ picks: rows.map(row => pick(row.id)) }),
+            finalist: async (listingId: string) => listingId === id(1) ? listing(1, now) : rows[1]! });
+        assert.equal((await f.evaluate(request())).recommendations[0]!.listingId, id(winner), String(now));
+    }
+});
+
 test("among near mint copies a higher grade leads for at most 15% more per grade", async () => {
     const lead = async (prices: number[], grades: number[], strong: number[] = []) => {
         const rows = prices.map((price, i) => listing(i + 1, price)), f = fixture(rows, grades, { select: async () => ({ picks: rows.map(row => pick(row.id)) }) });

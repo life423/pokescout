@@ -280,7 +280,11 @@ function overpricedLeader(first: Candidate, pool: Candidate[], criteria: Require
     const leader = nearMint[0] ?? first;
     // In whole cents, so that a leader at exactly the limit keeps its place.
     const allows = (row: Candidate) => centsOf(row) * leadPremium(level(leader), level(row));
-    const fair = sound.filter(row => level(row) < level(leader) && allows(row) < centsOf(leader) * 100);
+    // Between 1.7 and 1.8 times, a lightly played copy takes over from near mint only if no played one makes it too dear itself.
+    // Without this it led at $10 over a played copy at $5. A bigger gap always lets it: Rayquaza ex, $766 over $420, was right.
+    const tooDear = (row: Candidate) => level(leader) === 3 && level(row) === 2 && centsOf(row) * LEAD_PREMIUM >= centsOf(leader) * 100 &&
+        sound.some(other => level(other) === 1 && centsOf(other) * LEAD_PREMIUM < centsOf(row) * 100);
+    const fair = sound.filter(row => level(row) < level(leader) && allows(row) < centsOf(leader) * 100 && !tooDear(row));
     const clean = fair.filter(row => level(row) >= 2);
     return (clean.length ? clean : fair).sort(byPrice(allows))[0] ?? nearMint[0];
 }
