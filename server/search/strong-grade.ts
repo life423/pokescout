@@ -18,7 +18,7 @@ import { type FoilFinish, foilFinish, isFoilFinish, plainCard, reverseByMark, re
 import { promoNumber } from "../../shared/sets.ts";
 import { observedCrease, recommendable } from "./listing-condition.ts";
 import { loadListingImages } from "./listing-images.ts";
-import { printedNumber } from "./printed-number.ts";
+import { printedMarks } from "./printed-number.ts";
 import { normalizeSavedCondition, readReviewContext, saveReviewContext } from "./review-context.ts";
 
 // The cheap full check settles which card a copy is, but its grade hardly tells a clean copy from a worn one. The Grade
@@ -208,7 +208,7 @@ export async function strongLook(review: ListingReview, searchId: string, signal
     return { photos, status: "graded", numbers, assessment: images && await cornersHidden(images) ? withoutCorners(result.assessment) : result.assessment };
 }
 
-const live = { ...look, number: printedNumber, foil: foilFinish, mark: reverseByMark, plain: plainCard, printing: lookupFinishPrinting, read: readReviewContext, save: saveReviewContext };
+const live = { ...look, marks: printedMarks, foil: foilFinish, mark: reverseByMark, plain: plainCard, printing: lookupFinishPrinting, read: readReviewContext, save: saveReviewContext };
 /** How many photos of the front are enlarged to read its number. */
 const NUMBER_PHOTOS = 3;
 /** How many photos of the front are looked at to see where its foil is. */
@@ -240,10 +240,18 @@ async function numberAgrees(review: ListingReview, wanted: string, numbers: read
     }
     return { agrees: !other, printed: other, enlarged };
 }
+/** The HP a seller's title gives the card. */
+const titleHp = (title: string) => { const said = /\b(\d{2,3})\s*hp\b|\bhp[\s:]*(\d{2,3})\b/i.exec(title.replace(/\d+\s*\/\s*\d+/g, " ")); return said ? Number(said[1] ?? said[2]) : null; };
+/** The set symbol and the copyright line stand beside the number. When the full check could read neither, its number most likely came
+ * from the seller's words: a gold Terapagos ex passed as the 170/142 its title named. */
+function blurredFoot(review: ListingReview) {
+    const values = (feature: string) => review.printingAssessment?.observations.filter(item => item.feature === feature).map(item => item.value) ?? [];
+    return ["expansion-symbol", "copyright-line"].every(feature => values(feature).includes("unreadable") && !values(feature).includes("present"));
+}
 /** The same check of a copy that turned out to be another card. */
-function anotherCard(review: ListingReview, field: "number" | "finish", value: string, note: string): ListingReview {
+function anotherCard(review: ListingReview, field: "number" | "finish", value: string | null, note: string): ListingReview {
     const observations = review.observations.map(item => item.source === "photo" && item.field === field
-        ? { ...item, value, evidence: note, relation: "conflicts" as const } : item);
+        ? { ...item, ...(value && { value }), evidence: note, relation: "conflicts" as const } : item);
     return { ...review, observations, verdict: "conflicting-evidence", identityStatus: "conflicting", identityTriage: "rejected", eligibleForComparison: false, summary: note, warnings: [note], remainingQuestions: [] };
 }
 /** Whether the strong grade came from every photo the copy has, as far as one look can hold them. */
@@ -270,11 +278,18 @@ export function createStrongGrader(overrides: Partial<typeof live> = {}, everyPh
             // An extra photo that only made the grader less sure takes nothing away from the grade it gave before.
             if (before && assessment && assessment.confidence === "low" && (assessment.grade ?? 0) >= (before.grade ?? 0)) return null;
             const wanted = saved.criteria.number ?? saved.review.resolvedCriteria?.number;
+            const otherHp = async (hps: number[], number: string) => {
+                const card = await deps.printing(saved.criteria.name, number, signal).catch(() => { signal.throwIfAborted(); return undefined; });
+                const others = card?.hp ? hps.filter(hp => hp !== card.hp) : [];
+                return others.length * 2 <= hps.length ? null : { read: others[0]!, printed: card!.hp!, sure: others.length > 1 || titleHp(saved.review.listingSnapshot?.title ?? "") === others[0] };
+            };
             if (wanted && normalizeCardNumber(wanted)?.number != null) {
                 const plain = (number: string) => promoNumber(number, saved.criteria.set ?? saved.review.resolvedCriteria?.set ?? "");
+                const hps: number[] = [];
                 let { agrees, printed, enlarged } = await numberAgrees(saved.review, wanted, numbers.map(plain), photos, async url => {
-                    const read = await charged(searchId, listingId, () => deps.number(url, signal));
-                    return read && plain(read);
+                    const { number, hp } = await charged(searchId, listingId, () => deps.marks(url, signal));
+                    if (hp) hps.push(hp);
+                    return number && plain(number);
                 });
                 // One enlarged reading alone, of a number that no card of this name has, is a misreading: Mewtwo ex 101/109, dark on dark, as 006/165.
                 if (!agrees && printed && !numbers.length && enlarged?.length === 1 && normalizeCardNumber(printed)?.total != null) {
@@ -282,9 +297,17 @@ export function createStrongGrader(overrides: Partial<typeof live> = {}, everyPh
                     if (card && !other) { agrees = true; enlarged = []; printed = undefined; }
                 }
                 if (printed || !numbers.length) console.info("strong-grade-number", { searchId, listingId, wanted, numbers, enlarged, printed, agrees });
+                // The number looks right only in an enlarged photo, which can be a guess. Another HP than the card's says it is another card, when
+                // the title or a second photo has it too. A single reading of it leaves the copy unproven.
+                const strange = agrees && !numbers.length && hps.length ? await otherHp(hps, wanted) : null;
+                if (strange) {
+                    console.info("strong-grade-hp", { searchId, listingId, wanted, ...strange });
+                    if (!strange.sure) return ungraded("hp-differs");
+                    return await deps.save(searchId, saved.criteria, anotherCard(saved.review, "number", null, `The card in the photo has ${strange.read} HP, and this card has ${strange.printed}.`));
+                }
                 // The catalog's one finish or set stood in for what the photos or the seller say. That holds only with a number read without the title.
                 const assumed = saved.review.observations.some(item => item.supersededByCatalog) ||
-                    saved.review.resolvedIdentity?.some(item => item.field === "set" && item.source === "catalog" && item.sellerCorrections.length > 0);
+                    saved.review.resolvedIdentity?.some(item => item.field === "set" && item.source === "catalog" && item.sellerCorrections.length > 0) || blurredFoot(saved.review);
                 if (assumed && !numbers.length && !enlarged?.length) return ungraded("number-unread");
                 if (!agrees && printed) return await deps.save(searchId, saved.criteria, anotherCard(saved.review, "number", printed, `The number printed on this card is ${printed}.`));
             }

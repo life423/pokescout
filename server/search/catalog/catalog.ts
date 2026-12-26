@@ -228,8 +228,8 @@ export function createFinishLookup({ resolve = resolveCatalog, now = Date.now, w
             // distinguish an absent flag from an explicit false. Read a complete
             // variant record once without expiring the search or pricing caches.
             const answer = resolve(query, { preferred: null, signal: AbortSignal.any([active, late]),
-                read: (key, hours) => read(key + ":variants:v2", hours),
-                write: (key, value) => write(key + ":variants:v2", value),
+                read: (key, hours) => read(key + ":variants:v3", hours),
+                write: (key, value) => write(key + ":variants:v3", value),
                 ...(paused && { fetch: async () => { throw new ProviderError("The card catalog is paused after an outage."); } }),
             }).then(result => {
                 if (result.status === "unavailable" && !paused && !active.aborted) pausedUntil = now() + FINISH_LOOKUP_PAUSE;
@@ -414,7 +414,7 @@ async function resolveTcgDexCatalog(asked: CatalogQuery, options: Partial<Catalo
                     if (!matchesRequestedNumber(query.number, number) || query.finish && query.finish !== "any" && !finishes.includes(query.finish)) return null;
                     const image = catalogImage(card.image, false), exclusiveFinish = exclusiveFinishOf(card, finishes);
                     return { catalogId: card.id, name: card.name, number, set: set.name, year, finishes,
-                        ...(exclusiveFinish && { exclusiveFinish }),
+                        ...(exclusiveFinish && { exclusiveFinish }), ...(Number.isInteger(card.hp) && card.hp > 0 && { hp: card.hp }),
                         ...(image && { image }), sourceUrl: `${BASE}cards/${encodeURIComponent(card.id)}` } satisfies CatalogCard;
                 }));
                 for (const candidate of group) if (candidate && !candidates.some(card => card.catalogId === candidate.catalogId)) candidates.push(candidate);
