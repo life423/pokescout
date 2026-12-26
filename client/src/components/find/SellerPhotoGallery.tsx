@@ -31,7 +31,7 @@ function PairPhoto({ url, caption, stage, title, position, count, onEnlarge }: {
     return <figure className={styles.photo} style={{ "--ratio": Math.min(1.5, Math.max(.5, size ? size.width / size.height : 3 / 4)), maxWidth: size?.width } as CSSProperties}>
         <div className={styles.preview} data-photo-stage={stage || undefined}>
             <GalleryImage url={url} eager alt={`Seller photo ${position} of ${count}: ${title}`} onReady={loaded => { if (loaded.width && loaded.height) setSize(loaded); }} />
-            <button type="button" className={styles.enlarge} onClick={onEnlarge} aria-label={`Enlarge seller photo ${position}`} />
+            <button type="button" className={styles.enlarge} onClick={onEnlarge} data-enlarge={position - 1} aria-label={`Enlarge seller photo ${position}`} />
         </div>
         {caption && <figcaption>{caption}</figcaption>}
     </figure>;
@@ -57,12 +57,15 @@ export function SellerPhotoGallery({ images, title, captions = {}, loading = fal
     const dialog = useRef<HTMLDialogElement>(null);
     const viewport = useRef<HTMLDivElement>(null);
     const strip = useRef<HTMLDivElement>(null);
+    const gallery = useRef<HTMLDivElement>(null);
     const opener = useRef<HTMLElement | null>(null);
     const handledPhotoRequest = useRef<number | null>(null);
     const drag = useRef<{ x: number; y: number; left: number; top: number; id: number } | null>(null);
     const headingId = useId();
     const index = Math.max(0, urls.findIndex(photo => selectedUrl !== null && normalizedPhoto(photo) === normalizedPhoto(selectedUrl)));
     const url = urls[index];
+    const lastIndex = useRef(index);
+    lastIndex.current = index;
     const dimensions = naturalSize?.url === url ? naturalSize : null;
     const fitScale = dimensions ? Math.min(1, viewportSize.width / dimensions.width, viewportSize.height / dimensions.height) : 1;
     const fitWidth = dimensions ? dimensions.width * fitScale : viewportSize.width;
@@ -90,7 +93,10 @@ export function SellerPhotoGallery({ images, title, captions = {}, loading = fal
         element.showModal();
         const previousOverflow = document.body.style.overflow;
         document.body.style.overflow = "hidden";
-        return () => { element.close(); document.body.style.overflow = previousOverflow; opener.current?.focus({ preventScroll: true }); };
+        return () => { element.close(); document.body.style.overflow = previousOverflow;
+            // Another photo may have taken the place of the one it was opened from.
+            const back = opener.current?.isConnected ? opener.current : gallery.current?.querySelector<HTMLElement>(`[data-enlarge="${lastIndex.current}"]`);
+            back?.focus({ preventScroll: true }); };
     }, [open]);
     useEffect(() => {
         if (!open || !viewport.current) return;
@@ -144,7 +150,7 @@ export function SellerPhotoGallery({ images, title, captions = {}, loading = fal
         <span className={styles.count} role="status" aria-live={modal ? "polite" : "off"}>{urls.length ? `${paired && !modal ? "1–2" : index + 1} / ${urls.length}` : "No photos"}</span>
         <button type="button" disabled={urls.length < 2} onClick={() => choose(modal ? index + 1 : first + shown.length)} aria-label="Next seller photo"><span>Next</span> →</button>
     </div>;
-    return <div className={styles.gallery}>
+    return <div ref={gallery} className={styles.gallery}>
         <h4 className={styles.heading}>Seller photos</h4>
         {url ? <>
             {/* Above the photos: they differ in height, and Next has to stay under the finger. */}

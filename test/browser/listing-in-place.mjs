@@ -71,6 +71,13 @@ test("an open listing shows its photos side by side at every width, and closes b
                 await page.waitForFunction(() => document.querySelector('article[data-expanded="true"] [data-photo-stage] img')?.naturalWidth === 127);
                 await page.waitForFunction(() => document.querySelector('article[data-expanded="true"] [data-photo-stage]').getBoundingClientRect().width <= 127.5);
                 assert.equal((await next.boundingBox()).y, position, `${at}: Next stays under the finger`);
+                // Another photo, chosen while enlarged, keeps the keyboard's place when it closes.
+                await photos.click();
+                await page.keyboard.press("ArrowLeft");
+                await page.keyboard.press("Escape");
+                await page.locator("dialog[open]").waitFor({ state: "detached" });
+                assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "Enlarge seller photo 3", at);
+                await next.click();
                 await next.click();
                 assert.equal(await photos.count(), 2, `${at}: and it comes round to the pair`);
             }

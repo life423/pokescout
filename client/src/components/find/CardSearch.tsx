@@ -930,6 +930,20 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
                 </> : null}
         </div>
     </>;
+    // The deal is called only once the search is over, on the same terms as the listing below it. A graded search shows its
+    // leader here from the first verified copy on, under the pinned progress, so nothing jumps when it finishes.
+    // One that ends early keeps the box, without a crown.
+    const finishedSpots = freshResults && (showingProgressPicks || displayedCompletion && (graded || !pickProvisional)) && recommendations[0] && checkedPhotos.length > 0 && pricedListings.length > 1 &&
+            <div className={styles.finishedSpots} data-spots tabIndex={-1}><CardsToBeat key={endedKey} spots={endedSpots} listings={pricedListings} photos={checkedPhotos} onOpen={openCopy} about={leaderAbout}
+                {...(busy ? { left: stillToCheck, leadingId: earlyBest ? recommendations[0].listing.id : undefined }
+                    : { bestId: pickProvisional ? null : recommendations[0].listing.id, unchecked: neverOpened - notWorthOpening, notWorthOpening })} /></div>;
+    // A search that was cut off or stopped keeps what it had, without calling a deal.
+    const stoppedSpots = showingStoppedSpots &&
+            <div className={styles.finishedSpots} data-spots tabIndex={-1}><CardsToBeat key={endedKey} spots={endedSpots} listings={pricedListings} photos={checkedPhotos} onOpen={openCopy}
+                left={leftToCheck({ ...work, graded, choosing: true })} /></div>;
+    // A copy that isn't in the list below opens here, right under the cards it was picked from.
+    const copyOnPage = !phone && openCard && !openInPlace && <div className={styles.openCopy}>
+            <ListingCard key={openCard.listing.id} {...openCard} openRequest={0} onClose={closeOnPage} /></div>;
     return <section className={styles.root} aria-label="Pokémon card search">
         <div className={styles.introFold} data-folded={folded || undefined} inert={folded}><div className={styles.introInner}><div className={styles.intro}>
             <div>
@@ -1040,13 +1054,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
                 <span className={styles.choiceGo} aria-hidden="true">Select →</span>
             </button>)}</div>
         </section>}
-        {/* The deal is called only once the search is over, on the same terms as the listing below it. A graded search shows its
-            leader here from the first verified copy on, under the pinned progress, so nothing jumps when it finishes.
-            One that ends early keeps the box, without a crown. */}
-        {freshResults && (showingProgressPicks || displayedCompletion && (graded || !pickProvisional)) && recommendations[0] && checkedPhotos.length > 0 && pricedListings.length > 1 &&
-            <div className={styles.finishedSpots} data-spots tabIndex={-1}><CardsToBeat key={endedKey} spots={endedSpots} listings={pricedListings} photos={checkedPhotos} onOpen={openCopy} about={leaderAbout}
-                {...(busy ? { left: stillToCheck, leadingId: earlyBest ? recommendations[0].listing.id : undefined }
-                    : { bestId: pickProvisional ? null : recommendations[0].listing.id, unchecked: neverOpened - notWorthOpening, notWorthOpening })} /></div>}
+        {!pickFirst && finishedSpots}
         {!busy && freshResults && (completion === "partial" && canContinue && (graded || !dealEvaluation?.recommendations.length) || searchStopped) && workflow.current && <button type="button" className={`${styles.textButton} ${styles.nextStep}`} onClick={() => void continueWorkflow()}>Finish checking</button>}
         {searchStopped && <p className={styles.notice} role="status">Search stopped. Completed analysis is retained; continue or start a new search.</p>}
         {limitNote && <p className={styles.limitNote} role="status">{limitNote}</p>}
@@ -1054,13 +1062,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
             {!busy && <button type="button" className={`${styles.textButton} ${styles.nextStep}`}
                 onClick={() => void (canReattach ? continueWorkflow() : resumeId && !result ? resumeSearch() : search())}>{canReattach || resumeId && !result ? resumeLabel() : "Try search again"}</button>}
         </div>}
-        {/* A search that was cut off or stopped keeps what it had, without calling a deal. */}
-        {showingStoppedSpots &&
-            <div className={styles.finishedSpots} data-spots tabIndex={-1}><CardsToBeat key={endedKey} spots={endedSpots} listings={pricedListings} photos={checkedPhotos} onOpen={openCopy}
-                left={leftToCheck({ ...work, graded, choosing: true })} /></div>}
-        {/* A copy that isn't in the list below opens here, right under the cards it was picked from. */}
-        {!phone && openCard && !openInPlace && <div className={styles.openCopy}>
-            <ListingCard key={openCard.listing.id} {...openCard} openRequest={0} onClose={closeOnPage} /></div>}
+        {!pickFirst && <>{stoppedSpots}{copyOnPage}</>}
         {result && !choosingPrinting && !(error && !completion && !recommendations.length) && <section className={styles.results} aria-label="Search results">
             <div className={styles.resultsHeader}><div><h2 ref={resultsHeading} tabIndex={-1}>{busy ? recommendations.length ? graded ? "Verified copies so far" : "Leading" : "Comparing current listings" : !freshResults ? "Previous search results" : ranked?.recommendations.length ? completion === "complete" ? "Your best deals" : graded ? "Verified copies" : "Copies that passed" : remaining.length ? "Listings found" : graded ? "No verified match" : incompleteRaw ? "Search incomplete" : form.condition === "mint" ? "No Mint copy passed the checks" : "No matching listing in this search"}</h2>{!earlyBest && <p>{result.query}</p>}</div><p className={styles.timestamp} hidden={earlyBest}>Checked {time(result.checkedAt)}<br />{result.searched.toLocaleString("en-US")} listings read</p></div>
             {(changed || destinationChanged || !resultCriteria) && <p className={styles.notice} role="status">{destinationChanged ? "Shipping destination changed." : "Your search details have changed."} Search again for updated results.</p>}
@@ -1099,6 +1101,8 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
             {!busy && !incompleteRaw && !recommendations.length && !remaining.length && <div className={styles.noResults}><span className={styles.noResultsIcon}><SearchIcon /></span><p>{graded ? "Try the card name with its set and printed number." : result.priceRange ? "Try widening the price range or changing the condition to see more listings." : "Check the selected printing and condition, or search a shorter card name."}</p><button type="button" className={`${styles.textButton} ${styles.nextStep}`} onClick={() => searchField.current?.focus()}>Edit the search</button></div>}
             {candidatesOpen && remaining.length > shownCandidates && <button type="button" className={styles.textButton} onClick={() => setShownCandidates(value => value + 6)}>Show more listings ({shownCandidates} of {remaining.length} shown)</button>}
         </section>}
+        {/* Read and tabbed through in the order they are seen. */}
+        {pickFirst && <>{finishedSpots}{stoppedSpots}{copyOnPage}</>}
         </div>
         {showSummary && statusBlock}
         </div>}
