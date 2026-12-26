@@ -62,6 +62,16 @@ for (const [code, short, era] of PLAIN_PROMOS) {
     register(`${code} Black Star Promos`, ...printed, ...[short, era, `${short} ${era}`, ...printed, ...printed.flatMap(mark => [`${mark} ${short}`, `${mark} ${code}`, `${mark} ${era}`])]
         .flatMap(name => kinds.map(kind => `${name} ${kind}`)), ...printed.flatMap(mark => kinds.map(kind => `${era} ${kind} ${mark}`)));
 }
+/** Whether part of a seller's title was read as a set, while the whole title names this promo set. "Mew ex SVP 053 Black Star Promo" and
+ * "Mew ex 053 Promo Holo SV Scarlet & Violet" both mean the SVP promos, though "Black Star Promo" and "Scarlet & Violet" alone don't. */
+export function titleNamesPromo(title: string, part: string, set: string): boolean {
+    const promo = PLAIN_PROMOS.find(([code]) => knownExpansionName(set) === `${code} Black Star Promos`);
+    if (!promo) return false;
+    const [code, short, era] = promo.map(plainText) as [string, string, string], text = plainText(title);
+    if (!new RegExp(`\\b${code}\\d*\\b`).test(text) && !(/\bpromos?\b/.test(text) && new RegExp(`\\b(?:${short}|${era})\\b`).test(text))) return false;
+    const words = new Set(["en", "black", "star", "promo", "promos", "card", "cards", code, short, ...era.split(" ")]);
+    return plainText(part).split(" ").every(word => words.has(word) || /^0\d\d$/.test(word) || new RegExp(`^${code}\\d{1,3}$`).test(word));
+}
 /** The words sellers and labels use for an era's promo set, whose catalog name almost no title spells out. */
 export function promoWords(set: string): string[] | undefined {
     const name = knownExpansionName(set) ?? "", code = PLAIN_PROMOS.some(([plain]) => name === `${plain} Black Star Promos`) || CODED_PROMOS.has(name) ? name.split(" ")[0]! : null;

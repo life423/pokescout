@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { isExpansionName, isModernSet, sellerSetName, setKey, setsAgree } from "../../shared/sets.ts";
+import { isExpansionName, isModernSet, sellerSetName, setKey, setsAgree, titleNamesPromo } from "../../shared/sets.ts";
 import { conflicts } from "../../server/search/identity-values.ts";
 
 test("a set matches however sellers write it, and never another set", () => {
@@ -33,4 +33,17 @@ test("sets from the XY era on are modern, however the catalog writes them", () =
         "Hidden Fates: Shiny Vault", "Generations: Radiant Collection", "Shining Fates: Shiny Vault", "Pokemon GO", "Pokémon GO", "McDonald's Promos 2019", "McDonald's 25th Anniversary Promos",
         "SV: Scarlet & Violet Promo Cards", "ME: Mega Evolution Promo", "SVP Black Star Promos", "SVP EN Promo", "MEP Black Star Promos", "SM Promos", "SWSH: Sword & Shield Promo Cards", "XY Promos", "Sword & Shield Promo"]) assert.equal(isModernSet(set), true, set);
     for (const set of ["Base Set", "Team Rocket", "EX Dragon", "Expedition", "Legendary Collection", "Black & White", "Some New Set", "Legendary Treasures: Radiant Collection", "McDonald's Promos 2012", "McDonald's Promos", "Black and White Promos", "HGSS Promos", "Nintendo Promos", "WoTC Promo"]) assert.equal(isModernSet(set), false, set);
+});
+
+test("a title that names the SVP promos as a whole does, whichever part of it was read as the set", () => {
+    // Mew ex 053, December 26: ten right copies were ruled out for a set read as "Black Star Promo", "Scarlet & Violet" or "SVP-053".
+    const set = "Scarlet & Violet Promo Cards";
+    for (const [title, part] of [["Mew ex SVP 053 Black Star Promo Full Art NM", "Black Star Promo"], ["Mew ex 053 Promo Holo SV Scarlet & Violet Card", "Scarlet & Violet"],
+        ["Mew ex Holofoil[SVP-053 LP", "SVP-053"], ["Mew ex 053 SV: Scarlet & Violet Promo Cards Promo Holofoil", "Promo Cards"]] as const) {
+        assert.equal(conflicts("set", part, set), true, "that part alone settles nothing");
+        assert.equal(titleNamesPromo(title, part, set), true, title);
+    }
+    for (const [title, part, wanted] of [["Mew ex 053 Black Star Promo Holo", "Black Star Promo", set], ["Mew ex 053 Scarlet & Violet", "Scarlet & Violet", set], ["Mew SVP Promo", "Wizards Promo", set],
+        ["Mew ex SVP 053 Promo Paldean Fates", "Paldean Fates", set], ["Mew ex SVP 053 Promo Scarlet & Violet 151", "Scarlet & Violet 151", set], ["Mew ex SVP 053 Promo", "Promo", "Scarlet & Violet 151"], ["Lucario MEP 053 Promo", "Promo", set]] as const)
+        assert.equal(titleNamesPromo(title, part, wanted), false, title);
 });

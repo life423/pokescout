@@ -14,7 +14,7 @@ import { withProviderContext } from "../lib/provider-context.ts";
 import { lookupFinishPrinting } from "./catalog/catalog.ts";
 import { cautiousAssessment, hiddenInHolder, showsNoSingleCard } from "./cautious-grade.ts";
 import { cornersHidden, withoutCorners } from "./cropped-photos.ts";
-import { foilFinish, isFoilFinish, type SeenFinish, soldInBothFoils, soldPlainToo } from "./foil-area.ts";
+import { type FoilFinish, foilFinish, isFoilFinish, plainCard, soldInBothFoils, soldPlainOrReverse } from "./foil-area.ts";
 import { observedCrease, recommendable } from "./listing-condition.ts";
 import { loadListingImages } from "./listing-images.ts";
 import { printedNumber } from "./printed-number.ts";
@@ -207,7 +207,7 @@ export async function strongLook(review: ListingReview, searchId: string, signal
     return { photos, status: "graded", numbers, assessment: images && await cornersHidden(images) ? withoutCorners(result.assessment) : result.assessment };
 }
 
-const live = { ...look, number: printedNumber, foil: foilFinish, printing: lookupFinishPrinting, read: readReviewContext, save: saveReviewContext };
+const live = { ...look, number: printedNumber, foil: foilFinish, plain: plainCard, printing: lookupFinishPrinting, read: readReviewContext, save: saveReviewContext };
 /** How many photos of the front are enlarged to read its number. */
 const NUMBER_PHOTOS = 3;
 /** How many photos of the front are looked at to see where its foil is. */
@@ -281,13 +281,12 @@ export function createStrongGrader(overrides: Partial<typeof live> = {}, everyPh
             // The same card is often sold as a holo and as a reverse holo, or as an ordinary card and a reverse holo, and the full check can mix them up.
             const finish = saved.criteria.finish;
             if (wanted && isFoilFinish(finish)) {
-                let seen: SeenFinish | null = null;
+                let seen: FoilFinish | "non-holo" | null = null;
                 try {
-                    const card = await deps.printing(saved.criteria.name, wanted, signal), plainToo = soldPlainToo(card, finish);
-                    if (soldInBothFoils(card) || plainToo) for (const url of frontUrls(saved.review, "finish", photos).slice(0, FOIL_PHOTOS)) {
-                        seen = await charged(searchId, listingId, () => deps.foil(url, signal));
-                        // A card never sold without foil is not an ordinary one, however dull its photo.
-                        if (seen === "non-holo" && !plainToo) seen = null;
+                    const card = await deps.printing(saved.criteria.name, wanted, signal), plainOrReverse = finish === "reverse-holo" && soldPlainOrReverse(card);
+                    if (plainOrReverse || soldInBothFoils(card)) for (const url of frontUrls(saved.review, "finish", photos).slice(0, FOIL_PHOTOS)) {
+                        const plain = plainOrReverse ? await charged(searchId, listingId, () => deps.plain(url, signal)) : null;
+                        seen = !plainOrReverse ? await charged(searchId, listingId, () => deps.foil(url, signal)) : plain === null ? null : plain ? "non-holo" : "reverse-holo";
                         if (seen) break;
                     }
                 } catch (error) {
@@ -298,7 +297,7 @@ export function createStrongGrader(overrides: Partial<typeof live> = {}, everyPh
                 }
                 console.info("strong-grade-foil", { searchId, listingId, wanted: finish, seen });
                 if (seen && seen !== finish) return await deps.save(searchId, saved.criteria, anotherCard(saved.review, "finish", seen,
-                    seen === "holo" ? "Holo: the foil is in the artwork." : seen === "non-holo" ? "Non-holo: this card shows no foil." : "Reverse holo: the foil is around the artwork."));
+                    seen === "holo" ? "Holo: the foil is in the artwork." : seen === "non-holo" ? "Non-holo: this card has no foil." : "Reverse holo: the foil is around the artwork."));
             }
             const strong = assessment && { ...withStrongGrade(saved.review, saved.criteria, assessment, photos), strongGradePhotos: [...photos] };
             // A grade and condition that contradict each other are no grade.

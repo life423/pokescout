@@ -40,7 +40,7 @@ import { cents, money } from "../../shared/money.ts";
 import { resolveObservedIdentity, normalizeObservedEdition } from "./catalog/observed-catalog.ts";
 import { labelEdition, psaBaseSetLabel, SLAB_LABEL_INSTRUCTIONS, SLAB_STATUSES, type SlabStatus } from "./graded/label-read.ts";
 import { plainText as norm } from "../../shared/text.ts";
-import { namesAnotherExpansion } from "../../shared/sets.ts";
+import { namesAnotherExpansion, titleNamesPromo } from "../../shared/sets.ts";
 import { claimsFirstEdition, numberInTitle } from "./listing-title.ts";
 import { conflicts, disagree, explicitBaseSetEdition, normalizedValue, normalizeObservedFinish, same, TITLE_FINISH } from "./identity-values.ts";
 import { baseSlabEvidence, prepareSlabReading, slabAsLabelled, tidySlabAnswer, twoPrintings } from "./graded/slab-evidence.ts";
@@ -661,7 +661,8 @@ export function reconcileListingReading(reading: Extraction, details: ListingDet
     const stated = [...reading.observations.filter(item => item.field !== "year" || item.source !== "title"), ...sellerReadings(details, criteria), ...titleReadings(details.title)]
         // "1999 POKEMON GAME" is PSA's name for original Base Set, never another set.
         // The printing gate still decides whether the photos support that release.
-        .map(item => requiresBaseSet && item.field === "set" && (psaBaseSetLabel(item.value) || stamped && /^deck exclusives?$/i.test(item.value.trim())) ? { ...item, value: "Base Set" } : item);
+        .map(item => requiresBaseSet && item.field === "set" && (psaBaseSetLabel(item.value) || stamped && /^deck exclusives?$/i.test(item.value.trim())) ? { ...item, value: "Base Set" } :
+            item.field === "set" && item.source === "title" && titleNamesPromo(details.title, item.value, criteria.set) ? { ...item, value: criteria.set } : item);
     // “Black Star Promo” spans several eras. A photographed promo mark and
     // Wizards copyright on the same front identify the Wizards release.
     if (stated.some(item => item.field === "set" && /^black star promos?$/.test(norm(item.value)))) {
@@ -1163,8 +1164,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                     cataloged = Boolean(card && same("set", criteria.set, card.set) && ONE_FOIL.test(`${card.name} ${card.number}`) && card.finishes.includes(wanted) && !card.finishes.includes(read));
                     if (!cataloged && (!url || !soldInBothFoils(card))) return reading;
                     const seen = cataloged ? wanted : await dependencies.foil(url!, signal);
-                    // One of the two foils was read, so no foil anywhere settles nothing between them.
-                    if ((seen === null || seen === "non-holo") && firstLook) {
+                    if (seen === null && firstLook) {
                         console.info("foil-area-open", { searchId, listingId, read, wanted });
                         return { ...reading, observations: reading.observations.filter(item => item.field !== "finish" || item.source !== "photo"), unreadableFields: [...new Set([...reading.unreadableFields ?? [], "finish" as const])] };
                     }
