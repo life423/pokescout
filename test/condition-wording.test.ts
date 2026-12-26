@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { agreeingNotes, agreesWithSeller, listedAsDamaged, sellerCeiling, sellerConditionClass, sellerPlayWords, sellerWarningText, withinSellerCeiling, withoutConditionSpecifics, withoutConditionWording } from "../shared/condition-wording.ts";
+import { agreeingNotes, agreesWithSeller, listedAsDamaged, sellerCeiling, sellerCondition, sellerConditionClass, sellerPlayWords, sellerWarningText, withinSellerCeiling, withoutConditionSpecifics, withoutConditionWording } from "../shared/condition-wording.ts";
 
 test("condition words leave the title, card identity stays", () => {
     assert.equal(withoutConditionWording("Charizard ex 199/165 151 NM/M Pack Fresh"), "Charizard ex 199/165 151");
@@ -75,6 +75,18 @@ test("the notes behind a grade never sum the card up as another condition", () =
         ["damaged", "The seller calls it heavily played, so it isn’t shown as better than that."],
     ];
     for (const [condition, summary] of kept) assert.equal(agreeingNotes({ condition, grade: 5, summary, findings: [] }).summary, summary);
+});
+
+test("asking beside a DM means a message, and other words in the title don't", () => {
+    for (const title of ["Pinsir 9/64 DM for scans", "Pinsir 9/64 DM for more", "Pinsir 9/64 DM with offers", "Pinsir 9/64 DM any questions"]) assert.equal(listedAsDamaged(title), false, title);
+    for (const title of ["Pinsir 9/64 DM Free Shipping", "Pinsir 9/64 DM See Photos", "Pinsir 9/64 DM - See Photos"]) assert.equal(listedAsDamaged(title), true, title);
+});
+
+test("praise for one thing about a card isn't its condition", () => {
+    assert.equal(sellerCondition("Pichu 12/111 excellent centering"), null);
+    assert.equal(sellerCondition("Pichu 12/111 Excellent"), "LP");
+    assert.equal(sellerCondition("Pichu 12/111 excellent condition"), "LP");
+    assert.deepEqual(["MP/HP", "HP", "DMG", "NM/LP"].map(word => sellerCondition(`Pichu 12/111 ${word}`, "Near mint or better")), ["MP", "HP", "DMG", null]);
 });
 
 test("DM in a title means damaged, unless it asks for a message", () => {

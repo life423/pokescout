@@ -27,11 +27,13 @@ export function withoutConditionSpecifics(aspects: Record<string, string>): Reco
 
 type ConditionClass = "mint" | "near-mint" | "lightly-played" | "moderately-played" | "heavily-played" | "damaged";
 /** Card shops also write "DM" for damaged: in capitals, right after the card number or on its own at the end or before a dash or bracket.
- * Anywhere else, or in a title that asks for a message, it isn't a condition. Dragon Majesty shortens to it too. */
-const DM = /(?:(?<=[\d\])]\s*)\bDM\b|\bDM\b(?=\s*(?:$|[-–,/|)\]])))/g;
-const NOT_DAMAGED = /dragon majesty|\d\s*\/\s*70\b|\bDM\s*[:'’?!]|\b(?:me|us|my|send|open|offers?|message|inbox|photos?|pics?|pictures?|questions?|info|details|bundles?|deals?|discounts?|prices?|trades?|welcome|please|pls|via|by|or|just|can|ask|contact|interested|before|buying|combined?|shipping)\b/i;
+ * With a word of asking beside it, it means a message. Dragon Majesty shortens to it too. */
+const DM = /(?:(?<=[\d\])]\s*)\bDM\b|\bDM\b(?=\s*(?:$|[-–,/|)\]])))/g, DRAGON_MAJESTY = /dragon majesty|\d\s*\/\s*70\b/i;
+const ASKED_BEFORE = /\b(?:please|pls|just|or|can|send|open|offers?|via|by|my|a|me|to|ask|contact)\s+$/i;
+const ASKED_AFTER = /^\s*(?:[:'’?!]|[-–,]?\s*(?:me|us|for|to|with|if|before|offers?|your|any|open|welcome|and|or|questions?|deals?|info|details|prices?|trades?|now|first|please|pls)\b)/i;
 /** The title with a "DM" that means damaged written as "DMG". */
-export const spellOutDamaged = (title: string) => NOT_DAMAGED.test(title) ? title : title.replace(DM, "DMG");
+export const spellOutDamaged = (title: string) => DRAGON_MAJESTY.test(title) ? title
+    : title.replace(DM, (word, at: number) => ASKED_BEFORE.test(title.slice(0, at)) || ASKED_AFTER.test(title.slice(at + word.length)) ? word : "DMG");
 /** A seller's explicit condition label is a conflict check, never a grade.
  * Only inspect the listing title and condition field, not boilerplate guides. */
 export function listedAsDamaged(title: string, condition?: string | null): boolean {
@@ -131,14 +133,22 @@ export function agreeingNotes<T extends Graded & { findings: { detail: string }[
     return summary === assessment.summary && findings.every((item, index) => item === assessment.findings[index]) ? assessment : { ...assessment, summary, findings };
 }
 
+/** "Excellent" as a condition, not praise for one thing about the card: "excellent centering". */
+const PRAISE = /\bexcellent\b(?!\s*(?:$|[)\],;:|/.!–-]|condition\b|shape\b))/gi;
 const CLEAN_CLAIM = /\b(?:near[ -]?mint|nm|mint)\b/i;
 /** What the seller calls a played or damaged copy, or null when nothing says so or the same words also say near mint.
  * The title is the seller's own and counts first: many leave eBay's field at "Near mint or better". */
 export function sellerPlayWords(title: string, condition?: string | null): string | null {
-    const own = title.replace(NO_CLAIM, ""), field = (condition ?? "").replace(NO_CLAIM, "");
+    const own = title.replace(NO_CLAIM, "").replace(PRAISE, ""), field = (condition ?? "").replace(NO_CLAIM, "");
     const played = (text: string) => BETTER_CLAIM.test(text) || MODERATE_CLAIM.test(text) || Boolean(heavyPlayWord(text)) || listedAsDamaged(text);
     if (CLEAN_CLAIM.test(own)) return null;
     return played(own) ? own : !CLEAN_CLAIM.test(field) && played(field) ? field : null;
+}
+
+/** The best condition a played or damaged copy's seller names, or null when nothing says it is worse than near mint. */
+export function sellerCondition(title: string, condition?: string | null): "LP" | "MP" | "HP" | "DMG" | null {
+    const words = sellerPlayWords(title, condition);
+    return !words ? null : BETTER_CLAIM.test(words) ? "LP" : MODERATE_CLAIM.test(words) ? "MP" : heavyPlayWord(words) ? "HP" : "DMG";
 }
 
 /** Said of a copy whose seller names a crease that our photo grade didn't find, so the buyer isn't surprised by it. */

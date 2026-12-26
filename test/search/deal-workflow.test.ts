@@ -671,9 +671,9 @@ test("grading stops once cheaper graded copies already match the best a dearer o
     const asked = regraded(f, f.rows.map(() => ["lightly-played", 6]), criteria);
     const outcome = await runDealWorkflow(f.data, criteria, f.services, f.events, new AbortController().signal, { workers: 1 });
     assert.equal(outcome.status, "complete");
-    assert.deepEqual(asked, f.rows.slice(0, 5).map(row => row.id), "five to show, and one of them settles every dearer copy");
+    assert.deepEqual(asked, f.rows.slice(0, 12).map(row => row.id), "five to show, and the dearer ones could still be clean until twelve in a row weren't");
     assert.deepEqual([...outcome.evaluation!.evaluatedListingIds].sort(), [...asked].sort(), "only graded copies are compared");
-    assert.ok(f.calls.filter(call => call.stage === "deep").length <= 8, "the others get no full check");
+    assert.ok(f.calls.filter(call => call.stage === "deep").length <= 12, "the others get no full check");
 });
 
 test("a clean copy is graded however many cheap worn ones there are", async () => {
@@ -1649,10 +1649,9 @@ test("delivery lookups stop once the copies already looked up settle the rest", 
 
 test("a copy dropped at the final check no longer settles the dearer ones left alone because of it", async () => {
     // Dark Dragonite 5/82, December 24: a non-holo 22/82 read as the holo got a 7 at $84.13, so the $105 copies were never looked up. Then it was dropped.
-    // The dearer ones cost under 1.6 times the played copies: past that, a copy nobody opened stays settled by them, with or without a delivery cost.
-    for (const fails of [false, true]) {
+    for (const [fails, dearer] of [[false, 100], [true, 100], [false, 85], [true, 85]] as const) {
         const f = harness(Array.from({ length: 12 }, () => card())), criteria = exact(card());
-        f.rows.forEach((row, i) => { row.price = row.total = i < 8 ? 60 + i : 85 + i; });
+        f.rows.forEach((row, i) => { row.price = row.total = i < 8 ? 60 + i : dearer + i; });
         const wrong = f.rows[0]!, lookups = undelivered(f), refresh = f.services.refresh;
         const asked = regraded(f, f.rows.map((_, i) => i === 0 ? ["near-mint", 7] : i < 8 ? ["moderately-played", 4] : ["lightly-played", 6]), criteria);
         const checked: string[] = [];

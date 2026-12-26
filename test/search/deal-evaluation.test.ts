@@ -57,7 +57,7 @@ function fixture(rows = [listing(1, 100), listing(2, 180)], grades = [6, 8], ext
     const reviews = new Map(rows.map((row, i) => [row.id, review(row, grades[i] ?? 8)]));
     const defaults = { ready: async () => {}, destination: () => "10001", now: () => new Date(at),
         context: async (_search: string, listingId: string) => reviews.has(listingId) ? { criteria, review: reviews.get(listingId)! } : null,
-        details: async (listingId: string) => rows.find(row => row.id === listingId)!, market: async () => [],
+        details: async (listingId: string) => rows.find(row => row.id === listingId)!, market: async () => [], worth: async () => null,
         // The second-opinion grade check confirms the saved grade unless a test says otherwise.
         verify: async (input: { listingId: string }) => reviews.get(input.listingId)!,
         select: async () => ({ picks: [pick(rows.at(-1)!.id, rows.length === 1 ? "only-reviewed-match" : "quality-for-price", rows.length === 1 ? null : rows[0]!.id)] }) };
@@ -1936,6 +1936,25 @@ test("a very clean copy can't lead at a price its condition doesn't justify", as
     const rows = [listing(1, 486.98), listing(2, 232.05)], f = fixture(rows, [6, 4], { select: async () => ({ picks: rows.map(row => pick(row.id)) }) });
     f.reviews.get(id(2))!.conditionAssessment!.condition = "heavily-played";
     assert.equal((await f.evaluate(request())).recommendations[0]!.listingId, id(1));
+});
+
+test("the best deal is the copy that costs least for what a copy in its own condition sells for", async () => {
+    const lead = async (copies: [price: number, grade: number, title?: string][], cents: Record<string, number>, condition = "any", printing = {}) => {
+        const rows = copies.map(([price, , title], i) => ({ ...listing(i + 1, price), ...(title && { title: `${listing(i + 1, price).title} ${title}` }) }));
+        const f = fixture(rows, copies.map(copy => copy[1]), { select: async () => ({ picks: rows.map(row => pick(row.id)) }),
+            worth: async (exact: { edition: string; finish: string }) => ({ edition: exact.edition, finish: exact.finish, cents, ...printing }) });
+        copies.forEach(([, grade], i) => { f.reviews.get(id(i + 1))!.conditionAssessment!.condition = grade >= 7 ? "near-mint" : "moderately-played"; });
+        const wanted = request(rows.map(row => row.id));
+        return (await f.evaluate({ ...wanted, criteria: { ...wanted.criteria, condition } })).recommendations[0]!.listingId;
+    };
+    // The AI led with the first copy each time.
+    const worth = { NM: 10_000, LP: 7_000, MP: 5_000 };
+    assert.equal(await lead([[90, 8], [30, 4]], worth), id(2), "a played copy at 60% of its worth beats a clean one at 90%");
+    assert.equal(await lead([[45, 4], [50, 8]], worth), id(2), "and a clean one at half its worth beats a played one at 90%");
+    assert.equal(await lead([[90, 8], [40, 4]], worth), id(1), "prices this close to each other's share say too little");
+    assert.equal(await lead([[90, 8], [30, 4]], { NM: 10_000 }), id(1), "too few played ones have sold, and a third of the price is no bargain at the usual premium");
+    assert.equal(await lead([[90, 8], [30, 4]], worth, "any", { finish: "reverse-holo" }), id(1), "another printing's prices say nothing");
+    assert.equal(await lead([[90, 8, "LP"], [50, 8]], worth), id(2), "a copy its seller calls lightly played is worth what those sell for");
 });
 
 test("among near mint copies a higher grade leads for at most 15% more per grade", async () => {

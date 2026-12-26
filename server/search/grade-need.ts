@@ -1,6 +1,7 @@
 import { type CardSearchRequest, type SearchListing, matchesRawCondition } from "../../shared/card-search.ts";
-import { sellerCeiling, sellerPlayWords } from "../../shared/condition-wording.ts";
+import { sellerCeiling, sellerCondition, sellerPlayWords } from "../../shared/condition-wording.ts";
 import type { ListingReview } from "../../shared/listing-review.ts";
+import type { ConditionCode } from "../../shared/photo-grade.ts";
 import { GRADE_PREMIUM } from "./grade-premium.ts";
 import { hiddenInHolder } from "./cautious-grade.ts";
 import { blamesReaderLogo } from "./listing-printing.ts";
@@ -11,7 +12,8 @@ import { sellerRulesOut, sellerSaysOutside, sellerSaysWithin } from "./strong-gr
 
 /** The picks shown. Until this many graded copies can be shown, any copy that could be one of them matters. */
 export const PICKS_WANTED = 5;
-/** The most one step of condition is worth in the final ranking (raw-rank.ts), so a dearer copy that only might be cleaner stops mattering there. */
+/** The most one step of condition is worth in the final ranking (raw-rank.ts), so a dearer copy that only might be cleaner stops mattering there.
+ * It stands in where too few copies of the card have sold to say. */
 export const STEP_PREMIUM = 1.6;
 /** A pick that costs this many times what a waiting copy probably offers for the money isn't good enough to stop looking. One
  * search showed played copies at $35 and $48 while others at $15 to $21 waited, settled by a single one at $11. */
@@ -31,6 +33,16 @@ const HOPED_GRADE = 9;
 
 /** 3 near mint or better, 2 lightly played, 1 played, 0 heavily worn or damaged. */
 export type Level = 0 | 1 | 2 | 3;
+/** Cents the searched card sells for in each condition, where enough copies have sold (condition-worth.ts). */
+export type Worth = Partial<Record<ConditionCode, number>>;
+const LEVEL_CODE = ["HP", "MP", "LP", "NM"] as const;
+/** What a copy at this level is worth beside the card's other levels. One without enough sales is placed from the nearest that has them. */
+const worthAt = (level: Level, worth: Worth) => {
+    const near = ([0, 1, 2, 3] as const).filter(known => worth[LEVEL_CODE[known]]).sort((a, b) => Math.abs(a - level) - Math.abs(b - level))[0];
+    return near === undefined ? STEP_PREMIUM ** level : worth[LEVEL_CODE[near]]! * STEP_PREMIUM ** (level - near);
+};
+/** How many times the price of a copy at one level this card fetches at another. */
+const premium = (level: Level, over: Level, worth: Worth) => worthAt(level, worth) / worthAt(over, worth);
 export const gradeLevel = (grade: number): Level => grade >= 7 ? 3 : grade >= 6 ? 2 : grade >= 4 ? 1 : 0;
 
 export interface Prospect {
@@ -41,6 +53,8 @@ export interface Prospect {
     claimed: boolean;
     /** The seller says it is worse than the search asks for, so it is graded only when little else is left. */
     lastResort: boolean;
+    /** Its full check found it played, in a search for clean copies: it takes its turn after the others, and nothing else changes. */
+    late?: boolean;
     /** Its seller's words keep it out of this search whatever its photos show, so nothing is spent on it. */
     ruledOut?: boolean;
     /** Nothing but its photos could make it fit a search for one condition. */
@@ -50,6 +64,8 @@ export interface Prospect {
     promising?: boolean;
     /** Only a middling first grade says it may be clean, so a lightly played one is no miss, and is as good as it promised. */
     hoped?: boolean;
+    /** Nobody has looked closely yet, and its title promises nothing. It could still be clean, but a long run of misses says it isn't. */
+    unproven?: boolean;
     /** How many graded copies at least as good, for no more money, settle this one. */
     rivals: number;
 }
@@ -82,7 +98,7 @@ export function prospect(listing: Pick<SearchListing, "title" | "condition" | "i
         const claimed = sellerSaysWithin(title, condition, criteria), clean = CLEAN_ONLY.includes(criteria.condition!);
         // For a clean copy the full check says which of the others are worth a look, and which are only that when little else is left.
         const hopeful = clean && !claimed && looksClean, played = clean && !claimed && first != null && first <= PLAYED_GRADE;
-        return { cents, best: 3, claimed, lastResort: lastResort || played, longShot: !claimed && !hopeful, rivals: PICKS_WANTED };
+        return { cents, best: 3, claimed, lastResort, late: played, longShot: !claimed && !hopeful, rivals: PICKS_WANTED };
     }
     if (ceiling) return { cents, best: ceiling === "damaged" ? 0 : 1, claimed: false, lastResort: lastResort || ceiling === "damaged", longShot: false, rivals: 1 };
     const claimed = sellerSaysWithin(title, condition, { condition: "near-mint" });
@@ -90,15 +106,16 @@ export function prospect(listing: Pick<SearchListing, "title" | "condition" | "i
         const worn = first <= WORN_GRADE;
         return { cents, best: worn ? 0 : 1, claimed, lastResort: lastResort || worn, longShot: false, rivals: 1 };
     }
-    return { cents, best: claimed || looksClean || (first ?? 0) >= 7 ? 3 : 2, claimed, lastResort, longShot: false,
+    const unproven = !claimed && first == null && assessment?.grade !== null && !sellerPlayWords(title, condition);
+    return { cents, best: claimed || looksClean || (first ?? 0) >= 7 || unproven ? 3 : 2, unproven, claimed, lastResort, longShot: false,
         promising: !claimed && gradeLevel(first ?? 0) >= 2, hoped: !claimed && looksClean && first! < 7, rivals: 1 };
 }
 
 /** The best it can be said to promise. */
-const promise = (copy: Prospect) => copy.hoped ? 2 : copy.best;
+const promise = (copy: Prospect) => copy.hoped || copy.unproven ? 2 : copy.best;
 
 /** The seller's words or the first grade say this copy could be near mint. */
-export const mayBeClean = (copy: Prospect) => copy.best === 3 && !copy.longShot && !copy.lastResort;
+export const mayBeClean = (copy: Prospect) => copy.best === 3 && !copy.unproven && !copy.longShot && !copy.lastResort;
 
 /** Whether a graded copy counts toward the dry streak: true for a miss, false for a find, null when its title already said what to expect. */
 export function missed(copy: Prospect, graded: Rival): boolean | null {
@@ -107,9 +124,8 @@ export function missed(copy: Prospect, graded: Rival): boolean | null {
 
 /** The best condition the seller's words allow: 3 when they say near mint or nothing. */
 function levelSaid(title: string, condition?: string | null): Level {
-    const words = sellerPlayWords(title, condition);
-    if (!words) return 3;
-    return sellerCeiling(title, condition) ? 0 : /\b(?:lightly[ -]played|lp|excellent)\b/i.test(words) ? 2 : 1;
+    const said = sellerCondition(title, condition);
+    return said === null ? 3 : said === "LP" ? 2 : said === "MP" ? 1 : 0;
 }
 
 /** A strongly graded copy as the others have to beat it. It can be picked at its grade, but one whose own seller calls it worse
@@ -130,7 +146,7 @@ export function expected(copy: Prospect, weight: number): Rival {
 
 /** No grade this copy could get would change the picks, going by the copies graded so far.
  * Without `fill`, a copy that could only make up the number of picks counts as settled too. */
-export function settled(copy: Prospect, graded: Iterable<Rival>, dry = 0, fill = true): boolean {
+export function settled(copy: Prospect, graded: Iterable<Rival>, dry = 0, fill = true, worth: Worth = {}): boolean {
     if (copy.ruledOut) return true;
     const rivals = [...graded];
     // A $232 played Lugia settled a promising one at $390, and the best deal became a $487 copy no better than that one might be.
@@ -143,14 +159,14 @@ export function settled(copy: Prospect, graded: Iterable<Rival>, dry = 0, fill =
     /** The least a miss usually comes to: a copy that might have been clean often turns out played, not only lightly played. */
     const miss = Math.min(copy.best - 1, 1);
     /** What the copy will probably come to: what its title says, or a step less than the best it could be. */
-    const likely = copy.claimed || copy.best < 2 ? copy.best : copy.best - 1;
+    const likely = copy.claimed || copy.best < 2 ? copy.best : promise(copy) - (copy.hoped ? 0 : 1);
     for (const other of rivals) {
         if (other.level === null) continue;
         shown += other.weight;
-        if (other.level > 0 && other.cents <= copy.cents * POOR_VALUE * STEP_PREMIUM ** (other.level - likely)) fair += other.weight;
+        if (other.level > 0 && other.cents <= copy.cents * POOR_VALUE * premium(other.level, likely as Level, worth)) fair += other.weight;
         // A copy sold as clean is worth finding at any price until clean ones that cost less are known.
-        const premium = other.level >= copy.best ? hopeful && other.grade ? GRADE_PREMIUM ** Math.max(0, HOPED_GRADE - other.grade) : 1 : copy.claimed ? Infinity : STEP_PREMIUM ** (copy.best - other.level);
-        if (other.cents * premium <= copy.cents) better += other.weight;
+        const most = other.level >= copy.best ? hopeful && other.grade ? GRADE_PREMIUM ** Math.max(0, HOPED_GRADE - other.grade) : 1 : copy.claimed ? Infinity : premium(copy.best, other.level, worth);
+        if (other.cents * most <= copy.cents) better += other.weight;
         if (other.level >= miss && other.level < copy.best) usual += other.weight;
         if (other.level >= miss && other.cents <= copy.cents) cheaper += other.weight;
     }
@@ -167,11 +183,11 @@ export const couldLead = (copy: Prospect, graded: Iterable<Rival>) => !copy.last
 
 /** A graded copy's price for its condition, to name the best one while a search still runs. The finished search compares them more
  * carefully. In three live searches on December 25 this named the same copy among those compared. */
-export const priceForGrade = (cents: number, grade: number) => cents / STEP_PREMIUM ** gradeLevel(grade) / 1.1 ** Math.max(0, grade - 7);
+export const priceForGrade = (cents: number, grade: number, worth: Worth = {}) => cents / worthAt(gradeLevel(grade), worth) / GRADE_PREMIUM ** Math.max(0, grade - 7);
 
 /** The copies most likely to matter come first: a fair price for the condition they probably have. */
-export function byProspect(a: Prospect, b: Prospect, criteria: Pick<CardSearchRequest, "condition">): number {
+export function byProspect(a: Prospect, b: Prospect, criteria: Pick<CardSearchRequest, "condition">, value: Worth = {}): number {
     const broad = !onlyOneCondition(criteria);
-    const worth = (copy: Prospect) => copy.cents / STEP_PREMIUM ** (broad ? copy.claimed ? copy.best : copy.best - 1 : 0);
-    return Number(a.lastResort) - Number(b.lastResort) || (broad ? 0 : Number(a.longShot) - Number(b.longShot)) || worth(a) - worth(b) || a.cents - b.cents;
+    const worth = (copy: Prospect) => copy.cents / (broad ? worthAt((copy.claimed ? copy.best : Math.max(0, promise(copy) - (copy.hoped ? 0 : 1))) as Level, value) : 1);
+    return Number(a.lastResort) - Number(b.lastResort) || Number(Boolean(a.late)) - Number(Boolean(b.late)) || (broad ? 0 : Number(a.longShot) - Number(b.longShot)) || worth(a) - worth(b) || a.cents - b.cents;
 }

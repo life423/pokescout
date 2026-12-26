@@ -5,8 +5,9 @@ import { agreeingNotes, SELLER_CREASE, sellerDamageWarning, withinSellerCeiling,
 import { observe, type Observation } from "../db/observations.ts";
 import { finalistForecast, rememberPaidPage, type VerifiedPeer } from "../value/market-evidence.ts";
 import { droppedFinalists } from "../db/search-audit.ts";
-import type { CardSearchRequest } from "../../shared/card-search.ts";
+import { matchesRawCondition, type CardSearchRequest } from "../../shared/card-search.ts";
 import { photosShowNoStamp, type ListingReview } from "../../shared/listing-review.ts";
+import { conditionCode } from "../../shared/photo-grade.ts";
 import { conditionOrder, dealCriteriaKey, dealEvidenceKey, supportedReview, unresolvedRefreshReasons,
     type DealEvaluation, type DealRecommendation, type MarketComparison, type MarketSale } from "../../shared/deals.ts";
 import { compareCardNumbers, normalizeCardNumber } from "../../shared/card-number.ts";
@@ -22,6 +23,7 @@ import { damagingWords, gradeEveryPhoto, sawEveryPhoto, sellerWordsAllow, unseen
 import { observedCrease, recommendable } from "./listing-condition.ts";
 import { gradeLevel } from "./grade-need.ts";
 import { GRADE_PREMIUM } from "./grade-premium.ts";
+import { conditionWorth, NEAR_TIE, pricedCondition, type ConditionWorth } from "./condition-worth.ts";
 import { pickWording } from "./pick-wording.ts";
 import { replayIgnoresCacheAge, replaySavedAiOnly } from "../lib/dev-replay.ts";
 import { EbayAuthenticationError, ebayRateLimited } from "../ebay/api.ts";
@@ -69,6 +71,8 @@ interface Dependencies {
     summary(listingId: string): ListingDetails | null | Promise<ListingDetails | null>;
     select(request: SelectionRequest, signal?: AbortSignal): Promise<unknown>;
     market(criteria: Required<CardSearchRequest>, reviews: readonly ListingReview[], signal?: AbortSignal): Promise<MarketComparison[]>;
+    /** What the card sells for in each condition. Null when nothing says so. */
+    worth(exact: Required<CardSearchRequest>, criteria: Required<CardSearchRequest>, signal?: AbortSignal): Promise<ConditionWorth | null>;
     marketDeadline(milliseconds: number): AbortSignal;
     destination(): string | null;
     now(): Date;
@@ -251,11 +255,16 @@ function visibleWear(row: Pick<Candidate, "review">, area: string) {
     return cited.length ? Math.max(...cited.map(f => wear[f.severity])) : Infinity;
 }
 
+const CODE_CONDITION = { NM: "near-mint", LP: "lightly-played", MP: "moderately-played", HP: "heavily-played", DMG: "damaged" } as const;
+/** Whether a copy still fits the search as the condition it is priced as: one sold as lightly played is no near mint pick. */
+const fitsAs = (row: Candidate, code: keyof typeof CODE_CONDITION, criteria: Required<CardSearchRequest>) =>
+    code === conditionCode(row.review.conditionAssessment!.condition) || matchesRawCondition(criteria.condition, { condition: CODE_CONDITION[code], grade: gradeOf(row) });
+
 /** The comparing AI has no price limit, and led with a $2,525 Rayquaza ex over a lightly played one at $766. A leader that asks
  * more than LEAD_PREMIUM for each step of condition gives way to the best value among the cheaper sound copies, a lightly played or
  * better one where there is one. In 38 logged searches 1.8 changed three leaders, all wrong by eye, and 1.6 also moved right ones. */
 const LEAD_PREMIUM = 1.8;
-function overpricedLeader(first: Candidate, pool: Candidate[], criteria: Required<CardSearchRequest>): Candidate | undefined {
+function overpricedLeader(first: Candidate, pool: Candidate[], criteria: Required<CardSearchRequest>, prices: ConditionWorth | null = null): Candidate | undefined {
     const printing = marketPrinting(criteria, first.review), level = (row: Candidate) => gradeLevel(gradeOf(row));
     if (!printing) return;
     const byPrice = (price: (row: Candidate) => number) => (a: Candidate, b: Candidate) =>
@@ -266,6 +275,22 @@ function overpricedLeader(first: Candidate, pool: Candidate[], criteria: Require
             conditionOrder[row.review.conditionAssessment!.condition!] >= conditionOrder["moderately-played"] && !row.review.conditionAssessment!.findings.some(f => f.severity === "major") && (row.details.seller?.feedbackPercentage ?? 0) >= MIN_SELLER_FEEDBACK &&
             other?.edition === printing.edition && other.finish === printing.finish;
     });
+    // The best deal is the copy that costs least for what a copy in its own condition sells for, clean or worn.
+    const known = prices?.edition === printing.edition && prices.finish === printing.finish ? prices.cents : {};
+    const priced = (row: Candidate) => pricedCondition(row.review, row.details.title, row.details.cardCondition);
+    /** The share of its worth a copy asks. Undefined when too few like it have sold. */
+    const share = (row: Candidate) => { const code = priced(row), cents = code && known[code]; return cents ? centsOf(row) / cents : undefined; };
+    const own = share(first);
+    if (own !== undefined) {
+        const better = sound.flatMap(row => {
+            const other = share(row);
+            return other !== undefined && priced(row) !== priced(first) && fitsAs(row, priced(row)!, criteria) && other * NEAR_TIE < own ? [{ row, share: other }] : [];
+        });
+        const least = Math.min(...better.map(item => item.share));
+        const best = better.filter(item => item.share <= least * NEAR_TIE).map(item => item.row)
+            .sort((a, b) => gradeOf(b) - gradeOf(a) || byPrice(centsOf)(a, b))[0];
+        if (best) return best;
+    }
     // The most a leader may ask over this copy. Only a strong grade earns a premium: first grades of 7 and up often fall on another look.
     const strong = (row: Candidate) => Boolean(row.review.strongGrade);
     const allowed = (row: Candidate) => Math.round(centsOf(row) * GRADE_PREMIUM ** (strong(row) && !strong(first) ? 0 : gradeOf(first) - gradeOf(row)));
@@ -273,7 +298,8 @@ function overpricedLeader(first: Candidate, pool: Candidate[], criteria: Require
         (strong(row) || !strong(first)) && allowed(row) < centsOf(first)).sort(byPrice(allowed));
     const leader = nearMint[0] ?? first;
     const worth = (row: Candidate) => centsOf(row) / LEAD_PREMIUM ** level(row);
-    const fair = sound.filter(row => level(row) < level(leader) && worth(row) < worth(leader));
+    // Where sales say what both are worth, that comparison stands. The usual premium is only for the others.
+    const fair = sound.filter(row => level(row) < level(leader) && worth(row) < worth(leader) && (share(row) === undefined || share(leader) === undefined));
     const clean = fair.filter(row => level(row) >= 2);
     return (clean.length ? clean : fair).sort(byPrice(worth))[0] ?? nearMint[0];
 }
@@ -387,7 +413,7 @@ function citedCondition(candidate: Candidate, index: unknown): { text: string; i
     return { text: selected?.text ?? usableConditionText(assessment.summary) ?? `Assessed condition: ${assessment.condition!.replace(/-/g, " ")}`,
         index: selected?.index ?? null };
 }
-function recommendations(value: unknown, candidates: Candidate[], criteria: Required<CardSearchRequest>): { picks: DealRecommendation[]; omittedAlternatives: number; comparisons: Record<string, string> } {
+function recommendations(value: unknown, candidates: Candidate[], criteria: Required<CardSearchRequest>, worth: ConditionWorth | null): { picks: DealRecommendation[]; omittedAlternatives: number; comparisons: Record<string, string> } {
     if (!object(value) || Object.keys(value).some(key => key !== "picks") || !Array.isArray(value.picks) || value.picks.length < 1 || value.picks.length > 5)
         throw new DealEvaluationError("The offer comparison could not support a final choice. Its saved response was retained.");
     const seen = new Set<string>(), picks: DealRecommendation[] = [], comparisons: Record<string, string> = {};
@@ -439,7 +465,7 @@ function recommendations(value: unknown, candidates: Candidate[], criteria: Requ
         // the actual front once, before any remaining slots are filled.
         if (!checkedLeader) {
             checkedLeader = true;
-            const challenger = overpricedLeader(candidate, candidates, criteria) ?? valueChallenger(candidate, candidates, criteria);
+            const challenger = overpricedLeader(candidate, candidates, criteria, worth) ?? valueChallenger(candidate, candidates, criteria);
             if (challenger) place(challenger);
         }
         if (ordered.length >= count || placed.has(candidate.details.id)) return;
@@ -494,7 +520,7 @@ const replaySelect: Dependencies["select"] = async (request, signal) => {
 export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
     const deps: Dependencies = { ready: assertSqlStorageReady, context: readReviewContext,
         details: getCurrentOfferDetails, finalist: overrides.details ?? getFinalistDetails, verifyEnabled: STRONGER_VERIFY, summary: searchSummaryDetails, select: replaySelect,
-        market: loadDealMarketComparisons, marketDeadline: AbortSignal.timeout, destination: configuredShippingZip, now: () => new Date(),
+        market: loadDealMarketComparisons, worth: conditionWorth, marketDeadline: AbortSignal.timeout, destination: configuredShippingZip, now: () => new Date(),
         verify: (input, signal) => (gradeVerifier ??= createListingReviewer())(input, signal), everyPhoto: gradeEveryPhoto, ...overrides };
     return async (value: unknown, signal?: AbortSignal): Promise<DealEvaluation> => {
         const { searchId, criteria, listingIds } = input(value);
@@ -570,14 +596,21 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
             if (criteria.grader !== "raw") result.recommendations = rankSlabs(reviews);
             const marketReviews = criteria.grader === "raw" ? reviews
                 : reviews.filter(row => row.listingId === result.recommendations[0]?.listingId);
-            let marketUnavailable = false;
+            let marketUnavailable = false, worth: ConditionWorth | null = null;
             try {
                 // Load deduplicated, optional sale context before the decision.
                 // Await cleanup/accounting instead of abandoning provider work.
                 const deadline = deps.marketDeadline(MARKET_CONTEXT_BUDGET_MS);
                 const marketSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
                 marketSignal.throwIfAborted();
+                // Read beside the sales: without it the picks are chosen as before.
+                const exact = criteria.grader === "raw" && !deps.rawBands ? commonPrinting(criteria, reviews) : null;
+                const pricing = exact ? deps.worth(exact, criteria, marketSignal).catch(error => {
+                    if (!marketSignal.aborted) console.warn("Condition prices unavailable", { searchId, error: error instanceof Error ? error.message : "UnknownError" });
+                    return null;
+                }) : null;
                 result.marketComparisons = await deps.market(criteria, marketReviews, marketSignal);
+                worth = await pricing;
                 marketUnavailable = marketSignal.aborted;
             } catch (error) {
                 if (error instanceof StorageUnavailableError || (error instanceof PriceResearchBudgetError &&
@@ -646,7 +679,7 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                     prompt: JSON.stringify({ criteria, currency: "USD", priceBasis: "current item plus quoted destination shipping before tax",
                         candidates: offers }) }, signal);
                 signal?.throwIfAborted();
-                return recommendations(output, pool, criteria);
+                return recommendations(output, pool, criteria, worth);
             };
             // Second opinion: the stronger model re-grades the copies closest to the best value
             // (fewest cheaper copies at an equal or higher grade) and its grades replace the
@@ -942,7 +975,7 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                 if (verified.length && verified[0]!.listingId !== selected.picks[0]?.listingId) {
                     const survivors = pool.filter(row => confirmedIds.has(row.details.id));
                     const leader = survivors.find(row => row.details.id === verified[0]!.listingId)!;
-                    const challenger = overpricedLeader(leader, survivors, criteria) ?? valueChallenger(leader, survivors, criteria);
+                    const challenger = overpricedLeader(leader, survivors, criteria, worth) ?? valueChallenger(leader, survivors, criteria);
                     if (challenger) {
                         const index = verified.findIndex(pick => pick.listingId === challenger.details.id);
                         verified.unshift(...verified.splice(index, 1));
@@ -1078,6 +1111,22 @@ export function marketPrinting(criteria: Required<CardSearchRequest>, review: Li
     if (!criteria.number.includes("/") || !criteria.set || !["unlimited", "first-edition", "shadowless"].includes(edition ?? "") ||
         !["holo", "reverse-holo", "non-holo"].includes(finish ?? "")) return null;
     return { ...criteria, edition: edition as Required<CardSearchRequest>["edition"], finish: finish as Required<CardSearchRequest>["finish"] };
+}
+
+/** What the card on these photos sells for in each condition, to decide which other copies could still be the best deal. */
+export async function searchWorth(request: CardSearchRequest, reviews: readonly ListingReview[], signal?: AbortSignal) {
+    const criteria = parseCardSearch(request), exact = commonPrinting(criteria, reviews);
+    return (exact && await conditionWorth(exact, criteria, signal))?.cents ?? {};
+}
+
+/** The printing most of the compared copies are. */
+function commonPrinting(criteria: Required<CardSearchRequest>, reviews: readonly ListingReview[]) {
+    const counts = new Map<string, { exact: Required<CardSearchRequest>; copies: number }>();
+    for (const review of reviews) {
+        const exact = marketPrinting(criteria, review), key = exact && `${exact.edition} ${exact.finish}`;
+        if (key) counts.set(key, { exact, copies: (counts.get(key)?.copies ?? 0) + 1 });
+    }
+    return [...counts.values()].sort((a, b) => b.copies - a.copies)[0]?.exact ?? null;
 }
 
 export async function loadDealMarketComparisons(criteria: Required<CardSearchRequest>, reviews: readonly ListingReview[], signal?: AbortSignal,

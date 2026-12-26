@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { byProspect, DRY_STREAK, missed, prospect, rival, settled, type Rival } from "../../server/search/grade-need.ts";
+import { byProspect, DRY_STREAK, missed, priceForGrade, prospect, rival, settled, type Rival } from "../../server/search/grade-need.ts";
 
 const any = { condition: "any" as const }, nearMint = { condition: "near-mint" as const };
 const copy = (title: string, dollars: number, criteria: Parameters<typeof prospect>[2] = any, condition = "Near mint or better") =>
@@ -9,7 +9,7 @@ const graded = (dollars: number, level: Rival["level"]): Rival => ({ cents: doll
 const cheapWorn = Array.from({ length: 6 }, (_, i) => graded(70 + i, 1));
 
 test("a title sets how good a copy could be, and eBay's own condition field never counts as a promise", () => {
-    assert.deepEqual(["NM", "", "LP", "MP", "HP", "Damaged"].map(word => copy(word, 50).best), [3, 2, 2, 2, 1, 0]);
+    assert.deepEqual(["NM", "", "LP", "MP", "HP", "Damaged"].map(word => copy(word, 50).best), [3, 3, 2, 2, 1, 0], "one that says nothing may still be clean, though nothing promises it");
     assert.equal(copy("", 50).claimed, false);
     assert.equal(copy("NM", 50).claimed, true);
     assert.equal(copy("LP/NM", 50).claimed, false);
@@ -28,7 +28,10 @@ test("an unlabelled copy with a low first grade can only be a played pick or fil
     assert.deepEqual([3, 4, 5, 7].map(grade => [first(grade).best, first(grade).lastResort]), [[0, true], [1, false], [3, false], [3, false]], "of 182 with a first grade of 5 or more, 47 came to 7 or better");
     assert.equal(first(5, "MP").best, 2, "unless its own seller calls it played");
     assert.deepEqual([first(3, "NM").best, first(3, "NM").lastResort], [3, false], "the seller's title outweighs the first grade");
-    assert.equal(first(2, "", nearMint).lastResort, true, "a search for clean copies grades it last too");
+    assert.equal(byProspect(first(2, "", nearMint), { ...first(5, "", nearMint), cents: 9000 }, nearMint) > 0, true, "a search for clean copies grades it after the others");
+    const sevens = Array.from({ length: 5 }, () => graded(70, 3));
+    assert.equal(settled(first(3, "", nearMint), sevens), false, "but a cheaper one is still graded once five clean ones are found");
+    assert.equal(settled({ ...first(3, "", nearMint), cents: 7100 }, sevens), true);
     assert.equal(first(2, "", { condition: "lightly-played" }).lastResort, false, "a search for another single condition keeps its own order");
     assert.equal(settled(first(3), cheapWorn), true);
     assert.equal(settled(first(3), cheapWorn.slice(0, 4)), false, "still graded when fewer than five can be shown");
@@ -36,8 +39,10 @@ test("an unlabelled copy with a low first grade can only be a played pick or fil
 });
 
 test("a copy that only might be cleaner stops mattering at the most a condition step is worth", () => {
-    assert.equal(settled(copy("", 110), cheapWorn), false);
-    assert.equal(settled(copy("", 125), cheapWorn), true);
+    assert.equal(settled(copy("LP", 110), cheapWorn), false);
+    assert.equal(settled(copy("LP", 125), cheapWorn), true);
+    assert.equal(settled(copy("", 175), cheapWorn), false, "an unlabelled one could be two steps better");
+    assert.equal(settled(copy("", 180), cheapWorn), true);
     assert.equal(settled(copy("", 60), cheapWorn), false, "a cheaper copy always matters");
     assert.equal(settled(copy("HP", 80), cheapWorn), true, "it can't be better than the played copies that cost less");
 });
@@ -50,7 +55,8 @@ test("a copy whose full check looked better than played matters while every grad
     assert.equal(settled(lugia(6), new Map(found.map(row => [row.cents, row])).values()), false, "the best deal costs more and may be no better");
     assert.equal(settled(lugia(6), found, 2 * DRY_STREAK), false);
     assert.equal(settled(lugia(4), found), true, "a first grade of 4 is no such promise");
-    assert.equal(settled(lugia(), found), true, "nobody has looked at this one closely yet");
+    assert.equal(settled(lugia(), found), false, "nobody has looked at this one yet, so it could still win");
+    assert.equal(settled(lugia(), [...found, graded(150, 1)]), true, "not at 2.6 times the price of a played one");
     assert.equal(settled(lugia(6), played), false, "it may be clean, and a played copy at $232 isn't cheap enough to beat that");
     assert.equal(settled(lugia(6), [...played, graded(150, 1)], 0, false), true, "one at $150 is");
     assert.equal(settled(lugia(6), new Map([...found, graded(380, 2)].map(row => [row.cents, row])).values()), false, "a 6 for $10 less doesn't rule out a clean one");
@@ -89,7 +95,7 @@ test("a long run of misses never settles a copy that costs less than every grade
     const played = (cents: number) => Array.from({ length: 6 }, () => ({ cents, level: 1 as const, weight: 1 }));
     assert.equal(settled(copy, played(1500), 24), false);
     assert.equal(settled(copy, played(900), 24), true);
-    const hopeful = { ...copy, best: 3 as const };
+    const hopeful = { ...copy, best: 3 as const, unproven: false };
     assert.equal(settled(hopeful, played(1500), 24), false, "nor one whose first grade was high, when only played copies are known");
     assert.equal(settled(hopeful, played(900), 24), false, "nor one that may be clean: only its own price can settle it");
     assert.equal(settled(hopeful, played(300), 24), true, "so played copies at a third of its price do");
@@ -148,4 +154,14 @@ test("a copy that may be clean and comes out lightly played is no miss, and sett
     // Five lightly played copies at $120 and a played one at $35: a $100 copy first graded 6 is still the cheapest of its kind.
     const known = [...Array.from({ length: 5 }, () => graded(120, 2)), graded(35, 1)];
     assert.equal(settled(seen(6, 10000), known), false);
+});
+
+test("what the card sells for in each condition decides which copies could still win", () => {
+    // Most played copies of this card fetch nearly what clean ones do, so a dearer copy has little to offer over a cheap played one.
+    const flat = { NM: 10_000, LP: 9_000, MP: 8_000 }, steep = { NM: 40_000, LP: 15_000, MP: 8_000 };
+    const maybe = (dollars: number) => copy("", dollars);
+    assert.deepEqual([maybe(80), maybe(95), maybe(340)].map(row => settled(row, cheapWorn, 0, true, flat)), [false, true, true]);
+    assert.deepEqual([maybe(80), maybe(95), maybe(340), maybe(360)].map(row => settled(row, cheapWorn, 0, true, steep)), [false, false, false, true]);
+    assert.equal(settled(maybe(175), cheapWorn, 0, true, { MP: 8_000 }), false, "with one condition known, the usual premium places the others");
+    assert.ok(priceForGrade(9_000, 7, steep) < priceForGrade(4_000, 4, steep) && priceForGrade(9_000, 7, flat) > priceForGrade(4_000, 4, flat), "and which one is shown as leading meanwhile");
 });
