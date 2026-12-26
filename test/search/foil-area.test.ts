@@ -29,6 +29,7 @@ test("only a front that plainly has no pattern is the ordinary card of a pair", 
     for (const answer of ["unsure", undefined, null]) assert.equal(await read(answer), null);
     assert.equal(soldPlainOrReverse({ set: "SV: Scarlet & Violet 151", finishes: ["reverse-holo", "non-holo"] }), true);
     for (const finishes of [["holo", "reverse-holo"], ["holo", "reverse-holo", "non-holo"], ["non-holo"]] as const) assert.equal(soldPlainOrReverse({ set: "SV: Scarlet & Violet 151", finishes: [...finishes] }), false);
+    assert.equal(soldPlainOrReverse({ set: "151", finishes: ["reverse-holo", "non-holo"] }), true, "TCGdex's name for Scarlet & Violet 151");
     assert.equal(soldPlainOrReverse({ set: "FireRed & LeafGreen", finishes: ["reverse-holo", "non-holo"] }), false);
     assert.equal(soldPlainOrReverse(undefined), false);
 });

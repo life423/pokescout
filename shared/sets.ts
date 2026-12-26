@@ -85,7 +85,7 @@ export function knownExpansionName(value: string): string | undefined {
 /** Whether a catalog set is from the XY era (2013) or later. A set it can't place counts as older. */
 export function isModernSet(name: string): boolean {
     const set = name.trim();
-    if (/^(?:XY|SM|SWSH|SV|ME)\d*\s*[:-]|^(?:Celebrations|Pok[eé]mon GO)\b/i.test(set)) return true;
+    if (/^(?:XY|SM|SWSH|SV|ME)\d*\s*[:-]|^(?:Celebrations|Pok[eé]mon GO)\b|^151$/i.test(set)) return true;
     // Black Star Promos go by their era or its code: "SV: Scarlet & Violet Promo Cards", "SVP Black Star Promos", "Sword & Shield Promo".
     if (/^(?:XY|SMP?|SWSHP?|SVP?|MEP?|Sun (?:&|and) Moon|Sword (?:&|and) Shield|Scarlet (?:&|and) Violet|Mega Evolution)(?: EN)? (?:Black Star )?Promos?\b/i.test(set)) return true;
     // McDonald's has had a set nearly every year since 2011, named by the year; the 25th anniversary one is from 2021.

@@ -30,7 +30,7 @@ test("a set typed with its era in front is that set in the catalog and in the eB
 
 test("sets from the XY era on are modern, however the catalog writes them", () => {
     for (const set of ["SWSH07: Evolving Skies", "SM - Team Up", "XY - Evolutions", "SV: Scarlet & Violet 151", "ME: 30th Celebration", "Champion's Path", "Celebrations: Classic Collection", "Surging Sparks", "SM Base Set",
-        "Hidden Fates: Shiny Vault", "Generations: Radiant Collection", "Shining Fates: Shiny Vault", "Pokemon GO", "Pokémon GO", "McDonald's Promos 2019", "McDonald's 25th Anniversary Promos",
+        "Hidden Fates: Shiny Vault", "Generations: Radiant Collection", "Shining Fates: Shiny Vault", "Pokemon GO", "Pokémon GO", "151", "McDonald's Promos 2019", "McDonald's 25th Anniversary Promos",
         "SV: Scarlet & Violet Promo Cards", "ME: Mega Evolution Promo", "SVP Black Star Promos", "SVP EN Promo", "MEP Black Star Promos", "SM Promos", "SWSH: Sword & Shield Promo Cards", "XY Promos", "Sword & Shield Promo"]) assert.equal(isModernSet(set), true, set);
     for (const set of ["Base Set", "Team Rocket", "EX Dragon", "Expedition", "Legendary Collection", "Black & White", "Some New Set", "Legendary Treasures: Radiant Collection", "McDonald's Promos 2012", "McDonald's Promos", "Black and White Promos", "HGSS Promos", "Nintendo Promos", "WoTC Promo"]) assert.equal(isModernSet(set), false, set);
 });
