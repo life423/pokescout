@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { AUCTION_FACTOR, AUCTION_RANGE, bidIncrement, conditionCode, likelyRange, nextBid, predictEnd } from "../../shared/auctions/predict.ts";
+import { AUCTION_FACTOR, AUCTION_RANGE, bidIncrement, conditionCode, DEFAULT_SHARES, nextBid, predictEnd } from "../../shared/auctions/predict.ts";
 
 test("eBay bid increments step up with the price", () => {
     assert.equal(bidIncrement(0.99), 0.05);
@@ -23,14 +23,13 @@ test("the next bid is eBay's minimum when given, else the opening price or one i
 
 test("the prediction is the sold value times the auction factor, in whole dollars", () => {
     assert.equal(AUCTION_FACTOR, 0.91);
-    assert.equal(predictEnd(318), 289);
-    assert.equal(predictEnd(540), 491);
+    assert.equal(predictEnd(318, DEFAULT_SHARES.raw).predicted, 289);
+    assert.equal(predictEnd(540, DEFAULT_SHARES.graded).predicted, 491);
+    assert.deepEqual(predictEnd(318, { middle: 0.84, low: 0.65, high: 0.99 }), { predicted: 267, range: { low: 207, high: 315 } });
 });
 
-test("no prediction without a sold value", () => {
-    assert.equal(predictEnd(null), null);
-    assert.equal(predictEnd(0), null);
-    assert.equal(predictEnd(Number.NaN), null);
+test("no prediction or range without a sold value", () => {
+    for (const none of [null, 0, Number.NaN]) assert.deepEqual(predictEnd(none, DEFAULT_SHARES.raw), { predicted: null, range: null });
 });
 
 test("photo conditions map to Value's condition codes", () => {
@@ -46,12 +45,7 @@ test("photo conditions map to Value's condition codes", () => {
 test("the likely range is the usual auction price scaled by the backtest's 25th and 75th percentile misses", () => {
     assert.deepEqual(AUCTION_RANGE, { graded: [0.89, 1.13], raw: [0.7, 1.16] });
     // Slab: usual = 318 × 0.91 = 289.38 → 257.55 to 327.0.
-    assert.deepEqual(likelyRange(318, true), { low: 258, high: 327 });
+    assert.deepEqual(predictEnd(318, DEFAULT_SHARES.graded).range, { low: 258, high: 327 });
     // Raw: 289.38 × 0.70 = 202.6, × 1.16 = 335.7.
-    assert.deepEqual(likelyRange(318, false), { low: 203, high: 336 });
-});
-
-test("no range without a sold value", () => {
-    assert.equal(likelyRange(null, true), null);
-    assert.equal(likelyRange(0, false), null);
+    assert.deepEqual(predictEnd(318, DEFAULT_SHARES.raw).range, { low: 203, high: 336 });
 });

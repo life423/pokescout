@@ -5,6 +5,7 @@ import { createStrongGrader } from "../../server/search/strong-grade.ts";
 import { listingSourceFingerprint } from "../../server/search/listing-source.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { DEFAULT_SHARES } from "../../shared/auctions/predict.ts";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { findAuctions, type AuctionDependencies } from "../../server/auctions/run.ts";
@@ -58,7 +59,7 @@ function fakes(rows: ListingDetails[], overrides: Partial<AuctionDependencies> =
         async remember() {}, async summary(id) { return byId.get(id) ?? null; },
         async details(id) { calls.details.push(id); return full.get(id) ?? { ...byId.get(id)!, fromSearchSummary: false }; },
         async review(input) { calls.reviews.push(`${input.mode}:${input.listingId}`); return review(input.listingId); },
-        snapshots: undefined, async learned() { return null; }, async strongGrade() { return null; }, passes: () => true, async value() { return value(); }, now: () => NOW, ...overrides,
+        snapshots: undefined, async learned() { return null; }, async shares() { return DEFAULT_SHARES; }, async strongGrade() { return null; }, passes: () => true, async value() { return value(); }, now: () => NOW, ...overrides,
     };
     return { deps, calls };
 }

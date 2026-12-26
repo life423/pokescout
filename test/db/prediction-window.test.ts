@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
 import sql from "mssql";
+import { AUCTIONED_SALES } from "../../server/db/predictions.ts";
 import { applySchema } from "../../server/db/migrate.ts";
 import { MAX_AUCTION_HOURS } from "../../shared/auctions/types.ts";
 
@@ -35,6 +36,15 @@ test("a forecast settles from the one sale of its auction, up to the longest sea
         await sale("100000000008", day(3), 5000, "auction", "pkmnprices-12:Holofoil");
         const { recordset } = await pool.request().query("SELECT item_id, price_cents FROM dbo.prediction_results ORDER BY item_id");
         assert.deepEqual(recordset.map(row => row.price_cents), [5000, 5000, 5000, null, null, null, null, null]);
+
+        // Measuring auctions reads every recent sale of a printing that had one, and none of a printing that didn't.
+        const ago = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
+        await pool.request().query("DELETE dbo.sold_sales");
+        await sale("1", ago(5), 5000, "auction", "pkmnprices-2:Holofoil"); await sale("2", ago(120), 5000, "fixed_price", "pkmnprices-2:Holofoil");
+        await sale("3", ago(200), 5000, "auction", "pkmnprices-2:Holofoil"); await sale("4", ago(5), 5000, "fixed_price", "pkmnprices-3:Holofoil");
+        await sale("5", ago(5), 5000, "auction", "pkmnprices-4");
+        const read = await pool.request().query(AUCTIONED_SALES);
+        assert.deepEqual(read.recordset.map(row => JSON.parse(row.raw_json).itemId).sort(), ["1", "2"]);
     } finally {
         await pool.close();
         await master.request().batch(drop);

@@ -6,9 +6,9 @@ import { median } from "../median.ts";
 // gap, trend, spread, volume, price level, slab), all worked out from PKMNPrices sold sales; the
 // price it really ended at also comes from PKMNPrices. Quantile regression at the 25th, 50th and 75th
 // percentile of log(final ÷ usual), usual = sold value × AUCTION_FACTOR. It switches on only after enough
-// auctions settle and only while it beats the plain ×0.91 on the latest of them (time split).
+// auctions settle and only while it beats the plain method on the latest of them (time split).
 
-export interface LearnedRow { features: Vector; usual: number; final: number; seenAt: string; soldOn: string }
+export interface LearnedRow { features: Vector; usual: number; /** What the plain method says. */ plain: number; final: number; seenAt: string; soldOn: string }
 
 /** Settled auctions needed before the model is fit at all, and the fewest of the latest ones held out to check it on. */
 export const MIN_SETTLED = 60;
@@ -44,12 +44,12 @@ export interface LearnedFit {
     holdout: { count: number; model: ReturnType<typeof accuracy>; plain: ReturnType<typeof accuracy>; inRange: number | null };
 }
 
-/** Fits on the earlier settled auctions, scores the latest 30% (at least MIN_HOLDOUT) against ×0.91, and refits on all of them when it
+/** Fits on the earlier settled auctions, scores the latest 30% (at least MIN_HOLDOUT) against the plain method, and refits on all of them when it
  * wins. An earlier auction that sold after the first held-out one was seen is left out: its price was not known yet. */
 export function fitLearned(input: readonly LearnedRow[]): LearnedFit {
     const rows = input.filter(row => row.usual > 0 && row.final > 0 && row.features.length === FEATURES.length && row.features.every(Number.isFinite))
         .sort((a, b) => a.seenAt.localeCompare(b.seenAt));
-    const plain = (row: LearnedRow) => Math.round(row.usual);
+    const plain = (row: LearnedRow) => Math.round(row.plain);
     const empty = { count: 0, model: accuracy([], plain), plain: accuracy([], plain), inRange: null };
     if (rows.length < MIN_SETTLED) return { active: false, reason: `${rows.length} settled auctions; the model needs ${MIN_SETTLED}`, model: null, settled: rows.length, holdout: empty };
     const cut = rows.length - Math.max(MIN_HOLDOUT, Math.ceil(rows.length * HOLDOUT_SHARE)), test = rows.slice(cut);

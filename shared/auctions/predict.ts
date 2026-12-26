@@ -3,8 +3,9 @@ import type { ConditionCode } from "../photo-grade.ts";
 
 /**
  * How an auction's ending price is predicted (approved by Andrew, Dec 20 2026):
- * the recent sold value of the same printing in the same condition or grade, times
- * AUCTION_FACTOR. (The floor at eBay's next bid was dropped on Dec 21 2026: predictions use only our own data.)
+ * the recent sold value of the same printing in the same condition or grade, times the
+ * share of it that auctions close at. That share is measured from our own sales; until
+ * there are enough, it is AUCTION_FACTOR. (The floor at eBay's next bid was dropped on Dec 21 2026: predictions use only our own data.)
  *
  * AUCTION_FACTOR comes from a backtest on 1,011 saved eBay auction sales (10 cards,
  * Sep 20 to Dec 19 2026): auctions ended about 9% under the all-sales value. On slabs
@@ -28,29 +29,28 @@ export function nextBid({ currentBid, bids, minimumBid }: { currentBid: number; 
     return bids > 0 ? cents(currentBid + bidIncrement(currentBid)) : cents(currentBid);
 }
 
-/** Likely ending item price, in whole dollars: sold value × AUCTION_FACTOR. Null without a sold value.
- * Nothing from the eBay listing moves it (Dec 21 2026): the next bid is shown beside it, not used as a floor. */
-export function predictEnd(soldValue: number | null): number | null {
-    if (soldValue === null || !Number.isFinite(soldValue) || soldValue <= 0) return null;
-    return Math.round(soldValue * AUCTION_FACTOR);
-}
-
 /**
- * The likely range: the usual auction price (sold value × AUCTION_FACTOR) times the 25th and 75th
- * percentile of how far real auctions landed from it, so about half end inside it.
- * From the Dec 21 2026 time-split backtest on 534 saved auction sales (fit before Nov 29, scored after):
- * slabs 0.89 to 1.13 (45 to 53% of later auctions inside, on two cut dates), raw cards 0.70 to 1.16
- * (raw prices spread wider; their earlier history was thin, so this band is from the later sales).
+ * The range a prediction starts with: AUCTION_FACTOR times the 25th and 75th percentile of how far real
+ * auctions landed from it, so about half end inside it. From the Dec 21 2026 time-split backtest on 534 saved
+ * auction sales: slabs 0.89 to 1.13, raw cards 0.70 to 1.16 (raw prices spread wider).
  * The same backtest found that regression on the sales history (trend, auction gap, spread, volume,
- * price level, weekend) did not beat the plain factor, so the middle stays sold value × 0.91.
+ * price level, weekend) did not beat the plain factor.
  */
 export const AUCTION_RANGE = { graded: [0.89, 1.13], raw: [0.7, 1.16] } as const;
 
-/** Likely ending range in whole dollars, from the sold value alone. Null without a sold value. */
-export function likelyRange(soldValue: number | null, graded: boolean): { low: number; high: number } | null {
-    if (soldValue === null || !Number.isFinite(soldValue) || soldValue <= 0) return null;
-    const usual = soldValue * AUCTION_FACTOR, [below, above] = AUCTION_RANGE[graded ? "graded" : "raw"];
-    return { low: Math.round(usual * below), high: Math.round(usual * above) };
+/** What auctions close at as shares of the card's sold value: the middle one, and the range about half of them land in. */
+export interface AuctionShare { middle: number; low: number; high: number }
+export interface AuctionShares { graded: AuctionShare; raw: AuctionShare }
+const usual = ([low, high]: readonly [number, number]): AuctionShare => ({ middle: AUCTION_FACTOR, low: AUCTION_FACTOR * low, high: AUCTION_FACTOR * high });
+/** Used until enough of our own past auctions say otherwise (server/auctions/closing-share.ts). */
+export const DEFAULT_SHARES: AuctionShares = { graded: usual(AUCTION_RANGE.graded), raw: usual(AUCTION_RANGE.raw) };
+
+/** The likely ending item price and range, in whole dollars, from the sold value alone. Nulls without one.
+ * Nothing from the eBay listing moves them (Dec 21 2026): the next bid is shown beside them, not used as a floor. */
+export function predictEnd(soldValue: number | null, share: AuctionShare): { predicted: number | null; range: { low: number; high: number } | null } {
+    if (soldValue === null || !Number.isFinite(soldValue) || soldValue <= 0) return { predicted: null, range: null };
+    const [predicted, low, high] = [share.middle, share.low, share.high].map(part => Math.round(soldValue * part)) as [number, number, number];
+    return { predicted, range: { low, high } };
 }
 
 const CODES: Record<AiCardCondition, ConditionCode> = {

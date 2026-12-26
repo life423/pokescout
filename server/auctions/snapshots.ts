@@ -1,4 +1,4 @@
-import { AUCTION_FACTOR } from "../../shared/auctions/predict.ts";
+import { AUCTION_FACTOR, DEFAULT_SHARES, type AuctionShares } from "../../shared/auctions/predict.ts";
 import type { LearnedRow } from "../../shared/auctions/learned.ts";
 import { FEATURES } from "../../shared/auctions/model.ts";
 
@@ -40,14 +40,18 @@ export interface AuctionSnapshot {
 export type AuctionSighting = Omit<AuctionSnapshot, "seenAt" | "sightings" | "method" | "final" | "status"> & { method?: string };
 export interface SoldResult { itemId: string | null; price: number; soldOn: string; saleType: string | null }
 
-export const CURRENT_METHOD = "factor-0.91";
+/** The plain method: sold value × AUCTION_FACTOR, or × the share measured from our own past auctions. */
+export const FACTOR_METHOD = "factor-0.91";
+export const SHARE_METHOD = "share-v1";
 /** The item number inside a Browse id ("v1|123456789012|0"); variation listings have none. */
 export const legacyItemId = (browseId: string) => /^v1\|(\d{9,15})\|0$/.exec(browseId)?.[1] ?? null;
 
 /** Each settled auction with features as a training row for the learned model (first sighting only). Rows saved before
  * Dec 26 2026 end with a weekend feature that described the day of the search; it is left out. */
-export function settledRows(rows: readonly AuctionSnapshot[]): LearnedRow[] {
+export function settledRows(rows: readonly AuctionSnapshot[], shares: AuctionShares = DEFAULT_SHARES): LearnedRow[] {
+    const graded = FEATURES.indexOf("graded");
     return rows.filter(row => row.status === "settled" && row.final?.saleType === "auction" && row.soldValue > 0 && row.features).map(row => ({
-        features: row.features!.slice(0, FEATURES.length), usual: row.soldValue * AUCTION_FACTOR, final: row.final!.price, seenAt: row.seenAt, soldOn: row.final!.soldOn,
+        features: row.features!.slice(0, FEATURES.length), usual: row.soldValue * AUCTION_FACTOR,
+        plain: row.soldValue * shares[row.features![graded] ? "graded" : "raw"].middle, final: row.final!.price, seenAt: row.seenAt, soldOn: row.final!.soldOn,
     }));
 }

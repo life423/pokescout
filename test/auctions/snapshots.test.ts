@@ -21,7 +21,13 @@ test("settled auctions with features become training rows; pending ones and ones
     const done = { status: "settled" as const, final: { price: 280, soldOn: "2026-12-21", saleType: "auction" } };
     const rows: AuctionSnapshot[] = [{ ...row, ...done }, { ...row, status: "pending", final: null }, { ...row, ...done, features: null }];
     // The ninth number is the old weekend feature: it told the day of the search, not the day the auction ended.
-    assert.deepEqual(settledRows(rows), [{ features: base.features!.slice(0, 8), usual: 300 * 0.91, final: 280, seenAt: NOW.toISOString(), soldOn: "2026-12-21" }]);
+    assert.deepEqual(settledRows(rows), [{ features: base.features!.slice(0, 8), usual: 300 * 0.91, plain: 300 * 0.91, final: 280, seenAt: NOW.toISOString(), soldOn: "2026-12-21" }]);
+});
+
+test("the learned model is checked against the share the page uses now, slabs and ungraded cards apart", () => {
+    const row = { ...base, seenAt: NOW.toISOString(), sightings: 1, method: "share-v1", status: "settled" as const, final: { price: 280, soldOn: "2026-12-21", saleType: "auction" } };
+    const share = (middle: number) => ({ middle, low: 0.7, high: 1 }), raw = { ...row, features: [1, 0, 0, 0, 0, 0, 0, 0] };
+    assert.deepEqual(settledRows([row, raw], { graded: share(0.9), raw: share(0.8) }).map(found => [found.usual, found.plain]), [[300 * 0.91, 270], [300 * 0.91, 240]]);
 });
 
 test("old settled snapshots from a fixed-price sale never train an auction model", () => {

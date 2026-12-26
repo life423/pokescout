@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { DEFAULT_SHARES } from "../../shared/auctions/predict.ts";
 import { findAuctions, type AuctionDependencies } from "../../server/auctions/run.ts";
 import { EbaySearchCapError } from "../../server/ebay/search-budget.ts";
 import type { ListingDetails } from "../../server/ebay/listings.ts";
@@ -43,7 +44,7 @@ function fakes(listings: ListingDetails[], overrides: Partial<AuctionDependencie
         async review(input) { calls.reviews.push(`${input.mode}:${input.listingId}`); return review(input.listingId, input.listingId === idOf(2) ? "lightly-played" : "near-mint"); },
         passes: () => true, async value() { return value; }, now: () => NOW,
         snapshots: { async record(catalogId, sightings) { calls.recorded.push(...sightings); }, async settle(catalogId) { calls.settled.push(catalogId); return 0; } },
-        async learned() { return null; }, async strongGrade() { return null; },
+        async learned() { return null; }, async shares() { return DEFAULT_SHARES; }, async strongGrade() { return null; },
         ...overrides,
     };
     return { deps, calls };
@@ -203,6 +204,16 @@ test("eBay's next bid never moves the prediction; a bid already past it is only 
     const [shown] = auctions(await run(deps));
     assert.deepEqual({ predicted: shown!.predicted, range: shown!.range, aboveUsual: shown!.aboveUsual, nextBid: shown!.nextBid },
         { predicted: 289, range: { low: 203, high: 336 }, aboveUsual: true, nextBid: 405 });
+});
+
+test("the share measured from our own past auctions sets the prediction and range, and the log says so", async () => {
+    const measured = { graded: DEFAULT_SHARES.graded, raw: { middle: 0.84, low: 0.65, high: 0.99 } };
+    const { deps, calls } = fakes([details(1, 0.6)], { async shares() { return measured; } });
+    const shown = auctions(await run(deps))[0]!;
+    assert.deepEqual({ predicted: shown.predicted, range: shown.range }, { predicted: 267, range: { low: 207, high: 315 } });
+    assert.equal(calls.recorded[0]!.method, "share-v1");
+    const failed = fakes([details(1, 0.6)], { async shares() { throw new Error("storage down"); } });
+    assert.equal(auctions(await run(failed.deps))[0]!.predicted, 289);
 });
 
 test("a learned model that fails to load leaves the plain prediction", async () => {

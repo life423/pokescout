@@ -23,7 +23,7 @@ function world(count: number, seed = 3, carry = 0.8): LearnedRow[] {
         const usual = 50 + next() * 450;
         const final = usual * Math.exp(carry * features[at("auctionGap")]! + (next() - 0.5) * 0.06);
         const seenAt = new Date(Date.UTC(2026, 11, 1) + i * 3_600_000).toISOString();
-        return { features, usual, final, seenAt, soldOn: seenAt.slice(0, 10) };
+        return { features, usual, plain: usual, final, seenAt, soldOn: seenAt.slice(0, 10) };
     });
 }
 

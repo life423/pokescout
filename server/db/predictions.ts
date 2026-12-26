@@ -1,4 +1,5 @@
 import type { AuctionSighting, AuctionSnapshot } from "../auctions/snapshots.ts";
+import type { PrintingSale } from "../auctions/closing-share.ts";
 import type { Seller } from "../../shared/types.ts";
 import { digest, observe, sellerKey } from "./observations.ts";
 import { dbSettings } from "./config.ts";
@@ -28,4 +29,18 @@ export async function trainingSnapshots(): Promise<AuctionSnapshot[]> {
         ...JSON.parse(row.payload), itemId: row.item_id, seenAt: row.recorded_at.toISOString(), sightings: 1,
         status: "settled", final: { price: row.price_cents / 100, soldOn: row.sold_at.toISOString().slice(0, 10), saleType: "auction" },
     }));
+}
+
+/** Every saved USD sale of the last 180 days whose printing had an auction in the last 90. What a card was worth before an auction needs its older sales too. */
+export const AUCTIONED_SALES = `
+    SELECT printing_id, raw_json FROM dbo.sold_sales
+    WHERE source='pkmnprices' AND currency='USD' AND price_cents>0 AND raw_json IS NOT NULL
+      AND sold_at>=DATEADD(day,-180,SYSUTCDATETIME()) AND printing_id LIKE '%:%'
+      AND printing_id IN (SELECT printing_id FROM dbo.sold_sales
+          WHERE source='pkmnprices' AND sale_type='auction' AND sold_at>=DATEADD(day,-90,SYSUTCDATETIME()))`;
+export async function auctionedPrintingSales(): Promise<PrintingSale[]> {
+    const settings = dbSettings();
+    if (!settings || !await startDatabase()) return [];
+    const result = await (await getPool(settings)).request().query<{ printing_id: string; raw_json: string }>(AUCTIONED_SALES);
+    return result.recordset.map(row => ({ printing: row.printing_id, sale: JSON.parse(row.raw_json) }));
 }
