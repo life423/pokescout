@@ -6,6 +6,7 @@ import type { PhotoGradeResult, PhotoGradeAllowance, PhotoGradeCorrection } from
 export type { PhotoGradeResult, PhotoGradeAllowance, PhotoGradeCorrection };
 import type { SniperJob, SniperMode, SniperQuote } from "../../shared/sniper.ts";
 import type { BuyerAccount, BuyerEnvironment } from "../../shared/ebay-connection.ts";
+import { noteServerPage } from "./update.ts";
 export interface AccountState {
     isAdmin?: boolean;
     /** Flip a card is on for this account. */
@@ -94,7 +95,9 @@ async function reach(url: string, init?: RequestInit): Promise<Response> {
     try {
         const headers = new Headers(init?.headers);
         headers.set("X-Pokemon-Flipper", "1");
-        return await fetch(url, { ...init, headers });
+        const response = await fetch(url, { ...init, headers });
+        noteServerPage(response);
+        return response;
     } catch (error) {
         if (init?.signal?.aborted) throw error;
         throw new AppUnreachable("The app connection was interrupted. Reconnect to continue.");

@@ -32,6 +32,7 @@ import { entryState, pushEntry, type EntryState } from "./back.ts";
 import { watchKeyboard } from "./keyboard.ts";
 import { usePhone, useRecentInBar, useWide } from "./phone.ts";
 import { fetchAccount, signOut, type AccountState } from "./api";
+import { carriedSearch, useHold, watchForUpdates } from "./update.ts";
 import styles from "./App.module.css";
 
 // The search a signed-out visitor typed survives the trip to Google and back.
@@ -76,7 +77,7 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
     // Recent cards does too, when one of them is open over its list.
     const [historyStart, setHistoryStart] = useState(0);
     // A card Movers asked Find a card to search for; each one remounts the search and runs it once.
-    const [findSearch, setFindSearch] = useState<{ query?: string; again?: SearchStart; at: number } | undefined>();
+    const [findSearch, setFindSearch] = useState<{ query?: string; again?: SearchStart; at: number } | undefined>(carriedSearch && { again: carriedSearch, at: 0 });
     const [view, setView] = useState<View>(() => {
         const requested = new URLSearchParams(window.location.search).get("view");
         return ebayReturnNotice || requested === "sniper" ? "auctions" : requested === "grade" ? "grade" : requested === "value" ? "value" : requested === "flip" ? "flip" : requested === "movers" ? "movers" : requested === "history" ? "history" : requested === "training" ? "training" : savedView() ?? "search";
@@ -136,6 +137,9 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
         window.addEventListener("focus", focus);
         return () => { abort.abort(); window.removeEventListener("focus", focus); };
     }, [refreshAccount]);
+    // An older page may only open itself again from Find, where the search says when it is empty.
+    useHold("app", view !== "search" || settingsOpen);
+    useEffect(() => watchForUpdates(() => { fetchAccount().catch(() => {}); }), []);
     const signedOut = account?.signInRequired === true && account.account === null;
     // A page this visitor can't open (a ?view= link while signed out, Admin for others) shows Find a card instead of a blank page.
     // Hidden for now (flips/shown.ts). When shown, real flip searches are switched on per account by the server; development shows the page on sample prices without it.

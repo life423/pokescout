@@ -10,6 +10,7 @@ import { startDeletionPolling } from "./ebay/deletion-queue.ts";
 import { scheduleSellerCleanup } from "./ebay/seller-privacy.ts";
 import { storageBackend } from "./storage/config.ts";
 import { localApi } from "./lib/local-api.ts";
+import { builtPageName, namePage } from "./lib/page-build.ts";
 import { legalRoutes } from "./legal/pages.ts";
 import { listenHost, localHostOnly, publicOrigin, rateLimit, securityHeaders } from "./lib/hardening.ts";
 import { ownerWarnings } from "./accounts/owner.ts";
@@ -72,6 +73,9 @@ app.get("/healthz", (_req, res) => { res.set("Cache-Control", "no-store").type("
 // Nothing answers a name other than localhost (or the hosted public name), pages included.
 app.use(localHostOnly);
 app.use(securityHeaders({ contentPolicy: isProduction }));
+// The built React client (npm run build).
+const dist = path.join(CLIENT_ROOT, "dist");
+app.use("/api", namePage(isProduction ? builtPageName(path.join(dist, "index.html")) : undefined));
 app.use("/api", localApi);
 // A backstop behind sign-in and the daily spend caps.
 app.use("/api", rateLimit({ windowMs: 60_000, max: 600 }));
@@ -228,8 +232,6 @@ app.get("/favorites/:id.png", (req, res, next) => {
     res.set("Cache-Control", "public, max-age=86400").type("png").send(scan);
 });
 
-// The built React client (npm run build).
-const dist = path.join(CLIENT_ROOT, "dist");
 const builtClient = express.static(dist, { setHeaders: (res, file) => { if (path.basename(file) === "index.html") res.setHeader("Cache-Control", "no-store"); } });
 const builtPage: express.RequestHandler = (_req, res) => {
     res.set("Cache-Control", "no-store").sendFile(path.join(dist, "index.html"), error => {

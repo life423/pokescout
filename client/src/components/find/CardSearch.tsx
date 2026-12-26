@@ -26,6 +26,7 @@ import { scanSources } from "./ChoiceCard";
 import styles from "./CardSearch.module.css";
 import { closeKeyboard } from "../../keyboard.ts";
 import { useBack } from "../../back.ts";
+import { searchOnUpdatedPage, useHold } from "../../update.ts";
 import { FavoriteCards } from "./FavoriteCards";
 import type { Favorite } from "./favorites.ts";
 import { orbitHandlers, useSearchOrbit } from "./orbit.ts";
@@ -353,6 +354,13 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
     // A name still being typed is finished with real cards; a whole one has its details to offer instead.
     const finish = useSuggesting();
     const suggestions = useSuggestions(finish.typing && typing && !words.length ? boxText.trim() : "", gate?.signedOut).filter(item => item.kind === "card" && item.value.toLowerCase() !== boxText.trim().toLowerCase());
+    // Only the start screen, with nothing typed, chosen, found or running, may be loaded again after an update.
+    const unfiltered = JSON.stringify({ ...form, name: "" }) === JSON.stringify(initial);
+    useHold("find", Boolean(form.name || !unfiltered || busy || result || plan || submitted || resumeId || interruptedId || openOption || zipPrompt || valueOpen || favoriteValue
+        || listingType !== "buy-now" || auctions.state.status !== "idle"));
+    /** What the box asks, when that is all there is to ask: the updated page can then run this very search. */
+    const wholeRequest = (): SearchStart | null => typing && unfiltered && !originalIntent.current && !busy && keptOpen !== fillFor
+        ? { criteria: { ...form, name: form.name.trim(), set: filledSet, year: 0 } as unknown as CardSearchRequest, auctionHours: listingType === "auction" ? auctionWindow.current : undefined } : null;
     const suggesting = !openOption && !busy && suggestions.length > 0 && !cardSets.picks.some(pick => pick.exact);
     function suggest({ value }: Suggestion) { finish.stop(); update("name", value); searchField.current?.focus(); }
     function clearReviews() {
@@ -463,6 +471,8 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
         if (budgetError) { focusOption("price"); return; }
         if (searchForm.current && !searchForm.current.reportValidity()) return;
         if (gate?.signedOut) { gate.onSignInNeeded(input.name.trim()); return; }
+        const whole = selection ? null : wholeRequest();
+        if (whole && searchOnUpdatedPage(whole, "find")) return;
         clearReviews(); setCompletion(null); setCanContinue(true); setPlannedChecks(0); setSkipped({ looks: 0, checks: 0 }); setCheckedPhotos([]); setAutoReviewNote("");
         if (selectedCatalogId || plan?.choices.length === 1) setChoicesOpen(false);
         controller.current?.abort();

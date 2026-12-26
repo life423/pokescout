@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { entryState, pushEntry } from "../../back.ts";
+import { useHold } from "../../update.ts";
 import { fetchPhotoGradeAllowance, gradeCardPhotos, savePhotoGradeCorrection, type GradePhotos, type PhotoGradeAllowance, type PhotoGradeResult } from "../../api";
 import { canScanCards, imageFiles } from "../../photo-capture.ts";
 import { CONDITION_CODES, conditionName, CONDITION_NAMES, limitingArea, type AreaSeverity, type ConditionCode, type PhotoProblem } from "../../../../shared/photo-grade.ts";
@@ -112,6 +113,7 @@ export function PhotoGrader({ active = true }: { active?: boolean }) {
     const pending = rejected && !shots[rejected.kind] ? rejected : undefined;
     const generic = new Set(ordered.filter(s => s.unassigned).map(s => s.kind));
     if (pending?.unassigned) generic.add(pending.kind);
+    useHold("grade", phase !== "setup" || ordered.length > 0 || Boolean(removed || pending || notes.trim() || camera || reading || first));
     const photos = Object.fromEntries(ordered.map(shot => [shot.kind, shot.image.dataUrl]));
     useEffect(() => {
         const controller = new AbortController();
