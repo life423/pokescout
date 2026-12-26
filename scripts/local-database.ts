@@ -15,11 +15,13 @@ import { privateFiles, type PrivateFiles } from "../server/storage/private-files
 //   npm run local-db -- track                        once: turns on the live database's own list of changed rows
 //   npm run local-db -- sync                         copies only the rows on that list; safe to run every few minutes.
 //                                                Then erases what people deleted over 30 days ago from the live database, if it is all here
+//                                                With POKESCOUT_CLEAR_OLD_LISTINGS=true, also the eBay copies of past searches over a day old that are here
+//   npm run local-db -- old-listings                 counts those copies and how many are here, removing nothing
 //   npm run local-db -- refresh                      copies what is new from the live database
 //   npm run local-db -- behind                       counts what the live database has that this copy doesn't, copying nothing
 //   npm run local-db -- check                        compares every copied table with the live one
 //   npm run local-db -- "SELECT TOP 5 * FROM dbo.search_runs"      or the name of a .sql file
-// Apart from track and that erasing, nothing here changes the live database. Tables of your own belong in the `work` schema,
+// Apart from track and what sync erases, nothing here changes the live database. Tables of your own belong in the `work` schema,
 // which a refresh never touches.
 
 // Large tables where a new or changed row always gets a new time, so only recent rows are read.
@@ -310,6 +312,31 @@ export async function eraseDeleted(live: sql.ConnectionPool, local: sql.Connecti
     return result;
 }
 
+const OLD_LISTINGS = ["dbo.saved_search_copies", "dbo.saved_search_replaced_copies"], OLD = "read_at<DATEADD(day,-1,SYSUTCDATETIME())";
+/** The eBay copies of past searches that were read over a day ago. The site hides them after 6 hours; the past search itself stays.
+    One leaves the live database only when this computer has that exact row, and only while it is still that exact row there.
+    Counts them, and removes them only when `remove` is set. */
+export async function clearOldListings(live: sql.ConnectionPool, local: sql.ConnectionPool, remove = false) {
+    const tables = (await describe(live)).filter(table => OLD_LISTINGS.includes(table.name)), results = [];
+    for (const table of tables) {
+        const read = async (pool: sql.ConnectionPool) => (await pool.request().query<Row>(`SELECT ${exact(table)} FROM ${table.name} WHERE ${OLD}`)).recordset;
+        const known = new Set((await read(local)).map(row => JSON.stringify(row)));
+        const { recordset: [size] } = await live.request().query<{ oldest: Date | null; newest: Date | null; bytes: number }>(`SELECT MIN(read_at) oldest, MAX(read_at) newest,
+            ISNULL(SUM(CONVERT(bigint,DATALENGTH(copy_json))),0)/1.0 bytes FROM ${table.name} WHERE ${OLD}`);
+        const old = await read(live), here = old.filter(row => known.has(JSON.stringify(row)));
+        let removed = 0;
+        for (let at = 0; remove && at < here.length; at += 500) {
+            const { rowsAffected } = await live.request().input("rows", sql.NVarChar(sql.MAX), JSON.stringify(here.slice(at, at + 500))).query(`
+                DELETE old FROM ${table.name} old JOIN (SELECT ${table.columns.filter(c => c.key).map(c => `[${c.name}] [key ${c.name}]`).join(",")}, ${exact(table)} FROM ${table.name} WHERE ${OLD}) row
+                    ON ${table.columns.filter(c => c.key).map(c => `row.[key ${c.name}]=old.[${c.name}]`).join(" AND ")}
+                JOIN OPENJSON(@rows) WITH (${table.columns.map(c => `[${c.name}] varchar(64)`).join(",")}) same ON ${table.columns.map(c => `same.[${c.name}]=row.[${c.name}]`).join(" AND ")}`);
+            removed += rowsAffected[0]!;
+        }
+        results.push({ table: table.name, old: old.length, here: here.length, removed, oldest: size!.oldest, newest: size!.newest, bytes: Number(size!.bytes) });
+    }
+    return results;
+}
+
 /** BINARY_CHECKSUM stops partway through long text, so that is hashed first. A picture is named by its hash already. */
 const contents = (table: Table) => table.columns.filter(c => c.name !== HASHED_PICTURES[table.name]?.bytes)
     .map(c => c.declared.endsWith("(max)") ? `HASHBYTES('SHA2_256',[${c.name}])` : `[${c.name}]`).join(",");
@@ -369,7 +396,7 @@ async function main(words: string[]) {
     if (!command) throw Error('Say sync, refresh, behind, check, or a query such as "SELECT COUNT(*) FROM dbo.search_runs".');
     const local = await localPool().connect();
     try {
-        if (command === "refresh" || command === "check" || command === "behind" || command === "track" || command === "sync") {
+        if (command === "refresh" || command === "check" || command === "behind" || command === "track" || command === "sync" || command === "old-listings") {
             const settings = dbSettings();
             if (!settings) throw Error("Set POKESCOUT_SQL_SERVER first.");
             const live = await getPool(settings);
@@ -380,7 +407,10 @@ async function main(words: string[]) {
                 // The copy itself is done, so trouble here only waits for the next run.
                 const { erased, waiting } = await eraseDeleted(live, local).catch(error => { console.log(`Deleted cards stay for now: ${error.message}`); return { erased: 0, waiting: 0 }; });
                 if (erased || waiting) console.log(`Deleted over 30 days ago: ${erased} erased from the live database, ${waiting} kept there because this copy differs.`);
+                if (process.env.POKESCOUT_CLEAR_OLD_LISTINGS === "true") for (const { table, old, removed } of await clearOldListings(live, local, true).catch(error => { console.log(`Old listings stay for now: ${error.message}`); return []; }))
+                    if (old) console.log(`Old listings in ${table}: ${removed} removed from the live database, ${old - removed} kept there because this copy differs.`);
             }
+            else if (command === "old-listings") console.table(await clearOldListings(live, local));
             else if (command === "track") { await track(live, local); console.log("The live database now lists its changed rows."); }
             else if (command === "behind") {
                 const found = await behind(live, local);
