@@ -164,6 +164,82 @@ test("a page opened again brings its search back by itself, running or finished,
     });
 });
 
+test("a search is known from its first answer: a reload before any listing finds it, and Stop reaches it", async t => {
+    const server = await fixtureServer(t), origin = server.resolvedUrls.local[0];
+    const browser = await chromium.launch({ channel: "chrome" });
+    t.after(() => browser.close());
+    const outcome = { type: "outcome", outcome: { criteria, reviews, status: "complete", canContinue: false, evaluation: null, note: "The completed photo checks yielded no qualifying deal.", groups: [] } };
+    for (const act of ["reload", "reload, and the server lost it", "stop", "stop before the first answer"]) await t.test(act, async () => {
+        const page = await browser.newPage({ viewport: { width: 390, height: 900 }, reducedMotion: "reduce", serviceWorkers: "block" });
+        page.setDefaultTimeout(6000);
+        const calls = [], stops = [], errors = [];
+        page.on("pageerror", error => errors.push(error.message));
+        await page.route("**/*", route => {
+            const url = new URL(route.request().url());
+            if (url.origin !== new URL(origin).origin) return route.abort();
+            if (url.pathname === "/") return route.fulfill({ contentType: "text/html", body: '<meta name="viewport" content="width=device-width,initial-scale=1"><main id="root"></main>' });
+            if (url.pathname === "/api/card-search/interpret") {
+                const card = { catalogId: "pkmnprices-1", name: criteria.name, number: criteria.number, set: criteria.set, year: 1999, finishes: ["non-holo"] };
+                return route.fulfill({ json: { input: typed, criteria, year: 1999, source: "ai", notes: [], choices: [card], requiresReview: false, catalogStatus: "matched" } });
+            }
+            if (url.pathname === "/api/card-search/run/continue") {
+                calls.push(route.request().postDataJSON());
+                return act.endsWith("lost it") ? route.fulfill({ status: 409, json: { error: "This search is no longer running." } })
+                    : route.fulfill({ contentType: "application/x-ndjson", headers: { "X-Search-Id": searchId }, body: stream([batch, reviewEvent(id(1), assessed), outcome]) });
+            }
+            if (url.pathname === "/api/card-search/run/stop") { stops.push(route.request().postDataJSON().searchId); return route.fulfill({ status: 204, body: "" }); }
+            if (url.pathname.startsWith("/api/")) return route.fulfill({ json: { mode: "off", zip: "12345", signInRequired: false, searches: null, account: null, available: true, costUsd: 0, entries: [] } });
+            return route.continue();
+        });
+        const mount = async () => {
+            await page.goto(origin);
+            await page.evaluate(async ([searchId, late]) => {
+                const realFetch = window.fetch.bind(window);
+                window.runs = 0;
+                // Taken by the server, but without a listing yet.
+                window.fetch = (input, init) => {
+                    if (!String(input).endsWith("/api/card-search/run")) return realFetch(input, init);
+                    window.runs++;
+                    return new Promise((resolve, reject) => {
+                        init.signal.addEventListener("abort", () => reject(new Error("aborted")));
+                        window.answer = () => resolve(new Response(new ReadableStream({ start(controller) { init.signal.addEventListener("abort", () => controller.error(new Error("aborted"))); } }),
+                            { headers: { "Content-Type": "application/x-ndjson", "X-Search-Id": searchId } }));
+                        if (!late) window.answer();
+                    });
+                };
+                const { React, createRoot } = await import("/test/browser/raw-fixture.jsx");
+                const { App } = await import("/client/src/App.tsx");
+                createRoot(document.getElementById("root")).render(React.createElement(App));
+            }, [searchId, act.includes("before")]);
+        };
+        await mount();
+        const box = page.locator("#card-name");
+        await box.fill(typed); await box.press("Enter");
+        await page.waitForFunction(() => window.runs === 1);
+        await page.waitForTimeout(150);
+        if (act.startsWith("reload")) {
+            await mount();
+            if (act === "reload") await page.getByText(outcome.outcome.note).waitFor();
+            else {
+                await page.getByText("This search was cut off before it found any listings. Run it again.").waitFor();
+                assert.equal(await page.getByRole("button", { name: /^Resume |Try search again/ }).count(), 0, "there is nothing to resume or repeat");
+            }
+            assert.deepEqual(calls, [{ searchId, follow: true }]);
+            assert.equal(await page.evaluate(() => window.runs), 0, "nothing starts by itself");
+        } else {
+            await page.getByRole("button", { name: /^Stop/ }).first().click();
+            if (act.includes("before")) { await page.waitForTimeout(150); assert.deepEqual(stops, []); await page.evaluate(() => window.answer()); }
+            for (let i = 0; i < 40 && !stops.length; i++) await page.waitForTimeout(50);
+            assert.deepEqual(stops, [searchId], "Stop reaches a search that has no listings yet");
+            await mount();
+            await box.waitFor(); await page.waitForTimeout(300);
+            assert.deepEqual(calls, [], "a stopped search doesn't come back");
+        }
+        assert.deepEqual(errors, []);
+        await page.close();
+    });
+});
+
 test("stopping a raw search early after keeping copies does not claim no offer was verified", async t => {
     const server = await fixtureServer(t), origin = server.resolvedUrls.local[0];
     const browser = await chromium.launch({ channel: "chrome" });

@@ -230,6 +230,8 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, onStar
     const galleryRequests = useRef(new Map<string, AbortController>());
     const [resultCriteria, setResultCriteria] = useState<(SearchInput & { year: number }) | null>(null);
     const controller = useRef<AbortController | null>(null);
+    /** The run being followed, named by the server before its first listing. While one is still on its way there, Stop waits for the name. */
+    const runId = useRef<string>(undefined), sending = useRef<AbortController | null>(null), unwanted = useRef(new WeakSet<AbortController>());
     const searchField = useRef<HTMLTextAreaElement>(null);
     const searchForm = useRef<HTMLFormElement>(null);
     const optionPanel = useRef<HTMLDivElement>(null);
@@ -483,7 +485,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, onStar
         clearReviews(); setCompletion(null); setCanContinue(true); setPlannedChecks(0); setSkipped({ looks: 0, checks: 0 }); setCheckedPhotos([]); setAutoReviewNote("");
         if (selectedCatalogId || plan?.choices.length === 1) setChoicesOpen(false);
         controller.current?.abort();
-        const request = new AbortController(); controller.current = request;
+        const request = new AbortController(); controller.current = request; runId.current = undefined;
         const current = ++seq.current;
         closeKeyboard();
         startClock(Date.now());
@@ -567,12 +569,19 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, onStar
             // otherwise take focus back after the user starts editing again.
             if (current === seq.current) setCompletedRunToFocus(current);
         } catch (cause) {
-            if (current === seq.current && !request.signal.aborted) setError(cause instanceof Error ? cause.message : "Could not reach the app. Try again.");
+            if (current === seq.current && !request.signal.aborted) {
+                // Cut off before its first listing: it can still be picked up instead of run again.
+                if (!workflow.current) setResumeId(pendingSearch());
+                setError(cause instanceof Error ? cause.message : "Could not reach the app. Try again.");
+            }
         } finally { if (current === seq.current) setBusy(false); }
     }
     function cancel() {
-        stopSearchRun(workflow.current?.data.searchId);
-        controller.current?.abort(); seq.current++;
+        const running = runId.current ?? workflow.current?.data.searchId, request = controller.current;
+        // Hanging up now would leave a search nobody can stop, so this one is stopped as soon as the server names it.
+        if (!running && request && sending.current === request) { unwanted.current.add(request); controller.current = null; }
+        else { stopSearchRun(running); request?.abort(); }
+        seq.current++;
         stopPendingListingRequests(galleryRequests.current, chatRequests.current, setGalleryStates);
         setBusy(false); setReviewBusyIds([]); setError(""); setCompletion(null); setSearchStopped(true);
     }
@@ -625,7 +634,14 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, onStar
         onFirstBatch?: (data: SearchResult, criteria: CardSearchRequest) => void, onResponse?: () => void) {
         const active = () => current === seq.current && !request.signal.aborted;
         let criteria = initialCriteria, first = true;
+        runId.current = undefined; sending.current = request;
         const handlers: SearchRunHandlers = {
+            accepted: id => {
+                if (unwanted.current.has(request)) { stopSearchRun(id); request.abort(); return false; }
+                if (!active()) return false;
+                runId.current = id;
+                return true;
+            },
             preview: evaluation => { if (active()) setDealEvaluation(evaluation); },
             sales: sales => { if (active()) setRecentSales(sales); },
             skipped: (looks, checks) => { if (active()) setSkipped({ looks, checks }); },
@@ -1075,7 +1091,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, onStar
         {searchStopped && <p className={styles.notice} role="status">Search stopped. Completed analysis is retained; continue or start a new search.</p>}
         {limitNote && <p className={styles.limitNote} role="status">{limitNote}</p>}
         {error && <div className={styles.error} role="alert"><strong><StatusIcon tone="error" />Search update</strong><p>{error}</p>
-            {!busy && <button type="button" className={`${styles.textButton} ${styles.nextStep}`}
+            {!busy && (canReattach || resumeId || form.name.trim()) && <button type="button" className={`${styles.textButton} ${styles.nextStep}`}
                 onClick={() => void (canReattach ? continueWorkflow() : resumeId && !result ? resumeSearch() : search())}>{canReattach || resumeId && !result ? resumeLabel() : "Try search again"}</button>}
         </div>}
         {!pickFirst && <>{stoppedSpots}{copyOnPage}</>}
