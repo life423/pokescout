@@ -46,7 +46,7 @@ export function MoversPage({ onCheckValue, onSearch, onFindCard, load = fetchMov
     onCheckValue: (row: MoverRow) => void;
     /** Looks up a typed card, on the lists or not, and shows how much its price moved. */
     onSearch?: (text: string) => void;
-    /** Starts a Find search for a row's card. Only the "Buy on eBay" action calls it. */
+    /** Starts a Find search for a row's card. Only the "Find deals now" action calls it. */
     onFindCard?: (row: MoverRow) => void;
     /** Injectable for tests and screenshots. */
     load?: (query: MoversQuery, signal?: AbortSignal) => Promise<MoversResponse>;
