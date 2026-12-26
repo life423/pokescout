@@ -135,6 +135,14 @@ test("what a seller rules out after a crease doesn't take the crease back", () =
         assert.equal(sellerDisclosesCardCrease([text]), false, text);
 });
 
+test("a title that names one flaw and rules out another, with no comma between, still names the flaw", () => {
+    // Feraligatr 5/111, item 860158143244, December 25: shown as Mint, PSA 9.
+    for (const text of ["Feraligatr 5/111 Rare Neo Genesis Holo LP+ Back indentation No Crease Swirl", "small dent no creases", "Corner crease without scratches"])
+        assert.equal(sellerDisclosesCardCrease([text]), true, text);
+    for (const text of ["NM No indentation No Crease Swirl", "No dents no creases no scratches", "Never bent no creases", "Dented case no scratches"])
+        assert.equal(sellerDisclosesCardCrease([text]), false, text);
+});
+
 test("a crease described in Italian, German, French or Spanish counts like one in English", () => {
     for (const text of ["Leggera piega", "starker Knick in der Karte", "La carta presenta una piega in alto a destra", "alcune piccole grinze nella parte frontale",
         "Leggera piega, nessun graffio", "Die Karte hat einen Knick oben links", "Karte ist leicht geknickt, keine Kratzer", "Hat noch einen Knick", "La carte a une pliure au dos",

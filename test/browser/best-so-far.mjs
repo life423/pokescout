@@ -64,6 +64,9 @@ test("an ungraded search shows its best copy so far, keeps it when stopped, and 
         await results.getByText("Still checking 7 more copies, so a better one may take its place.").waitFor();
         await send([reviewed(0, 2), preview([0])]);
         await card.getByText("$55.33", { exact: true }).first().waitFor();
+        // A listing its first look finds to be another card has nothing left to check. Feraligatr, December 25: "248 more copies" stayed to the end.
+        await send([{ type: "reviewed", listingId: listings[7].id, entry: { screened: true, otherCard: true }, completed: 3 }]);
+        await results.getByText("Still checking 5 more copies, so a better one may take its place.").waitFor();
         assert.equal(await card.count(), 1, "one copy, not a list");
         assert.equal(await page.getByText(/✓ Best deal|Your best deals/).count(), 0, "nothing is called a deal yet");
         const [top, spots] = await Promise.all([card.boundingBox(), page.getByRole("region", { name: "Cards to beat" }).boundingBox()]);
