@@ -5,6 +5,7 @@ import { catalogPhotosForEdition, editionsOf, isLibraryImage, isTwoEditionSet } 
 import { compareCardNumbers } from "../../../shared/card-number.ts";
 import { plainText } from "../../../shared/text.ts";
 import { referenceForChoice } from "../../db/catalog-images.ts";
+import { savedPictures } from "../../db/saved-card-pictures.ts";
 import { withProviderContext } from "../../lib/provider-context.ts";
 import { backupCatalogPhoto, resolveCatalog } from "./catalog.ts";
 import { labelCatalogPhoto, savedPhotoEdition, type PhotoLabel } from "./catalog-photo-edition.ts";
@@ -18,7 +19,7 @@ const field = (value: unknown, max: number) => {
 
 /** The card being typed, for the pictures in the search box's choices. While typing it uses only the free catalog and
  * editions already read. `full`, asked for when choices that show the card open, may read a photo's edition once with the AI. */
-export function createCardPeek({ catalog = resolveCatalog, backup = backupCatalogPhoto, saved = savedPhotoEdition as PhotoLabel, label = labelCatalogPhoto, reference = referenceForChoice } = {}) {
+export function createCardPeek({ catalog = resolveCatalog, backup = backupCatalogPhoto, saved = savedPhotoEdition as PhotoLabel, label = labelCatalogPhoto, reference = referenceForChoice, kept = savedPictures.lookup } = {}) {
     return async (input: { name?: unknown; set?: unknown; number?: unknown; full?: unknown }, signal?: AbortSignal): Promise<CardPeek | null> => {
         const name = field(input.name, 120), set = field(input.set, 80), number = field(input.number, 25), full = input.full === "1";
         if (!name || !set && !number) return null;
@@ -38,7 +39,7 @@ export function createCardPeek({ catalog = resolveCatalog, backup = backupCatalo
                 return { ...card, imageEdition, fallbackImage, fallbackImageEdition };
             }));
             signal?.throwIfAborted();
-            return peekOf(checked, reference);
+            return peekOf(checked, reference, kept);
         });
     };
 }
@@ -49,13 +50,13 @@ export function oneCard([first, ...rest]: CatalogChoice[]) {
         isTwoEditionSet(card.set) && isTwoEditionSet.key(card.set) === isTwoEditionSet.key(first!.set) && compareCardNumbers(card.number, first!.number) === true);
 }
 
-function peekOf(cards: CatalogChoice[], reference: typeof referenceForChoice): CardPeek {
+function peekOf(cards: CatalogChoice[], reference: typeof referenceForChoice, kept: typeof savedPictures.lookup): CardPeek {
     // The record that names no edition stands for the card; the others add their own edition's pictures.
     const main = cards.find(card => !card.edition) ?? cards[0]!, { catalogId, name, set, number, year } = main;
     const edition = cards.length === 1 ? main.edition : undefined, finishes = [...new Set(cards.flatMap(card => card.finishes))];
     const photos: CardPeek["photos"] = {}, scans: CardPeek["scans"] = [], records: CardPeek["records"] = {};
     for (const each of edition ? [edition] : editionsOf(set)) {
-        const urls = [...new Set(cards.flatMap(card => catalogPhotosForEdition(card, each)))].filter(url => !isLibraryImage(url));
+        const saved = kept(main, each), urls = [...new Set([...saved ? [saved] : [], ...cards.flatMap(card => catalogPhotosForEdition(card, each))])].filter(url => !isLibraryImage(url));
         if (urls.length) photos[each] = urls;
         const own = cards.find(card => card.edition === each);
         if (own && own !== main) records[each] = own.catalogId;

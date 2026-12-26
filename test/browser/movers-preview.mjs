@@ -64,6 +64,7 @@ test("on a phone, Movers opens from Check value's start screen and leaves once a
     // See all: the whole list, same side, Value still lit; Back returns to the start screen on that side.
     await preview.getByRole("button", { name: "See all losers" }).click();
     await page.getByRole("heading", { level: 1, name: /^Biggest losers/ }).waitFor();
+    await page.getByRole("list", { name: "Top movers" }).getByRole("listitem").first().waitFor();
     assert.equal(await page.getByRole("list", { name: "Top movers" }).getByRole("listitem").count(), 12);
     assert.match(await tabs.locator('[aria-current="page"]').innerText(), /Value/);
     await page.goBack();

@@ -4,6 +4,7 @@ import { pathToFileURL } from "node:url";
 import sql from "mssql";
 import { dbSettings } from "../server/db/config.ts";
 import { historyLines } from "../server/db/history.ts";
+import { localPool } from "../server/db/local-pool.ts";
 import { applySchema, loadSchemaFiles } from "../server/db/migrate.ts";
 import { closePool, getPool } from "../server/db/pool.ts";
 import { privateFiles, type PrivateFiles } from "../server/storage/private-files.ts";
@@ -32,13 +33,6 @@ const PHOTO_BYTES = new Set(["media.photo_files.image_bytes", "training.card_pho
 // Pictures named by their own hash (a rule in the table), so one that is already here is never read again.
 const HASHED_PICTURES: Record<string, { key: string; bytes: string }> = { "catalog.reference_images": { key: "image_sha", bytes: "webp" } };
 const PAGE = 2000, OVERLAP_MS = 3600_000;
-
-export function localPool(env = process.env, database = "pokescout") {
-    const password = env.POKESCOUT_LOCAL_SQL_PASSWORD;
-    if (!password) throw Error("Set POKESCOUT_LOCAL_SQL_PASSWORD to use the database on this computer.");
-    return new sql.ConnectionPool({ server: "127.0.0.1", port: Number(env.POKESCOUT_LOCAL_SQL_PORT) || 14330, database, user: "pokescout_local", password,
-        options: { encrypt: true, trustServerCertificate: true }, requestTimeout: 600_000, pool: { min: 1, max: 1 } });
-}
 
 interface Column { name: string; type: string; declared: string; key: boolean; identity: boolean }
 interface Table { name: string; columns: Column[] }

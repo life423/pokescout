@@ -190,14 +190,19 @@ export function printingPhoto(card: PhotoCard & { image?: string | null; imageEd
 }
 
 export const isLibraryImage = (url?: string) => !!url && /^\/catalog\/images\/[a-f0-9]{64}\.webp$/.test(url);
+/** A picture kept on the computer the app runs on. */
+export const isSavedImage = (url?: string) => !!url && /^\/catalog\/pictures\/[1-9]\d{0,8}$/.test(url);
+/** A picture the app serves itself. */
+export const isAppImage = (url?: string) => isLibraryImage(url) || isSavedImage(url);
 
 /** The catalog photos worth showing, best first. For a multi-edition card and a selected
  * edition, only photos confirmed to show that edition qualify; otherwise the card tile shows. */
-export function catalogPhotosForEdition(card: Pick<CatalogChoice, "name" | "number" | "edition" | "set" | "image" | "fallbackImage" | "imageEdition" | "fallbackImageEdition" | "referenceImage"> & Partial<Pick<CatalogChoice, "finishes">>, edition: string, finish?: string): string[] {
+export function catalogPhotosForEdition(card: Pick<CatalogChoice, "name" | "number" | "edition" | "set" | "image" | "fallbackImage" | "imageEdition" | "fallbackImageEdition" | "referenceImage" | "savedImage"> & Partial<Pick<CatalogChoice, "finishes">>, edition: string, finish?: string): string[] {
     const reference = card.referenceImage;
     const selectedFinish = finish && finish !== "any" ? finish : card.finishes?.length === 1 ? card.finishes[0] : undefined;
-    const local = reference && reference.edition === referenceEdition(card.set, edition, card.edition) && reference.finish === selectedFinish &&
-        isLibraryImage(reference.url) ? [reference.url] : [];
+    const saved = card.savedImage?.edition === referenceEdition(card.set, edition, card.edition) && isSavedImage(card.savedImage?.url) ? [card.savedImage!.url] : [];
+    const local = [...reference && reference.edition === referenceEdition(card.set, edition, card.edition) && reference.finish === selectedFinish &&
+        isLibraryImage(reference.url) ? [reference.url] : [], ...saved];
     const verified = verifiedFor(card);
     const selected = edition === "any" ? card.edition ?? "any" : edition;
     const shadowless = selected === "shadowless" && shadowlessPhotos.get(photoKey(card));

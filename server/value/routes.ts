@@ -1,4 +1,5 @@
 import { confirmScan } from "../db/observations.ts";
+import { savedPictures } from "../db/saved-card-pictures.ts";
 import { Router, type Request, type Response } from "express";
 import { CardScanUnreadable, readCardPhoto, scanForValue } from "./scan.ts";
 import { pkmnPricesCreditsLeft } from "../lib/provider-usage.ts";
@@ -70,9 +71,11 @@ export const VALUE_CREDIT_RESERVE = 2_000;
 
 /** How long the choices wait for their pictures: ones already checked are in by then, and the page gets everything at once. */
 const PHOTO_GRACE_MS = 100;
+type Prefer = typeof savedPictures.prefer;
 /** The printing choices at once, then a line for each picture as it comes in. A page that doesn't ask for lines gets one answer with every picture. */
-async function sendPrintings(req: Request, res: Response, signal: AbortSignal, found: { options: PrintingOption[] }) {
-    const all = withPhotos(found.options);
+async function sendPrintings(req: Request, res: Response, signal: AbortSignal, found: { options: PrintingOption[] }, prefer: Prefer) {
+    const shown = (option: PrintingOption) => ({ ...option, image: prefer(option, option.image) });
+    const all = withPhotos(found.options).then(options => options.map(shown));
     let timer: ReturnType<typeof setTimeout> | undefined;
     const ready = req.get("accept") !== "application/x-ndjson" ||
         await Promise.race([all.then(() => true), new Promise<false>(resolve => { timer = setTimeout(() => resolve(false), PHOTO_GRACE_MS); })]);
@@ -82,13 +85,15 @@ async function sendPrintings(req: Request, res: Response, signal: AbortSignal, f
     const waiting = waitingPhotos(found.options), late = new Set(waiting.map(item => item.index));
     const line = (value: unknown) => { if (!signal.aborted) res.write(JSON.stringify(value) + "\n"); };
     res.set({ "Content-Type": "application/x-ndjson", "X-Accel-Buffering": "no" });
-    line({ found: { ...found, options: found.options.map((option, index) => late.has(index) ? { ...option, photo: "waiting" } : option) } });
-    await Promise.all(waiting.map(async ({ index, photo }) => line({ index, image: await photo })));
+    line({ found: { ...found, options: found.options.map((option, index) => late.has(index) ? { ...option, photo: "waiting" } : shown(option)) } });
+    await Promise.all(waiting.map(async ({ index, photo }) => line({ index, image: prefer(found.options[index]!, await photo) })));
     if (!signal.aborted) res.end();
 }
 
-export function valueRoutes(deps = { value: valueCard, prices: cardPrices, find: findCardForValue, listed: findListedCard, printings: printingOptions, volume: cardVolume, history: conditionHistory, creditsLeft: pkmnPricesCreditsLeft, scan: scanForValue }, history?: Pick<PastSearches, "save">) {
+export function valueRoutes(deps = { value: valueCard, prices: cardPrices, find: findCardForValue, listed: findListedCard, printings: printingOptions, volume: cardVolume, history: conditionHistory, creditsLeft: pkmnPricesCreditsLeft, scan: scanForValue }, history?: Pick<PastSearches, "save">, prefer: Prefer = savedPictures.prefer) {
     const router = Router();
+    /** The answer as this page shows it. What history keeps stays as it was: other places read it too. */
+    const shown = <T extends { printing: CardValue["printing"] }>(value: T): T => ({ ...value, printing: { ...value.printing, image: prefer(value.printing, value.printing.image) } });
     router.use((_req, res, next) => { res.set({ "Cache-Control": "no-store" }); next(); });
     router.use(async (_req, res, next) => {
         if (isAdmin((res.locals.account as { email?: string } | undefined)?.email)) { next(); return; }
@@ -112,7 +117,7 @@ export function valueRoutes(deps = { value: valueCard, prices: cardPrices, find:
             if (signal.aborted) return;
             // Called again once older sales are in, when the headers are already on their way.
             if (!res.headersSent) res.set({ "Content-Type": "application/x-ndjson", "X-Accel-Buffering": "no" });
-            res.write(JSON.stringify({ value }) + "\n");
+            res.write(JSON.stringify({ value: shown(value) }) + "\n");
         };
         try {
             const value = await deps.value({ catalogId, finish: finishOf(req.body?.finish), firstEdition: req.body?.firstEdition === true,
@@ -120,7 +125,7 @@ export function valueRoutes(deps = { value: valueCard, prices: cardPrices, find:
             if (signal.aborted) return;
             if (history && req.body?.remember === true) void remember(history, res.locals.account?.id, () => valueRecord(value, new Date()));
             if (res.headersSent) res.end(JSON.stringify({ sold: value.sold, pokescout: value.pokescout, tcgplayer: value.tcgplayer }) + "\n");
-            else res.json(value);
+            else res.json(shown(value));
         } catch (error) {
             if (!res.headersSent) { failure(res, error, signal); return; }
             // The page keeps the sales it already has, so the log is the only place this shows.
@@ -131,7 +136,7 @@ export function valueRoutes(deps = { value: valueCard, prices: cardPrices, find:
     router.get("/prices", async (req: Request, res: Response) => {
         if (typeof req.query.catalogId !== "string") { res.status(400).json({ error: "Choose a card." }); return; }
         const signal = abortOnClose(res);
-        try { res.json(await deps.prices({ catalogId: req.query.catalogId, finish: finishOf(req.query.finish), firstEdition: req.query.firstEdition === "true", ...(req.query.photo === "no" && { photo: false }) }, signal)); }
+        try { res.json(shown(await deps.prices({ catalogId: req.query.catalogId, finish: finishOf(req.query.finish), firstEdition: req.query.firstEdition === "true", ...(req.query.photo === "no" && { photo: false }) }, signal))); }
         catch (error) { failure(res, error, signal); }
     });
     router.post("/find", async (req: Request, res: Response) => {
@@ -140,7 +145,7 @@ export function valueRoutes(deps = { value: valueCard, prices: cardPrices, find:
         const signal = abortOnClose(res);
         try {
             const card = listedCard(req.body?.card);
-            await sendPrintings(req, res, signal, card && await deps.listed(card, input, signal) || await deps.find(input, signal));
+            await sendPrintings(req, res, signal, card && await deps.listed(card, input, signal) || await deps.find(input, signal), prefer);
         }
         catch (error) {
             if (!signal.aborted && error instanceof SearchInputError) { res.status(422).json({ error: error.message }); return; }
@@ -153,7 +158,7 @@ export function valueRoutes(deps = { value: valueCard, prices: cardPrices, find:
         const name = text(req.body?.name, 120);
         if (!name) { res.status(400).json({ error: "The card's name is needed to find its printing." }); return; }
         const signal = abortOnClose(res);
-        try { await sendPrintings(req, res, signal, { options: await deps.printings({ name, number: text(req.body?.number, 40), set: text(req.body?.set, 120) }, signal) }); }
+        try { await sendPrintings(req, res, signal, { options: await deps.printings({ name, number: text(req.body?.number, 40), set: text(req.body?.set, 120) }, signal) }, prefer); }
         catch (error) { failure(res, error, signal); }
     });
     router.post("/scan/choice", (req: Request, res: Response) => {
@@ -164,7 +169,7 @@ export function valueRoutes(deps = { value: valueCard, prices: cardPrices, find:
         let photo: string;
         try { photo = readCardPhoto(req.body?.photo); } catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : "Take a photo of the card." }); return; }
         const signal = abortOnClose(res);
-        try { await sendPrintings(req, res, signal, await deps.scan(photo, signal)); }
+        try { await sendPrintings(req, res, signal, await deps.scan(photo, signal), prefer); }
         catch (error) {
             if (error instanceof CardScanUnreadable) { res.status(422).json({ error: error.message, code: "PHOTO_UNREADABLE" }); return; }
             const spending = aiSpendingFailure(error);

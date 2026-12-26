@@ -9,6 +9,12 @@ import { SearchInterpretationError } from "../search/interpret.ts";
 import { ValueInputError } from "../value/service.ts";
 import { flipRecord, flipSettings } from "../history/record.ts";
 import { remember, type PastSearches } from "../history/store.ts";
+import { savedPictures } from "../db/saved-card-pictures.ts";
+import { isTwoEditionSet } from "../../shared/catalog-photo.ts";
+import type { FlipCard } from "../../shared/calculators/market.ts";
+
+/** The cards as this page shows them. On a set printed in several editions each card keeps the picture it came with. */
+const pictured = (cards: FlipCard[]) => cards.map(card => isTwoEditionSet(card.set) ? card : { ...card, imageUrl: savedPictures.prefer(card, card.imageUrl) });
 
 // POST /api/flips/search { query, fresh?, more?, conditions? }: what to buy now and what it resells for (shared/calculators/market.ts).
 // `settings` are the person's goals and costs, which decide what counts as a flip in their history.
@@ -39,15 +45,15 @@ export function flipsRouter({ shutdownSignal, enabled = flipsEnabled(), find = c
         const look = async (signals: FlipSignals, onProgress?: OnProgress) => {
             const market = await find(query, signals, { ...options, ...(onProgress && { onProgress }) }), source = flipSource(market);
             if (history && source && !market.sample) void remember(history, res.locals.account?.id, () => flipRecord(source.id, query, market, source.sellers, flipSettings(req.body.settings), new Date()));
-            return market;
+            return { ...market, cards: pictured(market.cards) };
         };
         try {
-            if (isNewQuery(query)) { res.json(await fresh()); return; }
+            if (isNewQuery(query)) { const market = await fresh(); res.json({ ...market, cards: pictured(market.cards) }); return; }
             if (!streaming) { res.json(await look({ server, asked })); return; }
             running.set(id, stop);
             res.set({ "Content-Type": "application/x-ndjson", "X-Accel-Buffering": "no" });
             send({ id });
-            send({ market: await look({ server, asked, stop: stop.signal }, progress => send({ progress })) });
+            send({ market: await look({ server, asked, stop: stop.signal }, progress => send({ progress: { ...progress, flips: pictured(progress.flips) } })) });
             res.end();
         } catch (error) {
             if (cancelled.signal.aborted) return;
