@@ -7,6 +7,7 @@ import { fetchSearchCost, fetchShippingDestination } from "../../api";
 import { SHIPPING_DESTINATION_REVISION, SHIPPING_DESTINATION_SAVED } from "../account/ShippingDestination";
 import { ZipPrompt } from "./ZipPrompt";
 import { useCardPeek } from "./card-peek.ts";
+import { useReadingPlace } from "./reading-place.ts";
 import { choiceText, conditionNames, editionLabels, fieldsFromWords, finishLabels, initialSearch as initial, kindFields, type ChoiceKind, type SearchInput } from "./search-fields.ts";
 import { compareCardNumbers } from "../../../../shared/card-number.ts";
 import { cardName, readSearchWords, wordFields, wordsFor, withWords } from "../../../../shared/search-words.ts";
@@ -187,7 +188,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
     const openedFrom = useRef<HTMLElement | null>(null);
     const wasBusy = useRef(false);
     const [autoReviewNote, setAutoReviewNote] = useState("");
-    const statusPanel = useRef<HTMLDivElement>(null);
+    const statusPanel = useRef<HTMLDivElement>(null), results = useRef<HTMLDivElement>(null);
     /** The part that is pinned to the top: on a phone, only the panel inside. */
     const progressPanel = () => statusPanel.current?.querySelector<HTMLElement>("[data-follows]") ?? statusPanel.current;
     const [plan, setPlan] = useState<SearchPlan | null>(null);
@@ -761,6 +762,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
         const timer = window.setTimeout(() => setRevealId(null), 2600);
         return () => window.clearTimeout(timer);
     }, [busy, topPickId]);
+    useReadingPlace(results, progressPanel, wasBusy.current && (!busy || completion !== null));
     useSearchOrbit(searchBar, busy ? "running" : error ? "error" : completion === "complete" && recommendations.length > 0 ? "done" : "idle", phase);
     const checked = Object.values(reviewStates).flatMap(entry => entry.result ? [entry.result] : []);
     const { matched: matchedCount, assessed: assessedCount } = checkCounts(checked);
@@ -991,7 +993,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
             onBuyNow={() => { chooseListingType("buy-now"); void search(); }} /> :
         <div className={styles.lay} data-rail={showSummary || undefined} style={listingTop}>
         {!showSummary && statusBlock}
-        <div className={styles.layMain} data-early={earlyBest || undefined}>
+        <div ref={results} className={styles.layMain} data-early={earlyBest || undefined}>
         {choosingPrinting && <section className={`${styles.interpretation} ${styles.printingPicker}`} aria-label="Choose a photographed printing">
             <h3 ref={printingHeading} tabIndex={-1}>Which version are you looking for?</h3>
             <p>Choose a version from the seller photos to compare {graded ? "graded copies and prices" : "condition and price"}.</p>
@@ -1004,7 +1006,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
             leader here from the first verified copy on, under the pinned progress, so nothing jumps when it finishes.
             One that ends early keeps the box, without a crown. */}
         {freshResults && (showingProgressPicks || displayedCompletion && (graded || !pickProvisional)) && recommendations[0] && checkedPhotos.length > 0 && pricedListings.length > 1 &&
-            <div className={styles.finishedSpots}><CardsToBeat spots={spots} listings={pricedListings} photos={checkedPhotos} onOpen={openCopy} about={leaderAbout}
+            <div className={styles.finishedSpots} data-spots><CardsToBeat spots={spots} listings={pricedListings} photos={checkedPhotos} onOpen={openCopy} about={leaderAbout}
                 {...(busy ? { left: stillToCheck }
                     : { bestId: pickProvisional ? null : recommendations[0].listing.id, unchecked: neverOpened - notWorthOpening, notWorthOpening })} /></div>}
         {!busy && freshResults && (completion === "partial" && canContinue && (graded || !dealEvaluation?.recommendations.length) || searchStopped) && workflow.current && <button type="button" className={`${styles.textButton} ${styles.nextStep}`} onClick={() => void continueWorkflow()}>Finish checking</button>}
@@ -1016,7 +1018,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
         </div>}
         {/* A search that was cut off or stopped keeps what it had, without calling a deal. */}
         {showingStoppedSpots &&
-            <div className={styles.finishedSpots}><CardsToBeat spots={spots} listings={pricedListings} photos={checkedPhotos} onOpen={openCopy}
+            <div className={styles.finishedSpots} data-spots><CardsToBeat spots={spots} listings={pricedListings} photos={checkedPhotos} onOpen={openCopy}
                 left={leftToCheck({ ...work, graded, choosing: true })} /></div>}
         {/* A copy that isn't in the list below opens here, right under the cards it was picked from. */}
         {!phone && openCard && !openInPlace && <div className={styles.openCopy}>
