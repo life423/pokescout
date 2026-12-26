@@ -14,10 +14,9 @@
 .sentence { min-height: 72px; margin: 0; color: var(--text); font-size: 1.1875rem; font-weight: 550; line-height: 36px; letter-spacing: normal; text-wrap: pretty; }
 .sentence[inert] { visibility: hidden; }
 .sentence b { font-weight: 750; font-variant-numeric: tabular-nums; }
-/* The word takes its own room only; around it, a full 44 px answers to a finger. */
-.button { position: relative; padding: 0; border: 0; background: none; font: inherit; cursor: pointer; white-space: nowrap; }
-.button::after { content: ""; position: absolute; inset: 50% -3px auto; height: var(--tap); min-width: var(--tap); translate: 0 -50%; }
-.button .word { padding: 3px 7px; }
+/* A full 44 px answers to a finger, without pushing the lines apart. */
+.button { display: inline-flex; align-items: center; justify-content: center; min-width: var(--tap); min-height: var(--tap); margin-block: calc((36px - var(--tap)) / 2); padding: 0; border: 0; background: none; font: inherit; cursor: pointer; white-space: nowrap; }
+.button .word { padding: 3px 7px; line-height: 24px; }
 .button:hover .word { background: color-mix(in oklab, var(--word) 24%, transparent); }
 .button:focus-visible { outline: none; }
 .button:focus-visible .word { outline: 2px solid var(--focus); outline-offset: 2px; }
