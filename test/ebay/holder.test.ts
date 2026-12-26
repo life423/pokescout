@@ -14,7 +14,7 @@ test("holder warnings distinguish cosmetic and structural issues and cite the st
     const scuff = sellerHolderIssue(["Noticeable surface scuffs on the front of the slab and no cracks"]);
     assert.deepEqual(scuff, { kind: "scuff", side: "front" });
     assert.equal(holderWarning(scuff, { kind: "deep-scratch", side: "back", photoIndex: 3 }),
-        "Photo 3 shows a deep scratch on the back of the holder.");
+        "Photo 3 shows a deep scratch on the holder.", "the photo itself shows which side, and a reader can name the wrong one");
     assert.equal(holderWarning(scuff, { kind: "scuff", side: "unknown", photoIndex: 1 }),
         "Seller reports scuffs or scratches on the front of the holder.");
     assert.equal(sellerHolderIssue(["Holder has no cracks but a deep scratch obscures the card"])?.kind, "obscured");

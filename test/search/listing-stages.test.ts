@@ -535,6 +535,21 @@ test("a finish the catalog overruled in the first look doesn't come back to rule
     }
 });
 
+test("an edition in the seller's Finish field doesn't bring back a foil the catalog overruled", async () => {
+    // Pidgeot 24/64, December 25: kept through both checks, then ruled out when the seller's full page, opened for the delivery cost, said "Finish: Unlimited".
+    const name = "Pidgeot", number = "24/64", set = "Jungle";
+    const reading: any = { ...identity(), unreadableFields: ["year", "grade"], printingAssessment: { release: "other", edition: "unlimited", confidence: "high", observations: [["anniversary-mark", "absent", "No Pikachu logo"],
+        ["expansion-symbol", "present", "Jungle symbol at lower right of artwork"], ["edition-stamp", "absent", "No stamp below artwork"], ["variant-stamp", "absent", "No extra stamp."]].map(([feature, value, evidence]) => ({ feature, value, photoIndices: [1], evidence })) },
+        observations: [...[["name", name], ["number", number], ["language", "English"], ["finish", "holo"]].map(([field, value]) => ({ field, value, source: "photo", photoIndex: 1, evidence: field === "finish" ? "Holofoil star pattern in artwork" : value })),
+            { field: "set", value: set, source: "title", photoIndex: null, evidence: set }] };
+    for (const [finish, kept] of [["Unlimited", true], ["Regular", true], ["Holo", false]] as const) {
+        const reviewer = createListingReviewer({ ...base, ...receiptStore(), ...analysisCache(() => reading), details: async () => ({ ...details, title: "Pidgeot (24) Unlimited Rare Jungle 24/64 MP", aspects: { Set: set, Finish: finish } }),
+            finishPrinting: async () => ({ name, number, set, year: 1999, catalogId: "base2-24", finishes: ["non-holo"], exclusiveFinish: "non-holo", sourceUrl: "https://api.tcgdex.net/v2/en/cards/base2-24" }) as any });
+        const first = await reviewer({ ...input, criteria: parseCardSearch({ name, set, number, finish: "non-holo", edition: "unlimited" }) });
+        assert.deepEqual([first.identityTriage, first.verdict], kept ? ["plausible", "likely-match"] : ["rejected", "conflicting-evidence"], finish);
+    }
+});
+
 test("the full gallery can reject a card accepted by lightweight triage", async () => {
     const wrong = { ...identity(), observations: identity().observations.map(item => item.field === "name" ? { ...item, value: "Charizard", evidence: "Printed name Charizard." } :
         item.field === "number" ? { ...item, value: "4/102", evidence: "Printed number 4/102." } : item) };
@@ -740,6 +755,27 @@ test("concrete full-photo concerns invalidate triage and cannot be erased by ano
     assert.equal(full.identityTriage, "rejected"); assert.equal(full.eligibleForComparison, false);
     const calls = cache.calls.length;
     assert.equal((await reviewer({ ...local, mode: "deep" })).identityTriage, "rejected"); assert.equal(cache.calls.length, calls);
+});
+
+test("a card lying behind the one for sale is not a second copy", async () => {
+    const run = async (evidence: string, photoIndices: number[], searchId: string) => {
+        const cache = analysisCache(request => request.schemaName === "listing_full_assessment_v2" ? fullOutput({ ...identity(), issues: ["multiple-cards"] },
+            { ...condition(), findings: condition().findings.map((item: any) => item.area === "back" ? { ...item, photoIndices: [2, 3] } : { ...item, photoIndices: [1] }) },
+            [{ kind: "multiple-copies", photoIndices, evidence }]) : identity());
+        const reviewer = createListingReviewer({ ...base, ...receiptStore(), ...cache, save: saveReviewContext, readSaved: readReviewContext });
+        await reviewer({ ...input, searchId });
+        return reviewer({ ...input, searchId, mode: "deep" });
+    };
+    const behind = "A different card face is visible beneath/behind the photographed card.";
+    const kept = await run(behind, [3], "c5b1e726-0323-442a-bd36-e57d5bed6015");
+    assert.deepEqual([kept.verdict, kept.eligibleForComparison, kept.conditionConcerns ?? []], ["likely-match", true, []]);
+    assert.equal(typeof kept.conditionAssessment?.grade, "number");
+    assert.equal((await run("An additional card edge/header is visible behind the Kingdra.", [3], "c5b9e726-0323-442a-bd36-e57d5bed6015")).eligibleForComparison, true);
+    // The only front, or a real second copy, still rules the listing out.
+    for (const [index, [evidence, photos]] of ([[behind, [1]], ["Photo 3 shows a different copy of the card with other damage.", [3]],
+        ["Two overlapping Meganium fronts are visible, one behind the other card.", [3]], ["Three separate Alakazam cards in cases are shown.", [3]],
+        ["Two cards are pictured; another card lies behind the photographed card.", [3]]] as [string, number[]][]).entries())
+        assert.equal((await run(evidence, photos, `c5b${index + 2}e726-0323-442a-bd36-e57d5bed6015`)).eligibleForComparison, false, evidence);
 });
 
 test("same-URL changed bytes invalidate a saved full grade, unchanged bytes reuse it, and no identity work is repurchased", async () => {
@@ -1093,7 +1129,7 @@ test("a holder observation uses the label call and keeps its source photo on rep
         base.images(swap ? [urls[1]!, urls[0]!, ...urls.slice(2)] : urls) });
     const first = await reviewer(target);
     assert.equal(first.eligibleForComparison, true);
-    assert.equal(first.slabLabel?.holderWarning, "Photo 2 shows wear on the front of the holder that obscures the card. Check the photos.");
+    assert.equal(first.slabLabel?.holderWarning, "Photo 2 shows wear on the holder that obscures the card. Check the photos.");
     swap = true;
     cache.accepted.clear();
     assert.match((await reviewer(target)).slabLabel?.holderWarning ?? "", /^Photo 1 shows/);

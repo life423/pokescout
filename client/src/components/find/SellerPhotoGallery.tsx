@@ -33,14 +33,24 @@ export function sellerPhotoUrls(images: readonly string[], duplicates: readonly 
     return [...photos.values()].map(photo => photo.url);
 }
 
+/** A photo that has neither arrived nor failed by now gets a way to ask again. It still shows if it does arrive. */
+const SLOW_MS = 12_000;
 /** Give it the photo's URL as its key: a new photo starts over. */
 function GalleryImage({ url, alt, eager = false, onReady, style }: { url: string; alt: string; eager?: boolean;
     onReady?: (size: { width: number; height: number }) => void; style?: CSSProperties }) {
     const [failed, setFailed] = useState(false);
     const [loaded, setLoaded] = useState(false);
     const [attempt, setAttempt] = useState(0);
-    if (failed) return <div className={styles.imageError} role="status"><span>This photo could not load.</span><button type="button" onClick={() => { setFailed(false); setLoaded(false); setAttempt(value => value + 1); }}>Retry photo</button></div>;
-    return <>{!loaded && <span className={styles.imageLoading} aria-hidden="true">Loading photo…</span>}<img key={`${url}:${attempt}`} src={url} alt={alt} loading={eager ? "eager" : "lazy"} decoding="async" draggable={false} style={style}
+    const [slow, setSlow] = useState(false);
+    const waiting = eager && !loaded && !failed;
+    useEffect(() => {
+        if (!waiting) return;
+        const timer = setTimeout(() => setSlow(true), SLOW_MS);
+        return () => clearTimeout(timer);
+    }, [waiting, attempt]);
+    const retry = <button type="button" onClick={() => { setFailed(false); setLoaded(false); setSlow(false); setAttempt(value => value + 1); }}>Retry photo</button>;
+    if (failed) return <div className={styles.imageError} role="status"><span>This photo could not load.</span>{retry}</div>;
+    return <>{!loaded && (slow ? <div className={styles.imageSlow} role="status"><span>This photo is taking a while.</span>{retry}</div> : <span className={styles.imageLoading} aria-hidden="true">Loading photo…</span>)}<img key={`${url}:${attempt}`} src={url} alt={alt} loading={eager ? "eager" : "lazy"} decoding="async" draggable={false} style={style}
         onLoad={event => { setLoaded(true); onReady?.({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight }); }} onError={() => setFailed(true)} /></>;
 }
 

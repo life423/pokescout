@@ -41,6 +41,7 @@ import { replayMode, replayStatus, withReplayProviders } from "./lib/dev-replay.
 import { findRecord } from "./history/record.ts";
 import { searchPicture } from "./search/catalog/past-picture.ts";
 import { historyRoutes } from "./history/routes.ts";
+import { putAway } from "./history/put-away.ts";
 import { pastSearches, remember } from "./history/store.ts";
 import { replayPlanner, searchRecordings } from "./search/search-recordings.ts";
 import { prepareCardSearch } from "./search/plan.ts";
@@ -153,9 +154,9 @@ app.use(["/api/photo-grade", "/api/value", "/api/auctions", "/api/card-search"],
     if (!gone.signal.aborted) next();
 });
 app.use("/api/photo-grade", photoGradeRoutes({ balance }));
-app.use("/api/my-grades", gradeHistoryRoutes());
-const history = pastSearches();
-app.use("/api/history", historyRoutes({ picture: searchPicture, searches: history }));
+const history = pastSearches(), marks = putAway();
+app.use("/api/my-grades", gradeHistoryRoutes(undefined, marks));
+app.use("/api/history", historyRoutes({ picture: searchPicture, searches: history, marks }));
 app.use("/api/value", valueRoutes(undefined, history));
 // Biggest movers: reads the saved daily snapshot only; the scan runs on its own schedule (MOVERS_ENABLED).
 app.use("/api/movers", createMoversRouter());

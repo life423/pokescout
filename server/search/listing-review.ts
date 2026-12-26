@@ -398,6 +398,30 @@ export function withoutSellerMistakes(concerns: NonNullable<ListingReview["condi
         !SELLER_WORDS.test(evidence) || CARD_EVIDENCE.test(evidence)) : concerns;
 }
 
+type Concern = NonNullable<ListingReview["conditionConcerns"]>[number];
+/** The card's front and back are both shown, and every finding is backed, without the cited photos. */
+function shownWithout(cited: number[], { coverage, findings }: Pick<ConditionAssessment, "coverage" | "findings">): boolean {
+    const own = (indices: number[]) => indices.filter(index => !cited.includes(index));
+    const face = (area: "front" | "back") => own(findings.filter(f => f.area === area && f.severity !== "unassessable").flatMap(f => f.photoIndices));
+    const front = face("front"), back = face("back");
+    return coverage.front && coverage.back && front.some(one => back.some(other => other !== one)) && findings.every(f => own(f.photoIndices).length > 0);
+}
+
+/** "A different card face is visible beneath the photographed card": something the seller laid the card on, not a second copy for sale. */
+function cardBehind({ kind, photoIndices, evidence }: Concern, condition: Pick<ConditionAssessment, "coverage" | "findings">): boolean {
+    return kind === "multiple-copies" && shownWithout(photoIndices, condition) &&
+        /\b(?:different|another|additional|second|other|separate) (?:pokemon |pokémon |trading )?card\b.*\b(?:beneath|behind|under|underneath|below|in the background)\b.*\b(?:the|this) [a-z]/i.test(evidence) &&
+        !/\b(?:lot|copy|copies|both|two|three|several|multiple|many|cards|which|unclear|uncertain|for sale|not included)\b/i.test(evidence);
+}
+/** The same reading reports a card behind as an issue without saying why, so the issue goes when every such concern does. */
+function withoutCardBehind(output: Record<string, unknown>, photos: number): unknown {
+    const reading = output.identityReading, condition = output.conditionAssessment, concerns = output.identityConcerns;
+    if (!object(reading) || !Array.isArray(reading.issues) || !reading.issues.includes("multiple-cards") || !validConditionShape(condition, photos) || !Array.isArray(concerns)) return reading;
+    const copies = concerns.filter(item => object(item) && item.kind === "multiple-copies");
+    return copies.length && copies.every(item => validConcern(item, photos) && cardBehind(item as Concern, condition as ConditionAssessment))
+        ? { ...reading, issues: reading.issues.filter(issue => issue !== "multiple-cards") } : reading;
+}
+
 export function validateConditionReading(value: unknown, photos: number): { assessment: ConditionAssessment; concerns: NonNullable<ListingReview["conditionConcerns"]> } {
     if (!object(value) || Object.keys(value).length !== 2 || !validConditionShape(value.conditionAssessment, photos) ||
         !Array.isArray(value.identityConcerns) || value.identityConcerns.length > 8) return fail();
@@ -412,8 +436,7 @@ export function validateConditionReading(value: unknown, photos: number): { asse
         // "Photo 10 shows a cleaner copy than the card in photos 1 and 5" cites all three, but only photo 10 is the borrowed one.
         const cleaner = /^photo (\d+) (?:shows|is|appears|looks|depicts)\b.*\b(?:cleaner|sharper|nicer|better|different)\b.*\bthan\b.*\b(?:worn|played|damaged)\b.*\bphotos? \d/i.exec(evidence);
         const photoIndices = cleaner && cited.includes(Number(cleaner[1])) ? [Number(cleaner[1])] : cited;
-        const own = (indices: number[]) => indices.filter(index => !photoIndices.includes(index)), front = own(faces("front")), back = own(faces("back"));
-        return kind === "stock-photo" && coverage.front && coverage.back && front.some(one => back.some(other => other !== one)) && findings.every(f => own(f.photoIndices).length > 0) &&
+        return kind === "stock-photo" && shownWithout(photoIndices, { coverage, findings }) &&
             !/\b(?:not included|for (?:illustration|reference)|actual card|replica|proxy|render|all (?:photos|images)|every photo|both (?:photos|images))\b/i.test(evidence);
     };
     // A store contact slide explicitly identified as a non-card image is
@@ -422,7 +445,7 @@ export function validateConditionReading(value: unknown, photos: number): { asse
         concern.photoIndices.every(index => !used.has(index)) &&
         /\b(?:promotional|contact|advertising) (?:graphic|slide|banner)\b/i.test(concern.evidence) &&
         /\b(?:not a card view|no card (?:is )?shown)\b/i.test(concern.evidence) &&
-        !/\b(?:stock|catalog|placeholder|render|replica)\b/i.test(concern.evidence)) && !spareStockPhoto(concern) && !sameNumberTwice(concern));
+        !/\b(?:stock|catalog|placeholder|render|replica)\b/i.test(concern.evidence)) && !spareStockPhoto(concern) && !sameNumberTwice(concern) && !cardBehind(concern, { coverage, findings }));
     const issues = concerns.flatMap(concern => concern.kind === "stock-photo" ? ["stock-photo"] : concern.kind === "multiple-copies" ? ["multiple-cards"] : []);
     return { assessment: validateConditionAssessment(value.conditionAssessment, photos, issues, "search"), concerns };
 }
@@ -755,7 +778,8 @@ export function reconcileListingReading(reading: Extraction, details: ListingDet
         (stated.some(item => item.field === "set" && same("set", item.value, finishCard.set)) || catalogFinish === "holo" && !stated.some(item => item.field === "set")) &&
         !stated.some(item => item.field === "set" && conflicts("set", item.value, finishCard.set)) &&
         !otherSet && !printing?.conflict && stamp === "absent" && reading.issues.every(issue => issue === "special-printing") &&
-        !stated.some(item => item.field === "finish" && item.source !== "photo" && conflicts("finish", item.value, catalogFinish)) &&
+        // "Finish: Unlimited" names no finish, so it doesn't speak against the catalog's.
+        !stated.some(item => item.field === "finish" && item.source !== "photo" && normalizeObservedFinish(item.value) && conflicts("finish", item.value, catalogFinish)) &&
         (!stated.some(item => item.field === "finish" && item.source === "photo") || photographedFinish && (photographedSet || (catalogFinish === "holo" || plainOnly || !symbols.length) && symbols.every(item => item.photoIndices.every(index => holoViews.includes(index)) && !/\b(?:no|not|without)\b/i.test(item.evidence))))) {
         const prior = resolvedIdentity.findIndex(item => item.field === "finish");
         if (prior === -1 || conflicts("finish", resolvedIdentity[prior]!.value, catalogFinish)) {
@@ -765,7 +789,7 @@ export function reconcileListingReading(reading: Extraction, details: ListingDet
         }
     }
     if (slab?.catalogHolo && printing?.supported && !stated.some(item => item.field === "finish" && item.source === "photo") &&
-        !stated.some(item => item.field === "finish" && conflicts("finish", item.value, "holo"))) {
+        !stated.some(item => item.field === "finish" && normalizeObservedFinish(item.value) && conflicts("finish", item.value, "holo"))) {
         resolvedIdentity.push({ field: "finish", value: "holo", source: "catalog", photoIndices: [slab.index], sellerCorrections: [],
             evidence: `The photographed English Base Set card is a holo-only printing (https://api.tcgdex.net/v2/en/cards/base1-${slab.number}).` });
     }
@@ -1584,7 +1608,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 signal?.throwIfAborted();
                 const readIdentity = (output: unknown, count = images.length): Extraction => {
                     if (!object(output) || Object.keys(output).length !== 3 || !Object.hasOwn(output, "conditionAssessment") || !Object.hasOwn(output, "identityConcerns")) throw new ListingReviewError("The full identity response is invalid.");
-                    return { ...readerLogoRead(validateListingReading(output.identityReading, seller, count, true), criteria), conditionAssessment: undefined };
+                    return { ...readerLogoRead(validateListingReading(withoutCardBehind(output, count), seller, count, true), criteria), conditionAssessment: undefined };
                 };
                 const readCondition = (output: unknown, reading: Extraction, count = images.length) => {
                     if (!object(output) || !validDualGradeConditionShape(output.conditionAssessment, count)) throw new ListingReviewError("The full condition response is invalid.");

@@ -1,10 +1,9 @@
 import { MAX_NOTES_LENGTH } from "../../shared/scanner/grade-notes.ts";
 import { parseCaptureHints, type CaptureHint } from "../../shared/scanner/capture-bundle.ts";
-import { isLamp, LAMP_KINDS } from "../../shared/scanner/capture-plan.ts";
 import { CONDITION_LIMITS, FINE_SEVERITIES, DUAL_GRADE_CONDITION_INSTRUCTIONS, DUAL_GRADE_CONDITION_SCHEMA, validateConditionAssessment, validDualGradeConditionShape, observedCrease, possibleFolds, unresolvedPhotoFold } from "../search/listing-condition.ts";
 import { gradeStore as defaultGradeStore, sha256, type GradeReceipt, type GradeRequest, type GradeStore } from "../ai/grade-store.ts";
 import { runUserPhotoGrade, GRADE_MODEL } from "../ai/text.ts";
-import { MAX_CLOSE_UPS, PHOTO_PROBLEMS, areaNotes, conditionCode, wearSummary, type LampChoice, type PhotoGradeResult, type PhotoProblem, type PhotoRole } from "../../shared/photo-grade.ts";
+import { MAX_CLOSE_UPS, PHOTO_PROBLEMS, areaNotes, conditionCode, wearSummary, HOLDER_KINDS, WHOLE_PHOTO, type CardBox, type HolderKind, type PhotoGradeResult, type PhotoProblem, type PhotoRole } from "../../shared/photo-grade.ts";
 
 // The in-person grader. A user photographs their own card, as many shots as they
 // like (front, back, close-ups of corners, edges and surface), and the same
@@ -13,7 +12,7 @@ import { MAX_CLOSE_UPS, PHOTO_PROBLEMS, areaNotes, conditionCode, wearSummary, t
 // store keyed by the photo bytes, so the same photos are never paid for twice.
 
 export const PHOTO_GRADE_SCHEMA_NAME = "user_photo_grade_v3";
-const MAX_PHOTO_BYTES = 4 * 1024 * 1024;
+export const MAX_PHOTO_BYTES = 4 * 1024 * 1024;
 export const MAX_PHOTOS = 2 + MAX_CLOSE_UPS;
 const MAX_ADVICE = 300, MAX_CARD_TEXT = 120;
 
@@ -84,6 +83,32 @@ ${SEVERITY_SCALE}
 Rubric:
 ${DUAL_GRADE_CONDITION_INSTRUCTIONS}`;
 
+/** The Grade page asks for two facts more, after the grade so they can't sway it: what the card is in, and where it sits in
+ * each photo. Find's own photo checks keep the schema above, and with it every grade already saved. */
+export const PAGE_GRADE_SCHEMA_NAME = "user_photo_grade_page_v1";
+const BOX = { type: "object", additionalProperties: false, required: ["x", "y", "width", "height"],
+    properties: { x: { type: "number" }, y: { type: "number" }, width: { type: "number" }, height: { type: "number" } } };
+export const PAGE_GRADE_SCHEMA = { ...PHOTO_GRADE_SCHEMA, required: [...PHOTO_GRADE_SCHEMA.required, "holder", "cardBox"], properties: { ...PHOTO_GRADE_SCHEMA.properties,
+    holder: { type: "string", enum: [...HOLDER_KINDS] },
+    cardBox: { type: "object", additionalProperties: false, required: ["front", "back"], properties: { front: BOX, back: BOX } } } };
+export const PAGE_GRADE_INSTRUCTIONS = `${PHOTO_GRADE_INSTRUCTIONS}
+
+Last, two facts that never affect the grade. holder: what the card is in, as the photos show it: "none", "sleeve" (soft plastic), "hard" (a top loader, magnetic case or other rigid holder) or "slab" (sealed by a grading company, with its label). cardBox: where the card itself, not its holder, sits in photo 1 (front) and photo 2 (back), as the left edge x, top edge y, width and height of its outline, each from 0 to 1 of that photo's width or height.`;
+
+const between = (value: unknown, low: number, high: number) => typeof value === "number" && value >= low && value <= high;
+/** Where the card sits in its photo, or the whole photo when the answer makes no sense for a card. */
+function cardBox(value: unknown): CardBox {
+    if (!record(value)) return WHOLE_PHOTO;
+    const { x, y, width, height } = value as Record<keyof CardBox, number>;
+    if (!between(x, -.02, .9) || !between(y, -.02, .9) || !between(width, .15, 1.04) || !between(height, .15, 1.04)) return WHOLE_PHOTO;
+    const left = Math.max(0, x), top = Math.max(0, y);
+    return { x: left, y: top, width: Math.min(1, x + width) - left, height: Math.min(1, y + height) - top };
+}
+export function pageFacts(output: unknown): { holder: HolderKind; boxes: Record<"front" | "back", CardBox> } {
+    const value = record(output) ? output : {}, box = record(value.cardBox) ? value.cardBox : {};
+    return { holder: HOLDER_KINDS.find(kind => kind === value.holder) ?? "none", boxes: { front: cardBox(box.front), back: cardBox(box.back) } };
+}
+
 export class PhotoGradeInputError extends Error {}
 export interface CardPhotos { images: string[]; roles: PhotoRole[]; notes?: string | null; capture?: CaptureHint[] }
 
@@ -115,33 +140,29 @@ export function parsePhotos(input: unknown): CardPhotos {
     const emptyHints = value.capture == null || Array.isArray(value.capture) && value.capture.length === 0;
     const capture = emptyHints ? undefined : parseCaptureHints(value.capture, images.length);
     if (capture === null) throw new PhotoGradeInputError("The photo guide doesn't match these photos. Check the selected views.");
-    if (capture) {
-        // The two lamp photos are compared with each other and with the front, so a copy of either proves nothing.
-        const lamps = images.filter((_, index) => index === 0 || isLamp(capture[index]!.kind)).map(image => photoBytes(image as string));
-        if (lamps.some((photo, index) => lamps.slice(index + 1).some(other => other.equals(photo))))
-            throw new PhotoGradeInputError("Two of these photos are the same. Take one with the lamp on the left and one with it on the right.");
-    }
     // Plain face labels add no information. Keep the original cache key for
     // those repeats, including callers that uploaded generic close-ups.
     const informative = capture?.some((hint, i) => hint.kind !== roles[i] || hint.issues.length);
     return { images: images as string[], roles, notes: value.notes?.trim() || null, ...(informative && { capture }) };
 }
 
-const photoBytes = (image: string) => Buffer.from(image.slice(image.indexOf(",") + 1), "base64");
-const LAMP_GUIDE = `"lamp-left" and "lamp-right" show the front again with one lamp low at that side and other lights off, so uneven brightness and long shadows are expected and are not wear. Low light shows hairline scratches, print lines and small dents that flat light hides: search both photos for them. A mark at the same spot on the artwork in both photos is on the card. A bright patch that moves with the lamp is a reflection. A crisp line that shows from one side only can still be a real scratch, because it catches light from one direction: report it as one-angle.`;
+export const photoBytes = (image: string) => Buffer.from(image.slice(image.indexOf(",") + 1), "base64");
+export const LAMP_GUIDE = `"lamp-left" and "lamp-right" show the front again with one lamp low at that side and other lights off, so uneven brightness and long shadows are expected and are not wear. Low light shows hairline scratches, print lines and small dents that flat light hides: search both photos for them. A mark at the same spot on the artwork in both photos is on the card. A bright patch that moves with the lamp is a reflection. A crisp line that shows from one side only can still be a real scratch, because it catches light from one direction: report it as one-angle.`;
 export const photoPrompt = (roles: PhotoRole[], ownerNotes?: string | null, capture?: CaptureHint[]) => JSON.stringify({
     ownerNotes: ownerNotes || null, task: "in-person-grade",
     ...(capture && { captureGuide: "Requested views and possible image quality problems only. Corner views target the front. Check the images yourself. These hints never establish card identity, visibility, damage or grade." }),
-    ...(capture?.some(hint => isLamp(hint.kind)) && { lampGuide: LAMP_GUIDE }),
     photos: roles.map((role, index) => ({ photo: index + 1, is: role, capture: capture?.[index] })),
 });
 
-export function photoGradeRequest(images: string[], prompt: string, model = GRADE_MODEL): GradeRequest {
+interface GradeAsk { schemaName: string; schema: Record<string, unknown>; instructions: string }
+const LISTING_ASK: GradeAsk = { schemaName: PHOTO_GRADE_SCHEMA_NAME, schema: PHOTO_GRADE_SCHEMA, instructions: PHOTO_GRADE_INSTRUCTIONS };
+export const PAGE_ASK: GradeAsk = { schemaName: PAGE_GRADE_SCHEMA_NAME, schema: PAGE_GRADE_SCHEMA, instructions: PAGE_GRADE_INSTRUCTIONS };
+export function photoGradeRequest(images: string[], prompt: string, model = GRADE_MODEL, ask = LISTING_ASK): GradeRequest {
     const photoHashes = images.map(image => sha256(photoBytes(image)));
     return {
         listingId: `photo|${sha256(photoHashes.join(":"))}`,
-        stage: { analysisStage: "condition", analysisMode: "in-person", schemaName: PHOTO_GRADE_SCHEMA_NAME },
-        model, instructionsHash: sha256(PHOTO_GRADE_INSTRUCTIONS), schemaHash: sha256(JSON.stringify(PHOTO_GRADE_SCHEMA)),
+        stage: { analysisStage: "condition", analysisMode: "in-person", schemaName: ask.schemaName },
+        model, instructionsHash: sha256(ask.instructions), schemaHash: sha256(JSON.stringify(ask.schema)),
         textHash: sha256(prompt), photoHashes,
     };
 }
@@ -296,29 +317,19 @@ export function photoGradeResult(id: string, output: unknown, roles: PhotoRole[]
     };
 }
 
-/** A 10 needs the two lamp photos on the Grade page. Without them the page either asks for them, giving no grade yet,
- * or grades the card as a 9 at most. Every other result, and a caller that made no choice, passes through unchanged. */
-export function withLampRule<T extends Pick<PhotoGradeResult, "status" | "card" | "condition" | "psa" | "cgc" | "summary" | "areas">>(result: T, capture: CaptureHint[] | undefined, choice: LampChoice | null): T {
-    if (!choice || result.status !== "graded" || Math.max(result.psa ?? 0, result.cgc ?? 0) < 10 ||
-        LAMP_KINDS.every(kind => capture?.some(hint => hint.kind === kind))) return result;
-    if (choice === "ask") return { ...result, status: "lamp", condition: null, psa: null, cgc: null, areas: [], summary: "Add the two lamp photos to finish this grade." };
-    return { ...result, psa: result.psa === null ? null : Math.min(result.psa, 9), cgc: result.cgc === null ? null : Math.min(result.cgc, 9.5),
-        summary: `${result.summary} A 10 needs the two lamp photos.`.trim() };
-}
-
 export interface GradeRun { output: unknown; reused: boolean; receipt: GradeReceipt | null }
 /** Grade these photos once: the grade store answers repeats of the same photos for free. */
-export function createPhotoGrader({ run = runUserPhotoGrade, store = defaultGradeStore }: { run?: typeof runUserPhotoGrade; store?: GradeStore } = {}) {
+export function createPhotoGrader({ run = runUserPhotoGrade, store = defaultGradeStore, ask = LISTING_ASK }: { run?: typeof runUserPhotoGrade; store?: GradeStore; ask?: GradeAsk } = {}) {
     return async function gradePhotos({ images, roles, notes, capture }: CardPhotos, signal?: AbortSignal): Promise<GradeRun> {
         if (roles[0] !== "front" || roles[1] !== "back" || images.length !== roles.length)
             throw new PhotoGradeInputError("Add both the front and back of your card.");
         const prompt = photoPrompt(roles, notes, capture);
-        const request = photoGradeRequest(images, prompt);
+        const request = photoGradeRequest(images, prompt, GRADE_MODEL, ask);
         const fresh = process.env.POKESCOUT_AI_FRESH === "1";
         const stored = fresh ? null : await store.find(request);
         if (stored && validPhotoGradeOutput(stored.output, images.length)) return { output: stored.output, reused: true, receipt: null };
         let receipt: GradeReceipt | null = null;
-        const output = tidyPhotoGradeOutput(await run({ prompt, instructions: PHOTO_GRADE_INSTRUCTIONS, schema: PHOTO_GRADE_SCHEMA, schemaName: PHOTO_GRADE_SCHEMA_NAME, images },
+        const output = tidyPhotoGradeOutput(await run({ prompt, ...ask, images },
             signal, settled => { receipt = settled; }, saved => validPhotoGradeOutput(tidyPhotoGradeOutput(saved), images.length)));
         if (validPhotoGradeOutput(output, images.length)) await store.save(request, output, { receipt });
         return { output, reused: false, receipt };

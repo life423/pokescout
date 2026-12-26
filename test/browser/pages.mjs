@@ -47,7 +47,7 @@ test("every page names itself in the browser tab, and a phone's tabs never cover
     await open("");
     for (const [tab, title] of Object.entries(TITLES)) {
         // Movers has no tab on a phone; the menu opens it, as Check value's "See all" does.
-        if (tab === "Movers") await page.getByRole("button", { name: "Menu", exact: true }).tap();
+        if (tab === "Movers") await page.getByRole("button", { name: /^(open |close )?menu$/i }).tap();
         await (tab === "Movers" ? page : tabs).getByRole("button", { name: tab }).tap();
         await titled(title);
         // The fixture's own root is a main too.
@@ -63,7 +63,7 @@ test("every page names itself in the browser tab, and a phone's tabs never cover
     assert.equal(await page.evaluate(() => window.sameLoad), true);
     await page.goBack();
     await titled("Movers");
-    await page.getByRole("button", { name: "Menu", exact: true }).tap();
+    await page.getByRole("button", { name: /^(open |close )?menu$/i }).tap();
     assert.equal(await page.getByRole("button", { name: /training/i }).count(), 0, "the photo labeling tool is in no menu");
     await page.getByRole("button", { name: "Admin", exact: true }).tap();
     await titled("Admin");

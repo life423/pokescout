@@ -29,7 +29,7 @@ export function SearchButton({ busy, stage, work, graded, partial, picks, onStop
             {busy ? <span key={stage} className={styles.label}>{graded && stage === "reviewing" ? "Checking labels" : current.busyLabel}<span className={styles.dots} aria-hidden="true" /></span>
                 : done && partial ? <span className={styles.label}>See {picks} checked offer{picks === 1 ? "" : "s"}</span>
                 : done ? <span className={styles.label}><svg className={styles.check} aria-hidden="true" width="18" height="18" viewBox="0 0 18 18"><path d="M3.5 9.5l3.5 3.5 7.5-8" /></svg>
-                    <span className={styles.doneText}>See your {picks} top pick{picks === 1 ? "" : "s"}</span></span>
+                    {`See your ${picks} top pick${picks === 1 ? "" : "s"}`}</span>
                 : <span className={styles.label}><span>Find<span className={styles.more}> deals</span></span></span>}
         </button>
         {busy && <button type="button" className={styles.stop} onClick={onStop} aria-label="Stop and show what's found" title="Stop and show what's found">

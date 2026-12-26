@@ -82,21 +82,22 @@ test("a starting ZIP never blocks a search, and one tap swaps in the buyer's own
         await prompt.waitFor({ state: "detached" });
         assert.deepEqual([saved.at(-1), await line.count()], [DEFAULT_SHIPPING_ZIP, 0]);
 
-        // Settings shows the starting ZIP too, and lets it be kept.
+        // Settings, or a phone's Account page, shows the starting ZIP too, and lets it be kept.
         zip = { zip: DEFAULT_SHIPPING_ZIP, isDefault: true };
         await page.reload(); await load(); await line.waitFor();
-        if (width >= 1280) await page.getByRole("navigation", { name: "Tools and account" }).getByRole("button", { name: "Settings" }).click();
+        const phone = width <= 640, place = phone ? "Account" : "Settings";
+        if (width >= 1280) await page.getByRole("navigation", { name: "Tools and account" }).getByRole("button", { name: place }).click();
         else {
-            await page.getByRole("button", { name: "Menu", exact: true }).click();
-            await page.getByRole("button", { name: "Settings" }).or(page.getByRole("menuitem", { name: "Settings" })).first().click();
+            await page.getByRole("button", { name: /^(open |close )?menu$/i }).click();
+            await page.getByRole("button", { name: place }).or(page.getByRole("menuitem", { name: place })).first().click();
         }
-        const drawer = page.getByRole("dialog", { name: "Settings" });
+        const drawer = phone ? page.getByRole("main") : page.getByRole("dialog", { name: place });
         await drawer.getByText("This is a starting ZIP in Kansas City, MO.").waitFor();
         assert.equal(await drawer.getByRole("button", { name: "Save ZIP" }).isEnabled(), true);
-        await drawer.evaluate(panel => Promise.all(panel.getAnimations().map(animation => animation.finished)));
+        if (!phone) await drawer.evaluate(panel => Promise.all(panel.getAnimations().map(animation => animation.finished)));
         await shot("settings");
-        if (width < 1280) {
-            const menu = page.getByRole("button", { name: "Menu", exact: true });
+        if (width < 1280 && !phone) {
+            const menu = page.getByRole("button", { name: /^(open |close )?menu$/i });
             await page.keyboard.press("Escape");
             await drawer.waitFor({ state: "hidden" });
             assert.ok(await focused(menu), "closing Settings returns to the menu that opened it");

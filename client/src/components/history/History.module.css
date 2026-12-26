@@ -1,6 +1,7 @@
 /* History: a list of rows and what is open. From 80rem both show side by side; below that, one at a time. */
 .page { display: grid; gap: var(--space-5); }
 .intro h2 { font-size: var(--text-xl); font-weight: 750; line-height: 1.15; letter-spacing: -.02em; }
+.intro .back { margin-top: -10px; }
 .intro p { margin-top: var(--space-2); color: var(--text-soft); }
 .hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
@@ -10,7 +11,7 @@
 .search input { width: 100%; min-height: 48px; padding: 0 var(--space-4) 0 46px; border: 1px solid var(--border-control); border-radius: 12px; background: var(--surface-panel); color: var(--text); }
 .search input::placeholder { color: var(--text-muted); opacity: 1; }
 .search input:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
-.chips { display: flex; gap: var(--space-2); }
+.chips { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .chips button { flex: 1; min-height: var(--tap); padding: 0 var(--space-2); border: 1px solid var(--border-control); border-radius: var(--radius-pill); background: var(--surface-panel); color: var(--text); font-size: var(--text-sm); font-weight: 650; cursor: pointer; }
 .chips button[aria-pressed="true"] { border-color: var(--chosen); background: var(--chosen-fill); color: var(--chosen); }
 @media (hover: hover) { .chips button[aria-pressed="false"]:hover { background: var(--surface-hover); } }
@@ -38,6 +39,7 @@
 .page [data-kind="value"] { --accent: var(--section-value); }
 .page [data-kind="flip"] { --accent: var(--section-flip); }
 .page [data-kind="grade"] { --accent: var(--section-grade); }
+.tags { display: flex; align-items: center; gap: var(--space-3); }
 .kind svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
 /* The last few on Find's start screen. */
@@ -51,9 +53,9 @@
 .more { display: grid; justify-items: center; gap: var(--space-2); }
 .message { display: grid; justify-items: center; gap: var(--space-2); padding: var(--space-6) var(--space-4); color: var(--text-soft); text-align: center; }
 .messageTitle { color: var(--text); font-size: var(--text-lg); font-weight: 700; overflow-wrap: anywhere; }
-:is(.more, .message, .ask) button { min-height: var(--tap); padding: 0 var(--space-5); border: 1px solid var(--border-control); border-radius: var(--radius-control); background: var(--surface); color: var(--text); font-weight: 650; cursor: pointer; }
+:is(.more, .message) button { min-height: var(--tap); padding: 0 var(--space-5); border: 1px solid var(--border-control); border-radius: var(--radius-control); background: var(--surface); color: var(--text); font-weight: 650; cursor: pointer; }
 .message button { margin-top: var(--space-2); }
-@media (hover: hover) { :is(.more, .message, .ask) button:hover { background: var(--surface-hover); } }
+@media (hover: hover) { :is(.more, .message) button:hover { background: var(--surface-hover); } }
 
 .back { display: inline-flex; align-items: center; gap: var(--space-2); min-height: var(--tap); margin: -8px 0 var(--space-2) -6px; padding: 0 var(--space-3) 0 0; border: 0; background: none; color: var(--link); font-weight: 650; cursor: pointer; }
 .back svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
@@ -93,11 +95,11 @@
 .table :is(th, td):last-child { padding-right: 0; }
 .table thead th { color: var(--text-muted); font-size: var(--text-sm); }
 .table tbody th span { display: block; margin-top: 2px; color: var(--text-soft); font-size: var(--text-sm); font-weight: 400; }
-.remove { justify-self: start; min-height: var(--tap); padding: 0; border: 0; background: none; color: var(--quiet-action); font-size: var(--text-sm); cursor: pointer; }
-.remove:hover { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
-.ask { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
-.ask p { flex: 1 1 200px; color: var(--text-soft); }
-.ask button[data-danger] { border-color: color-mix(in oklch, var(--error) 60%, transparent); color: var(--error-text); }
+.put { display: flex; flex-wrap: wrap; gap: var(--space-3); }
+.put button { display: inline-flex; align-items: center; gap: var(--space-2); min-height: var(--tap); padding: 0 18px; border: 1px solid var(--border-control); border-radius: 12px; background: none; color: var(--text); font-size: var(--text-sm); font-weight: 650; cursor: pointer; }
+.put button[data-danger] { color: var(--error-text); }
+.put svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+@media (hover: hover) { .put button:hover { background: var(--surface-hover); } }
 .page :is(button, a):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
 @media (min-width: 40.0625rem) {
