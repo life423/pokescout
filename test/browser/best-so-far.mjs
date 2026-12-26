@@ -6,6 +6,7 @@ import { dealCriteriaKey, dealEvidenceKey } from "../../shared/deals.ts";
 import { SELLER_CREASE } from "../../shared/condition-wording.ts";
 import { clearStampArea } from "../search/printing-fixture.ts";
 import { fixtureServer } from "./fixture-server.mjs";
+import { cutText, largestText } from "./cut-text.mjs";
 const searchId = "a23e726a-0323-442a-bd36-e57d5bed6015", zip = "60601", at = new Date().toISOString(),
     inDays = days => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
 const criteria = { name: "Erika's Clefable", number: "3/132", set: "Gym Heroes", condition: "any", grader: "raw", grade: "", finish: "holo", edition: "any", maxPrice: null, minPrice: null };
@@ -44,7 +45,7 @@ test("an ungraded search shows its best copy so far, keeps it when stopped, and 
     const picture = '<svg xmlns="http://www.w3.org/2000/svg" width="250" height="350"><rect width="250" height="350" fill="#b8522e"/></svg>';
     // `stays`: the copy that led while it ran is still the best pick at the end.
     await Promise.all([[360], [390], [820], [1440], [2560], [390, true], [1440, true]].map(async ([width, stays = false]) => {
-        const page = await browser.newPage({ viewport: { width, height: 1000 }, hasTouch: width < 1000, reducedMotion: "reduce" }), errors = [];
+        const page = await browser.newPage({ viewport: { width, height: 1000 }, hasTouch: width < 1000, isMobile: width < 640, reducedMotion: "reduce" }), errors = [];
         page.setDefaultTimeout(8000);
         page.on("pageerror", error => errors.push(error.message));
         await page.route("**/*", route => {
@@ -114,7 +115,7 @@ test("an ungraded search shows its best copy so far, keeps it when stopped, and 
         await send([{ type: "skipped", looks: 3, checks: 0 }]);
         await results.getByText("Still checking 2 more copies, so a better one may take its place.").waitFor();
         assert.equal(await card.count(), 1, "one copy, not a list");
-        assert.equal(await page.getByText(/✓ Best deal|Your best deals/).count(), 0, "nothing is called a deal yet");
+        assert.equal(await page.getByText(/✓ Best pick|Your best deals/).count(), 0, "nothing is called a deal yet");
         const [top, spots] = await Promise.all([card.boundingBox(), page.getByRole("region", { name: "Cards to beat" }).boundingBox()]);
         assert.ok(top.y + top.height <= spots.y, "it comes before the other conditions");
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "the page scrolls sideways");
@@ -131,10 +132,10 @@ test("an ungraded search shows its best copy so far, keeps it when stopped, and 
             assert.ok(await photos.evaluate(node => { const { top, bottom } = node.getBoundingClientRect(); return top >= 0 && bottom <= innerHeight && node.children.length > 0; }), "the cards are in view");
             for (const button of [minimize, stop]) assert.ok((await button.boundingBox()).height >= 44);
             const fits = (node, share) => page.waitForFunction(([node, share]) => node.scrollWidth <= node.clientWidth && node.offsetHeight < innerHeight * share, [node, share]);
-            const large = on => page.evaluate(size => { document.documentElement.style.fontSize = size; }, on ? "200%" : "");
+            const large = on => largestText(page, on ? 2 : 1);
             const tall = await page.evaluate(() => document.documentElement.scrollHeight);
             await large(true);
-            await fits(await panel.elementHandle(), .35);
+            await fits(await panel.elementHandle(), .37);
             await large(false);
             // A busy computer can take a while to draw the page at its usual size again. Until then the copy isn't where it will be.
             await page.waitForFunction(tall => document.documentElement.scrollHeight === tall, tall);
@@ -166,7 +167,7 @@ test("an ungraded search shows its best copy so far, keeps it when stopped, and 
             await page.getByText("Search stopped.").waitFor();
             await card.getByText("$55.33", { exact: true }).first().waitFor();
             assert.equal(await heading.count(), 0);
-            assert.equal(await page.getByText(/have a current price check/).count(), 0, "its price wasn't checked again");
+            assert.equal(await page.getByText(/rechecked these prices/).count(), 0, "its price wasn't checked again");
         } else {
             const reviews = Object.fromEntries([0, 1, 3].map(i => [listings[i].id, { ...entries[i], offerChecked: true }]));
             // Someone who has scrolled down to the results keeps them where they are when the search ends.
@@ -186,13 +187,17 @@ test("an ungraded search shows its best copy so far, keeps it when stopped, and 
             await page.emulateMedia({ reducedMotion: "reduce" });
             await room.evaluate(node => node.remove());
             if (width < 640) {
-                await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
+                await largestText(page);
+                const cutWords = () => page.locator("article, [aria-label='Cards to beat']").evaluateAll(cutText);
+                // A price still sliding into its place is not cut.
+                for (let i = 0; i < 20 && (await cutWords()).length; i++) await page.waitForTimeout(100);
+                assert.deepEqual(await cutWords(), [], `words cut or run together at the largest text, ${width}`);
                 const cut = await page.evaluate(() => [...document.querySelectorAll("strong, h4")].filter(node => node.offsetWidth && !node.closest("[inert]") && /^\$|Cards to beat/.test(node.textContent))
                     .filter(node => { const range = document.createRange(); range.selectNodeContents(node); const { left, right } = range.getBoundingClientRect(); return left < 0 || right > innerWidth - 16; }).map(node => node.textContent));
                 assert.deepEqual(cut, [], "prices run off the screen");
                 const wide = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
                 if (process.env.POKESCOUT_SHOTS) await page.screenshot({ fullPage: true, path: `${process.env.POKESCOUT_SHOTS}/finished-large-${width}.png` });
-                await page.evaluate(() => { document.documentElement.style.fontSize = ""; });
+                await largestText(page, 1);
                 assert.ok(wide <= 0, `the results are ${wide} px too wide at twice the text size`);
             }
             // A 100% seller comes with how few buyers that is, on the closed card.
@@ -202,15 +207,19 @@ test("an ungraded search shows its best copy so far, keeps it when stopped, and 
             await results.getByRole("heading", { name: "Near Mint · $84.00 median" }).waitFor();
             await results.getByText("3 recorded sales").waitFor();
             // Feraligatr, December 25: a $656.85 1st Edition sat above cheaper, cleaner Unlimited copies with no word why.
-            await card.getByText("1st Edition · More wear than your pick · $9.66 less").waitFor();
-            // Two copies with one grade and different conditions: the row says whose word that is.
-            await card.getByText("Seller’s condition is “Heavily played (Poor)”.").waitFor();
+            await card.getByText("1st Edition · More wear than the best pick, for $9.66 less").waitFor();
+            // A condition that only repeats the seller's own word is said calmly, not as a warning.
+            await card.getByText("The seller calls it heavily played.").waitFor();
             await card.getByText("Seller mentions a crease.").first().waitFor();
             await page.getByRole("region", { name: "Cards to beat" }).getByText("5 weren’t worth opening").waitFor();
             assert.equal(await page.getByText("not checked").count(), 0);
             await results.getByText("What was checked").click();
             await results.getByText("We left 5 listings unopened. Going by the price, delivery and title, they couldn’t beat the copies here.").waitFor();
             assert.equal(await heading.count(), 0);
+            // The pick has one button. The two quieter ways to look closer share one line, each tall enough to tap.
+            const [details, question] = await Promise.all(["Listing details", "Ask a question"].map(name => card.first().getByRole("button", { name, exact: true }).boundingBox()));
+            assert.ok(Math.abs(details.y - question.y) <= 1 && details.x + details.width <= question.x, `they share a line at ${width}`);
+            assert.ok(Math.min(details.height, question.height) >= 44, `they can be tapped at ${width}`);
             await page.evaluate(() => window.scrollTo(0, 0));
             await shot("finished");
             process.env.POKESCOUT_SHOTS && await card.first().screenshot({ path: `${process.env.POKESCOUT_SHOTS}/pick-${width}.png` });

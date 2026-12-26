@@ -53,7 +53,13 @@ test("the page says what the photos show, and leaves out what our check couldn't
         ["Back edge whitening limits both grades.", "Back edge whitening limits both grades."],
         ["A possible crease crosses the lower corner.", "A possible crease crosses the lower corner."],
         ["A crease is visible despite glare.", "A crease is visible despite glare."],
+        ["A crease is visible through glare and is not just a reflection.", "A crease is visible through glare and is not just a reflection."],
+        ["No scratches are visible and a crease crosses the corner under the glare.", "No scratches are visible and a crease crosses the corner under the glare."],
+        ["A line might be a crease, but glare makes it impossible to tell.", "A line might be a crease."],
+        // A denied crease says nothing once the glare is left out.
         ["No crease is visible, but glare crosses the holo.", "No crease is visible."],
+        ["Sharp corners. No scratches, dents or creases are visible through the glare.", "Sharp corners."],
+        ["Sharp corners. A crease is not visible under the glare.", "Sharp corners."],
         ["The seller has several of these, so the one you get may not be the one in the photos.", "The seller has several of these, so the one you get may not be the one in the photos."],
     ] as const) assert.equal(settledText(said), shown);
 });
@@ -63,6 +69,10 @@ test("a note with nothing settled left falls back to the wear we graded, and an 
     assert.equal(note("edges", "minor", "Slight edge wear is possible near the lower border."), "Light wear.");
     assert.equal(note("edges", "none-visible", "No confirmed whitening."), "No wear shows in the photos.");
     assert.equal(note("centering", "minor", "The angle limits precision."), "Slightly off center.");
+    // The crease keeps its own words beside its photo.
+    const crease = "A crease is visible through glare and is not just a reflection.";
+    assert.deepEqual(conditionAreas(assessment([finding("surface", "moderate", crease, 4)])), [{ area: "surface", severity: "moderate", photoIndices: [4], note: crease }]);
+    assert.equal(conditionSummary(assessment([], crease)), crease);
     const doubtful = { ...assessment([]), summary: "The holder limits inspection." };
     assert.equal(conditionSummary({ ...doubtful, condition: "near-mint" }), "Graded from the seller's photos.");
     assert.equal(conditionSummary({ ...doubtful, condition: null }), "The holder limits inspection.");

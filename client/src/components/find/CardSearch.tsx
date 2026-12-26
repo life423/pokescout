@@ -52,7 +52,7 @@ import { listingChatReady, selectedReference, interpretationText, photoCheckNote
 import { applyListingSnapshot, excludedReview, rankOffers, type PrintingGroup, type RecentSales, type ReviewEntry, type WorkflowStatus } from "../../../../shared/search-pipeline.ts";
 import { PHOTO_GRADES_SHOWN } from "../../../../shared/photo-grades.ts";
 import { usesGradedQueue } from "../../../../shared/graded-queue.ts";
-import { pendingSearch, rememberSearch, resumeLabel, SearchInterrupted, stopSearchRun, streamSearchRun, type SearchRunHandlers } from "./search-run.ts";
+import { finishedSearch, pendingSearch, rememberSearch, resumeLabel, SearchInterrupted, stopSearchRun, streamSearchRun, type SearchRunHandlers } from "./search-run.ts";
 import { type CardSearchRequest, type CardSearchResponse, type SearchListing } from "../../../../shared/card-search.ts";
 import type { SearchPlan, CatalogChoice } from "../../../../shared/search-plan.ts";
 import { DEFAULT_SHIPPING_PLACE, validShippingZip, type ShippingZip } from "../../../../shared/shipping-zip.ts";
@@ -697,15 +697,18 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
         setResultCriteria({ ...fields, year: outcome.criteria.year ?? 0 });
         return result;
     }
-    /** Reattach to a search after a refresh. A finished run replays; a running one continues. */
-    async function resumeSearch() {
-        if (!resumeId || busy) return;
+    /** Reattach to a search after a refresh. A finished run replays; a running one continues.
+     * `watchOnly` never starts new checks: when the server no longer has the run, the button to resume it stays.
+     * One that had already `finished` here comes back or, if it can't, leaves the start screen as it is. */
+    async function resumeSearch(watchOnly = false, finished: string | null = null) {
+        const searchId = resumeId ?? finished;
+        if (!searchId || busy) return;
         const current = ++seq.current, request = new AbortController();
         controller.current = request;
         startClock(null);
         setBusy(true); setError(""); setPhase("searching");
         try {
-            await executeRun("run/continue", { searchId: resumeId }, { ...initial, year: 0 } as unknown as CardSearchRequest, request, current, (data, criteria) => {
+            await executeRun("run/continue", { searchId, ...(watchOnly && { follow: true }) }, { ...initial, year: 0 } as unknown as CardSearchRequest, request, current, (data, criteria) => {
                 if (data.shippingDestination !== knownZip.current) { stopSearchRun(data.searchId); request.abort(); setError("The delivery ZIP changed. Run a new search for current prices."); return; }
                 const fields = fieldsFor(criteria);
                 setResumeId(null); setForm(fields); setSubmitted(JSON.stringify(fields));
@@ -715,10 +718,17 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
         } catch (cause) {
             if (current === seq.current && !request.signal.aborted) {
                 setResumeId(pendingSearch());
-                setError(cause instanceof Error ? cause.message : "This search could not resume.");
+                if (!finished && !(watchOnly && cause instanceof SearchInterrupted && cause.ended)) setError(cause instanceof Error ? cause.message : "This search could not resume.");
             }
         } finally { if (current === seq.current) setBusy(false); }
     }
+    // A page opened again during a search, or soon after it finished, picks it up by itself, unless it was opened to run another.
+    const pickedUp = useRef(false);
+    useEffect(() => {
+        if (pickedUp.current || zip === undefined || gate?.signedOut) return;
+        pickedUp.current = true;
+        if (!form.name && !busy && !result && !start && !startQuery && !gate?.resumeQuery) void resumeSearch(true, resumeId ? null : finishedSearch());
+    }, [zip, gate?.signedOut]);
     async function continueWorkflow(selected?: PrintingGroup) {
         const saved = workflow.current;
         if (!saved || busy || destinationChanged) return;
@@ -910,7 +920,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
                     <div className={styles.summaryStages} data-done={displayedCompletion === "complete" || displayedCompletion === "partial" || undefined} data-success={displayedCompletion === "complete" && recommendations[0]?.listing.total != null || undefined} aria-hidden="true"><i /><i /><i /><i /><i /></div>
                     <div className={styles.summaryText}>
                         <strong>{displayedCompletion === "complete" ? "Deal comparison complete" : displayedCompletion === "limited" ? "Search budget reached" : displayedCompletion === "needs-selection" ? "Choose a version to continue" : displayedCompletion === "partial" ? recommendations.length ? "Search finished" : "No recommendation from this search" : displayedCompletion === "no-listings" ? "No listings found" : "No recommendation from this search"}</strong>
-                        {displayedCompletion === "complete" && recommendations[0]?.listing.total != null && <p className={styles.summaryBest}>Best deal {money(recommendations[0].listing.total)} with shipping</p>}
+                        {displayedCompletion === "complete" && recommendations[0]?.listing.total != null && <p className={styles.summaryBest}>Best pick {money(recommendations[0].listing.total)} with shipping</p>}
                         <p>{result.searched.toLocaleString("en-US")} listings read{tookMs !== null && ` in ${tookText(tookMs)}`}. {photoChecked.toLocaleString("en-US")} checked in the seller photos.{recommendations.length > 0 && notWorthOpening > 0 && ` ${notWorthOpening.toLocaleString("en-US")} left unopened: their price, delivery or title couldn’t beat these copies.`}{neverOpened > notWorthOpening && ` ${(neverOpened - notWorthOpening).toLocaleString("en-US")} not checked.`}</p>
                     </div>
                     {gate?.admin && <div className={styles.summaryAdmin}><span>Search details <em>Admin only</em></span>
@@ -1037,7 +1047,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
             One that ends early keeps the box, without a crown. */}
         {freshResults && (showingProgressPicks || displayedCompletion && (graded || !pickProvisional)) && recommendations[0] && checkedPhotos.length > 0 && pricedListings.length > 1 &&
             <div className={styles.finishedSpots} data-spots><CardsToBeat key={endedKey} spots={endedSpots} listings={pricedListings} photos={checkedPhotos} onOpen={openCopy} about={leaderAbout}
-                {...(busy ? { left: stillToCheck }
+                {...(busy ? { left: stillToCheck, leadingId: earlyBest ? recommendations[0].listing.id : undefined }
                     : { bestId: pickProvisional ? null : recommendations[0].listing.id, unchecked: neverOpened - notWorthOpening, notWorthOpening })} /></div>}
         {!busy && freshResults && (completion === "partial" && canContinue && (graded || !dealEvaluation?.recommendations.length) || searchStopped) && workflow.current && <button type="button" className={`${styles.textButton} ${styles.nextStep}`} onClick={() => void continueWorkflow()}>Finish checking</button>}
         {searchStopped && <p className={styles.notice} role="status">Search stopped. Completed analysis is retained; continue or start a new search.</p>}
@@ -1057,7 +1067,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
             <div className={styles.resultsHeader}><div><h2 ref={resultsHeading} tabIndex={-1}>{busy ? recommendations.length ? graded ? "Verified copies so far" : "Leading" : "Comparing current listings" : !freshResults ? "Previous search results" : ranked?.recommendations.length ? completion === "complete" ? "Your best deals" : graded ? "Verified copies" : "Copies that passed" : remaining.length ? "Listings found" : graded ? "No verified match" : incompleteRaw ? "Search incomplete" : form.condition === "mint" ? "No Mint copy passed the checks" : "No matching listing in this search"}</h2>{!earlyBest && <p>{result.query}</p>}</div><p className={styles.timestamp} hidden={earlyBest}>Checked {time(result.checkedAt)}<br />{result.searched.toLocaleString("en-US")} listings read</p></div>
             {(changed || destinationChanged || !resultCriteria) && <p className={styles.notice} role="status">{destinationChanged ? "Shipping destination changed." : "Your search details have changed."} Search again for updated results.</p>}
             {result.priceRange && <p className={styles.appliedBudget}>Price range: {priceRangeLabel(result.priceRange)} total · before tax</p>}
-            <p className={styles.resultNotice}>{!freshResults ? "These results belong to the previous search. Search again to compare your updated selection." : ranked?.recommendations.length ? graded ? busy ? "These copies passed the label and shipping checks. Prices may change as we check more offers." : "Matching copies are ranked by price with shipping, before tax." : busy ? `Still checking ${stillToCheck.count && stillToCheck.label !== "not checked" ? `${stillToCheck.count} more ${stillToCheck.count === 1 ? "copy" : "copies"}` : "prices"}, so a better one may take its place.` : `Compare the total price and photo-assessed condition.${searchStopped ? "" : " Recommended listings have a current price check."}` : busy ? "Your best deals appear here once the matching copies are checked." : remaining.length ? "Open a listing to see its seller photos and completed analysis." : graded ? (setAside.length ? "Review the listings set aside below to see why they didn’t qualify." : "No copy of this printing and grade passed every check.") : incompleteRaw ? keptBeforeStop ? "Checking stopped before the best deals were picked. The copies checked so far are above." : "No offer was verified before checking stopped." : result.priceRange ? "No listing matched this card and price range." : "No matching offers passed the photo and price checks."}</p>
+            <p className={styles.resultNotice}>{!freshResults ? "These results belong to the previous search. Search again to compare your updated selection." : ranked?.recommendations.length ? graded ? busy ? "These copies passed the label and shipping checks. Prices may change as we check more offers." : "Matching copies are ranked by price with shipping, before tax." : busy ? `Still checking ${stillToCheck.count && stillToCheck.label !== "not checked" ? `${stillToCheck.count} more ${stillToCheck.count === 1 ? "copy" : "copies"}` : "prices"}, so a better one may take its place.` : `Prices include shipping, before tax. We judge condition from the seller’s photos.${searchStopped ? "" : " We rechecked these prices at the end of the search."}` : busy ? "Your best deals appear here once the matching copies are checked." : remaining.length ? "Open a listing to see its seller photos and completed analysis." : graded ? (setAside.length ? "Review the listings set aside below to see why they didn’t qualify." : "No copy of this printing and grade passed every check.") : incompleteRaw ? keptBeforeStop ? "Checking stopped before the best deals were picked. The copies checked so far are above." : "No offer was verified before checking stopped." : result.priceRange ? "No listing matched this card and price range." : "No matching offers passed the photo and price checks."}</p>
             {autoReviewNote && <p className={styles.autoReviewNote}>{autoReviewNote}</p>}
             {/* Keep partial coverage visible even when the completed checks produced picks. */}
             <details className={styles.searchCoverage} hidden={earlyBest}><summary>What was checked</summary>
@@ -1072,7 +1082,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
             {!ranked?.recommendations.length && result.mode !== "discovery" && form.finish === "any" && <button type="button" className={`${styles.textButton} ${styles.nextStep}`} onClick={() => focusOption("finish")}>Choose a finish to narrow the comparison</button>}
             <LiveRanking live={busy && graded} className={styles.otherListings} label={busy || completion !== "complete" ? graded ? "Verified copies" : "Copies that passed" : "Your best deals"}>{recommendations.map(({ listing }, index) => <ListingCard key={listing.id} {...pickCard(index)}
                 compact={index > 0 && !busy && freshResults} rank={index + 1} pickTotal={recommendations[0]?.listing.total ?? null}
-                pickGrade={reviewStates[recommendations[0]?.listing.id ?? ""]?.result?.conditionAssessment?.grade ?? null}
+                pickAssessment={reviewStates[recommendations[0]?.listing.id ?? ""]?.result?.conditionAssessment} leading={earlyBest && index === 0}
                 pickEdition={editionOf(reviewStates[recommendations[0]?.listing.id ?? ""]?.result)} reveal={revealId === listing.id} />)}</LiveRanking>
             {pickSales.length > 0 && <details className={styles.searchCoverage}>
                 <summary>Recent {graded ? `${slab.grader} ${slab.grade}` : CONDITION_NAMES[bestPick!.condition!]} sales for this printing</summary>

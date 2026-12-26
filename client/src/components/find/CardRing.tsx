@@ -1,9 +1,10 @@
 import { useMemo, useRef, useState, type CSSProperties, type PointerEvent } from "react";
-import { compare, copyLabel, isBeaten, keptCopies, money, stackCopies, type Copy } from "./cards-to-beat.ts";
+import { compare, copyLabel, isBeaten, keptCopies, money, spotTone, stackCopies, type Copy } from "./cards-to-beat.ts";
 import { Price, keyOf, takeoff, useLandings, type Fly } from "./card-landing.tsx";
 import { fallBack, largerPhoto } from "./listing-photo.ts";
 import { BeatStatus } from "./BeatStatus.tsx";
 import type { CardsToBeatProps } from "./CardsToBeat.tsx";
+import { ConditionMark } from "../common/ConditionMark.tsx";
 import styles from "./CardRing.module.css";
 
 // Cards to beat on a phone: the same stacks, on a ring. The one in front is large enough to see. When a cheaper copy takes
@@ -34,7 +35,7 @@ const fly: Fly = (section, target, id) => {
     return { card, source };
 };
 
-export function CardRing({ spots, listings, photos, left, bestId, unchecked = 0, notWorthOpening = 0, onOpen }: CardsToBeatProps) {
+export function CardRing({ spots, listings, photos, left, bestId, leadingId, unchecked = 0, notWorthOpening = 0, onOpen }: CardsToBeatProps) {
     const section = useRef<HTMLElement>(null), count = spots.length;
     const copies = useMemo(() => keptCopies(photos, listings, spots), [photos, listings, spots]);
     const { placed, arriving } = useLandings(copies, count, section, fly);
@@ -43,8 +44,8 @@ export function CardRing({ spots, listings, photos, left, bestId, unchecked = 0,
     const landed = stacks.map(stack => stack.filter(copy => keyOf(copy) !== arriving));
     const crowned = winner ? landed.map(stack => stack[0]).find(copy => copy?.id === winner) : undefined;
 
-    // held: turned by hand. Whatever deserves the front takes it as it changes, so a later turn by hand is never undone by the same event.
-    const [{ front, held, cause }, setTurn] = useState({ front: 0, held: false, cause: "" });
+    // It opens on the copy that is ahead. held: turned by hand. Whatever deserves the front takes it as it changes, so a later turn by hand is never undone by the same event.
+    const [{ front, held, cause }, setTurn] = useState({ front: copies.find(copy => copy.id === leadingId)?.spot ?? 0, held: false, cause: "" });
     const flying = copies.find(copy => keyOf(copy) === arriving), leads = flying !== undefined && stacks[flying.spot]![0] === flying;
     const next = crowned ? { spot: crowned.spot, cause: "won " + crowned.id }
         : leads ? { spot: flying.spot, cause: "leads " + flying.id }
@@ -70,7 +71,7 @@ export function CardRing({ spots, listings, photos, left, bestId, unchecked = 0,
     const tight = count > 4;
     const lead = landed[front]![0], size = landed[front]!.length, won = crowned !== undefined && lead === crowned;
     const gap = lead && crowned && !won ? compare(lead, crowned) : null;
-    const verdict = lead && [!lead.delivered && "+ ship", isBeaten(landed, front) ? "A better card costs less" : gap && `${gap.price}, ${gap.condition}`].filter(Boolean).join(", ");
+    const verdict = lead && [!lead.delivered && "+ ship", isBeaten(landed, front) ? "Better condition costs less" : gap && `${gap.price}, ${gap.condition}`].filter(Boolean).join(", ");
     const open = (id: string) => { turnTo(front); onOpen?.(id); };
     return <section ref={section} className={styles.ring} aria-label="Cards to beat">
         <div className={styles.head}>
@@ -104,16 +105,17 @@ export function CardRing({ spots, listings, photos, left, bestId, unchecked = 0,
             </button>}
         </div>
         <div className={styles.now}>
-            <p data-beaten={!won && isBeaten(landed, front) || undefined}>{lead && <Price key={front} value={lead.price} />}<span>{spots[front]!.name}</span></p>
+            <p data-beaten={!won && isBeaten(landed, front) || undefined}>{lead && <Price key={front} value={lead.price} />}<span>{spots[front]!.name}</span><ConditionMark condition={spotTone(spots[front]!)} /></p>
             {/* The verdict first, then how many copies it is based on. */}
             <p>{!lead ? left ? "None yet" : "None found" : <>
-                {won ? <em>✓ Best deal</em> : verdict && <><b>{verdict}</b><i aria-hidden="true">·</i></>}
+                {won ? <em>✓ Best pick</em> : left && leadingId && lead.id === leadingId ? <em data-ahead>Leading</em> : verdict && <><b>{verdict}</b><i aria-hidden="true">·</i></>}
                 <span key={`${front}:${size}`} data-count>{size === 1 ? "1 copy" : `${size} copies`}</span></>}</p>
         </div>
-        <ul className={styles.prices} data-tight={tight || undefined} style={{ "--spots": count } as CSSProperties}>
-            {spots.map(({ name }, spot) => {
-                const top = landed[spot]![0], best = crowned?.spot === spot, unpaid = top?.delivered === false;
-                return <li key={name} data-won={best || undefined}><button type="button" aria-label={[name, top ? `${money(top.price)}${top.delivered ? "" : " plus shipping"}` : "none yet", best && "best deal"].filter(Boolean).join(", ")} aria-pressed={spot === front} data-beaten={!best && isBeaten(landed, spot) || undefined} onClick={() => turnTo(spot)}>
+        <ul className={styles.prices} data-tight={tight ? landed.some(stack => stack[0] && stack[0].price >= 1000) ? "long" : true : undefined} style={{ "--spots": count } as CSSProperties}>
+            {spots.map((place, spot) => {
+                const { name } = place;
+                const top = landed[spot]![0], best = crowned?.spot === spot, ahead = Boolean(left && leadingId && top?.id === leadingId), unpaid = top?.delivered === false;
+                return <li key={name} data-tone={spotTone(place)} data-won={best || undefined} data-ahead={ahead || undefined}><button type="button" aria-label={[name, top ? `${money(top.price)}${top.delivered ? "" : " plus shipping"}` : "none yet", best ? "best pick" : ahead && "leading"].filter(Boolean).join(", ")} aria-pressed={spot === front} data-beaten={!best && isBeaten(landed, spot) || undefined} onClick={() => turnTo(spot)}>
                     <span>{best && "✓ "}{SHORT[name] ?? name}{!tight && unpaid && " + ship"}</span>{top ? <span className={styles.amount}><Price value={tight && top.price >= 1000 ? Math.round(top.price) : top.price} />{tight && unpaid && "+"}</span> : <strong>–</strong>}
                 </button></li>;
             })}

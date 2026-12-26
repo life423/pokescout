@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { chromium } from "playwright-core";
 import { fixtureServer } from "./fixture-server.mjs";
+import { largestText } from "./cut-text.mjs";
 
 const ROWS = ["Flip", "Recent cards", "Movers", "Account", "Admin", "Sign out"];
 
@@ -118,7 +119,7 @@ test("the menu fits small phones and large text, its tabs are easy to tap, and n
     const { page, dock, menu, tabs, toggle, show, closed } = await openApp(t);
     for (const [width, height, text] of [[320, 568, 16], [360, 640, 16], [360, 740, 24], [360, 780, 32], [375, 812, 16], [390, 844, 16], [430, 932, 16], [640, 360, 16]]) {
         await page.setViewportSize({ width, height });
-        await page.evaluate(size => { document.documentElement.style.fontSize = `${size}px`; }, text);
+        await largestText(page, text / 16);
         await page.waitForFunction(() => { const shell = document.querySelector("[data-dock-shell]"); return shell.style.getPropertyValue("--bar") === `${shell.lastElementChild.offsetHeight}px`; });
         const at = `${width}x${height} at ${text}px: `;
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${at}sideways scroll`);
