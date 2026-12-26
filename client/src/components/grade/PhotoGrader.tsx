@@ -25,6 +25,7 @@ import { useMintCheck } from "./mint/use-mint-check.ts";
 import type { GradesPlace } from "../collection/MyGrades";
 import guide from "../scanner/GradeGuide.module.css";
 import { ScanValue } from "../value/ScanValue";
+import { SavedPhotos } from "./SavedPhotos";
 import styles from "./PhotoGrader.module.css";
 
 const AREA_NAMES = { corners: "Corners", edges: "Edges", surface: "Surface", centering: "Centering" } as const;
@@ -259,7 +260,7 @@ export function PhotoGrader({ active = true }: { active?: boolean }) {
                 choose={async (_look, dropped) => { const file = dropped ?? await pickPhoto(); return file && (await stillFromFile(file)).image.dataUrl; }}
                 check={mint.check} readNote={mint.readNote} finish={async done => { await mint.finish(done); toResult(); }}
                 onStop={() => { mint.stop(); toResult(); }} onDone={() => { mint.done(); toResult(); }} />}
-        </> : phase === "result" && result ? <div className={`${styles.grader} ${styles.wide}`}><Result result={result} front={preview}
+        </> : phase === "result" && result ? <div className={`${styles.grader} ${styles.wide}`}><Result result={result} front={preview} opened={saved}
             retakeName={i => ordered[i - 1] && shotName(ordered[i - 1]!)} onRetake={i => {
                 const shot = i && ordered[i - 1];
                 if (!shot) { setPhase("setup"); return; }
@@ -287,8 +288,8 @@ function Grading({ photo, count, onCancel }: { photo?: string; count: number; on
     </div>;
 }
 
-function Result({ result, front, retakeName, onRetake, onAgain, onMyGrades }: {
-    result: PhotoGradeResult; front: string | null; onMyGrades: () => void; retakeName: (photo: number) => string | undefined; onRetake: (photo?: number) => void; onAgain: () => void;
+function Result({ result, front, opened, retakeName, onRetake, onAgain, onMyGrades }: {
+    result: PhotoGradeResult; front: string | null; /** From My grades, not just graded. */ opened: boolean; onMyGrades: () => void; retakeName: (photo: number) => string | undefined; onRetake: (photo?: number) => void; onAgain: () => void;
 }) {
     const retakePhoto = result.retake?.photo, retakeLabel = retakePhoto && retakeName(retakePhoto);
     const heading = useRef<HTMLHeadingElement>(null);
@@ -307,7 +308,8 @@ function Result({ result, front, retakeName, onRetake, onAgain, onMyGrades }: {
     </div>;
     return <div className={styles.result}>
         <div className={styles.hero}>
-            {front && <GradePhoto className={styles.heroPhoto} src={front} alt="Your card" />}
+            {opened && result.photos?.length ? <SavedPhotos id={result.id} photos={result.photos} thumbnail={front} title={cardLine(result)} />
+                : front && <GradePhoto className={styles.heroPhoto} src={front} alt="Your card" />}
             <div className={styles.heroText}>
                 <p className={styles.eyebrow}>Grade</p>
                 <h2 className={styles.cardName} tabIndex={-1} ref={heading}>{cardLine(result)}</h2>
@@ -320,17 +322,20 @@ function Result({ result, front, retakeName, onRetake, onAgain, onMyGrades }: {
         </div>
         {result.mint && <section className={styles.why}><h3 className={styles.whyTitle}>{result.mint.title}</h3><p className={styles.summary}>{result.mint.summary}</p></section>}
         <GradeReasons result={result} />
-        <ResultDetails result={result} />
+        <ResultDetails result={result} opened={opened} />
         <p className={styles.fine}>Not an official PSA or CGC grade.</p>
         <GradeResultActions onAgain={onAgain} onMyGrades={onMyGrades} saved={result.savedToGrades === true} />
     </div>;
 }
 
 /** What follows from a grade, on a new one and on one opened from My grades. */
-function ResultDetails({ result }: { result: PhotoGradeResult }) {
+function ResultDetails({ result, opened = false }: { result: PhotoGradeResult; opened?: boolean }) {
+    // Looking up a price uses credits, so an old grade waits to be asked.
+    const [priced, setPriced] = useState(!opened);
     return <>
         <NotesAnswered answers={result.noteAnswers ?? []} />
-        {result.card?.name && <ScanValue key={`${result.psa} ${result.cgc} ${result.condition}`} result={result} />}
+        {result.card?.name && !priced && <button type="button" className={styles.secondary} onClick={() => setPriced(true)}>Check today’s value</button>}
+        {result.card?.name && priced && <ScanValue key={`${result.psa} ${result.cgc} ${result.condition}`} result={result} />}
         {(result.reused || result.costUsd !== null) && <p className={styles.fine}>{result.reused ? "These photos were graded before, so this one was free." : ""}
             {result.costUsd !== null && ` AI cost ${result.costUsd < 0.01 ? `${(result.costUsd * 100).toFixed(2)}¢` : `$${result.costUsd.toFixed(3)}`}.`}</p>}
         {result.savedForTraining && <RealGrade id={result.id} />}

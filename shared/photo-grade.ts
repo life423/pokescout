@@ -35,6 +35,8 @@ export interface PhotoGradeAllowance { unlimited: boolean; gradesLeft: number; g
 export interface PhotoGradeResult {
     noteAnswers?: import("./scanner/grade-notes.ts").NoteAnswer[];
     savedToGrades?: boolean;
+    /** What each kept photo shows, in order. Only on a grade opened from My grades. */
+    photos?: PhotoRole[];
     holder?: HolderKind;
     boxes?: Record<"front" | "back", CardBox>;
     /** What the closer look found, once it has finished. */

@@ -88,6 +88,13 @@ export function createTrainingData({ directory = path.join(DATA_DIR, "training-p
             return true;
         },
         read,
+        /** One of its photos, counted from 1 in the order graded. */
+        async photo(saved: TrainingRecord, position: number): Promise<{ type: string; bytes: Buffer } | null> {
+            const file = saved.photos[position - 1]?.file;
+            if (!file) return null;
+            try { return { type: path.extname(file), bytes: await fs.readFile(path.join(folder(saved.id), path.basename(file))) }; }
+            catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; throw error; }
+        },
     };
 }
 export type TrainingData = ReturnType<typeof createTrainingData>;

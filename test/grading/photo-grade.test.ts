@@ -379,7 +379,7 @@ async function server(options: { unlimited?: boolean; answers: unknown[]; email?
     app.use((_req, res, next) => { res.locals.account = { id: accountId, email: options.email ?? "player@example.com", status: "active" }; next(); });
     const history = savedGrades(path.join(directory, "history"));
     const marks = putAway(path.join(directory, "put-away"));
-    app.use("/api/my-grades", gradeHistoryRoutes(history, marks));
+    app.use("/api/my-grades", gradeHistoryRoutes(history, marks, training));
     app.use("/api/photo-grade", photoGradeRoutes({ grade, history, balance, training, required: () => true, daily: async () => ({ committedUsd: 0, limitUsd: 3 }),
         vpn: async () => false, cost: async () => 0.004 }));
     const listener = app.listen(0, "127.0.0.1");
@@ -389,6 +389,26 @@ async function server(options: { unlimited?: boolean; answers: unknown[]; email?
     const post = (body: unknown) => call("", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
     return { balance, marks, directory, post, call, base, calls: () => calls, as: (id: string) => { accountId = id; }, close: () => { listener.close(); process.env.POKESCOUT_UNLIMITED_EMAILS = prior; } };
 }
+
+test("a saved grade shows the photos it was graded from, to its owner only", async () => {
+    const app = await server({ answers: [answer()] });
+    try {
+        const photos = { front: jpeg("one"), back: jpeg("two") }, { id } = (await app.post({ photos })).body;
+        const mine = app.base.replace("/api/photo-grade", "/api/my-grades/") + id;
+        assert.deepEqual((await (await fetch(mine)).json() as any).photos, ["front", "back"]);
+        const back = await fetch(mine + "/photos/2");
+        assert.equal(back.headers.get("content-type"), "image/jpeg");
+        assert.equal(Buffer.from(await back.arrayBuffer()).toString("base64"), photos.back.split(",")[1]);
+        for (const position of ["0", "3", "-1", "1.5", "x", "..%2Frecord.json"]) assert.equal((await fetch(`${mine}/photos/${position}`)).status, 404, position);
+        app.as("user-2");
+        assert.equal((await fetch(mine + "/photos/1")).status, 404);
+        app.as("user-1");
+        fs.rmSync(path.join(app.directory, "training"), { recursive: true });
+        const without = await fetch(mine);
+        assert.equal(without.status, 200, "the grade still opens");
+        assert.equal((await without.json() as any).photos, undefined);
+    } finally { app.close(); }
+});
 
 test("a malformed answer permits an unchanged user retry without spending a grade or caching the error", async () => {
     const app = await server({ answers: [{ invalid: true }, answer()] });

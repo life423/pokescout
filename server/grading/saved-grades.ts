@@ -8,6 +8,7 @@ import { conditionForGrade, conditionName, type PhotoGradeResult } from "../../s
 import { dbSettings } from "../db/config.ts";
 import { startDatabase } from "../db/index.ts";
 import { getPool } from "../db/pool.ts";
+import { createTrainingData, type TrainingData } from "./training-data.ts";
 import { DATA_DIR } from "../lib/paths.ts";
 import { writeJsonAtomic } from "../lib/atomic-json.ts";
 import { withFileLease } from "../lib/file-lease.ts";
@@ -77,8 +78,14 @@ export function savedGrades(directory = path.join(DATA_DIR, "my-grades"), settin
 }
 
 /** Grades are archived and deleted through /api/history, like past searches. */
-export function gradeHistoryRoutes(store: Pick<ReturnType<typeof savedGrades>, "list" | "get" | "rename"> = savedGrades(), marks: Pick<PutAwayStore, "of"> = putAway()) {
+export function gradeHistoryRoutes(store: Pick<ReturnType<typeof savedGrades>, "list" | "get" | "rename"> = savedGrades(), marks: Pick<PutAwayStore, "of"> = putAway(),
+    photos: Pick<TrainingData, "read" | "photo"> = createTrainingData()) {
     const router = Router();
+    /** The photos kept with a grade, for the account that took them. */
+    async function kept(res: Response) {
+        const saved = await photos.read(res.locals.row.id);
+        return saved?.accountId === res.locals.account.id ? saved : null;
+    }
     router.use((_req, res, next) => {
         res.set("Cache-Control", "private, no-store");
         if (!res.locals.account?.id) { res.status(401).json({ error: "Sign in to see your grades." }); return; }
@@ -96,7 +103,16 @@ export function gradeHistoryRoutes(store: Pick<ReturnType<typeof savedGrades>, "
             next();
         } catch (error) { next(error); }
     });
-    router.get("/:id", (_req, res) => { res.json(res.locals.row.result); });
+    router.get("/:id", async (_req, res) => {
+        // A grade still opens when its photos can't be read.
+        const saved = await kept(res).catch(() => null);
+        res.json({ ...res.locals.row.result, ...(saved?.photos.length && { photos: saved.photos.map(photo => photo.role) }) });
+    });
+    router.get("/:id/photos/:position", async (req, res) => {
+        const saved = await kept(res), photo = saved && await photos.photo(saved, Number(req.params.position));
+        if (!photo) { res.sendStatus(404); return; }
+        res.type(photo.type).send(photo.bytes);
+    });
     router.get("/:id/thumbnail", (_req, res) => {
         if (!res.locals.row.thumbnail) { res.sendStatus(404); return; }
         res.type("jpeg").send(Buffer.from(res.locals.row.thumbnail, "base64"));
