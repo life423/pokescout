@@ -76,5 +76,5 @@
 
 /* The smallest phones: the count goes under the title, and the ring draws in. */
 @media (max-width: 23rem) { .head { flex-direction: column; align-items: flex-start; } .head p { min-height: 26px; text-align: left; } }
-@media (max-width: 22rem) { .ring { --card: 124px; --beside: 84px; } .seat, .stage > .open { top: 22px; } .now p + p { font-size: min(var(--text-sm), 3.9vw / var(--text-zoom, 1)); } }
+@media (max-width: 22rem) { .ring { --card: 124px; --beside: 84px; } .seat, .stage > .open { top: 22px; } .now { min-height: 71px; } .now p + p { font-size: min(var(--text-sm), 3.9vw / var(--text-zoom, 1)); } }
 @media (prefers-reduced-motion: reduce) { .seat, .stack, .stack img, .foil, .prices button { transition: none; } .seat[data-won] .stack, .seat[data-won] .foil, .now [data-count] { animation: none; } }
