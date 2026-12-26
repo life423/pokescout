@@ -244,15 +244,18 @@ function priceDetails(item: EbayItem) {
 
 const CONDITION_HEADINGS: [string, RegExp][] = [["mint", /^(?:gem )?mint\b/i], ["nm", /^(?:nm|near[ -]?mint)\b/i], ["lp", /^(?:lp|light(?:ly)?[ -]?play(?:ed)?|excellent)\b/i],
     ["mp", /^(?:mp|moderate(?:ly)?[ -]?play(?:ed)?)\b/i], ["hp", /^(?:hp|heav(?:y|ily)[ -]?play(?:ed)?)\b/i], ["dmg", /^(?:dmg|damaged|poor)\b/i]];
-/** Where a seller starts explaining what each condition means: three or more of them, each opening a line. "DMG = Damaged: major
- * creases, tears" describes a grade, not this card. Infinity when there is no such list. */
+/** "The following imperfections are acceptable" opens a list of what the card's grade allows. */
+const ALLOWED_FLAWS = /\b(?:following|these|such) (?:[a-z]+ ){0,2}(?:imperfections|flaws|defects|wear|issues)\b.{0,20}\b(?:acceptable|allowed|allowable|permitted|tolerated)\b/i;
+/** Where a seller starts explaining what conditions mean: what one of them allows, or three or more of them, each opening a line.
+ * "DMG = Damaged: major creases, tears" describes a grade, not this card. Infinity when there is no such list. */
 function conditionGuideStart(parts: string[]): number {
     const found = new Map<string, number>();
     parts.forEach((part, index) => {
         const line = part.replace(/^[^a-z]+/i, "");
         for (const [name, heading] of CONDITION_HEADINGS) if (heading.test(line) && /^[^=:\u2013\u2014]{0,40}(?:[=:\u2013\u2014]|\s-|$)/.test(line) && !found.has(name)) found.set(name, index);
     });
-    return found.size >= 3 ? Math.min(...found.values()) : Infinity;
+    const allowed = parts.findIndex(part => ALLOWED_FLAWS.test(part) && !/\bnot (?:acceptable|allowed|allowable|permitted|tolerated)\b/i.test(part));
+    return Math.min(allowed < 0 ? Infinity : allowed, found.size >= 3 ? Math.min(...found.values()) : Infinity);
 }
 /** Words that tie a line to the copy for sale, not to a grade. */
 const OF_THIS_COPY = /\b(?:this|the card|your card|see|shown|pictured|there (?:is|are|was)|has|have|front|back|top|bottom|left|right|middle|cent(?:er|re)|actual)\b|^\W*(?:card )?condition\b/i;
