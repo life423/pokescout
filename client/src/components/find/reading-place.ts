@@ -19,6 +19,8 @@ export function useReadingPlace(results: RefObject<HTMLElement | null>, pinned: 
         if (holding.current) { holding.current.keep(); return; }
         if (!ending || !place || !list) return;
         const keep = () => {
+            // Cards sliding to their new places still measure as if they were in the old ones.
+            for (const card of list.querySelectorAll("li[data-key]")) for (const slide of card.getAnimations()) slide.finish();
             // A new best pick takes the old one's place.
             const node = place.node.dataset.key !== undefined ? list.querySelector<HTMLElement>("li[data-key]") : place.node.isConnected ? place.node : null;
             const moved = node ? node.getBoundingClientRect().top - place.top : 0;
