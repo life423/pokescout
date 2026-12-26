@@ -10,7 +10,7 @@ import { settledRows, type AuctionSnapshot } from "./snapshots.ts";
 // saved over it; with no fit to keep, the plain method applies. A fit dated in the future, or with no readable
 // date, has no known age and is never used.
 
-export const LEARNED_KEY = "auction-learned:v2";
+export const LEARNED_KEY = "auction-learned:v3";
 export const REFIT_HOURS = 24;
 const MEMORY_MINUTES = 10;
 export const KEEP_DAYS = 7;

@@ -5,6 +5,7 @@ import { EbaySearchCapError } from "../../server/ebay/search-budget.ts";
 import type { ListingDetails } from "../../server/ebay/listings.ts";
 import type { ListingReview } from "../../shared/listing-review.ts";
 import type { CardValue } from "../../shared/market-value.ts";
+import { FEATURES } from "../../shared/auctions/model.ts";
 import type { AuctionEvent, AuctionRequest } from "../../shared/auctions/types.ts";
 import type { AuctionSighting } from "../../server/auctions/snapshots.ts";
 
@@ -194,7 +195,7 @@ test("when the learned model is on, it sets the prediction and range from our sa
     // 318 × 0.91 = 289.38 → 289, range 260 to 318.
     assert.deepEqual({ predicted: shown!.predicted, range: shown!.range }, { predicted: 289, range: { low: 260, high: 318 } });
     assert.equal(calls.recorded[0]!.method, "history-v1");
-    assert.equal(calls.recorded[0]!.features!.length, 9);
+    assert.equal(calls.recorded[0]!.features!.length, FEATURES.length);
 });
 
 test("eBay's next bid never moves the prediction; a bid already past it is only flagged", async () => {

@@ -158,7 +158,7 @@ export function svdImpute(table: (number | null)[][], rank: number, iterations =
 
 export interface PriorSale { price: number; soldOn: string; auction: boolean }
 
-export const FEATURES = ["intercept", "auctionGap", "recentGap", "trend", "spread", "volume", "level", "graded", "weekend"] as const;
+export const FEATURES = ["intercept", "auctionGap", "recentGap", "trend", "spread", "volume", "level", "graded"] as const;
 export type Feature = typeof FEATURES[number];
 
 const DAY = 86_400_000;
@@ -183,7 +183,7 @@ function weightedMedian(items: { value: number; weight: number }[]): number {
  *   volume      log(1 + sales in the last 30 days)
  *   level       log₁₀(value) − 2: how far the card is from $100
  *   graded      1 for a slab
- *   weekend     1 when the auction ends on a Saturday or Sunday (UTC)
+ * The day an auction ends is an eBay listing field, so no feature may depend on it.
  */
 export function auctionFeatures({ prior, value, endsOn, graded }: { prior: readonly PriorSale[]; value: number; endsOn: string; graded: boolean }): Vector | null {
     if (!(value > 0)) return null;
@@ -211,9 +211,8 @@ export function auctionFeatures({ prior, value, endsOn, graded }: { prior: reado
     const spread = Math.min(1, 1.4826 * median(logs.map(entry => Math.abs(entry - center))));
     const volume = Math.log1p(window.filter(sale => age(sale) <= 30).length);
     const level = Math.log10(value) - 2;
-    const weekday = new Date(end).getUTCDay();
     const features: Record<Feature, number> = {
-        intercept: 1, auctionGap, recentGap, trend, spread, volume, level, graded: graded ? 1 : 0, weekend: weekday === 0 || weekday === 6 ? 1 : 0,
+        intercept: 1, auctionGap, recentGap, trend, spread, volume, level, graded: graded ? 1 : 0,
     };
     return FEATURES.map(name => features[name]);
 }

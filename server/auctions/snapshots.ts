@@ -1,5 +1,6 @@
 import { AUCTION_FACTOR } from "../../shared/auctions/predict.ts";
 import type { LearnedRow } from "../../shared/auctions/learned.ts";
+import { FEATURES } from "../../shared/auctions/model.ts";
 
 // Auction snapshots: what an auctions search predicted for each auction it showed, and later the price
 // the auction really ended at, so every prediction method can be scored on live auctions with the same
@@ -43,9 +44,10 @@ export const CURRENT_METHOD = "factor-0.91";
 /** The item number inside a Browse id ("v1|123456789012|0"); variation listings have none. */
 export const legacyItemId = (browseId: string) => /^v1\|(\d{9,15})\|0$/.exec(browseId)?.[1] ?? null;
 
-/** Each settled auction with features as a training row for the learned model (first sighting only). */
+/** Each settled auction with features as a training row for the learned model (first sighting only). Rows saved before
+ * Dec 26 2026 end with a weekend feature that described the day of the search; it is left out. */
 export function settledRows(rows: readonly AuctionSnapshot[]): LearnedRow[] {
     return rows.filter(row => row.status === "settled" && row.final?.saleType === "auction" && row.soldValue > 0 && row.features).map(row => ({
-        features: row.features!, usual: row.soldValue * AUCTION_FACTOR, final: row.final!.price, seenAt: row.seenAt,
+        features: row.features!.slice(0, FEATURES.length), usual: row.soldValue * AUCTION_FACTOR, final: row.final!.price, seenAt: row.seenAt, soldOn: row.final!.soldOn,
     }));
 }

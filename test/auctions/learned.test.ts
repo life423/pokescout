@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { FEATURES } from "../../shared/auctions/model.ts";
-import { MIN_HOLDOUT, fitLearned, predictLearned, type LearnedRow } from "../../shared/auctions/learned.ts";
+import { MIN_HOLDOUT, MIN_SETTLED, fitLearned, predictLearned, type LearnedRow } from "../../shared/auctions/learned.ts";
 
 // Synthetic auctions only.
 
@@ -22,7 +22,8 @@ function world(count: number, seed = 3, carry = 0.8): LearnedRow[] {
         features[at("volume")] = next() * 3;
         const usual = 50 + next() * 450;
         const final = usual * Math.exp(carry * features[at("auctionGap")]! + (next() - 0.5) * 0.06);
-        return { features, usual, final, seenAt: new Date(Date.UTC(2026, 11, 1) + i * 3_600_000).toISOString() };
+        const seenAt = new Date(Date.UTC(2026, 11, 1) + i * 3_600_000).toISOString();
+        return { features, usual, final, seenAt, soldOn: seenAt.slice(0, 10) };
     });
 }
 
@@ -30,6 +31,20 @@ test("with too few settled auctions the model stays off", () => {
     const fit = fitLearned(world(20));
     assert.equal(fit.active, false);
     assert.match(fit.reason, /settled/);
+});
+
+test("the model can switch on at the number of settled auctions it asks for", () => {
+    assert.match(fitLearned(world(MIN_SETTLED - 1)).reason, /needs 60/);
+    const fit = fitLearned(world(MIN_SETTLED));
+    assert.equal(fit.holdout.count, MIN_HOLDOUT);
+    assert.equal(fit.active, true, fit.reason);
+});
+
+test("an auction still running when the check starts can't teach the model it is checked against", () => {
+    const rows = world(100), late = rows.map((row, i) => i < 70 ? { ...row, soldOn: "2026-12-14" } : row);
+    const fit = fitLearned(late);
+    assert.equal(fit.active, false);
+    assert.match(fit.reason, /only 0 auctions ended before/);
 });
 
 test("the model switches on only when it beats the plain ×0.91 on the latest auctions", () => {
