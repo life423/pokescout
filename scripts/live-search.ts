@@ -64,6 +64,8 @@ if (chosen) {
     await watch();
 }
 await report();
+// Hand the day's spare money back: the idle timer doesn't keep the process alive, so without this it stays counted as spent.
+await aiSpending.returnUnused();
 
 /** Group this search's usage log by step: calls, reuses, tokens, photos and cost. */
 async function report() {
