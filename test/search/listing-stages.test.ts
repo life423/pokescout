@@ -742,6 +742,27 @@ test("concrete full-photo concerns invalidate triage and cannot be erased by ano
     assert.equal((await reviewer({ ...local, mode: "deep" })).identityTriage, "rejected"); assert.equal(cache.calls.length, calls);
 });
 
+test("a card lying behind the one for sale is not a second copy", async () => {
+    const run = async (evidence: string, photoIndices: number[], searchId: string) => {
+        const cache = analysisCache(request => request.schemaName === "listing_full_assessment_v2" ? fullOutput({ ...identity(), issues: ["multiple-cards"] },
+            { ...condition(), findings: condition().findings.map((item: any) => item.area === "back" ? { ...item, photoIndices: [2, 3] } : { ...item, photoIndices: [1] }) },
+            [{ kind: "multiple-copies", photoIndices, evidence }]) : identity());
+        const reviewer = createListingReviewer({ ...base, ...receiptStore(), ...cache, save: saveReviewContext, readSaved: readReviewContext });
+        await reviewer({ ...input, searchId });
+        return reviewer({ ...input, searchId, mode: "deep" });
+    };
+    const behind = "A different card face is visible beneath/behind the photographed card.";
+    const kept = await run(behind, [3], "c5b1e726-0323-442a-bd36-e57d5bed6015");
+    assert.deepEqual([kept.verdict, kept.eligibleForComparison, kept.conditionConcerns ?? []], ["likely-match", true, []]);
+    assert.equal(typeof kept.conditionAssessment?.grade, "number");
+    assert.equal((await run("An additional card edge/header is visible behind the Kingdra.", [3], "c5b9e726-0323-442a-bd36-e57d5bed6015")).eligibleForComparison, true);
+    // The only front, or a real second copy, still rules the listing out.
+    for (const [index, [evidence, photos]] of ([[behind, [1]], ["Photo 3 shows a different copy of the card with other damage.", [3]],
+        ["Two overlapping Meganium fronts are visible, one behind the other card.", [3]], ["Three separate Alakazam cards in cases are shown.", [3]],
+        ["Two cards are pictured; another card lies behind the photographed card.", [3]]] as [string, number[]][]).entries())
+        assert.equal((await run(evidence, photos, `c5b${index + 2}e726-0323-442a-bd36-e57d5bed6015`)).eligibleForComparison, false, evidence);
+});
+
 test("same-URL changed bytes invalidate a saved full grade, unchanged bytes reuse it, and no identity work is repurchased", async () => {
     const local = { ...input, searchId: "a63e726a-0323-442a-bd36-e57d5bed6015" };
     const cache = analysisCache(), receipts = receiptStore();
