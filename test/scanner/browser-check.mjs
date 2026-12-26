@@ -215,13 +215,13 @@ test("guided capture: a hand-held phone takes the front and the blue back by its
     const page = await context.newPage();
     // A drawn card on a brown table about as dark as its back, sliding a little all the time like a hand does.
     await page.addInitScript(() => {
-        window.scene = { side: "front", drift: 1, zoom: 1, right: 0 };
+        window.scene = { side: "front", drift: 1, speed: 1, zoom: 1, right: 0 };
         navigator.mediaDevices.getUserMedia = async () => {
             const { guideRect } = await import("/client/src/components/scanner/frames.ts");
             const canvas = Object.assign(document.createElement("canvas"), { width: 720, height: 1280 }), draw = canvas.getContext("2d");
             let at = 0;
             window.setInterval(() => {
-                at += .06;
+                at += .06 * window.scene.speed;
                 const box = document.querySelector("video")?.parentElement.getBoundingClientRect() ?? { width: 390, height: 556 };
                 const k = Math.max(box.width / 720, box.height / 1280), guide = guideRect(box.width, box.height, "card"), { side, drift, zoom, right } = window.scene;
                 const w = guide.width / k * .97, h = guide.height / k * .97;
@@ -245,11 +245,12 @@ test("guided capture: a hand-held phone takes the front and the blue back by its
     const shot = name => page.screenshot({ path: fileURLToPath(new URL(`${name}-390.png`, OUT)) });
     const says = text => page.locator("[role=status]").filter({ hasText: text }).waitFor();
     const set = scene => page.evaluate(next => Object.assign(window.scene, next), scene);
-    await set({ drift: 8 });
+    // Shaking fast but staying inside the guide, so every look finds the whole card moving, on a busy computer too.
+    await set({ drift: 2.5, speed: 5 });
     await page.getByRole("button", { name: "Start" }).click();
     await says("Hold still for a moment.");
     await page.getByText("Front · 1 of 6").waitFor();
-    await set({ drift: 0, right: 44 });
+    await set({ drift: 0, speed: 1, right: 44 });
     await says(/Can't see the card's right edge/);
     await shot("5b-auto-edge");
     await page.waitForTimeout(1200);
