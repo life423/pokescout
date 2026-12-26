@@ -4,7 +4,7 @@ import { chromium } from "playwright-core";
 import { fixtureServer } from "./fixture-server.mjs";
 
 test("Large screens show every page in the bar with no menu; smaller ones keep the menu", async t => {
-    const server = await fixtureServer(t);
+    const server = await fixtureServer(t, { flip: true });
     const browser = await chromium.launch({ channel: "chrome" });
     t.after(() => browser.close());
     const origin = server.resolvedUrls.local[0].replace("127.0.0.1", "localhost");

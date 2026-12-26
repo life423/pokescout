@@ -12,12 +12,16 @@ import { dayText, HISTORY_NAME, KINDS } from "./words.ts";
 import styles from "./History.module.css";
 
 type List = { state: "loading" } | { state: "error" } | { state: "ready"; entries: HistoryEntry[]; next: string | null; more?: "loading" | "error" };
-const savedPlace = () => entryState().past ?? {};
+const savedPlace = (flips: boolean): HistoryPlace => {
+    const place = entryState().past ?? {};
+    // One left open on a flip before Flip was hidden.
+    return flips || place.kind !== "flip" && place.open?.kind !== "flip" ? place : { archived: place.archived, text: place.text };
+};
 const TYPING_MS = 250;
 
 /** Every past search and grade, newest first, and the archive of the ones put away. Opening one shows it as it was: beside the list where there is room, on its own elsewhere. */
 export function HistoryPage({ flips, actions }: { flips: boolean; actions: HistoryActions }) {
-    const [place, setPlace] = useState<HistoryPlace>(savedPlace);
+    const [place, setPlace] = useState<HistoryPlace>(() => savedPlace(flips));
     const [text, setText] = useState(place.text ?? "");
     const [list, setList] = useState<List>({ state: "loading" });
     const [cards, setCards] = useState<HistoryCards["cards"]>([]), readingCards = useRef<AbortController | null>(null);
@@ -35,7 +39,7 @@ export function HistoryPage({ flips, actions }: { flips: boolean; actions: Histo
         // On its own, an open one has nothing left to show. The list does, even for one opened from Find, so Undo stays in reach.
         onLeft: ids => { if (place.open && ids.includes(place.open.id)) { if (alone && place.stepped && place.from !== "find") window.history.back(); else show({ ...place, open: undefined, stepped: false, from: undefined }); } } });
     useEffect(() => {
-        const back = () => { const past = savedPlace(); setPlace(past); setText(past.text ?? ""); };
+        const back = () => { const past = savedPlace(flips); setPlace(past); setText(past.text ?? ""); };
         window.addEventListener("popstate", back);
         return () => window.removeEventListener("popstate", back);
     }, []);
@@ -50,7 +54,7 @@ export function HistoryPage({ flips, actions }: { flips: boolean; actions: Histo
         const other = shownArchive.current !== place.archived;
         shownArchive.current = place.archived;
         setList(current => current.state === "ready" && !other ? current : { state: "loading" });
-        away.settled().then(() => loadHistory(place, controller.signal)).then(({ entries, next, archived }) => { if (!controller.signal.aborted) { setList({ state: "ready", entries, next }); setArchived(archived); } },
+        away.settled().then(() => loadHistory({ ...place, flips }, controller.signal)).then(({ entries, next, archived }) => { if (!controller.signal.aborted) { setList({ state: "ready", entries, next }); setArchived(archived); } },
             () => { if (!controller.signal.aborted) setList({ state: "error" }); });
         return () => { controller.abort(); paging.current?.abort(); };
     }, [place.kind, place.text, place.archived, attempt]);
@@ -58,7 +62,7 @@ export function HistoryPage({ flips, actions }: { flips: boolean; actions: Histo
     function readCards() {
         readingCards.current?.abort();
         const { signal } = readingCards.current = new AbortController();
-        away.settled().then(() => loadCards(signal)).then(found => { if (!signal.aborted) setCards(found); }, () => {});
+        away.settled().then(() => loadCards(flips, signal)).then(found => { if (!signal.aborted) setCards(found); }, () => {});
     }
     useEffect(() => { if (place.text) readCards(); return () => readingCards.current?.abort(); }, []);
     // Under a filter or in the archive, only what is there.
@@ -68,7 +72,7 @@ export function HistoryPage({ flips, actions }: { flips: boolean; actions: Histo
         const controller = paging.current = new AbortController();
         setList({ ...list, more: "loading" });
         try {
-            const older = await loadHistory({ ...place, before: list.next }, controller.signal);
+            const older = await loadHistory({ ...place, flips, before: list.next }, controller.signal);
             if (!controller.signal.aborted) setList({ state: "ready", entries: [...list.entries, ...older.entries], next: older.next });
         } catch { if (!controller.signal.aborted) setList({ ...list, more: "error" }); }
     }

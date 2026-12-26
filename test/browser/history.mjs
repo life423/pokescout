@@ -41,8 +41,8 @@ const grade = { id: uuid(9), status: "graded", retake: null, card: { name: "Umbr
 // Like the server: the list gives a Find search an address that answers where its picture is.
 const served = item => item.kind === "find" ? { ...item, imageUrl: `/api/history/${item.id}/picture` } : item;
 
-async function open(t, { width, touch = false, height = width < 700 ? 844 : 1300, query = "?view=history", scale = 1 }) {
-    const server = await fixtureServer(t);
+async function open(t, { width, touch = false, height = width < 700 ? 844 : 1300, query = "?view=history", scale = 1, flip = true }) {
+    const server = await fixtureServer(t, { flip });
     const browser = await chromium.launch({ channel: "chrome" });
     t.after(() => browser.close());
     const origin = server.resolvedUrls.local[0];
@@ -66,15 +66,15 @@ async function open(t, { width, touch = false, height = width < 700 ? 844 : 1300
         if (url.pathname === "/api/account") return route.fulfill({ json: { signInRequired: true, isAdmin: true, flips: state.flips, available: true, searches: { unlimited: true, freeToday: false, paid: 0, nextFreeAt: "" }, account: { email: "tester@example.com", name: "Tester", picture: null } } });
         if (url.pathname === "/api/shipping-destination") return route.fulfill({ json: { zip: "12345" } });
         if (url.pathname === "/api/my-grades/" + uuid(9)) return route.fulfill({ json: grade });
-        if (url.pathname === "/api/history/cards") return route.fulfill({ json: { cards: [...state.entries, older].filter(item => state.put[item.id] !== "deleted").map(item => ({ ...savedEntry(served(item)), kind: item.kind, ...(state.put[item.id] === "archived" && { archived: true }) })) } });
+        if (url.pathname === "/api/history/cards") return route.fulfill({ json: { cards: [...state.entries, older].filter(item => state.put[item.id] !== "deleted" && item.kind !== url.searchParams.get("hide")).map(item => ({ ...savedEntry(served(item)), kind: item.kind, ...(state.put[item.id] === "archived" && { archived: true }) })) } });
         if (url.pathname === "/api/history") {
             if (state.fail) return route.fulfill({ status: 503, json: { error: "Down." } });
             if (request.method() === "PATCH") { const { ids, put } = request.postDataJSON(); for (const id of ids) state.put[id] = put; return route.fulfill({ json: { ok: true } }); }
             if (url.searchParams.has("before")) return route.fulfill({ json: { entries: [served(older)], archived: 0, next: null } });
             const kind = url.searchParams.get("kind"), q = url.searchParams.get("q")?.toLowerCase();
             const archive = url.searchParams.has("archived"), is = (item, put) => state.put[item.id] === put;
-            const found = state.entries.filter(item => !is(item, "deleted") && (archive ? is(item, "archived") : q || !is(item, "archived")) && (!kind || item.kind === kind) && (!q || fitsSaved(savedEntry(item), readSaved(q, state.entries.map(savedEntry)))));
-            return route.fulfill({ json: { entries: found.map(item => ({ ...served(item), ...(is(item, "archived") && { archived: true }) })), archived: state.entries.filter(item => is(item, "archived")).length, next: archive || kind || q || !found.length ? null : found.at(-1).at } });
+            const found = state.entries.filter(item => item.kind !== url.searchParams.get("hide") && !is(item, "deleted") && (archive ? is(item, "archived") : q || !is(item, "archived")) && (!kind || item.kind === kind) && (!q || fitsSaved(savedEntry(item), readSaved(q, state.entries.map(savedEntry)))));
+            return route.fulfill({ json: { entries: found.map(item => ({ ...served(item), ...(is(item, "archived") && { archived: true }) })), archived: state.entries.filter(item => is(item, "archived") && item.kind !== url.searchParams.get("hide")).length, next: archive || kind || q || !found.length ? null : found.at(-1).at } });
         }
         const pictured = [...entries, older].find(({ id }) => url.pathname === `/api/history/${id}/picture`);
         if (pictured) return route.fulfill({ json: { url: pictured.imageUrl } });
@@ -100,7 +100,7 @@ async function open(t, { width, touch = false, height = width < 700 ? 844 : 1300
         await page.screenshot({ path: `${shots}/${name}-${width}.png` });
     };
     const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
-    return { page, state, errors, shot, overflow, mount, row: name => page.locator("[data-entry]:visible").filter({ has: page.getByText(name, { exact: true }) }) };
+    return { page, state, errors, shot, overflow, mount, load, row: name => page.locator("[data-entry]:visible").filter({ has: page.getByText(name, { exact: true }) }) };
 }
 // The bare minimum an open page asks for. Anything else would be a search, a price lookup or a photo check.
 const READS = /^GET \/api\/(account|shipping-destination|history|my-grades|ebay|replay|card-search\/[a-z-]*(status|config))/;
@@ -322,6 +322,40 @@ test("A new account sees that nothing is here yet, and Flip only where it is swi
     await page.getByText("Nothing here yet").waitFor();
     await shot("empty");
     assert.deepEqual(errors, []);
+});
+
+test("While Flip is hidden nothing in the app leads to it, and its saved searches are not listed", async t => {
+    const phone = await open(t, { width: 390, flip: false });
+    const { page, state } = phone, chips = page.getByRole("group", { name: "Show" }).getByRole("button");
+    await phone.row("Charizard").waitFor();
+    assert.deepEqual(await chips.allInnerTexts(), ["All", "Find", "Value", "Grade"]);
+    assert.equal(await phone.row("151").count(), 0);
+    await phone.shot("no-flip");
+    await page.getByRole("button", { name: "Open menu" }).click();
+    await page.getByRole("navigation", { name: "Menu", exact: true }).getByRole("button", { name: "Movers" }).waitFor();
+    assert.equal(await page.getByText(/flip/i).filter({ visible: true }).count(), 0, "nothing on the phone says Flip");
+    await phone.shot("no-flip-menu");
+    // A page left on the Flip filter, or on an open flip, before Flip was hidden opens on the whole list.
+    for (const past of [{ kind: "flip" }, { open: { id: uuid(3), kind: "flip" }, stepped: true }]) {
+        await page.evaluate(past => history.replaceState({ ...history.state, past }, ""), past);
+        await page.reload(); await phone.mount();
+        await phone.row("Charizard").waitFor();
+        assert.equal(await chips.filter({ hasText: "All" }).getAttribute("aria-pressed"), "true");
+    }
+    // An old link opens Find, whose last three cards leave the flip out.
+    await phone.load("?view=flip");
+    const recent = page.getByRole("region", { name: "Recent cards", exact: true }).locator("[data-entry]");
+    await recent.nth(2).waitFor();
+    assert.equal(await page.title(), "Pokescout · Find a card");
+    assert.equal(await recent.filter({ hasText: "151" }).count(), 0);
+    assert.deepEqual(state.calls.filter(call => call.includes("/api/flips")), []);
+    assert.deepEqual(phone.errors, []);
+
+    const large = await open(t, { width: 2560, flip: false });
+    await large.row("Charizard").waitFor();
+    assert.equal(await large.page.getByText(/flip/i).filter({ visible: true }).count(), 0, "nothing on a large screen says Flip");
+    await large.shot("no-flip");
+    assert.deepEqual(large.errors, []);
 });
 
 test("Find's start screen on a phone shows the last three cards, and Back from one returns there", async t => {

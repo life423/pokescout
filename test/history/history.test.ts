@@ -254,6 +254,25 @@ test("archived ones leave the list for the archive, a search still finds them, a
     } finally { app.close(); }
 });
 
+test("while Flip is hidden its saved searches are in no list, count or search box, and stay saved", async () => {
+    const marks = putAway(await temp()), store = pastSearches(await temp(), undefined, undefined, soon, marks);
+    // More flips than a page holds, all newer, so a page can't come back short.
+    for (let n = 1; n <= PAGE + 1; n++) await store.save("me", flip(n, { searchedAt: `2026-12-24T18:${String(n % 60).padStart(2, "0")}:00.000Z` }));
+    await store.save("me", valueRecord(value(), new Date("2026-12-23T20:00:00Z")));
+    const app = await server(store, [grade(1, "2026-12-23T19:00:00.000Z")], undefined, marks);
+    try {
+        const list = async (query: string) => { const { entries, archived, next } = (await app.call("/api/history?hide=flip" + query)).body; return [entries.map((entry: any) => entry.kind), archived, next]; };
+        await app.call("/api/history", "PATCH", { ids: [uuid(1), uuid(901)], put: "archived" });
+        assert.deepEqual(await list(""), [["value"], 1, null]);
+        assert.deepEqual(await list("&archived=1"), [["grade"], 1, null]);
+        assert.deepEqual(await list("&q=eevee"), [[], 1, null]);
+        assert.deepEqual(await list("&kind=flip"), [[], 1, null]);
+        assert.deepEqual((await app.call("/api/history/cards?hide=flip")).body.cards.map((card: any) => card.kind), ["value", "grade"]);
+        assert.equal((await app.call("/api/history?archived=1")).body.archived, 2, "nothing was removed");
+        assert.equal((await app.call("/api/history?kind=flip")).body.entries.length, PAGE);
+    } finally { app.close(); }
+});
+
 test("older entries come a page at a time with none missed or repeated", async () => {
     const store = pastSearches(await temp(), undefined, undefined, soon), count = PAGE + 5;
     for (let n = 0; n < count; n++) await store.save("me", flip(n + 1, { searchedAt: new Date(Date.UTC(2026, 11, 1, 0, n)).toISOString() }));

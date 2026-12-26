@@ -9,6 +9,7 @@ import { PAGE, pastSearches, type PastSearches } from "./store.ts";
 
 // GET    /api/history?kind&q&before   the signed-in person's past searches and grades, newest first. A search (q) finds archived ones too;
 //                                     archived=1 lists only those
+//                                     hide=flip leaves saved flips out of it all, here and in /cards
 // GET    /api/history/cards           what the search box can finish and offer: every one's card, set and condition
 // GET    /api/history/:id             one Find, Check value or Flip result as it was (grades open from /api/my-grades)
 // GET    /api/history/:id/picture     where to find the catalog picture of the card a Find search was for
@@ -35,12 +36,14 @@ export function historyRoutes({ searches = pastSearches(), grades = savedGrades(
         const [past, graded] = await Promise.all([searches.list(owner, { limit: ALL, skip: [...hidden] }), grades.list(owner)]);
         return [...past, ...graded.map(gradeEntry).filter(entry => !hidden.has(entry.id))].sort((a, b) => b.at.localeCompare(a.at));
     };
+    /** What the app isn't showing: every saved flip while Flip is hidden (client/src/components/flips/shown.ts). */
+    const unshown = async (owner: string, req: Request) => req.query.hide === "flip" ? (await searches.list(owner, { kind: "flip", limit: ALL })).map(entry => entry.id) : [];
     router.get("/", async (req, res) => {
         const owner: string = res.locals.account.id;
         const kind = HISTORY_KINDS.find(value => value === req.query.kind), text = typeof req.query.q === "string" ? req.query.q.slice(0, 240).trim() : "";
         const before = typeof req.query.before === "string" && Number.isFinite(Date.parse(req.query.before)) ? new Date(req.query.before).toISOString() : undefined;
-        const put = await marks.of(owner), are = (state: PutAway) => [...put].flatMap(([id, is]) => is === state ? [id] : []);
-        const archive = req.query.archived === "1", archived = are("archived"), hidden = new Set([...are("deleted"), ...archive || text ? [] : archived]), chosen = archive ? new Set(archived) : null;
+        const [put, flips] = await Promise.all([marks.of(owner), unshown(owner, req)]), gone = new Set(flips), are = (state: PutAway) => [...put].flatMap(([id, is]) => is === state && !gone.has(id) ? [id] : []);
+        const archive = req.query.archived === "1", archived = are("archived"), hidden = new Set([...flips, ...are("deleted"), ...archive || text ? [] : archived]), chosen = archive ? new Set(archived) : null;
         const asked = (entry: HistoryEntry) => (!kind || entry.kind === kind) && (!chosen || chosen.has(entry.id)) && (!before || entry.at < before);
         let all: HistoryEntry[];
         if (text) {
@@ -57,9 +60,9 @@ export function historyRoutes({ searches = pastSearches(), grades = savedGrades(
         const entries = all.slice(0, PAGE);
         res.json({ entries: entries.map(entry => ({ ...pictured(entry), ...(put.get(entry.id) === "archived" && { archived: true as const }) })), archived: archived.length, next: all.length > PAGE ? entries.at(-1)!.at : null } satisfies HistoryPage);
     });
-    router.get("/cards", async (_req, res) => {
-        const owner: string = res.locals.account.id, put = await marks.of(owner);
-        const found = await everything(owner, new Set([...put].flatMap(([id, is]) => is === "deleted" ? [id] : [])));
+    router.get("/cards", async (req, res) => {
+        const owner: string = res.locals.account.id, [put, flips] = await Promise.all([marks.of(owner), unshown(owner, req)]);
+        const found = await everything(owner, new Set([...flips, ...[...put].flatMap(([id, is]) => is === "deleted" ? [id] : [])]));
         res.json({ cards: found.map(entry => ({ ...savedEntry(pictured(entry)), kind: entry.kind, ...(put.get(entry.id) === "archived" && { archived: true as const }) })) } satisfies HistoryCards);
     });
     /** Null for one that isn't theirs or that they deleted. */

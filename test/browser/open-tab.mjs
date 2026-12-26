@@ -8,7 +8,7 @@ const PAGES = ["Check value", "Flip a card", "Movers", "Grade a card", "Admin", 
 
 /** The built app, signed in as an administrator, with every other API call refused. */
 async function openApp(t) {
-    const { output } = await build({ configFile: "client/vite.config.js", logLevel: "error", build: { write: false } });
+    const { output } = await build({ configFile: "client/vite.config.js", logLevel: "error", build: { write: false }, define: { "import.meta.env.VITE_SHOW_FLIP": JSON.stringify("1") } });
     const files = new Map(output.map(asset => ["/" + asset.fileName, asset]));
     const browser = await chromium.launch({ channel: "chrome" });
     t.after(() => browser.close());

@@ -16,7 +16,7 @@ export function latest(entries: HistoryEntry[]): HistoryEntry[] {
 
 /** The last few recent cards, on Find's start screen on a phone (Andrew, Dec 25). Someone with none yet, or whose list
  * didn't load, sees `children` instead. `active` is false while another page is showing, so coming back reads the list again. */
-export function RecentPreview({ active, onOpen, onSeeAll, children }: { active: boolean; onOpen: (entry: HistoryEntry) => void; onSeeAll: () => void; children: ReactNode }) {
+export function RecentPreview({ active, flips, onOpen, onSeeAll, children }: { active: boolean; flips: boolean; onOpen: (entry: HistoryEntry) => void; onSeeAll: () => void; children: ReactNode }) {
     const [entries, setEntries] = useState<HistoryEntry[] | null>(null);
     const page = useRef<HTMLElement>(null), left = useRef({ id: "", top: 0 });
     useEffect(() => {
@@ -29,7 +29,7 @@ export function RecentPreview({ active, onOpen, onSeeAll, children }: { active: 
         }
         const controller = new AbortController();
         // An answer without a list counts as none: this is an extra, and must never take Find down with it.
-        loadHistory({}, controller.signal).then(list => { if (!controller.signal.aborted) setEntries(Array.isArray(list.entries) ? latest(list.entries) : []); },
+        loadHistory({ flips }, controller.signal).then(list => { if (!controller.signal.aborted) setEntries(Array.isArray(list.entries) ? latest(list.entries) : []); },
             () => { if (!controller.signal.aborted) setEntries(current => current ?? []); });
         return () => controller.abort();
     }, [active]);
