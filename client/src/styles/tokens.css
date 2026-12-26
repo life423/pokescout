@@ -73,7 +73,7 @@
     --foil-gold: oklch(92.4% 0.115 96);
     --foil-mint: oklch(87% 0.13 155);
     --foil: linear-gradient(100deg, var(--foil-cyan), var(--foil-mint) 22%, var(--foil-gold) 42%, var(--foil-pink) 62%, var(--foil-lavender) 80%, var(--foil-cyan));
-    /* The phone's dock: a violet card that darkens toward its tabs, the tabs' own strip, its dividers, and the dimmed page behind it. */
+    /* The phone's dock: open, a violet sheet that darkens toward its tabs, the tabs' own strip, its dividers, and the dimmed page behind it. */
     --dock-high: oklch(31% 0.074 284);
     --dock-mid: oklch(24% 0.05 284);
     --dock-bar: oklch(18.5% 0.026 281);
@@ -146,8 +146,10 @@
     --section-flip: var(--verified);
     /* Movers: ember is the section's own color (its nav pill). The data colors are separate. */
     --section-movers: oklch(80% 0.13 50);
-    /* How dark the page gets as it scrolls under the phone's dock. */
-    --dock-fade: oklch(16.3% 0.019 279 / 0.78);
+    /* How dark the page gets as it scrolls under the phone's tabs: behind the names, behind the icons, and at the bar's top edge. */
+    --dock-fade-name: oklch(16.3% 0.019 279 / 0.9);
+    --dock-fade-icon: oklch(16.3% 0.019 279 / 0.82);
+    --dock-fade-top: oklch(16.3% 0.019 279 / 0.74);
     /* Movers data: market green up, coral down. Both below the deal in chroma and lightness; the coral
        is lighter and softer than --error so a falling price never reads as a failure. Both pass APCA Lc 60
        as text, which leaves no room for a lightness gap: deuteranopes see them alike, so every move

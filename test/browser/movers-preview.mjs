@@ -3,7 +3,7 @@ import test from "node:test";
 import { chromium } from "playwright-core";
 import { fixtureServer } from "./fixture-server.mjs";
 
-const TABS = { phone: ["Find", "Value", "Flip", "Grade"], larger: ["Find", "Value", "Flip", "Movers", "Grade"] };
+const TABS = { phone: ["Find", "Value", "Grade"], larger: ["Find", "Value", "Flip", "Movers", "Grade"] };
 async function openApp(t, { width, movers, touch = width < 1000, hold = false }) {
     const server = await fixtureServer(t);
     const browser = await chromium.launch({ channel: "chrome" });
