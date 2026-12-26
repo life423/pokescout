@@ -8,7 +8,7 @@ const CONDITION_WORDS = new RegExp([
     String.raw`\bmint\b\s*\+?`,
     String.raw`\b(?:lightly|moderately|heavily)\s+played\b`,
     String.raw`\bplayed\b`,
-    String.raw`\b(?:lp|mp|dmg)\b\s*\+?`,
+    String.raw`\b(?:lp|mp|dmg|dm)\b\s*\+?`,
     // HP is also hit points ("80 HP"); only a standalone HP is a condition word.
     String.raw`(?<!\d\s?)\bhp\b`,
     String.raw`\b(?:excellent|exc|very\s+good|vg|poor|damaged|pack\s+fresh)\b`,
@@ -26,11 +26,13 @@ export function withoutConditionSpecifics(aspects: Record<string, string>): Reco
 }
 
 type ConditionClass = "mint" | "near-mint" | "lightly-played" | "moderately-played" | "heavily-played" | "damaged";
+/** Card shops also write "DM" for damaged. In small letters, or in "DM me", it is a message. */
+const DM = /\bDM\b(?!\s+(?:me|us|for|to|with)\b)/g;
 /** A seller's explicit condition label is a conflict check, never a grade.
  * Only inspect the listing title and condition field, not boilerplate guides. */
 export function listedAsDamaged(title: string, condition?: string | null): boolean {
     return [title, condition ?? ""].some(text => text.split(/[.!?;|]|\b(?:but|however)\b/i).some(part => {
-        const clause = part.replace(/\b(?:damaged|dmg)\s+(?:sleeve|case|holder|slab|toploader|packaging|box)\b/gi, "")
+        const clause = part.replace(DM, "DMG").replace(/\b(?:damaged|dmg)\s+(?:sleeve|case|holder|slab|toploader|packaging|box)\b/gi, "")
             .replace(/\b(?:sleeve|case|holder|slab|toploader|packaging|box)\s+(?:is\s+)?damaged\b/gi, "");
         return /\b(?:damaged|dmg)\b/i.test(clause) &&
             !/\b(?:never|not|no|possibly|might be|may be|could be)\s+(?:badly\s+)?(?:damaged|dmg)\b/i.test(clause);
@@ -53,8 +55,8 @@ export function sellerWarningText(title: string, label?: string | null): string 
     const condition = label?.trim() ?? "";
     if (listedAsDamaged(condition)) return `Seller’s condition is “${condition}”.`;
     if (listedAsDamaged(title)) {
-        const dmg = /\bdmg\b/i.test(title);
-        return dmg ? "Seller’s title says “DMG” (damaged)." : "Seller’s title says “Damaged”.";
+        const short = /\bdmg\b/i.exec(title)?.[0].toUpperCase() ?? title.match(DM)?.[0];
+        return short ? `Seller’s title says “${short}” (damaged).` : "Seller’s title says “Damaged”.";
     }
     if (heavyPlayWord(condition)) return `Seller’s condition is “${condition}”.`;
     const word = heavyPlayWord(title);

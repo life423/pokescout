@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { agreeingNotes, agreesWithSeller, sellerCeiling, sellerConditionClass, withinSellerCeiling, withoutConditionSpecifics, withoutConditionWording } from "../shared/condition-wording.ts";
+import { agreeingNotes, agreesWithSeller, listedAsDamaged, sellerCeiling, sellerConditionClass, sellerWarningText, withinSellerCeiling, withoutConditionSpecifics, withoutConditionWording } from "../shared/condition-wording.ts";
 
 test("condition words leave the title, card identity stays", () => {
     assert.equal(withoutConditionWording("Charizard ex 199/165 151 NM/M Pack Fresh"), "Charizard ex 199/165 151");
@@ -75,4 +75,16 @@ test("the notes behind a grade never sum the card up as another condition", () =
         ["damaged", "The seller calls it heavily played, so it isn’t shown as better than that."],
     ];
     for (const [condition, summary] of kept) assert.equal(agreeingNotes({ condition, grade: 5, summary, findings: [] }).summary, summary);
+});
+
+test("DM in a title means damaged, unless it asks for a message", () => {
+    // Kangaskhan 21/64 and Hitmonchan 7/102, December 26: both copies said DM, and one was graded like any other.
+    for (const title of ["Kangaskhan (21) Unlimited [JU - 21/64] DM", "Raichu 14/102 DM Base Set Pokemon", "Moltres (12)-12/62-Fossil-DM-Holo Rare"]) {
+        assert.equal(listedAsDamaged(title), true, title);
+        assert.equal(sellerCeiling(title), "damaged", title);
+        assert.equal(sellerWarningText(title), "Seller’s title says “DM” (damaged).");
+        assert.doesNotMatch(withoutConditionWording(title), /\bDM\b/);
+    }
+    assert.equal(sellerCeiling("Jumpluff 7/111 HP/DM"), "heavily-played");
+    for (const title of ["Pichu 12/111 NM DM me with offers", "Pichu 12/111 DM for photos", "Pichu 12/111 dm"]) assert.equal(listedAsDamaged(title), false, title);
 });
