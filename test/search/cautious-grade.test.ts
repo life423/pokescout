@@ -48,18 +48,22 @@ test("a right card the full check couldn't grade goes to the stronger AI, but is
     assert.equal(confirmedCard(withDelivery(waiting, waiting.refreshedTerms!), criteria), true);
 });
 
-test("the stronger AI's grade stands when the wear could be seen, and never lifts a copy whose holder hides it", async () => {
+test("the stronger AI's grade stands, also for a copy whose holder hid its wear from the first check", async () => {
     assert.deepEqual(outcome(await ask(review(line), graded(seen(6)))), [6, "lightly-played", false, true]);
-    assert.deepEqual(outcome(await ask(review(holder), graded(seen(9)))), [4, "moderately-played", true, true]);
-    assert.deepEqual(outcome(await ask(review(holder), graded(seen(3)))), [3, "heavily-played", true, true], "it can still lower it");
+    assert.deepEqual(outcome(await ask(review(holder), graded(seen(9)))), [9, "near-mint", true, true], "missing information lowers nothing");
+    assert.deepEqual(outcome(await ask(review(holder), graded(seen(3)))), [3, "heavily-played", true, true]);
 });
 
-test("a copy the stronger AI refuses counts as the best condition its photos prove", async () => {
-    assert.deepEqual(outcome(await ask(review(seen(7)), refused("cropped"))), [4, "moderately-played", true, true]);
-    assert.deepEqual(outcome(await ask(review(seen(4)), refused("cropped"))), [3, "heavily-played", true, true]);
-    assert.deepEqual(outcome(await ask(review(holder), refused("in-thick-holder"))), [4, "moderately-played", true, true]);
+test("a copy the stronger AI refuses keeps the first check's grade, and only a crease or an unseen side limits it", async () => {
+    assert.deepEqual(outcome(await ask(review(seen(7)), refused("cropped"))), [7, "near-mint", true, true]);
+    assert.deepEqual(outcome(await ask(review(seen(4)), refused("cropped"))), [4, "moderately-played", true, true]);
+    assert.deepEqual(outcome(await ask(review(holder), refused("in-thick-holder"))), [4, "moderately-played", true, true], "neither check gave a grade");
+    const creased = seen(7, { back: ["moderate", "A crease runs across the back."] });
+    assert.deepEqual(outcome(await ask(review(creased), refused("glare"))), [2, "damaged", true, true], "a crease that was seen still counts");
     assert.deepEqual(outcome(await ask(review(line), refused("glare"))), [2, "damaged", true, true], "a line nobody could settle counts as a crease");
-    assert.deepEqual(outcome(await ask(review(seen(7)), graded({ ...seen(8), confidence: "low" }))), [4, "moderately-played", true, true], "a grade it isn't sure of proves nothing more");
+    assert.deepEqual(outcome(await ask(review(seen(7)), graded({ ...seen(8), confidence: "low" }))), [7, "near-mint", true, true], "of two grades, the lower is the one both support");
+    const unsure = (await ask(review(seen(8)), graded({ ...seen(6), confidence: "low" })))!;
+    assert.deepEqual([unsure.conditionAssessment!.grade, unsure.conditionAssessment!.cgcGrade, unsure.conditionAssessment!.findings[1]!.photoIndices], [6, 6, [2]]);
     assert.equal(await ask(review(seen(7)), refused("not-a-card")), null);
     assert.equal(await ask(review(seen(7)), refused("multiple-cards")), null);
     assert.equal(cautiousAssessment({ ...seen(6), coverage: { front: true, back: false, surface: true }, findings: seen(6).findings.filter(item => item.area !== "back") }).grade, 3, "a side nobody saw");

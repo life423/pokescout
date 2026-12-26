@@ -69,7 +69,7 @@ export function prospect(listing: Pick<SearchListing, "title" | "condition" | "i
     // A first grade that counted the printed e-Reader logo as damage says nothing, so the copy waits for the stronger one like any other.
     const assessment = review?.conditionAssessment;
     const first = assessment && criteria.set && blamesReaderLogo(assessment, criteria.set) ? undefined
-        // A copy whose holder hides its wear, or with major wear and no grade, counts as played at best, like a low grade.
+        // A copy whose holder hides its wear, or with major wear and no grade, waits its turn like a low grade. That sets the order only, not its grade.
         : assessment?.grade ?? (review && (hiddenInHolder(review) || review.gradeOpen && assessment?.findings.some(item => item.severity === "major")) ? PLAYED_GRADE : undefined);
     if (!claimed && first && first <= PLAYED_GRADE) {
         const worn = first <= WORN_GRADE;
