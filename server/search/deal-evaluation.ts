@@ -280,6 +280,24 @@ function overpricedLeader(first: Candidate, pool: Candidate[], criteria: Require
     return (clean.length ? clean : fair).sort(byPrice(worth))[0] ?? nearMint[0];
 }
 
+/** The picks with a settled grade first. A copy whose photos couldn't settle its grade keeps its place among the picks, but the
+ * lead goes to the next one in at least the same condition whose photos did. An unsettled copy may hide a step of wear, so the
+ * other may ask LEAD_PREMIUM for that step as well as for each step it is better, and not more. Terapagos ex 170/142, December 26:
+ * a $13.86 copy with glare over its front, graded 6, would have led over a $34.08 one graded 9. */
+function settledFirst(picks: DealRecommendation[], pool: Candidate[], criteria: Required<CardSearchRequest>): DealRecommendation[] {
+    const rowOf = (pick: DealRecommendation) => pool.find(row => row.details.id === pick.listingId)!;
+    const first = picks[0] && rowOf(picks[0]), printing = first?.review.cautiousGrade && marketPrinting(criteria, first.review);
+    if (!first || !printing) return picks;
+    const level = (row: Candidate) => gradeLevel(gradeOf(row)), settled = pool.filter(row => !row.review.cautiousGrade);
+    const surer = picks.find(pick => {
+        const row = rowOf(pick), other = marketPrinting(criteria, row.review), steps = level(row) - level(first);
+        return !row.review.cautiousGrade && steps >= 0 && row.review.conditionAssessment!.condition !== "damaged" &&
+            other?.edition === printing.edition && other.finish === printing.finish &&
+            centsOf(row) <= centsOf(first) * LEAD_PREMIUM ** (steps + 1) && !overpricedLeader(row, settled, criteria);
+    });
+    return surer ? [surer, ...picks.filter(pick => pick !== surer)] : picks;
+}
+
 /** Called only on the same pool that passed the regular eligibility checks. */
 export function rawOffer(review: ListingReview, seller = review.refreshedTerms?.seller?.username): RawOffer | null {
     const a = review.conditionAssessment, t = review.refreshedTerms;
@@ -474,7 +492,7 @@ function recommendations(value: unknown, candidates: Candidate[], criteria: Requ
         remaining.sort((a, b) => a.beatenBy - b.beatenBy || byQuality(a.row, b.row));
         for (const { row } of remaining) place(row);
     }
-    return { picks: ordered.slice(0, 5).map((pick, index) => ({ ...pick, label: index === 0 ? "best-overall" : "good-deal" })), omittedAlternatives, comparisons };
+    return { picks: settledFirst(ordered.slice(0, 5), candidates, criteria).map((pick, index) => ({ ...pick, label: index === 0 ? "best-overall" : "good-deal" })), omittedAlternatives, comparisons };
 }
 
 let gradeVerifier: ReturnType<typeof createListingReviewer> | undefined;
@@ -951,7 +969,7 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                     }
                 }
             }
-            result.recommendations = verified
+            result.recommendations = (!deterministic && criteria.grader === "raw" ? settledFirst(verified, pool, criteria) : verified)
                 .map((pick, index) => {
                     const comparedId = selected!.comparisons[pick.listingId];
                     if (!lostFinalist && (!comparedId || confirmedIds.has(comparedId))) return { ...pick, label: index === 0 ? "best-overall" : "good-deal" };

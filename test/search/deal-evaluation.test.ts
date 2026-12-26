@@ -1963,3 +1963,21 @@ test("among near mint copies a higher grade leads for at most 15% more per grade
     assert.equal(await lead([200, 100], [9, 8], [1]), id(1));
     assert.equal(await lead([200, 100], [9, 8], [1, 2]), id(2));
 });
+
+test("a copy whose photos couldn't settle its grade stays a pick but leads only when no settled one is fairly priced", async () => {
+    const order = async (copies: [price: number, grade: number, settled: boolean][]) => {
+        const rows = copies.map(([price], i) => listing(i + 1, price));
+        const f = fixture(rows, copies.map(([, grade]) => grade), { select: async () => ({ picks: rows.map(row => pick(row.id)) }) });
+        copies.forEach(([, , settled], i) => Object.assign(f.reviews.get(id(i + 1))!, { strongGrade: true, ...settled ? {} : { cautiousGrade: true } }));
+        const { recommendations } = await f.evaluate(request(rows.map(row => row.id)));
+        assert.deepEqual(recommendations.map(row => row.label), recommendations.map((_, i) => i ? "good-deal" : "best-overall"));
+        return recommendations.map(row => row.listingId);
+    };
+    // Terapagos ex 170/142 and Mewtwo ex 101/109: the front was hidden by glare, or the grade was never confirmed.
+    assert.deepEqual(await order([[13.86, 6, false], [34.08, 9, true]]), [id(2), id(1)]);
+    assert.deepEqual(await order([[445, 6, false], [805.5, 8, true]]), [id(2), id(1)]);
+    assert.deepEqual(await order([[20, 6, false], [300, 9, true]]), [id(1), id(2)], "a settled copy that is overpriced doesn't lead");
+    assert.deepEqual(await order([[20, 8, false], [18, 5, true]]), [id(1), id(2)], "nor does one in a worse condition");
+    assert.deepEqual(await order([[20, 8, false], [22, 8, false]]), [id(1), id(2)], "without a settled copy the order stands");
+    assert.deepEqual(await order([[13.86, 6, true], [34.08, 9, true]]), [id(1), id(2)], "a settled leader stays");
+});
