@@ -110,7 +110,7 @@ test("Find filters fit without sideways scrolling and keep the selections reacha
     await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
     await layout(360, "larger-text");
     const auction = panel.getByRole("button", { name: "Auctions", exact: true });
-    await form.getByRole("button", { name: "Buy now", exact: true }).tap();
+    await form.getByRole("button", { name: "Buy now, change listing type", exact: true }).tap();
     assert.equal(await auction.evaluate(button => {
         const range = document.createRange();
         range.selectNodeContents(button.lastChild);
@@ -127,7 +127,7 @@ test("Find filters fit without sideways scrolling and keep the selections reacha
     await page.keyboard.press("Escape");
     assert.equal(await filter("Condition").getAttribute("aria-expanded"), "false");
     assert.equal(await filter("Condition").evaluate(el => el === document.activeElement), true);
-    await form.getByRole("button", { name: "Buy now", exact: true }).tap();
+    await form.getByRole("button", { name: "Buy now, change listing type", exact: true }).tap();
     await panel.getByRole("button", { name: "Auctions", exact: true }).tap();
     await filter("Condition").focus();
     await page.keyboard.press("Enter");
@@ -135,7 +135,7 @@ test("Find filters fit without sideways scrolling and keep the selections reacha
     await panel.getByRole("button", { name: "Close options" }).tap();
     await layout(393, "graded");
     assert.equal(await filter("Condition").getAttribute("aria-label"), "Condition PSA 9");
-    assert.equal(await form.getByRole("button", { name: "Auctions", exact: true }).count(), 1);
+    assert.equal(await form.getByRole("button", { name: "Auctions, change listing type", exact: true }).count(), 1);
     assert.deepEqual(errors, []);
 });
 

@@ -114,6 +114,10 @@ test("every card box finishes words, opens a set's cards and searches only when 
     }
     for (const width of [360, 1440]) {
         const { page, list, panel } = await start("MyGrades", "/client/src/components/collection/MyGrades.tsx", width, { grades: [grade("a", "Charizard", "Base Set"), grade("b", "Charizard", "Base Set 2"), { ...grade("c", "Chansey", "Base Set"), psa: 6 }] });
+        if (width === 360) {
+            const lines = page.getByRole("listitem").first().getByRole("button", { name: /Charizard/ }).first().locator("span:visible");
+            for (const line of (await lines.all()).slice(1)) assert.ok(await line.evaluate(el => el.scrollWidth <= el.clientWidth), `cut off: ${await line.innerText()}`);
+        }
         const field = page.getByRole("textbox", { name: "Search my grades" });
         await field.pressSequentially("ch");
         await list.getByRole("option", { name: /Charizard.*2 grades/ }).click();

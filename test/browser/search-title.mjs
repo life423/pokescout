@@ -230,7 +230,7 @@ test("auctions belong to the search that found them, and a picked card survives 
     });
     const box = page.locator("#card-name"), auctions = page.locator('section[aria-labelledby="auctions-heading"]');
     const run = async use => { const reply = page.waitForResponse("**/api/auctions/run"); await use(); await reply; await auctions.getByRole("heading", { name: "No matching auctions to show" }).waitFor(); };
-    await page.getByRole("button", { name: "Buy now", exact: true }).click();
+    await page.getByRole("button", { name: "Buy now, change listing type", exact: true }).click();
     await page.locator('[data-option="type"]').getByRole("button", { name: "Auctions" }).click();
     await box.fill("1999 Charizard holo");
     await run(() => box.press("Enter"));
