@@ -11,6 +11,7 @@
     "search": "node --import tsx scripts/search.mjs",
     "search:dev": "node scripts/search-dev.mjs",
     "search:replay": "node scripts/search-dev.mjs --replay",
+    "find:cases": "node --import tsx scripts/find-cases.ts",
     "replay:import": "node --import tsx scripts/replay-import.ts",
     "ai-spend": "node scripts/ai-spend.mjs",
     "price-credits": "node scripts/price-credits.mjs",

@@ -3,6 +3,8 @@ import { clearStampArea } from "./printing-fixture.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createDealEvaluator, parseDealSales, loadDealMarketComparisons, MARKET_CONTEXT_BUDGET_MS } from "../../server/search/deal-evaluation.ts";
+import { checkCase, type FindCase } from "../../scripts/find-cases.ts";
+import { sentComparisons } from "../../server/db/search-audit.ts";
 import { parseCardSearch } from "../../server/search/card-search.ts";
 import { BenchmarkEvidence, benchmarkEvidence } from "../../server/search/benchmark-evidence.ts";
 import { listingSourceFingerprint } from "../../server/search/listing-source.ts";
@@ -1835,6 +1837,9 @@ test("a copy its seller calls LP no longer pulls ahead of a clean one the compar
         const result = await f.evaluate(request(rows.map(row => row.id)));
         assert.equal(result.recommendations[0]!.listingId, id(first), title);
         assert.deepEqual(JSON.parse(String(info.mock.calls.findLast(call => call.arguments[0] === "final-comparison")!.arguments[1])).aiOrder, [id(2), id(1)]);
+        const sent = sentComparisons.get(result)!.at(-1)!;
+        assert.deepEqual(sent.order, [id(2), id(1)]);
+        assert.deepEqual(sent.copies.map(copy => [copy.id, copy.total, copy.psa]), [[id(1), 22, title ? 6 : 7], [id(2), 35, 8]], "in the order sent");
     }
 });
 
@@ -1856,6 +1861,29 @@ test("two copies level on their sellers' words: a lower price alone doesn't put 
         const result = await f.evaluate(request(rows.map(row => row.id)));
         assert.equal(result.recommendations[0]!.listingId, id(first), String(grades));
     }
+});
+
+test("the five hold the best clean copy and the best worn one, and the first pick stays first", async () => {
+    const run = async (grades: number[], prices: number[], order: number[]) => {
+        const rows = prices.map((price, i) => listing(i + 1, price)), search = { ...criteria, condition: "any" as const };
+        const f = fixture(rows, grades, { select: async () => ({ picks: order.map(n => pick(id(n), "quality-for-price", null, null)) }),
+            context: async (_search: string, listingId: string) => ({ criteria: search, review: f.reviews.get(listingId)! }) });
+        for (const saved of f.reviews.values()) {
+            const a = saved.conditionAssessment!;
+            saved.strongGrade = true;
+            a.condition = a.grade! >= 7 ? "near-mint" : a.grade! >= 6 ? "lightly-played" : a.grade! >= 4 ? "moderately-played" : "heavily-played";
+        }
+        return (await f.evaluate({ ...request(rows.map(row => row.id)), criteria: search })).recommendations.map(row => row.listingId);
+    };
+    // Kangaskhan 21/64: five worn copies, and the near mint one at $4.39 left out.
+    const kangaskhan = await run([5, 4, 4, 4, 4, 7], [3.10, 1.99, 2.54, 2.69, 2.78, 4.39], [1, 2, 3, 4, 5]);
+    assert.equal(kangaskhan[0], id(1));
+    assert.ok(kangaskhan.includes(id(6)), "the clean copy");
+    assert.ok(kangaskhan.includes(id(2)), "the best worn copy keeps its place");
+    // Kingdra 8/111: clean copies only, and a worn one that costs less than all of them left out.
+    const clean = [7, 7, 6, 6, 6], prices = [12.11, 33.98, 15.50, 18.99, 19];
+    assert.ok((await run([...clean, 5], [...prices, 11.99], [1, 2, 3, 4, 5])).includes(id(6)), "the worn copy");
+    assert.ok(!(await run([...clean, 5], [...prices, 12.50], [1, 2, 3, 4, 5])).includes(id(6)), "a worn copy that costs more than a clean one");
 });
 
 test("level on their sellers' words, the better looking copy can't ask any price", async () => {
@@ -2006,4 +2034,18 @@ test("among near mint copies a higher grade leads for at most 15% more per grade
     assert.equal(await lead([110, 100], [9, 8], [2]), id(2));
     assert.equal(await lead([200, 100], [9, 8], [1]), id(1));
     assert.equal(await lead([200, 100], [9, 8], [1, 2]), id(2));
+});
+
+test("a saved case passes, breaks, or is known to fail", () => {
+    const rows = [listing(1, 100), listing(2, 180)], search = { ...criteria, condition: "any" as const }, number = (index: number) => id(index).split("|")[1]!;
+    const saved: FindCase = { card: "Made-up Mewtwo", must: "The first copy leads", source: "This test", criteria: search, orders: [[1, 2].map(id)],
+        copies: rows.map(details => ({ details, review: review(details) })) as FindCase["copies"], first: [number(1)] };
+    const ask = (change: Partial<FindCase>) => checkCase({ ...saved, ...change });
+    assert.deepEqual(ask({}), { card: "Made-up Mewtwo", faults: [], outcome: "passes" });
+    assert.equal(ask({ knownFailing: true }).outcome, "fixed");
+    const wrong = { first: [number(2)], worse: [number(1)] };
+    assert.equal(ask(wrong).outcome, "broken");
+    assert.equal(ask({ ...wrong, knownFailing: true }).outcome, "known failing");
+    assert.match(ask({ first: [number(2)] }).faults[0]!, /nobody has judged/);
+    assert.match(ask({ inFive: [number(9)] }).faults[0]!, /never compared/);
 });

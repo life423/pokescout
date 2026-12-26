@@ -11,11 +11,16 @@ import { decision, digest, observe, printing, sellerKey, type Observation } from
 import type { CardSearchRequest, CardSearchResponse } from "../../shared/card-search.ts";
 import { roundUsd, type SearchSpend, type SearchTiming } from "../lib/search-timing.ts";
 import type { DealEvaluation } from "../../shared/deals.ts";
+import type { GradeStep } from "../search/grade-need.ts";
 import type { SearchRunEvent, ReviewEntry } from "../../shared/search-pipeline.ts";
 
 export const droppedFinalists = new WeakMap<DealEvaluation, string[]>();
+/** Each time copies were compared: what was sent, in that order, and the order the AI gave. */
+export interface SentComparison { copies: { id: string; total: number | null; psa: number; cgc: number | null; contextOnly?: boolean }[]; order: string[] }
+export const sentComparisons = new WeakMap<DealEvaluation, SentComparison[]>();
 export interface RunMetrics {
     timing?: SearchTiming; spend?: SearchSpend; slots?: Record<string, number>; skipped?: string[]; lookedUp?: string[]; timedOut?: boolean; limited?: boolean;
+    gradeSteps?: Map<string, GradeStep>;
 }
 // Request at admission, never at completion. SQL assigns the same ordering
 // across hosts even when their clocks differ. Do not block search or spending.
@@ -90,6 +95,19 @@ export function createSearchAudit(read = usage, write: (project: () => Observati
     };
 }
 
+/** Times become milliseconds from the search's start. A copy graded before the search was continued has times below zero. */
+function gradingRow({ ready, start, end, skip, delivery, ...step }: GradeStep, startedAt: number) {
+    const since = (time?: number) => time === undefined ? undefined : Math.round(time - startedAt);
+    return { ready: since(ready), start: since(start), end: since(end), ...step, ...(skip && { skip: { ...skip, at: since(skip.at) } }),
+        ...(delivery && { delivery: { ...delivery, ready: since(delivery.ready), start: since(delivery.start), end: since(delivery.end) } }) };
+}
+/** One copy's place in each comparison, counted from 1. The ids stay in the copies' own rows, which go when their seller's data does. */
+function comparedRow(item: string, sent: SentComparison[]) {
+    const rounds = sent.flatMap(({ copies, order }, round) => copies.flatMap(({ id, ...copy }, i) => id === item
+        ? { round: round + 1, sent: i + 1, ...copy, ai: order.indexOf(id) + 1 || null } : []));
+    return rounds.length ? { compared: rounds } : {};
+}
+
 function projectRun(run: AuditRun, elapsedMs: number, revision: number, counts: Awaited<ReturnType<typeof usage>>) {
     if ("kind" in run) {
         const { searchId, status, reason, shown } = run;
@@ -105,7 +123,7 @@ function projectRun(run: AuditRun, elapsedMs: number, revision: number, counts: 
     const outcome = last?.type === "outcome" ? last.outcome : undefined;
     const evaluation = outcome?.evaluation;
     const picks = evaluation?.recommendations ?? [];
-    const dropped = evaluation && droppedFinalists.get(evaluation);
+    const dropped = evaluation && droppedFinalists.get(evaluation), sent = evaluation && sentComparisons.get(evaluation) || [];
     const status = outcome?.status ?? last?.type ?? "interrupted";
     const skipped = new Set(metrics.skipped);
     const key = digest(search);
@@ -137,10 +155,11 @@ function projectRun(run: AuditRun, elapsedMs: number, revision: number, counts: 
         }
         const seller = sellerKey(listing.seller);
         if (!seller) continue;
-        const assessment = report?.conditionAssessment;
+        const assessment = report?.conditionAssessment, step = metrics.gradeSteps?.get(item);
         rows.push({ table: "search_decisions", key: digest(key + item), search, item, seller, data: {
             revision, run: key, rank: rank || null, reason,
-            grade: assessment?.grade, cgcGrade: assessment?.cgcGrade, condition: assessment?.condition } });
+            grade: assessment?.grade, cgcGrade: assessment?.cgcGrade, condition: assessment?.condition,
+            ...(step && { grading: gradingRow(step, run.startedAt) }), ...comparedRow(item, sent) } });
     }
     if (metrics.spend) rows[0]!.data.spend = { byCall: metrics.spend.byCall, byDecision: spentOn };
     return rows;

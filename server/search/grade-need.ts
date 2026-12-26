@@ -48,6 +48,23 @@ export interface Prospect {
 }
 /** `level` is null for a copy that can't be shown in this search. A weight under 1 is a copy whose grade isn't in yet. */
 export interface Rival { cents: number; level: Level | null; weight: number }
+/** When a copy was strongly graded and what was known about it at the start, kept with the search's record.
+ * Times are performance.now(). No ready means it never got that far, no start that it was never graded, no level that no grade came back. */
+export interface GradeStep extends Partial<Pick<Prospect, "best" | "claimed" | "promising" | "held" | "lastResort">> {
+    ready?: number; start?: number; end?: number;
+    cents: number;
+    /** The first check's grade. */
+    first?: number | null;
+    /** The run of misses when it started. */
+    dry?: number;
+    level?: Level | null;
+    /** Why it was left alone, and since when. Gone once it matters again. */
+    skip?: { at: number; stage: "look" | "check" | "delivery" | "grade"; why: Settled };
+    /** The lookup of a missing delivery cost. No start means it was never asked for. */
+    delivery?: { ready: number; start?: number; end?: number; result?: "quoted" | "no-quote" | "price-changed" | "gone" | "failed" };
+}
+/** Its seller's words, a long run of misses, enough picks without a last resort, a copy that would only fill up the picks, or cheaper copies as good. */
+export type Settled = "ruled-out" | "misses" | "picks-full" | "filler" | "beaten";
 
 /** Searches for one condition only. In the others a cleaner copy is worth more, so the levels count. */
 export const onlyOneCondition = (criteria: Pick<CardSearchRequest, "condition">) =>
@@ -98,15 +115,15 @@ export function expected(copy: Prospect, weight: number): Rival {
     return { cents: copy.cents, level: copy.claimed ? copy.best : copy.best === 3 ? null : Math.max(0, copy.best - 1) as Level, weight };
 }
 
-/** No grade this copy could get would change the picks, going by the copies graded so far.
+/** Why no grade this copy could get would change the picks, going by the copies graded so far, or null while one could.
  * Without `fill`, a copy that could only make up the number of picks counts as settled too. */
-export function settled(copy: Prospect, graded: Iterable<Rival>, dry = 0, fill = true): boolean {
-    if (copy.ruledOut) return true;
+export function whySettled(copy: Prospect, graded: Iterable<Rival>, dry = 0, fill = true): Settled | null {
+    if (copy.ruledOut) return "ruled-out";
     const rivals = [...graded];
     // A $232 played Lugia settled a promising one at $390, and the best deal became a $487 copy no better than that one might be.
     if (copy.promising && !copy.lastResort) {
         const asGood = rivals.filter(other => other.level !== null && other.level >= copy.best);
-        if (asGood.length && asGood.every(other => other.cents > copy.cents)) return false;
+        if (asGood.length && asGood.every(other => other.cents > copy.cents)) return null;
     }
     let shown = 0, fair = 0, better = 0, usual = 0, cheaper = 0;
     /** The least a miss usually comes to: a copy that might have been clean often turns out played, not only lightly played. */
@@ -124,10 +141,11 @@ export function settled(copy: Prospect, graded: Iterable<Rival>, dry = 0, fill =
         if (other.level >= miss && other.cents <= copy.cents) cheaper += other.weight;
     }
     // A long run of misses says this copy probably misses too. Where such misses can still be picks, it matters if it costs less than those found.
-    if (!copy.claimed && dry >= (copy.longShot || fair >= PICKS_WANTED ? DRY_STREAK : 2 * DRY_STREAK) && (copy.longShot || !usual || cheaper >= 1)) return true;
-    if (copy.lastResort) return !fill || shown >= PICKS_WANTED;
-    return (!fill || fair >= PICKS_WANTED) && better >= copy.rivals;
+    if (!copy.claimed && dry >= (copy.longShot || fair >= PICKS_WANTED ? DRY_STREAK : 2 * DRY_STREAK) && (copy.longShot || !usual || cheaper >= 1)) return "misses";
+    if (copy.lastResort) return !fill ? "filler" : shown >= PICKS_WANTED ? "picks-full" : null;
+    return (!fill || fair >= PICKS_WANTED) && better >= copy.rivals ? "beaten" : null;
 }
+export const settled = (...args: Parameters<typeof whySettled>) => whySettled(...args) !== null;
 
 /** Whether this copy could be the best deal: its title or its full check says it is lightly played or better, and every graded copy as good costs more. */
 export const couldLead = (copy: Prospect, graded: Iterable<Rival>) => !copy.lastResort && (copy.claimed || Boolean(copy.promising)) &&
