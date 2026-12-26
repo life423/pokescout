@@ -80,6 +80,20 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
         const requested = new URLSearchParams(window.location.search).get("view");
         return ebayReturnNotice || requested === "sniper" ? "auctions" : requested === "grade" ? "grade" : requested === "value" ? "value" : requested === "flip" ? "flip" : requested === "movers" ? "movers" : requested === "history" ? "history" : requested === "training" ? "training" : savedView() ?? "search";
     });
+    // Find and Grade keep what they show while another page is open, so their tabs also return to how far down each was. A tap on the open page's own tab goes to its top.
+    const places = useRef<Partial<Record<View, number>>>({}), shownView = useRef(view), returning = useRef(false);
+    useLayoutEffect(() => {
+        const moved = shownView.current !== view;
+        shownView.current = view;
+        if (moved && returning.current) window.scrollTo({ top: places.current[view] ?? 0, behavior: "instant" });
+        returning.current = false;
+    }, [view]);
+    /** Starts a search on Find from another page. It opens at the top, not where the last search was left. */
+    function findFrom(search: { query?: string; again?: SearchStart }) {
+        delete places.current.search;
+        setFindSearch({ ...search, at: Date.now() });
+        openPage("search");
+    }
     /** Opens a page as a step Back can undo. `value` and the rest are what Check value should look up; `flip` is a search for Flip to run. */
     function openPage(next: View, { value, card, printing, target }: ValueStart = {}, flip?: string) {
         // The start screen is already one step behind a card typed there.
@@ -93,18 +107,20 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
         if (next === "value" && next === view && !value) setValueStart(count => count + 1);
         if (leavesFlip) setFlipStart(count => count + 1);
         if (leavesRecent) setHistoryStart(count => count + 1);
+        if (next !== view) { places.current[view] = window.scrollY; returning.current = next === "search" || next === "grade"; }
         setValueSearch({ value, card, printing, target }); setView(next);
         window.scrollTo({ top: 0 });
     }
     /** Opens one past search or grade from Find's start screen, one step from it, so Back returns there. */
     function openRecent(entry: HistoryEntry) {
         pushEntry(window.location.pathname, { view: "history", past: { open: entry, stepped: true, from: "find" }, value: undefined, card: undefined, printing: undefined, target: undefined, movers: undefined, gradeView: undefined, gradeArchive: undefined, lookedUp: undefined });
+        places.current[view] = window.scrollY;
         setView("history");
         window.scrollTo({ top: 0 });
     }
     useEffect(() => {
         if (!savedView()) window.history.replaceState({ ...entryState(), view }, "");
-        const back = () => { setValueSearch(savedValue()); setView(savedView() ?? "search"); };
+        const back = () => { places.current = {}; setValueSearch(savedValue()); setView(savedView() ?? "search"); };
         window.addEventListener("popstate", back);
         return () => window.removeEventListener("popstate", back);
         // The first page is written down once; openPage writes every later one.
@@ -226,9 +242,9 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
                     start={<MoversPreview onOpen={showValue} onSeeAll={() => openPage("movers")} />} />}
                 {page === "flip" && <FlipPage key={flipStart} />}
                 {page === "movers" && <MoversPage onCheckValue={showValue}
-                    onFindCard={row => { setFindSearch({ query: valueQuery(row), at: Date.now() }); openPage("search"); }} />}
+                    onFindCard={row => findFrom({ query: valueQuery(row) })} />}
                 {page === "history" && <HistoryPage key={historyStart} flips={canFlip} actions={{
-                    find: again => { setFindSearch({ again, at: Date.now() }); openPage("search"); },
+                    find: again => findFrom({ again }),
                     value: start => openPage("value", start),
                     flip: query => openPage("flip", {}, query),
                     grade: () => openPage("grade") }} />}
