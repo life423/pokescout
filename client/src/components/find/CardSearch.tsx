@@ -188,6 +188,8 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
     const wasBusy = useRef(false);
     const [autoReviewNote, setAutoReviewNote] = useState("");
     const statusPanel = useRef<HTMLDivElement>(null);
+    /** The part that is pinned to the top: on a phone, only the panel inside. */
+    const progressPanel = () => statusPanel.current?.querySelector<HTMLElement>("[data-follows]") ?? statusPanel.current;
     const [plan, setPlan] = useState<SearchPlan | null>(null);
     const [limitNote, setLimitNote] = useState("");
     const [result, setResult] = useState<SearchResult | null>(null);
@@ -463,8 +465,9 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
         let preparationId = selection?.plan.preparationId;
         let catalogId = selection ? selection.catalogId ?? selectedCatalogId : null;
         setSubmitted(JSON.stringify(input));
-        // Bring the progress into view. A search that is already over has none, and the page stays put.
-        requestAnimationFrame(() => { if (statusPanel.current?.dataset.state === "running") statusPanel.current.scrollIntoView({ block: "nearest", behavior: "auto" }); });
+        // Bring the progress into view. A search that is already over has none, and someone already scrolling down is not pulled back: the page stays put.
+        const from = window.scrollY;
+        requestAnimationFrame(() => { if (statusPanel.current?.dataset.state === "running" && window.scrollY <= from) progressPanel()?.scrollIntoView({ block: "nearest", behavior: "auto" }); });
         try {
             // Every submitted search is interpreted by AI, including repeated
             // names and manually completed fields. A catalog selection only
@@ -857,7 +860,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
     const closeListing = () => setOpenId(null);
     const closeOnPage = () => { closeListing(); openedFrom.current?.focus({ preventScroll: true }); openedFrom.current?.scrollIntoView({ block: "nearest" }); };
     // The progress panel is pinned to the top during a search, so a listing opens below it.
-    const listingTop = busy ? { "--listing-top": `${(statusPanel.current?.offsetHeight ?? 0) + 24}px` } as CSSProperties : undefined;
+    const listingTop = busy ? { "--listing-top": `${(progressPanel()?.offsetHeight ?? 0) + 24}px` } as CSSProperties : undefined;
     const showSummary = !busy && Boolean(result && displayedCompletion && freshResults);
     const photoChecked = Object.values(reviewStates).filter(entry => entry.result?.photos.length).length;
     // Once a search starts the heading folds away, so the search box and progress sit at the top at every width.

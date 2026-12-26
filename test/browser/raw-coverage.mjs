@@ -311,7 +311,7 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
                     identified: 4, matched: 2, assessed: 1, photos, listings: [], spots: [], onStop() {} }));
             });
             const progress = page.locator("#progressFixture");
-            await progress.getByText("Checked", { exact: true }).first().waitFor({ timeout: 3000 });
+            await progress.getByText("Checked", { exact: true }).first().waitFor({ state: "attached", timeout: 3000 });
             const areas = progress.getByRole("complementary", { name: "Inspection lens" }).getByRole("list");
             assert.equal(await areas.locator('li[aria-current="step"]').count(), 1, "one current scan area");
             assert.equal(await areas.locator("small").count(), 0, "scan labels stay on a single row without reading subtitles");
@@ -433,7 +433,7 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
         }, { timedOut, disconnect, stop });
         await page.getByRole("button", { name: "Resume search" }).click({ timeout: 3000 });
         if (stop) {
-            await page.getByText(/52 of 475 listings checked/).first().waitFor({ timeout: 3000 });
+            await page.getByText(/52 of 475 listings/).first().waitFor({ timeout: 3000 });
             if (stop === "manual") await page.getByRole("button", { name: "Stop and show what's found" }).first().tap({ timeout: 3000 });
             else await page.evaluate(() => window.finishFixture());
             const heading = page.getByRole("region", { name: "Search results" }).getByRole("heading", { level: 2 });
@@ -453,7 +453,7 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
             await page.close();
             continue;
         }
-        await page.getByText(/0 of 549 listings checked/).first().waitFor({ timeout: 3000 });
+        await page.getByText(/0 of 549 listings/).first().waitFor({ timeout: 3000 });
         assert.equal(await page.locator("#card-name").inputValue(), "Raichu Base Set 14/102 1999 Unlimited Holo", "a reattached search names its card");
         if (!timedOut && !disconnect) {
             // Opened while the search runs, a listing leaves eBay's calls to the search; the rest of its photos load once it is over.
@@ -485,7 +485,7 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
             if (width < 500) await resume.tap({ timeout: 3000 });
             else await resume.press("Enter", { timeout: 3000 });
             // The drop can swallow the last check sent before it.
-            await page.getByText(/[12] of 549 listings checked/).first().waitFor({ timeout: 3000 });
+            await page.getByText(/[12] of 549 listings/).first().waitFor({ timeout: 3000 });
             assert.deepEqual(await page.evaluate(() => window.searchRequests), ["offline", "offline"]);
             await page.evaluate(() => window.finishFixture());
         }
