@@ -7,6 +7,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { forListing, recommendations } from "../server/search/deal-evaluation.ts";
 import type { CardSearchRequest } from "../shared/card-search.ts";
+import { supportedQuality } from "../shared/deals.ts";
 
 export interface FindCase {
     card: string;
@@ -33,12 +34,15 @@ export interface CaseResult { card: string; faults: string[]; outcome: "passes" 
 const itemNumber = (id: string) => id.split("|")[1] ?? id;
 
 export function checkCase(item: FindCase): CaseResult {
-    const pool = item.copies.map(copy => ({ ...copy, review: forListing(copy.review, copy.details) }));
+    const pool = item.copies.map(copy => ({ ...copy, review: forListing(copy.review, copy.details) }))
+        // As in a search, a copy below the condition asked for is never compared.
+        .filter(copy => supportedQuality(copy.review, item.criteria) !== null);
     const compared = new Map(pool.map(copy => [itemNumber(copy.details.id), copy]));
     const faults = new Set<string>(), firsts = new Set<string>();
     const name = (id: string) => `$${compared.get(id)?.review.refreshedTerms?.total ?? "?"} (${id})`;
     for (const id of [...item.first, ...item.inFive ?? []]) if (!compared.has(id)) faults.add(`${id} was never compared`);
-    for (const order of item.orders) {
+    for (const saved of item.orders) {
+        const kept = saved.filter(id => compared.has(itemNumber(id))), order = kept.length ? kept : pool.slice(0, 1).map(copy => copy.details.id);
         const ordered = { picks: order.map(listingId => ({ listingId, reasonCode: "quality-for-price", comparisonListingId: null, findingIndex: 0 })) };
         const picks = recommendations(ordered, pool, item.criteria).picks.map(pick => itemNumber(pick.listingId)), first = picks[0]!;
         firsts.add(first);
