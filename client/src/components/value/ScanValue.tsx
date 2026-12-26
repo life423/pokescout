@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { fetchPrintingOptions, type PrintingOption, type PhotoGradeResult } from "../../api";
 import { CardValuePanel, FINISH_NAMES, type ValueSuggestion } from "./CardValue";
 import type { ValueTarget } from "../../../../shared/market-value.ts";
+import { PHOTO_GRADES_SHOWN } from "../../../../shared/photo-grades.ts";
 import { usePhone } from "../../phone.ts";
 import styles from "./ScanValue.module.css";
 import { EmptyPhoto } from "../common/EmptyPhoto.tsx";
@@ -18,8 +19,8 @@ export function ScanValue({ result }: { result: PhotoGradeResult }) {
     if (!result.card?.name) return null;
     const suggestions: ValueSuggestion[] = [
         ...result.condition ? [{ label: `Raw · ${result.condition}`, target: { kind: "raw" as const, condition: result.condition } }] : [],
-        ...result.psa ? [{ label: `If PSA ${result.psa}`, target: { kind: "graded" as const, grader: "PSA" as const, grade: String(result.psa), qualifier: null } }] : [],
-        ...result.cgc ? [{ label: `If CGC ${result.cgc}`, target: { kind: "graded" as const, grader: "CGC" as const, grade: String(result.cgc), qualifier: null } }] : [],
+        ...PHOTO_GRADES_SHOWN && result.psa ? [{ label: `If PSA ${result.psa}`, target: { kind: "graded" as const, grader: "PSA" as const, grade: String(result.psa), qualifier: null } }] : [],
+        ...PHOTO_GRADES_SHOWN && result.cgc ? [{ label: `If CGC ${result.cgc}`, target: { kind: "graded" as const, grader: "CGC" as const, grade: String(result.cgc), qualifier: null } }] : [],
     ];
     return <CardValueLookup card={{ ...result.card, name: result.card.name }} suggestions={suggestions} />;
 }

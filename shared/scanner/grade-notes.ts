@@ -2,6 +2,8 @@
 // The client collects them (MAX_NOTES_LENGTH, in the capture bundle); the grader weighs them and
 // returns one plain answer per note, shown under "Your notes, answered".
 
+import { PHOTO_GRADES_SHOWN } from "../photo-grades.ts";
+
 export { MAX_NOTES_LENGTH } from "./capture-bundle.ts";
 
 /** Quick-add chips under the notes box. Tapping one adds its text as a new line; tapping it again takes it out. */
@@ -9,7 +11,7 @@ export const NOTE_CHIPS = [
     { label: "More wear than it shows", text: "There's more wear in person than the photos show." },
     { label: "Possible crease or dent", text: "I think there may be a crease or dent." },
     { label: "Damage or dirt?", text: "Is the mark I photographed damage or dirt?" },
-    { label: "Is it worth grading?", text: "Is this card worth sending to PSA or CGC?" },
+    { label: "Is it worth grading?", text: PHOTO_GRADES_SHOWN ? "Is this card worth sending to PSA or CGC?" : "Is this card worth having graded?" },
 ] as const;
 
 /** Adds a chip's text to the notes on its own line, unless it is already there. */

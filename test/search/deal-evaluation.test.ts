@@ -1,3 +1,4 @@
+import { PHOTO_GRADES_SHOWN } from "../../shared/photo-grades.ts";
 import { clearStampArea } from "./printing-fixture.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -849,7 +850,7 @@ test("raw picks separate short buyer copy from detailed comparison evidence", as
         assert.ok(row.headline!.length <= 70 && row.points!.length <= 3 && row.points!.every(point => point.length <= 48));
         assert.doesNotMatch([row.headline, ...row.points!, row.difference].join(" "), /\b(?:AI|confidence|glare|reflections?|may|might|possibly|cheapest|another|checks)\b|999/i);
     }
-    assert.match(result.recommendations[0]!.reason, /^Our photo grade is higher \(PSA 5 versus PSA 4\) for \$13\.65 less than another reviewed copy .*\$420\.63 delivered/);
+    assert.match(result.recommendations[0]!.reason, PHOTO_GRADES_SHOWN ? /^Our photo grade is higher \(PSA 5 versus PSA 4\) for \$13\.65 less than another reviewed copy .*\$420\.63 delivered/ : /^Cleaner in its photos for \$13\.65 less than another reviewed copy \(moderately played, \$420\.63 delivered/);
     assert.doesNotMatch(result.recommendations[0]!.reason, /worth|profit|resale|guarantee/i);
 });
 
@@ -899,8 +900,8 @@ test("opposite supported PSA and CGC ordering leaves the final choice to AI and 
         const result = await f.evaluate(request());
         assert.equal(decisions, 1); assert.equal(result.recommendations[0]!.listingId, id(winner));
         assert.match(result.recommendations[0]!.reason, winner === 1
-            ? /^Our photo grade is higher \(CGC 9 versus CGC 8\.5\), but lower for PSA \(8 versus 9\) for \$80\.00 more/
-            : /^Our photo grade is higher \(PSA 9 versus PSA 8\), but lower for CGC \(8\.5 versus 9\) for \$80\.00 less/);
+            ? PHOTO_GRADES_SHOWN ? /^Our photo grade is higher \(CGC 9 versus CGC 8\.5\), but lower for PSA \(8 versus 9\) for \$80\.00 more/ : /^Cleaner in its photos for \$80\.00 more/
+            : PHOTO_GRADES_SHOWN ? /^Our photo grade is higher \(PSA 9 versus PSA 8\), but lower for CGC \(8\.5 versus 9\) for \$80\.00 less/ : /^Cleaner in its photos for \$80\.00 less/);
     }
 });
 
@@ -914,7 +915,7 @@ test("a supported CGC improvement can be a distinct upgrade despite a lower PSA 
     const result = await f.evaluate(request());
     assert.deepEqual(result.recommendations.map(candidate => candidate.listingId), [id(1), id(2)]);
     assert.equal(result.omittedAlternativeCount, 0);
-    assert.match(result.recommendations[1]!.reason, /^Our photo grade is higher \(CGC 8\.5 versus CGC 8\), but lower for PSA \(8 versus 9\)/);
+    assert.match(result.recommendations[1]!.reason, PHOTO_GRADES_SHOWN ? /^Our photo grade is higher \(CGC 8\.5 versus CGC 8\), but lower for PSA \(8 versus 9\)/ : /^Cleaner in its photos for/);
     f.reviews.get(id(2))!.conditionAssessment!.condition = "lightly-played";
     const worseCondition = await f.evaluate(request());
     assert.deepEqual(worseCondition.recommendations.map(candidate => candidate.listingId), [id(1), id(2)]);
@@ -937,7 +938,7 @@ test("legacy single-grade reasons retain the generic estimate label", async () =
     const f = fixture();
     for (const saved of f.reviews.values()) delete saved.conditionAssessment!.cgcGrade;
     const result = await f.evaluate(request());
-    assert.match(result.recommendations[0]!.reason, /^Our photo grade is higher \(8\/10 versus 6\/10\)/);
+    assert.match(result.recommendations[0]!.reason, PHOTO_GRADES_SHOWN ? /^Our photo grade is higher \(8\/10 versus 6\/10\)/ : /^A better condition \(near mint versus lightly played\)/);
     assert.doesNotMatch(result.recommendations[0]!.reason, /PSA|CGC/);
 });
 

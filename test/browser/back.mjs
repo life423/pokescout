@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { chromium } from "playwright-core";
 import { fixtureServer } from "./fixture-server.mjs";
+import { PHOTO_GRADES_SHOWN } from "../../shared/photo-grades.ts";
+const WHY = PHOTO_GRADES_SHOWN ? "Why this grade" : "Why this condition";
 
 const saved = { id: "one", title: null, card: { name: "Poliwag", number: "59/102", set: "Base Set" }, status: "graded", psa: 5, cgc: 5.5, condition: "MP",
     gradedAt: "2026-12-23T18:00:00Z", thumbnailUrl: null };
@@ -125,7 +127,7 @@ test("Back closes what's open, then goes back a page, and photos taken for a gra
     assert.equal(await back(), true);
     await page.getByRole("button", { name: "Select", exact: true }).waitFor();
     await page.getByRole("button", { name: /Poliwag/ }).first().click();
-    await page.getByText("Why this grade", { exact: true }).waitFor();
+    await page.getByText(WHY, { exact: true }).waitFor();
     assert.equal(await back(), true);
     await page.getByRole("button", { name: /Poliwag/ }).first().waitFor();
     assert.equal(await back(), true);
@@ -133,7 +135,7 @@ test("Back closes what's open, then goes back a page, and photos taken for a gra
     // Browser Back steps through My grades and a saved grade the same way.
     await page.getByRole("button", { name: "My grades" }).click();
     await page.getByRole("button", { name: /Poliwag/ }).first().click();
-    await page.getByText("Why this grade", { exact: true }).waitFor();
+    await page.getByText(WHY, { exact: true }).waitFor();
     await page.goBack();
     await page.getByRole("button", { name: /Poliwag/ }).first().waitFor();
     // The archive is a step of its own between them.
@@ -141,7 +143,7 @@ test("Back closes what's open, then goes back a page, and photos taken for a gra
     await put("Archive");
     await page.getByRole("button", { name: "Archived, 1" }).click();
     await page.getByRole("button", { name: /^Poliwag/ }).click();
-    await page.getByText("Why this grade", { exact: true }).waitFor();
+    await page.getByText(WHY, { exact: true }).waitFor();
     await page.goBack();
     await page.getByRole("heading", { name: "Archived" }).waitFor();
     await page.getByRole("button", { name: /^Poliwag/ }).waitFor();
@@ -160,7 +162,7 @@ test("Back closes what's open, then goes back a page, and photos taken for a gra
     await tab("Grade").click(); await on("Grade");
     await page.getByRole("button", { name: "My grades" }).click();
     await page.getByRole("button", { name: /Poliwag/ }).first().click();
-    await page.getByText("Why this grade", { exact: true }).waitFor();
+    await page.getByText(WHY, { exact: true }).waitFor();
     await start(); await on("Grade");
     await page.getByRole("button", { name: /Poliwag/ }).first().waitFor();
     await page.waitForFunction(() => history.state.gradeView === "history");
@@ -253,7 +255,7 @@ test("Back from a saved grade returns to the same place in My grades, and its fo
     const before = await page.evaluate(() => scrollY);
     assert.ok(before > 200, `scrolled to ${before}`);
     await rows.last().click();
-    await page.getByText("Why this grade", { exact: true }).waitFor();
+    await page.getByText(WHY, { exact: true }).waitFor();
     assert.equal(await page.evaluate(() => scrollY), 0, "the grade opens at its top");
     // The list is there at once, however long the newest one takes.
     let arrive; slow = new Promise(resolve => { arrive = resolve; });
@@ -268,7 +270,7 @@ test("Back from a saved grade returns to the same place in My grades, and its fo
     await rows.first().click();
     await page.evaluate(() => { document.documentElement.style.fontSize = "32px"; });
     await page.setViewportSize({ width: 360, height: 780 });
-    await page.getByText("Know the real grade?").click();
+    await page.getByText(PHOTO_GRADES_SHOWN ? "Know the real grade?" : "Know its real condition?").click();
     await page.getByRole("button", { name: "Save correction" }).waitFor();
     assert.deepEqual(await page.evaluate(() => [document.documentElement.scrollWidth, [...document.querySelectorAll("details *")].filter(element => element.getBoundingClientRect().right > innerWidth).length]), [360, 0]);
 });

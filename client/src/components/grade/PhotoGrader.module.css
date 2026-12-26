@@ -34,7 +34,7 @@
 
 /* Result */
 .result { display: grid; gap: var(--space-5); animation: settle var(--dur-slow) var(--ease-out) both; }
-.hero { display: grid; grid-template-columns: minmax(6.5rem, 34%) 1fr; gap: var(--space-4); align-items: center;
+.hero { display: grid; grid-template-columns: minmax(min(6.5rem, 34%), 34%) minmax(0, 1fr); gap: var(--space-4); align-items: center;
     padding: var(--space-4); border-radius: var(--radius-card); background: color-mix(in oklab, var(--section-grade) 12%, var(--surface));
     box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--section-grade) 35%, transparent); }
 .savedPhotos { display: grid; gap: var(--space-2); width: 100%; min-height: var(--tap); padding: 0; border: 0; background: none; color: var(--link); font: inherit; font-size: var(--text-sm); font-weight: 650; text-align: center; cursor: zoom-in; }
@@ -67,6 +67,8 @@
 .gradeValue { font-size: var(--text-xl); font-weight: 800; line-height: 1; color: var(--grade-text); font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
 .grade[data-main] .company { color: var(--section-grade); }
 .grade[data-main] .gradeValue { font-size: var(--text-hero); color: var(--text); }
+.verdict { container-type: inline-size; }
+.verdict strong { display: block; font-size: min(17cqi, 3rem); font-weight: 800; line-height: 1.05; letter-spacing: -.02em; color: var(--text); }
 .condition { display: inline-flex; justify-self: start; gap: var(--space-2); align-items: baseline; padding: var(--space-1) var(--space-3); border-radius: var(--radius-pill); background: var(--surface); font-size: var(--text-sm); color: var(--text-soft); }
 .condition strong { color: var(--text); }
 

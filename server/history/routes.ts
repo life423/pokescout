@@ -1,6 +1,6 @@
 import { Router, type NextFunction, type Request, type Response } from "express";
 import type { CardSearchRequest } from "../../shared/card-search.ts";
-import { cardLine, displayName, type SavedGrade } from "../../shared/collection/saved-grade.ts";
+import { cardLine, displayName, gradeCondition, type SavedGrade } from "../../shared/collection/saved-grade.ts";
 import { HISTORY_KINDS, type CopyNow, type HistoryEntry, type HistoryCards, type HistoryPage, type HistoryPicture, type PastCopy, type Recheck } from "../../shared/history.ts";
 import { fitsSaved, readSaved, savedEntry } from "../../shared/saved-words.ts";
 import { savedGrades } from "../grading/saved-grades.ts";
@@ -21,7 +21,7 @@ import { PAGE, pastSearches, type PastSearches } from "./store.ts";
 const ALL = 20_000;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const gradeEntry = (grade: SavedGrade): HistoryEntry => ({ id: grade.id, kind: "grade", at: grade.gradedAt, name: displayName(grade), detail: cardLine(grade),
-    imageUrl: grade.thumbnailUrl, result: { kind: "grade", psa: grade.psa, cgc: grade.cgc } });
+    imageUrl: grade.thumbnailUrl, result: { kind: "grade", psa: grade.psa, cgc: grade.cgc, condition: gradeCondition(grade) } });
 
 /** A Find search that named its card up front is saved without a picture, so the picture is looked up when it's shown. */
 const pictured = <T extends HistoryEntry>(entry: T): T => entry.kind === "find" ? { ...entry, imageUrl: `/api/history/${entry.id}/picture` } : entry;

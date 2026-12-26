@@ -39,7 +39,8 @@ export interface HistoryEntry {
         /** Pokescout's own price leads the page; it needs one condition or grade. */
         | { kind: "value"; pokescoutCents: number | null; tcgplayerCents: number | null; estimateCents: number | null }
         | { kind: "flip"; flips: number; bestProfitCents: number | null }
-        | { kind: "grade"; psa: number | null; cgc: number | null };
+        /** `condition` as the page names it. */
+        | { kind: "grade"; psa: number | null; cgc: number | null; condition?: string | null };
 }
 
 /** One of the best copies a finished Find search showed. */

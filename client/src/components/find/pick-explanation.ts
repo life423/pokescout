@@ -1,6 +1,7 @@
 import type { SearchListing } from "../../../../shared/card-search.ts";
 import type { DealRecommendation } from "../../../../shared/deals.ts";
 import type { ListingReview } from "../../../../shared/listing-review.ts";
+import { PHOTO_GRADES_SHOWN } from "../../../../shared/photo-grades.ts";
 
 export interface PickExplanation {
     /** "Best value of 412 copies checked": the card's headline. */
@@ -33,6 +34,7 @@ function verdictGrade(review: ListingReview | undefined): string | null {
     if (typeof grade !== "number") return null;
     const label = Object.hasOwn(review.conditionAssessment ?? {}, "cgcGrade") ? `our photo grade PSA ${grade}` : `our photo grade ${grade}/10`;
     const condition = conditionName(review.conditionAssessment?.condition)?.toLowerCase();
+    if (!PHOTO_GRADES_SHOWN) return condition ?? "checked in its photos";
     return condition ? `${label}, ${condition}` : label;
 }
 

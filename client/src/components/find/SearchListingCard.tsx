@@ -10,6 +10,7 @@ import styles from "./SearchListingCard.module.css";
 import { useBack } from "../../back.ts";
 import { agreesWithSeller } from "../../../../shared/condition-wording.ts";
 import { differsFromName, sellerFeedbackNote } from "./search-workflow.ts";
+import { conditionNote, PHOTO_GRADES_SHOWN } from "../../../../shared/photo-grades.ts";
 import { excludedReview } from "../../../../shared/search-pipeline.ts";
 import { normalizeCardNumber } from "../../../../shared/card-number.ts";
 import { canonicalBaseSet2 } from "../../../../shared/sets.ts";
@@ -168,7 +169,7 @@ function Photo({ url, alt, className }: { url: string | null; alt: string; class
         : <span>Photo unavailable</span>}</div>;
 }
 
-const STARTERS = ["How are the back corners?", "What holds the grade back?"], EDITION_STARTER = "Is this the 1st Edition?";
+const STARTERS = ["How are the back corners?", PHOTO_GRADES_SHOWN ? "What holds the grade back?" : "Where is the wear?"], EDITION_STARTER = "Is this the 1st Edition?";
 const SLAB_STARTERS = ["What does the label say?", "Which printing is this?", "Any concerns about the holder?"];
 function CardQuestions({ onAsk, graded, editions, disabled, disabledReason, resetKey, renderPhotos, field }: { graded: boolean; /** The card's set was printed in more than one edition. */ editions: boolean; onAsk: AskCardQuestion; disabled: boolean;
     disabledReason?: string; resetKey: string; renderPhotos: (indices: number[], context: string) => ReactNode; field: RefObject<HTMLTextAreaElement | null> }) {
@@ -302,7 +303,8 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
     // Editions only exist for the WOTC sets that were printed in more than one; elsewhere "Unlimited" says nothing.
     const slabPrinting = slab && [...(slab.edition !== "unlimited" || !slabCard?.[2] || isTwoEditionSet(slabCard[2]) ? [valueLabel("edition", slab.edition)] : []), valueLabel("finish", slab.finish)].join(" · ");
     // A pick's reason compares it with the other copies, so it waits for the finished search.
-    const pickReason = provisional ? undefined : whyThisPick;
+    const pickReason = provisional || !whyThisPick ? undefined : slab ? whyThisPick : conditionNote(whyThisPick, assessment?.condition);
+    const told = assessment ? conditionNote(assessment.summary ?? "", assessment.condition) : "";
     const eligible = report ? report.eligibleForComparison === true && !conflict : false;
     const resolved = report?.resolvedQuestions ?? [];
     const answered = new Set(resolved.map(item => item.question));
@@ -456,7 +458,7 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
         ...(slab && certificate && certificateLink ? [[`${slab.grader} certificate`, link(certificateLink, certificate.number)] as [string, ReactNode]] : []),
     ] : [];
     const sellerWarning = slab ? null : sellerCaution(listing, report, assessment);
-    const grades = hasCompanyGrades && !slab ? [
+    const grades = PHOTO_GRADES_SHOWN && hasCompanyGrades && !slab ? [
         assessment?.grade != null && `PSA ${assessment.grade}`,
         assessment?.cgcGrade != null && `CGC ${assessment.cgcGrade}`,
     ].filter((grade): grade is string => typeof grade === "string") : [];
@@ -514,14 +516,14 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
         </p>}
         {conditionPending && !excluded && <p className={review?.queued || review?.loading ? styles.conditionPending : styles.caption}>{review?.state?.error ? "Condition review could not finish. Saved evidence is retained." : review?.loading && review.loadingMode !== "initial" ? "Assessing condition…" : review?.queued ? "Condition analysis is pending." : "Condition has not been assessed yet."}</p>}
         {assessment && !explained && <ul className={styles.gradeChips} aria-label="AI assessment from seller photos">
-            <li>Our photo grade{hasCompanyGrades && " PSA"} {assessment.grade ?? "—"}</li>
-            {hasCompanyGrades && <li>CGC {assessment.cgcGrade ?? "—"}</li>}
+            {PHOTO_GRADES_SHOWN && <li>Our photo grade{hasCompanyGrades && " PSA"} {assessment.grade ?? "—"}</li>}
+            {PHOTO_GRADES_SHOWN && hasCompanyGrades && <li>CGC {assessment.cgcGrade ?? "—"}</li>}
             <li aria-label={`AI condition: ${conditionLabel}`}>{assessment.condition ? conditionLabel : "Condition not assessed"}</li>
         </ul>}
         {assessment && !explained && !(expanded && assessment.condition) && <p className={styles.caption}>{processingFailed || report?.conditionStatus === "failed"
-            ? `Assessment unavailable — processing failed. ${assessment.summary}`
-            : assessment.condition === null ? `Assessment unavailable. ${assessment.summary}`
-            : assessment.summary?.split(/(?<=[.!?])\s+/)[0]}</p>}
+            ? `Assessment unavailable — processing failed. ${told}`
+            : assessment.condition === null ? `Assessment unavailable. ${told}`
+            : told.split(/(?<=[.!?])\s+/)[0]}</p>}
         {showBest && pickReason && !explained && !expanded && <p className={styles.pickReason}><strong>Why this pick</strong>{pickReason}</p>}
         {!expanded && sellerLine}
         {slab && <div className={styles.sellerChecks}>
@@ -607,7 +609,7 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
                 <div className={styles.detailInfo}>
                     {facts.length > 0 && <dl className={styles.facts}>{facts.map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>}
                     {showBest && pickReason && !explained && <section className={styles.verdict}><h4>Why this pick</h4><p>{pickReason}</p></section>}
-                    {assessment && <ConditionReport summary={conditionSummary(assessment)} areas={scorecard} shown={photoView} onShow={({ area, photoIndices }) => { const first = photosFor(photoIndices).found[0]; if (first) openEvidencePhoto(first.url, area); }}
+                    {assessment && <ConditionReport condition={assessment.condition} summary={conditionSummary(assessment)} areas={scorecard} shown={photoView} onShow={({ area, photoIndices }) => { const first = photosFor(photoIndices).found[0]; if (first) openEvidencePhoto(first.url, area); }}
                         photos={({ area, photoIndices }) => evidencePhotos(photoIndices, `${area} finding`, area)} />}
                     {onAsk && <CardQuestions graded={report?.conditionStatus === "not-required"} editions={isTwoEditionSet(identifiedSet ?? "")} onAsk={onAsk} disabled={!canAsk} disabledReason={review?.loading ? "This copy's photos are being checked." : chatDisabledReason}
                         resetKey={`${listing.id}:${listing.sourceFingerprint ?? report?.sourceFingerprint ?? ""}:${report?.checkedAt ?? ""}:${report?.mode ?? ""}`} renderPhotos={evidencePhotos} field={questionField} />}

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { chromium } from "playwright-core";
 import { fixtureServer } from "./fixture-server.mjs";
+import { PHOTO_GRADES_SHOWN } from "../../shared/photo-grades.ts";
 
 const grade = (id, name, set) => ({ id, gradedAt: "2026-12-20T12:00:00Z", title: null, card: { name, number: "4/102", set }, psa: 8, cgc: 8, condition: "NM", thumbnailUrl: null, notes: null, answers: [] });
 
@@ -113,7 +114,7 @@ test("every card box finishes words, opens a set's cards and searches only when 
         await page.close();
     }
     for (const width of [360, 1440]) {
-        const { page, list, panel } = await start("MyGrades", "/client/src/components/collection/MyGrades.tsx", width, { grades: [grade("a", "Charizard", "Base Set"), grade("b", "Charizard", "Base Set 2"), { ...grade("c", "Chansey", "Base Set"), psa: 6 }] });
+        const { page, list, panel } = await start("MyGrades", "/client/src/components/collection/MyGrades.tsx", width, { grades: [grade("a", "Charizard", "Base Set"), grade("b", "Charizard", "Base Set 2"), { ...grade("c", "Chansey", "Base Set"), psa: 6, condition: "LP" }] });
         if (width === 360) {
             const lines = page.getByRole("listitem").first().getByRole("button", { name: /Charizard/ }).first().locator("span:visible");
             for (const line of (await lines.all()).slice(1)) assert.ok(await line.evaluate(el => el.scrollWidth <= el.clientWidth), `cut off: ${await line.innerText()}`);
@@ -145,12 +146,14 @@ test("every card box finishes words, opens a set's cards and searches only when 
         assert.equal(await page.getByRole("button", { name: "any set" }).count(), 0, "one set left is no choice");
         await field.fill("");
         await field.press("Enter");
-        await page.getByRole("button", { name: "any grade" }).click();
-        await panel.getByRole("group", { name: "PSA" }).getByRole("button", { name: "PSA 8", exact: true }).waitFor();
+        await page.getByRole("button", { name: PHOTO_GRADES_SHOWN ? "any grade" : "any condition" }).click();
+        if (PHOTO_GRADES_SHOWN) await panel.getByRole("group", { name: "PSA" }).getByRole("button", { name: "PSA 8", exact: true }).waitFor();
+        else assert.equal(await page.getByText(/PSA|CGC/).count(), 0, "an ungraded card shows its condition only");
         assert.equal(await panel.getByRole("button", { name: /PSA 10/ }).count(), 0);
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
-        await panel.getByRole("button", { name: "PSA 8", exact: true }).click();
-        assert.equal(await field.inputValue(), "PSA 8");
+        const state = PHOTO_GRADES_SHOWN ? "PSA 8" : "Near mint";
+        await panel.getByRole("button", { name: state, exact: true }).click();
+        assert.equal(await field.inputValue(), state);
         await page.getByText("3 saved grades, 2 shown").waitFor();
         await page.getByRole("button", { name: "Clear", exact: true }).click();
         assert.equal(await field.inputValue(), "");

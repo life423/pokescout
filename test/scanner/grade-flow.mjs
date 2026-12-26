@@ -6,6 +6,8 @@ import { fixtureServer } from "../browser/fixture-server.mjs";
 import { areaNotes } from "../../shared/photo-grade.ts";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
+import { PHOTO_GRADES_SHOWN } from "../../shared/photo-grades.ts";
+const WHY = PHOTO_GRADES_SHOWN ? "Why this grade" : "Why this condition";
 
 const allowance = { gradesLeft: 2, unlimited: false, gradesPerSearch: 5, canOpenPack: true };
 const retake = { id: "test", status: "retake", retake: { photo: 2, role: "back", problems: ["glare"], advice: "Photograph the back again." } };
@@ -121,7 +123,7 @@ test("a generic bulk view stays generic through re-upload and a targeted mobile 
     await picker.setInputFiles(next);
     await button(review, "Retake the close-up 1 photo").waitFor();
     await button(review, "Grade my card").tap();
-    await page.getByText("Why this grade").waitFor();
+    await page.getByText(WHY).waitFor();
     assert.equal(posts.length, 2);
     for (const p of posts) {
         assert.equal(p.capture[2].kind, "close-up");
@@ -265,7 +267,7 @@ test("cancel keeps the draft and a late result cannot displace it", async t => {
     await page.getByText("2 of 7 taken").waitFor();
     late.resolve(retake);
     await button(page, "Grade my card").first().tap();
-    await page.getByText("Why this grade").waitFor();
+    await page.getByText(WHY).waitFor();
     assert.equal(posts.length, 2);
     assert.deepEqual(posts[0], posts[1]);
     assert.deepEqual(errors, []);
@@ -360,8 +362,8 @@ test("Grade waits for a changed face, reviews once, submits once and returns a r
     assert.ok(await page.getByRole("alert").evaluate(el => el === document.activeElement));
     await page.getByText("3 of 7 taken").waitFor();
     await button(page, "Grade my card").first().tap();
-    await page.getByText("Why this grade").waitFor();
-    assert.ok(await page.getByText("7.5", { exact: true }).isVisible());
+    await page.getByText(WHY).waitFor();
+    assert.ok(await page.getByText(PHOTO_GRADES_SHOWN ? "7.5" : "Near Mint", { exact: true }).isVisible());
     assert.equal(posts.length, 3);
     assert.deepEqual(posts[2], posts[1], "a transport failure may retry the same photos");
     await checkLayout(page, "grade-result", [[360,740],[820,1180],[1440,900],[390,844]]);

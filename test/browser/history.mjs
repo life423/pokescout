@@ -5,6 +5,8 @@ import { chromium } from "playwright-core";
 import { fitsSaved, readSaved, savedEntry } from "../../shared/saved-words.ts";
 import { current, lines } from "../../server/history/lines.ts";
 import { fixtureServer } from "./fixture-server.mjs";
+import { PHOTO_GRADES_SHOWN } from "../../shared/photo-grades.ts";
+const WHY = PHOTO_GRADES_SHOWN ? "Why this grade" : "Why this condition";
 
 // Set POKESCOUT_SHOTS to a folder to keep a picture of each state, and POKESCOUT_ART to one with card pictures for them.
 const { POKESCOUT_SHOTS: shots, POKESCOUT_ART: art } = process.env;
@@ -17,7 +19,7 @@ const entries = [
     entry(1, "find", "2026-12-24T19:12:00-06:00", "Charizard", "Base Set · 4/102 · Unlimited · Holo · Near mint", { kind: "find", bestCents: 41_250, copies: 3 }, "base-base1-4"),
     entry(2, "value", "2026-12-24T18:40:00-06:00", "Gengar", "Fossil · 5/62 · Near Mint", { kind: "value", pokescoutCents: 18_600, tcgplayerCents: 19_099, estimateCents: 18_250 }, "base-base3-5"),
     entry(3, "flip", "2026-12-24T17:55:00-06:00", "151", "", { kind: "flip", flips: 1, bestProfitCents: 7_225 }, "sv-sv03.5-199"),
-    entry(9, "grade", "2026-12-23T21:20:00-06:00", "Umbreon VMAX", "Evolving Skies · 215/203", { kind: "grade", psa: 9, cgc: 9.5 }, "swsh-swsh7-215"),
+    entry(9, "grade", "2026-12-23T21:20:00-06:00", "Umbreon VMAX", "Evolving Skies · 215/203", { kind: "grade", psa: 9, cgc: 9.5, condition: "Near Mint" }, "swsh-swsh7-215"),
     entry(4, "find", "2026-12-23T20:03:00-06:00", "Charizard ex", "151 · 199/165 · PSA 10", { kind: "find", bestCents: 31_800, copies: 4 }, "sv-sv03.5-199"),
     entry(5, "find", "2026-12-23T14:31:00-06:00", "Haunter", "Fossil · 6/62 · PSA 9", { kind: "auctions", auctions: 3, windowHours: 12 }),
     entry(6, "flip", "2026-12-20T13:15:00-06:00", "McDonald's Collection 2026", "", { kind: "flip", flips: 0, bestProfitCents: null }),
@@ -145,7 +147,7 @@ test("On a phone, every old search and grade opens as it was saved, and none of 
     const before = new Set(state.calls);
     await shot("list");
 
-    for (const [name, says] of [["Charizard", "3 deals"], ["Gengar", "Every condition · checked today"], ["151", "The flip that meets your goals"], ["Umbreon VMAX", "Why this grade"],
+    for (const [name, says] of [["Charizard", "3 deals"], ["Gengar", "Every condition · checked today"], ["151", "The flip that meets your goals"], ["Umbreon VMAX", WHY],
         ["Charizard ex", "Those 4 deals are out of date. A new search looks for PSA 10 copies again."], ["Haunter", "Bids change by the minute, so the auctions aren't kept."], ["McDonald's Collection 2026", "What these cards resold for then"]]) {
         await row(name).click();
         await heading(name).waitFor();
@@ -252,7 +254,7 @@ test("Search, filters, older entries and deleting one", async t => {
     assert.deepEqual(state.bodies["/api/history"], { ids: [uuid(5)], put: null });
     // A grade can be put away here too.
     await row("Umbreon VMAX").click();
-    await page.getByText("Why this grade").waitFor();
+    await page.getByText(WHY).waitFor();
     await page.getByRole("button", { name: "Archive Umbreon VMAX" }).filter({ visible: true }).waitFor();
 
     state.fail = true;
@@ -287,7 +289,7 @@ for (const width of [360, 1440]) test(`The search box finishes and lights up wha
     await field.press("Enter");
     await page.getByRole("button", { name: "any condition" }).click();
     await panel.getByRole("button", { name: "Near mint", exact: true }).click();
-    await shown(2);
+    await shown(PHOTO_GRADES_SHOWN ? 2 : 3); // A graded card is found by its condition while its numbers are hidden.
     // A filter leaves only what it holds to choose from.
     await page.getByRole("group", { name: "Show" }).getByRole("button", { name: "Value", exact: true }).click();
     await shown(1);

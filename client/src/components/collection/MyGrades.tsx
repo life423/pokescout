@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { entryState, pushEntry, useBack } from "../../back.ts";
-import { cardLine, displayName, filterGrades, GRADE_SORTS, MAX_TITLE_LENGTH, renameTitle, savedGrade, SORT_LABELS, type GradeSort, type SavedGrade } from "../../../../shared/collection/saved-grade.ts";
-import { CONDITION_NAMES } from "../../../../shared/photo-grade.ts";
+import { cardLine, displayName, gradeCondition, filterGrades, GRADE_SORTS, MAX_TITLE_LENGTH, renameTitle, savedGrade, SORT_LABELS, type GradeSort, type SavedGrade } from "../../../../shared/collection/saved-grade.ts";
+import { PHOTO_GRADES_SHOWN } from "../../../../shared/photo-grades.ts";
 import { SwipeRow } from "../put-away/SwipeRow.tsx";
 import { ArchivedTag, ArchiveTitle, usePutAway, type PutAwayActions } from "../put-away/usePutAway.tsx";
 import { SavedSearch } from "../common/SavedSearch.tsx";
@@ -76,9 +76,9 @@ export function MyGrades({ grades, loading = false, error = null, onOpen, onRena
             </div>
             <button type="button" className={styles.pill} onClick={onGradeNew}>Grade a card</button>
         </div>
-        <section ref={list} className={styles.card} aria-busy={loading || undefined}>
+        <section ref={list} className={styles.card} data-plain={!PHOTO_GRADES_SHOWN || undefined} aria-busy={loading || undefined}>
             {(archive ? mine : kept).length > 0 && <div className={styles.tools}>
-                <div className={styles.finder}><SavedSearch text={query} onText={setQuery} cards={cards} label="Search my grades" placeholder="Card, set or grade" state="Grade" noun={count => `${count} grade${count === 1 ? "" : "s"}`} /></div>
+                <div className={styles.finder}><SavedSearch text={query} onText={setQuery} cards={cards} label="Search my grades" placeholder={PHOTO_GRADES_SHOWN ? "Card, set or grade" : "Card, set or condition"} state={PHOTO_GRADES_SHOWN ? "Grade" : "Condition"} noun={count => `${count} grade${count === 1 ? "" : "s"}`} /></div>
                 <label className={styles.visuallyHidden} htmlFor={`${ids}-s`}>Sort</label>
                 <select id={`${ids}-s`} className={styles.sort} value={sort} onChange={event => setSort(event.target.value as GradeSort)}>
                     {GRADE_SORTS.map(value => <option key={value} value={value}>{SORT_LABELS[value]}</option>)}
@@ -102,7 +102,7 @@ export function MyGrades({ grades, loading = false, error = null, onOpen, onRena
                 </div>
                 : !shown.length ? <p className={styles.none}>{query.trim() ? `No grades match "${query}".` : "Every grade is in the archive."}</p>
                 : <>
-                    <div className={styles.thead} aria-hidden="true"><span /><span>Card</span><span>PSA</span><span>CGC</span><span>Condition</span><span>Graded</span><span /></div>
+                    <div className={styles.thead} aria-hidden="true"><span /><span>Card</span>{PHOTO_GRADES_SHOWN && <><span>PSA</span><span>CGC</span></>}<span>Condition</span><span>Graded</span><span /></div>
                     <ul className={styles.rows}>
                         {shown.map(grade => <Row key={grade.id} grade={grade} away={away} tagged={!archive && away.stateOf(grade) === "archived"} selecting={selecting} checked={selected.has(grade.id)} menuOpen={menu === grade.id} renaming={renaming === grade.id} busy={busy}
                             onToggle={() => toggle(grade.id)} onOpen={() => onOpen(grade)} onMenu={open => setMenu(open ? grade.id : null)}
@@ -125,21 +125,22 @@ function Row({ grade, away, tagged, selecting, checked, menuOpen, renaming, busy
     onRename: (title: string | null) => void; onGradeAgain: () => void;
 }) {
     const name = displayName(grade), line = cardLine(grade);
-    const condition = grade.conditionName ?? (grade.condition ? CONDITION_NAMES[grade.condition] : "–");
+    const condition = gradeCondition(grade) ?? "–";
     const put = (to: "archived" | "deleted" | null) => { onMenu(false); away.act([item(grade)], to); }, archived = away.stateOf(grade) === "archived";
     return <SwipeRow item={item(grade)} away={away} disabled={selecting || renaming} className={styles.slot}><div className={styles.row} data-checked={checked || undefined}>
         {selecting ? <label className={styles.check}><input type="checkbox" checked={checked} onChange={onToggle} /><span className={styles.visuallyHidden}>Select {name}</span></label>
             : <GradePhoto className={styles.thumb} src={grade.thumbnailUrl} alt="" />}
-        {renaming ? <RenameField grade={grade} busy={busy} onSave={onRename} onCancel={onRenameEnd} />
+        <div className={styles.main}>{renaming ? <RenameField grade={grade} busy={busy} onSave={onRename} onCancel={onRenameEnd} />
             : <button type="button" className={styles.open} onClick={selecting ? onToggle : onOpen}>
                 <span className={styles.name}>{name}</span>
                 {tagged && <ArchivedTag />}
                 {line && <span className={styles.metaSmall}>{line}</span>}
-                <span className={styles.metaSmall}>{[grade.condition && condition, dateText(grade.gradedAt, true)].filter(Boolean).join(" · ")}</span>
+                <span className={styles.metaSmall}>{[PHOTO_GRADES_SHOWN && grade.condition && condition, dateText(grade.gradedAt, true)].filter(Boolean).join(" · ")}</span>
                 <span className={styles.metaWide}>{grade.title && grade.card?.name ? `${grade.card.name} · ${line}` : line}</span>
             </button>}
-        <span className={styles.psa} data-covered><span className={styles.gradeNum}>{formatGrade(grade.psa)}</span><span className={styles.company}>PSA</span></span>
-        <span className={styles.cgc}><span className={styles.gradeNum}>{formatGrade(grade.cgc)}</span></span>
+        {PHOTO_GRADES_SHOWN && <><span className={styles.psa} data-covered><span className={styles.gradeNum}>{formatGrade(grade.psa)}</span><span className={styles.company}>PSA</span></span>
+        <span className={styles.cgc}><span className={styles.gradeNum}>{formatGrade(grade.cgc)}</span></span></>}
+        {!PHOTO_GRADES_SHOWN && <span className={styles.state} data-covered>{condition}</span>}</div>
         <span className={styles.cell}>{condition}</span>
         <span className={styles.cell} data-covered>{dateText(grade.gradedAt, false)}</span>
         {!selecting && <Menu name={name} open={menuOpen} onOpenChange={onMenu} items={[

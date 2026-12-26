@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { fetchMintLooks, sendMintNote, takeFinalMintLook, type GradePhotos } from "../../../api";
 import { dropPhotos, mintSteps, backCorners, offersMintCheck, reopen, startMintCheck, type MintLook, type MintProgress } from "../../../../../shared/mint-check.ts";
 import { WHOLE_PHOTO, type CardBox, type PhotoGradeResult } from "../../../../../shared/photo-grade.ts";
+import { PHOTO_GRADES_SHOWN } from "../../../../../shared/photo-grades.ts";
 import { assessShot } from "../../../../../shared/scanner/quality.ts";
 import { lumaOf } from "../../scanner/frames.ts";
 import type { CardSide } from "./CardFace.tsx";
@@ -71,9 +72,10 @@ export function useMintCheck(first: PhotoGradeResult | null, photos: GradePhotos
     const { steps } = mintSteps(all, progress), left = steps.filter(look => progress.skipped.includes(look.id));
     // Wear found up close settles it: no other photo can lift that card to a 9.
     const settled = !!final?.mint?.findings.some(item => item.wear);
+    // Without the numbers a 9 already reads as mint, so nobody is asked for the lamp photos that tell it from a 10.
     const offer: OfferFor | null = !first || !photos || !first.boxes || !offersMintCheck({ ...first, psa: result?.psa ?? null }) ? null
         : !ended ? progress.at > 0 ? "resume" : "start"
-        : settled || !left.length || result?.psa === 10 ? null : left.every(look => look.lamp) && result?.psa === 9 ? "lamp" : left.every(look => look.lamp) ? null : "skipped";
+        : settled || !left.length || result?.psa === 10 ? null : PHOTO_GRADES_SHOWN && left.every(look => look.lamp) && result?.psa === 9 ? "lamp" : left.every(look => look.lamp) ? null : "skipped";
     return {
         progress, setProgress, open, looks, failed, cards, result, offer, first, load,
         /** Everything was answered and nothing new was added, so there was nothing more to look at. */

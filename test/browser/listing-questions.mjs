@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { chromium } from "playwright-core";
 import { fixtureServer } from "./fixture-server.mjs";
+import { PHOTO_GRADES_SHOWN } from "../../shared/photo-grades.ts";
 
 // Asking about one copy: the starters fit the card, the newest answer and the box stay in view, and a copy that can't be asked about says why.
 test("questions about a copy stay in view, keep the box ready and say when they can't be asked", async t => {
@@ -35,7 +36,7 @@ test("questions about a copy stay in view, keep the box ready and say when they 
         await page.getByRole("button", { name: "Ask about this copy" }).click();
         const field = page.getByLabel("Your question about this copy"), starters = page.getByLabel("Suggested questions").getByRole("button");
         await page.waitForFunction(() => document.activeElement?.tagName === "TEXTAREA");
-        assert.deepEqual(await starters.allInnerTexts(), ["How are the back corners?", "What holds the grade back?", "Is this the 1st Edition?"]);
+        assert.deepEqual(await starters.allInnerTexts(), ["How are the back corners?", PHOTO_GRADES_SHOWN ? "What holds the grade back?" : "Where is the wear?", "Is this the 1st Edition?"]);
         for (const [index, question] of ["Is it creased?", "How are the corners?", "Would it grade a 9?", "please fail"].entries()) {
             await field.fill(question);
             if (index % 2) await field.press("Enter"); else await page.getByRole("button", { name: "Ask", exact: true }).click();

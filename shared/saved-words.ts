@@ -1,5 +1,6 @@
 import { conditionNames, labelGrades, SLAB_TEXT, type RawConditionFilter } from "./card-search.ts";
 import type { HistoryEntry } from "./history.ts";
+import { PHOTO_GRADES_SHOWN } from "./photo-grades.ts";
 import type { SearchWord } from "./search-words.ts";
 import { isExpansionName, isSetName, setKey } from "./sets.ts";
 import type { Suggestion } from "./suggestions.ts";
@@ -44,7 +45,8 @@ export function savedEntry({ name, detail, imageUrl, result }: HistoryEntry): Sa
     const parts = detail.split(" · ").filter(Boolean), rest = parts.filter(part => !stateName(part)), states = parts.flatMap(part => stateName(part) ?? []);
     // A search of a whole set is named after it.
     const set = !rest.length ? isSetName(name) ? name : "" : isVersion(rest[0]!) || !isSetName(rest[0]!) && (rest[0]!.includes("/") || /^\d+$/.test(rest[0]!)) ? "" : rest[0]!;
-    if (result.kind === "grade") for (const [grader, grade] of [["PSA", result.psa], ["CGC", result.cgc]] as const) if (grade !== null) states.push(`${grader} ${grade}`);
+    if (result.kind === "grade" && !PHOTO_GRADES_SHOWN) states.push(...[stateName(result.condition ?? "")].filter(state => state !== null));
+    else if (result.kind === "grade") for (const [grader, grade] of [["PSA", result.psa], ["CGC", result.cgc]] as const) if (grade !== null) states.push(`${grader} ${grade}`);
     return { name, set, more: rest.slice(rest.length && set ? 1 : 0).join(" "), states, image: imageUrl };
 }
 

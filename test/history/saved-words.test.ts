@@ -1,3 +1,4 @@
+import { PHOTO_GRADES_SHOWN } from "../../shared/photo-grades.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { HistoryEntry } from "../../shared/history.ts";
@@ -59,6 +60,6 @@ test("a line of Recent cards gives its set, number and condition", () => {
     assert.deepEqual(read("Pikachu", "25 · Any but damaged"), ["", "25", ["Any but damaged"]]);
     assert.deepEqual(read("Mew", ""), ["", "", []]);
     assert.deepEqual(read("Aquapolis", "", { kind: "flip", flips: 0, bestProfitCents: null }), ["Aquapolis", "", []]);
-    assert.deepEqual(read("Umbreon", "Evolving Skies · 215/203", { kind: "grade", psa: 9, cgc: 9.5 }), ["Evolving Skies", "215/203", ["PSA 9", "CGC 9.5"]]);
+    assert.deepEqual(read("Umbreon", "Evolving Skies · 215/203", { kind: "grade", psa: 9, cgc: 9.5, condition: "Mint" }), ["Evolving Skies", "215/203", PHOTO_GRADES_SHOWN ? ["PSA 9", "CGC 9.5"] : ["Mint"]]);
     assert.equal(stateName("Beckett 9.5"), "BGS 9.5");
 });

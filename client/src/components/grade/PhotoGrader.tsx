@@ -3,6 +3,7 @@ import { entryState, pushEntry } from "../../back.ts";
 import { fetchPhotoGradeAllowance, gradeCardPhotos, savePhotoGradeCorrection, type GradePhotos, type PhotoGradeAllowance, type PhotoGradeResult } from "../../api";
 import { canScanCards, imageFiles } from "../../photo-capture.ts";
 import { CONDITION_CODES, conditionName, CONDITION_NAMES, limitingArea, type AreaSeverity, type ConditionCode, type PhotoProblem } from "../../../../shared/photo-grade.ts";
+import { conditionNote, mintWords, PHOTO_GRADES_SHOWN } from "../../../../shared/photo-grades.ts";
 import { captureHint, type CapturedShot } from "../../../../shared/scanner/capture-bundle.ts";
 import { repeatsOtherFace } from "../../../../shared/scanner/capture-session.ts";
 import { likelySamePrint } from "../../../../shared/scanner/face-match.ts";
@@ -17,7 +18,7 @@ import { NotesAnswered, GradeResultActions } from "../scanner/NotesAnswered";
 import { GradePhoto } from "../collection/GradePhoto";
 import { GradeHistory } from "../collection/GradeHistory";
 import { pickPhoto } from "../../pick-photo.ts";
-import { cardLine, formatCgc, GradeDesk } from "./GradeDesk";
+import { cardLine, formatCgc, GradeDesk, WHY } from "./GradeDesk";
 import { LookCamera } from "./mint/LookCamera";
 import { MintCheck } from "./mint/MintCheck";
 import { MintOffer } from "./mint/MintOffer";
@@ -251,12 +252,12 @@ export function PhotoGrader({ active = true }: { active?: boolean }) {
         {phase === "result" && result?.status === "graded" && !saved && mint.cards && sent ? <>
             <GradeDesk result={result} cards={mint.cards} photos={mint.progress.photos} heading={deskHeading}
                 offer={mint.offer && <MintOffer now={mint.offer} onStart={mint.start} />}
-                note={mint.unchanged ? <p role="status">Nothing new was added, so your grade stays the same.</p>
-                    : result.psa === 8 && (result.holder === "slab" || result.holder === "hard") ? <p>Through a case, an 8 is the most these photos can show.</p> : null}
+                note={mint.unchanged ? <p role="status">Nothing new was added, so {PHOTO_GRADES_SHOWN ? "your grade" : "its condition"} stays the same.</p>
+                    : result.psa === 8 && (result.holder === "slab" || result.holder === "hard") ? <p>Through a case, {PHOTO_GRADES_SHOWN ? "an 8" : "near mint"} is the most these photos can show.</p> : null}
                 more={<ResultDetails result={result} />}
                 actions={<GradeResultActions main={!mint.offer} onAgain={reset} onMyGrades={mine} saved={result.savedToGrades === true} />} />
             {mint.open && active && <MintCheck looks={mint.looks} failed={mint.failed} onRetry={() => void mint.load()} photos={{ front: sent.front, back: sent.back }} cards={mint.cards}
-                grade={`PSA ${result.psa}`} progress={mint.progress} onProgress={mint.setProgress} camera={mobile ? add => <LookCamera key={add.look.id} {...add} /> : undefined}
+                grade={PHOTO_GRADES_SHOWN ? `PSA ${result.psa}` : conditionName(result)?.toLowerCase() || "this result"} progress={mint.progress} onProgress={mint.setProgress} camera={mobile ? add => <LookCamera key={add.look.id} {...add} /> : undefined}
                 choose={async (_look, dropped) => { const file = dropped ?? await pickPhoto(); return file && (await stillFromFile(file)).image.dataUrl; }}
                 check={mint.check} readNote={mint.readNote} finish={async done => { await mint.finish(done); toResult(); }}
                 onStop={() => { mint.stop(); toResult(); }} onDone={() => { mint.done(); toResult(); }} />}
@@ -291,7 +292,7 @@ function Grading({ photo, count, onCancel }: { photo?: string; count: number; on
 function Result({ result, front, opened, retakeName, onRetake, onAgain, onMyGrades }: {
     result: PhotoGradeResult; front: string | null; /** From My grades, not just graded. */ opened: boolean; onMyGrades: () => void; retakeName: (photo: number) => string | undefined; onRetake: (photo?: number) => void; onAgain: () => void;
 }) {
-    const retakePhoto = result.retake?.photo, retakeLabel = retakePhoto && retakeName(retakePhoto);
+    const mint = result.mint && mintWords(result.mint), retakePhoto = result.retake?.photo, retakeLabel = retakePhoto && retakeName(retakePhoto);
     const heading = useRef<HTMLHeadingElement>(null);
     useEffect(() => { heading.current?.focus(); }, [result.id]);
     if (result.status !== "graded") return <div className={styles.retakeView}>
@@ -311,19 +312,19 @@ function Result({ result, front, opened, retakeName, onRetake, onAgain, onMyGrad
             {opened && result.photos?.length ? <SavedPhotos id={result.id} photos={result.photos} thumbnail={front} title={cardLine(result)} />
                 : front && <GradePhoto className={styles.heroPhoto} src={front} alt="Your card" />}
             <div className={styles.heroText}>
-                <p className={styles.eyebrow}>Grade</p>
+                <p className={styles.eyebrow}>{PHOTO_GRADES_SHOWN ? "Grade" : "Condition"}</p>
                 <h2 className={styles.cardName} tabIndex={-1} ref={heading}>{cardLine(result)}</h2>
-                <div className={styles.grades}>
+                {!PHOTO_GRADES_SHOWN ? <p className={styles.verdict}><strong>{conditionName(result)}</strong></p> : <><div className={styles.grades}>
                     <Grade main company="PSA" value={result.psa === null ? "–" : String(result.psa)} />
                     <Grade company="CGC" value={result.cgc === null ? "–" : formatCgc(result.cgc)} />
                 </div>
-                {result.condition && <p className={styles.condition}><strong>{result.condition}</strong> {conditionName(result)}</p>}
+                {result.condition && <p className={styles.condition}><strong>{result.condition}</strong> {conditionName(result)}</p>}</>}
             </div>
         </div>
-        {result.mint && <section className={styles.why}><h3 className={styles.whyTitle}>{result.mint.title}</h3><p className={styles.summary}>{result.mint.summary}</p></section>}
+        {mint && <section className={styles.why}><h3 className={styles.whyTitle}>{mint.title}</h3><p className={styles.summary}>{mint.summary}</p></section>}
         <GradeReasons result={result} />
         <ResultDetails result={result} opened={opened} />
-        <p className={styles.fine}>Not an official PSA or CGC grade.</p>
+        {PHOTO_GRADES_SHOWN && <p className={styles.fine}>Not an official PSA or CGC grade.</p>}
         <GradeResultActions onAgain={onAgain} onMyGrades={onMyGrades} saved={result.savedToGrades === true} />
     </div>;
 }
@@ -333,7 +334,7 @@ function ResultDetails({ result, opened = false }: { result: PhotoGradeResult; o
     // Looking up a price uses credits, so an old grade waits to be asked.
     const [priced, setPriced] = useState(!opened);
     return <>
-        <NotesAnswered answers={result.noteAnswers ?? []} />
+        <NotesAnswered answers={result.noteAnswers ?? []} condition={conditionName(result)} />
         {result.card?.name && !priced && <button type="button" className={styles.secondary} onClick={() => setPriced(true)}>Check today’s value</button>}
         {result.card?.name && priced && <ScanValue key={`${result.psa} ${result.cgc} ${result.condition}`} result={result} />}
         {(result.reused || result.costUsd !== null) && <p className={styles.fine}>{result.reused ? "These photos were graded before, so this one was free." : ""}
@@ -344,11 +345,11 @@ function ResultDetails({ result, opened = false }: { result: PhotoGradeResult; o
 }
 
 /** Why it got this grade: the grader's summary, then each area of the card. */
-export function GradeReasons({ result }: { result: Pick<PhotoGradeResult, "summary" | "areas"> }) {
-    const limiting = limitingArea(result.areas);
+export function GradeReasons({ result }: { result: Pick<PhotoGradeResult, "summary" | "areas" | "condition" | "psa" | "mint"> }) {
+    const limiting = limitingArea(result.areas), told = (text: string) => conditionNote(text, conditionName(result));
     return <section className={styles.why} aria-labelledby="why-this-grade">
-        <h3 className={styles.whyTitle} id="why-this-grade">Why this grade</h3>
-        <p className={styles.summary}>{result.summary}</p>
+        <h3 className={styles.whyTitle} id="why-this-grade">{WHY}</h3>
+        <p className={styles.summary}>{told(result.summary)}</p>
         <ul className={styles.areas}>
             {result.areas.map(area => {
                 const severity = area.severity ? SEVERITY[area.severity] : null;
@@ -356,7 +357,7 @@ export function GradeReasons({ result }: { result: Pick<PhotoGradeResult, "summa
                     <div className={styles.areaHead}><h4>{AREA_NAMES[area.area]}</h4>
                         <span className={styles.severity} data-tone={severity?.tone ?? "unknown"}>{severity?.label ?? "No notes"}</span></div>
                     {area.area === limiting && <p className={styles.limiting}>Holding it back</p>}
-                    {area.notes.length > 0 && <ul className={styles.notes}>{area.notes.map(note => <li key={note}>{note}</li>)}</ul>}
+                    {area.notes.length > 0 && <ul className={styles.notes}>{area.notes.map(note => <li key={note}>{told(note)}</li>)}</ul>}
                 </li>;
             })}
         </ul>
@@ -380,15 +381,15 @@ function RealGrade({ id }: { id: string }) {
         } catch (reason) { setState("idle"); setError(reason instanceof Error ? reason.message : "The correction couldn't be saved."); }
     }
     return <details className={styles.realGrade}>
-        <summary><span><strong>Know the real grade?</strong> Add it here.</span></summary>
+        <summary><span><strong>{PHOTO_GRADES_SHOWN ? "Know the real grade?" : "Know its real condition?"}</strong> Add it here.</span></summary>
         {state === "saved" ? <p className={styles.fine} role="status">Thanks. Your correction was saved.</p> : <div className={styles.correction}>
-            <label>PSA<select value={psa} onChange={event => setPsa(event.target.value)}><option value="">–</option>
+            {PHOTO_GRADES_SHOWN && <><label>PSA<select value={psa} onChange={event => setPsa(event.target.value)}><option value="">–</option>
                 {Array.from({ length: 10 }, (_, index) => 10 - index).map(value => <option key={value} value={value}>{value}</option>)}</select></label>
             <label>CGC<select value={cgc} onChange={event => setCgc(event.target.value)}><option value="">–</option>
-                {Array.from({ length: 19 }, (_, index) => 10 - index / 2).map(value => <option key={value} value={value}>{formatCgc(value)}</option>)}</select></label>
+                {Array.from({ length: 19 }, (_, index) => 10 - index / 2).map(value => <option key={value} value={value}>{formatCgc(value)}</option>)}</select></label></>}
             <label>Condition<select value={condition} onChange={event => setCondition(event.target.value)}><option value="">–</option>
                 {CONDITION_CODES.map(code => <option key={code} value={code}>{CONDITION_NAMES[code]}</option>)}</select></label>
-            <label className={styles.noteField}>Note<input value={note} maxLength={500} placeholder="Graded PSA 8 in 2025, small edge nick…" onChange={event => setNote(event.target.value)} /></label>
+            <label className={styles.noteField}>Note<input value={note} maxLength={500} placeholder={PHOTO_GRADES_SHOWN ? "Graded PSA 8 in 2025, small edge nick…" : "Small edge nick on the back…"} onChange={event => setNote(event.target.value)} /></label>
             <div className={styles.realGradeActions}>
                 <button type="button" className={styles.secondary} disabled={state === "saving" || !psa && !cgc && !condition && !note.trim()} onClick={() => void save()}>Save correction</button>
             </div>

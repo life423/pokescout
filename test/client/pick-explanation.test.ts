@@ -1,3 +1,4 @@
+import { PHOTO_GRADES_SHOWN } from "../../shared/photo-grades.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { explainPicks } from "../../client/src/components/find/pick-explanation.ts";
@@ -14,7 +15,7 @@ test("the best pick counts the whole search and explains only itself", () => {
     const result = explainPicks([{ listing: pick }, { listing: next }], [pick, next, cheap], reviews, 412);
     const best = result.get("a")!;
     assert.equal(best.headline, "Best value of 412 copies checked");
-    assert.equal(best.verdict, "Best value of 412 copies checked: our photo grade PSA 7, near mint for $80.00 delivered");
+    assert.equal(best.verdict, "Best value of 412 copies checked: near mint for $80.00 delivered".replace("near", PHOTO_GRADES_SHOWN ? "our photo grade PSA 7, near" : "near"));
     assert.equal("copies" in best, false);
     assert.deepEqual(best.reasons, ["Lowest total in this condition or better"]);
     assert.equal(best.compared, 3);
