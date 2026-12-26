@@ -21,7 +21,8 @@ import { copyNow } from "../../server/search/copy-now.ts";
 import { listingSourceFingerprint } from "../../server/search/listing-source.ts";
 
 const HOUR = 3_600_000, uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
-const ago = (hours: number) => new Date(Date.now() - hours * HOUR).toISOString();
+/** One clock for the whole file, so entries made a moment apart keep the same age. */
+const NOW = Date.now(), ago = (hours: number) => new Date(NOW - hours * HOUR).toISOString();
 const find = (n: number, detail: string, hours = 1, name = "Charizard"): HistoryEntry => ({ id: uuid(n), kind: "find", at: ago(hours), name, detail, imageUrl: null, result: { kind: "find", bestCents: 68_900, copies: 2 } });
 const value = (n: number, detail: string, hours = 1, name = "Charizard"): HistoryEntry => ({ id: uuid(n), kind: "value", at: ago(hours), name, detail, imageUrl: null, result: { kind: "value", pokescoutCents: 73_329, tcgplayerCents: null, estimateCents: null } });
 
