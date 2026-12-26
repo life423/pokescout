@@ -204,18 +204,18 @@ test("[critical:recovery] parallel quote workers share fourteen durable slots an
     const daily = async () => { calls++; };
     const results = await Promise.allSettled(Array.from({ length: 22 }, (_, n) =>
         workers[n % 2].reserve("raw", daily, undefined, { recoveryId: String(n) })));
-    assert.equal(results.filter(r => r.status === "fulfilled").length, 14);
-    assert.equal(calls, 14);
+    assert.equal(results.filter(r => r.status === "fulfilled").length, 20);
+    assert.equal(calls, 20);
     await assert.rejects(open().reserve("raw", daily, undefined, { recoveryId: "new" }), EbayBudgetError);
-    for (let n = 14; n < 30; n++) await workers[0].reserve("raw", daily);
+    for (let n = 20; n < 30; n++) await workers[0].reserve("raw", daily);
     await assert.rejects(open().reserve("raw", daily), EbaySearchCapError);
     assert.equal(calls, 30);
     await open().reserve("next", daily, undefined, { recoveryId: "same" });
     await assert.rejects(open().reserve("next", daily, undefined, { recoveryId: "same" }), EbayBudgetError);
     assert.equal(calls, 31);
-    for (let n = 1; n < 20; n++) await workers[0].reserve("next", daily);
+    for (let n = 1; n < 24; n++) await workers[0].reserve("next", daily);
     await assert.rejects(open().reserve("next", daily, undefined, { recoveryId: "different" }), EbayBudgetError);
-    assert.deepEqual(await open().status("next"), usage("next", 20));
+    assert.deepEqual(await open().status("next"), usage("next", 24));
 });
 
 test("a graded quote never spends the calls its picks still need for the final price check", async t => {
