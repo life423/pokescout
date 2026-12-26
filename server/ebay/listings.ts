@@ -51,7 +51,7 @@ interface Amount {
 
 // The parts of an eBay item this app reads, from search or getItem.
 interface EbayItem {
-    estimatedAvailabilities?: { estimatedAvailabilityStatus?: string }[];
+    estimatedAvailabilities?: { estimatedAvailabilityStatus?: string; estimatedAvailableQuantity?: number; availabilityThreshold?: number }[];
     itemId: string;
     title: string;
     itemWebUrl: string;
@@ -106,6 +106,8 @@ export interface ListingDetails {
     /** When the quoted delivery should arrive, and how long the buyer can send it back (0: no returns). Details saved before these were read have neither. */
     arrives?: { from: string | null; to: string };
     returnDays?: number;
+    /** How many the seller has, when it is more than one. eBay's search results don't say, so only a listing read by itself has it. */
+    copies?: number;
     buyingOption: BuyingOption;
     bids: number;
     /** Older snapshots stored an omitted bid count as zero. New auction reads preserve its provenance. */
@@ -668,6 +670,8 @@ export async function recoverFinalistQuote(id: string, fingerprint: string, sign
     }, signal);
 }
 
+/** A seller can hide the exact number above ten, and eBay then gives only that threshold. */
+const copiesForSale = (item: EbayItem) => Math.max(0, ...(item.estimatedAvailabilities ?? []).map(entry => Number(entry.estimatedAvailableQuantity ?? entry.availabilityThreshold) || 0));
 function toListingDetails(item: EbayItem): ListingDetails {
     const { fields, cardCondition, conditionNotes } = structuredCondition(item);
 
@@ -682,6 +686,7 @@ function toListingDetails(item: EbayItem): ListingDetails {
         url: item.itemWebUrl,
         images: photosOf(item),
         ...priceDetails(item),
+        ...(copiesForSale(item) > 1 && { copies: copiesForSale(item) }),
         ...deliveryTerms(item, configuredShippingZip()),
         ...(item.buyingOptions?.includes("AUCTION") ? { auctionBids: shownBidTerms(item) } : {}),
         ...listingDates(item),
