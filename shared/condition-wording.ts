@@ -109,13 +109,11 @@ function claimedCeiling(text: string): SellerCeiling | null {
     return LIGHT_CLAIM.test(claim) ? "lightly-played" : MODERATE_CLAIM.test(claim) ? "moderately-played"
         : heavyPlayWord(text) ? "heavily-played" : listedAsDamaged(text) ? "damaged" : null;
 }
-const SAYS: Record<SellerCeiling, (text: string) => boolean> = { "near-mint": text => CLEAN_CLAIM.test(text), "lightly-played": text => LIGHT_CLAIM.test(text), "moderately-played": text => MODERATE_CLAIM.test(text),
-    "heavily-played": text => heavyPlayWord(text) !== undefined, damaged: text => listedAsDamaged(text) };
 /** The best class left open by a seller who calls the copy near mint, played or damaged, in the title or the condition field: the lower of the two,
- * so a kinder word in one never takes back the other. A title that names the field's word as part of a range ("MP-HP") says it better. Koga's Beedrill 9/132, December 26: a $22 copy titled "LP" was graded 7
+ * so a kinder word in one never takes back the other. Koga's Beedrill 9/132, December 26: a $22 copy titled "LP" was graded 7
  * from two photos and led over a clean $35 one shown in ten. */
 export function sellerCeiling(title: string, label?: string | null): SellerCeiling | null {
-    const field = claimedCeiling(label ?? ""), claims = [claimedCeiling(title), field && SAYS[field](title) ? null : field];
+    const claims = [claimedCeiling(title), claimedCeiling(label ?? "")];
     return WORST_FIRST.find((ceiling): ceiling is SellerCeiling => ceiling !== null && claims.includes(ceiling as SellerCeiling)) ?? null;
 }
 
