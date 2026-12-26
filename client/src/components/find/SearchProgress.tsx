@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { STAGES, STAGE_INDEX, type SearchStage } from "./search-stages.ts";
 import { ruledOut, type CheckedPhoto, type PricedListing } from "./search-progress-view.ts";
 import { leftToCheck, type Spot } from "./cards-to-beat.ts";
 import { fallBack, largerPhoto } from "./listing-photo.ts";
 import { reducedMotion, useRolling } from "../../motion.ts";
+import { usePhone } from "../../phone.ts";
 import { InspectionLens } from "./InspectionLens.tsx";
 import { CardsToBeat } from "./CardsToBeat.tsx";
 import styles from "./SearchProgress.module.css";
@@ -76,6 +77,18 @@ function useLensPhoto(photos: CheckedPhoto[]) {
     return current ?? next;
 }
 
+/** On a phone, true once the panel has been scrolled off the top. There a slim bar keeps the search in sight, since the panel would hide the copies under it. */
+function useScrolledPast(panel: RefObject<HTMLElement | null>, phone: boolean) {
+    const [past, setPast] = useState(false);
+    useEffect(() => {
+        if (!phone) { setPast(false); return; }
+        const watcher = new IntersectionObserver(([entry]) => setPast(!entry!.isIntersecting && entry!.boundingClientRect.bottom <= 0));
+        watcher.observe(panel.current!);
+        return () => watcher.disconnect();
+    }, [panel, phone]);
+    return past;
+}
+
 /** hasPicks: copies that passed are already shown below; nothing is called a deal until every listing is checked. */
 export function SearchProgress({ graded, stage, found, planned, identified, matched, assessed, photos, listings, spots, hasPicks = false, onStop, onOpen }: {
     graded: boolean; stage: SearchStage; found: number; planned: number; identified: number; matched: number; assessed: number; photos: CheckedPhoto[];
@@ -83,12 +96,12 @@ export function SearchProgress({ graded, stage, found, planned, identified, matc
 }) {
     const current = STAGE_INDEX[stage];
     const progressCount = checkedCount(stage, planned, identified, matched, assessed, graded);
-    const headline = hasPicks ? stage === "refreshing" || stage === "comparing" ? "Copies that passed are below · confirming prices and shipping" : "Copies that passed are below · still checking the rest"
+    const headline = hasPicks ? stage === "refreshing" || stage === "comparing" ? `${graded ? "Copies that passed are" : "The leading copy is"} below · confirming prices and shipping` : `${graded ? "Copies that passed are" : "The leading copy is"} below · still checking the rest`
         : graded && stage === "reviewing" ? "Checking labels, lowest prices first"
         : graded && stage === "searching" && found > 0 ? "Checking prices and shipping" : HEADLINE[stage];
     // Confirming and condition checks run side by side; confirming stays lit until it catches up.
     const stillConfirming = stage === "assessing" && identified < planned;
-    const panel = useRef<HTMLDivElement>(null);
+    const panel = useRef<HTMLDivElement>(null), past = useScrolledPast(panel, usePhone());
     const [preview, setPreview] = useState<{ image: string; original: string; left: number; top: number; note?: string } | null>(null);
     const isSettled = useSettled(photos);
     const sheet = photos.filter(photo => !isSettled(photo)).slice(0, SHEET_SIZE);
@@ -118,6 +131,11 @@ export function SearchProgress({ graded, stage, found, planned, identified, matc
     const thumbnail = (photo: CheckedPhoto) => <img src={photo.image} alt="" width={44} height={60} loading="lazy" decoding="async" referrerPolicy="no-referrer" />;
     return <div ref={panel} className={styles.panel} data-graded={graded || undefined} data-has-picks={hasPicks || undefined}>
         <p className={styles.visuallyHidden} role="status">{headline}</p>
+        {past && <button type="button" className={styles.slim} aria-label="Back to the search's progress" onClick={() => panel.current!.scrollIntoView({ block: "center", behavior: reducedMotion() ? "instant" : "smooth" })}>
+            <span className={styles.slimText}><b>{graded && current === 2 ? "Check labels" : STAGES[current]!.label}</b>{progressCount && <span className={styles.checkedCount}>{progressCount}</span>}</span>
+            <span className={styles.slimTrack}>{STAGES.map(({ label, color }, index) => graded && index === 3 ? null
+                : <i key={label} className={styles.bar} data-state={index < current && !(index === 2 && stillConfirming) ? "done" : index === current || index === 2 && stillConfirming ? "active" : "next"} style={{ "--stage": color } as CSSProperties} />)}</span>
+        </button>}
         <ol className={styles.track} aria-label="Search progress">
             {STAGES.map(({ label, color }, index) => {
                 if (graded && index === 3) return null;

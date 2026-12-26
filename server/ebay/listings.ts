@@ -51,7 +51,7 @@ interface Amount {
 
 // The parts of an eBay item this app reads, from search or getItem.
 interface EbayItem {
-    estimatedAvailabilities?: { estimatedAvailabilityStatus?: string }[];
+    estimatedAvailabilities?: { estimatedAvailabilityStatus?: string; estimatedAvailableQuantity?: number; availabilityThreshold?: number }[];
     itemId: string;
     title: string;
     itemWebUrl: string;
@@ -106,6 +106,8 @@ export interface ListingDetails {
     /** When the quoted delivery should arrive, and how long the buyer can send it back (0: no returns). Details saved before these were read have neither. */
     arrives?: { from: string | null; to: string };
     returnDays?: number;
+    /** How many the seller has, when it is more than one. eBay's search results don't say, so only a listing read by itself has it. */
+    copies?: number;
     buyingOption: BuyingOption;
     bids: number;
     /** Older snapshots stored an omitted bid count as zero. New auction reads preserve its provenance. */
@@ -242,15 +244,18 @@ function priceDetails(item: EbayItem) {
 
 const CONDITION_HEADINGS: [string, RegExp][] = [["mint", /^(?:gem )?mint\b/i], ["nm", /^(?:nm|near[ -]?mint)\b/i], ["lp", /^(?:lp|light(?:ly)?[ -]?play(?:ed)?|excellent)\b/i],
     ["mp", /^(?:mp|moderate(?:ly)?[ -]?play(?:ed)?)\b/i], ["hp", /^(?:hp|heav(?:y|ily)[ -]?play(?:ed)?)\b/i], ["dmg", /^(?:dmg|damaged|poor)\b/i]];
-/** Where a seller starts explaining what each condition means: three or more of them, each opening a line. "DMG = Damaged: major
- * creases, tears" describes a grade, not this card. Infinity when there is no such list. */
+/** "The following imperfections are acceptable" opens a list of what the card's grade allows. */
+const ALLOWED_FLAWS = /\b(?:following|these|such) (?:[a-z]+ ){0,2}(?:imperfections|flaws|defects|wear|issues)\b.{0,20}\b(?:acceptable|allowed|allowable|permitted|tolerated)\b/i;
+/** Where a seller starts explaining what conditions mean: what one of them allows, or three or more of them, each opening a line.
+ * "DMG = Damaged: major creases, tears" describes a grade, not this card. Infinity when there is no such list. */
 function conditionGuideStart(parts: string[]): number {
     const found = new Map<string, number>();
     parts.forEach((part, index) => {
         const line = part.replace(/^[^a-z]+/i, "");
         for (const [name, heading] of CONDITION_HEADINGS) if (heading.test(line) && /^[^=:\u2013\u2014]{0,40}(?:[=:\u2013\u2014]|\s-|$)/.test(line) && !found.has(name)) found.set(name, index);
     });
-    return found.size >= 3 ? Math.min(...found.values()) : Infinity;
+    const allowed = parts.findIndex(part => ALLOWED_FLAWS.test(part) && !/\bnot (?:acceptable|allowed|allowable|permitted|tolerated)\b/i.test(part));
+    return Math.min(allowed < 0 ? Infinity : allowed, found.size >= 3 ? Math.min(...found.values()) : Infinity);
 }
 /** Words that tie a line to the copy for sale, not to a grade. */
 const OF_THIS_COPY = /\b(?:this|the card|your card|see|shown|pictured|there (?:is|are|was)|has|have|front|back|top|bottom|left|right|middle|cent(?:er|re)|actual)\b|^\W*(?:card )?condition\b/i;
@@ -668,6 +673,11 @@ export async function recoverFinalistQuote(id: string, fingerprint: string, sign
     }, signal);
 }
 
+/** A seller can hide the exact number above ten, and eBay then gives only that threshold. */
+/** eBay names a card's condition in the seller's language ("Nicht bewertet"), beside an ID that is the same in all of them. */
+const conditionLabel = ({ condition, conditionId }: EbayItem) => !condition || /^very good$/i.test(condition) ? condition ?? null
+    : { 2750: "Graded", 4000: "Ungraded" }[Number(conditionId)] ?? condition;
+const copiesForSale = (item: EbayItem) => Math.max(0, ...(item.estimatedAvailabilities ?? []).map(entry => Number(entry.estimatedAvailableQuantity ?? entry.availabilityThreshold) || 0));
 function toListingDetails(item: EbayItem): ListingDetails {
     const { fields, cardCondition, conditionNotes } = structuredCondition(item);
 
@@ -682,6 +692,7 @@ function toListingDetails(item: EbayItem): ListingDetails {
         url: item.itemWebUrl,
         images: photosOf(item),
         ...priceDetails(item),
+        ...(copiesForSale(item) > 1 && { copies: copiesForSale(item) }),
         ...deliveryTerms(item, configuredShippingZip()),
         ...(item.buyingOptions?.includes("AUCTION") ? { auctionBids: shownBidTerms(item) } : {}),
         ...listingDates(item),
@@ -689,7 +700,7 @@ function toListingDetails(item: EbayItem): ListingDetails {
         // authenticityVerification refers to the seller, not an inspection of this card.
         authenticityGuarantee: Boolean(item.qualifiedPrograms?.includes("AUTHENTICITY_GUARANTEE") ||
             item.authenticityGuarantee?.description || item.authenticityGuarantee?.termsWebUrl),
-        condition: item.condition ?? null,
+        condition: conditionLabel(item),
         cardCondition,
         conditionNotes,
         aspects: {

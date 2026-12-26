@@ -490,9 +490,37 @@ test("a holo read as a reverse holo gets a separate look at its foil before it i
     // Rayquaza ex 97/97, December 25: foil in the artwork and the border of every copy, read as a reverse holo.
     const ex = { name: "Rayquaza ex", number: "97/97", set: "Dragon", title: "Rayquaza ex 97/97 EX Dragon", finishes: ["holo", "non-holo"] };
     assert.deepEqual(await run(null, ex), { looked: false, kept: true });
-    assert.deepEqual(await run(null, { ...ex, finishes: ["holo", "reverse-holo"] }), { looked: true, kept: false });
+    assert.deepEqual(await run(null, { ...ex, finishes: ["holo", "reverse-holo"] }), { looked: false, kept: false }, "both foils of an EX set are in the artwork");
     assert.deepEqual(await run("holo", { printed: "39/165" }), { looked: false, kept: false }, "another card needs no look");
     assert.deepEqual(await run("reverse-holo", { read: "holo", finish: "reverse-holo", title: "Charizard 6/165 Expedition" }), { looked: true, kept: true });
+});
+
+test("a first look's misread number or unclear foil goes to the full check instead of ruling the copy out", async () => {
+    // Alakazam 1/110, December 25: two holos were read as reverse holos from one small photo, one of them also as 3/110.
+    const name = "Alakazam", number = "1/110", set = "Legendary Collection", target = parseCardSearch({ name, set, number, finish: "holo" });
+    const run = async (first: [string, string], full: [string, string], { seen = null as "holo" | "reverse-holo" | null, title = "Alakazam Holo Pokemon Legendary Collection #1 2002", twin = false, closer = full } = {}) => {
+        let checks = 0;
+        const reading = ([printed, finish]: [string, string]): any => ({ ...identity(), unreadableFields: ["year", "grade", "edition"], printingAssessment: { ...originalPrinting(), release: "other", observations: [
+            ["anniversary-mark", "absent", "No Pikachu logo"], ["expansion-symbol", "present", "Legendary Collection symbol"], ["variant-stamp", "absent", "No extra stamp."]].map(([feature, value, evidence]) => ({ feature, value, photoIndices: [1], evidence })) },
+            observations: [["name", name], ["number", printed], ["language", "English"], ["finish", finish], ["grader", "raw"]].map(([field, value]) => ({ field, value, source: "photo", photoIndex: 1, evidence: field === "finish" ? "Foil pattern across the card" : value })) });
+        const reviewer = createListingReviewer({ ...base, ...receiptStore(), details: async () => ({ ...details, title, aspects: {} }), foil: async () => seen, page: async () => null,
+            read: async request => request.schemaName === "listing_full_assessment_v2" ? fullOutput(reading(checks++ ? closer : full)) : reading(first),
+            finishPrinting: async (_name: string, asked: string) => asked === number || twin ? { name, number: asked, set, catalogId: "lc-1", finishes: ["holo", "reverse-holo"] } as any : undefined });
+        const small = await reviewer({ ...input, criteria: target });
+        return small.identityTriage === "plausible" ? (await reviewer({ ...input, criteria: target, mode: "deep" })).identityTriage : "first look";
+    };
+    assert.equal(await run([number, "reverse-holo"], [number, "holo"]), "plausible");
+    assert.equal(await run(["3/110", "reverse-holo"], [number, "holo"]), "plausible");
+    assert.equal(await run(["3/110", "holo"], ["3/110", "holo"]), "rejected", "the full check reads the same number");
+    // Mewtwo ex 101/109, December 26: read right at first, then as 10/109. A closer look reads the number again.
+    assert.equal(await run([number, "holo"], ["3/110", "holo"], { closer: [number, "holo"] }), "plausible", "the first look had read the right one");
+    assert.equal(await run([number, "holo"], ["3/110", "holo"]), "rejected", "the closer look reads the other number too");
+    assert.equal(await run([number, "holo"], ["3/110", "holo"], { twin: true, closer: [number, "holo"] }), "rejected", "the name has a card with that number");
+    assert.equal(await run([number, "reverse-holo"], [number, "reverse-holo"]), "rejected", "the full check reads the same foil");
+    assert.equal(await run([number, "reverse-holo"], [number, "holo"], { seen: "reverse-holo" }), "first look");
+    assert.equal(await run(["3/110", "holo"], [number, "holo"], { twin: true }), "first look", "the name has a card with that number");
+    assert.equal(await run(["3/110", "holo"], [number, "holo"], { title: "Alakazam 3/110 Legendary Collection" }), "first look", "the seller names that number");
+    assert.equal(await run(["1/102", "holo"], [number, "holo"]), "first look", "another set's total");
 });
 
 test("a full look that loses sight of the foil doesn't rule out a card printed only as a holo", async () => {
@@ -532,6 +560,21 @@ test("a finish the catalog overruled in the first look doesn't come back to rule
         const checked = await reviewer({ ...local, mode: "deep" });
         // Kept means still open: what the photos left unread is looked at again.
         assert.deepEqual([checked.identityTriage, checked.unsettled?.question, checked.unsettled?.closerLook], kept ? ["plausible", "printing", true] : ["rejected", undefined, undefined]);
+    }
+});
+
+test("an edition in the seller's Finish field doesn't bring back a foil the catalog overruled", async () => {
+    // Pidgeot 24/64, December 25: kept through both checks, then ruled out when the seller's full page, opened for the delivery cost, said "Finish: Unlimited".
+    const name = "Pidgeot", number = "24/64", set = "Jungle";
+    const reading: any = { ...identity(), unreadableFields: ["year", "grade"], printingAssessment: { release: "other", edition: "unlimited", confidence: "high", observations: [["anniversary-mark", "absent", "No Pikachu logo"],
+        ["expansion-symbol", "present", "Jungle symbol at lower right of artwork"], ["edition-stamp", "absent", "No stamp below artwork"], ["variant-stamp", "absent", "No extra stamp."]].map(([feature, value, evidence]) => ({ feature, value, photoIndices: [1], evidence })) },
+        observations: [...[["name", name], ["number", number], ["language", "English"], ["finish", "holo"]].map(([field, value]) => ({ field, value, source: "photo", photoIndex: 1, evidence: field === "finish" ? "Holofoil star pattern in artwork" : value })),
+            { field: "set", value: set, source: "title", photoIndex: null, evidence: set }] };
+    for (const [finish, kept] of [["Unlimited", true], ["Regular", true], ["Holo", false]] as const) {
+        const reviewer = createListingReviewer({ ...base, ...receiptStore(), ...analysisCache(() => reading), details: async () => ({ ...details, title: "Pidgeot (24) Unlimited Rare Jungle 24/64 MP", aspects: { Set: set, Finish: finish } }),
+            finishPrinting: async () => ({ name, number, set, year: 1999, catalogId: "base2-24", finishes: ["non-holo"], exclusiveFinish: "non-holo", sourceUrl: "https://api.tcgdex.net/v2/en/cards/base2-24" }) as any });
+        const first = await reviewer({ ...input, criteria: parseCardSearch({ name, set, number, finish: "non-holo", edition: "unlimited" }) });
+        assert.deepEqual([first.identityTriage, first.verdict], kept ? ["plausible", "likely-match"] : ["rejected", "conflicting-evidence"], finish);
     }
 });
 
@@ -740,6 +783,27 @@ test("concrete full-photo concerns invalidate triage and cannot be erased by ano
     assert.equal(full.identityTriage, "rejected"); assert.equal(full.eligibleForComparison, false);
     const calls = cache.calls.length;
     assert.equal((await reviewer({ ...local, mode: "deep" })).identityTriage, "rejected"); assert.equal(cache.calls.length, calls);
+});
+
+test("a card lying behind the one for sale is not a second copy", async () => {
+    const run = async (evidence: string, photoIndices: number[], searchId: string) => {
+        const cache = analysisCache(request => request.schemaName === "listing_full_assessment_v2" ? fullOutput({ ...identity(), issues: ["multiple-cards"] },
+            { ...condition(), findings: condition().findings.map((item: any) => item.area === "back" ? { ...item, photoIndices: [2, 3] } : { ...item, photoIndices: [1] }) },
+            [{ kind: "multiple-copies", photoIndices, evidence }]) : identity());
+        const reviewer = createListingReviewer({ ...base, ...receiptStore(), ...cache, save: saveReviewContext, readSaved: readReviewContext });
+        await reviewer({ ...input, searchId });
+        return reviewer({ ...input, searchId, mode: "deep" });
+    };
+    const behind = "A different card face is visible beneath/behind the photographed card.";
+    const kept = await run(behind, [3], "c5b1e726-0323-442a-bd36-e57d5bed6015");
+    assert.deepEqual([kept.verdict, kept.eligibleForComparison, kept.conditionConcerns ?? []], ["likely-match", true, []]);
+    assert.equal(typeof kept.conditionAssessment?.grade, "number");
+    assert.equal((await run("An additional card edge/header is visible behind the Kingdra.", [3], "c5b9e726-0323-442a-bd36-e57d5bed6015")).eligibleForComparison, true);
+    // The only front, or a real second copy, still rules the listing out.
+    for (const [index, [evidence, photos]] of ([[behind, [1]], ["Photo 3 shows a different copy of the card with other damage.", [3]],
+        ["Two overlapping Meganium fronts are visible, one behind the other card.", [3]], ["Three separate Alakazam cards in cases are shown.", [3]],
+        ["Two cards are pictured; another card lies behind the photographed card.", [3]]] as [string, number[]][]).entries())
+        assert.equal((await run(evidence, photos, `c5b${index + 2}e726-0323-442a-bd36-e57d5bed6015`)).eligibleForComparison, false, evidence);
 });
 
 test("same-URL changed bytes invalidate a saved full grade, unchanged bytes reuse it, and no identity work is repurchased", async () => {
@@ -1060,6 +1124,98 @@ function slabReading(grader = "PSA", grade = "9", slabStatus = "standard") {
         labelViews: [{ photoIndex: 1, text: grader + " " + grade, certificate: null, editionLine: "unreadable" }],
         observations: [...identity().observations, read("finish", "holo"), read("grader", grader), read("grade", grade)] };
 }
+
+test("a FireRed & LeafGreen common called a holo is its reverse holo", async () => {
+    // Pikachu 74/112, December 26: its reverse holo has the foil in the artwork, and six real ones were ruled out as holos.
+    const name = "Pikachu", set = "FireRed & LeafGreen";
+    const run = async (title: string, seen: string | null, finish: "reverse-holo" | "non-holo" | "holo" = "reverse-holo", number = "74/112", aspects = {}) => {
+        const photo: any = { ...identity(), unreadableFields: ["set", "year", "grade", "edition", ...(seen ? [] : ["finish"])], printingAssessment: { ...originalPrinting(), release: "other", observations: [
+            { feature: "variant-stamp", value: "absent", photoIndices: [1], evidence: "No added stamp." }] },
+            observations: [...[["name", name], ["number", number], ["language", "English"], ...(seen ? [["finish", seen]] : []), ["grader", "raw"]].map(([field, value]) => ({ field, value, source: "photo", photoIndex: 1, evidence: value })),
+                { field: "set", value: set, source: "title", photoIndex: null, evidence: set }] };
+        const reviewer = createListingReviewer({ ...base, ...analysisCache(() => photo), ...receiptStore(), details: async () => ({ ...details, title, aspects }), finishPrinting: async () => undefined, foil: async () => null });
+        const { identityStatus, remainingQuestions } = await reviewer({ ...input, criteria: parseCardSearch({ name, set, number, finish }) });
+        return identityStatus === "confirmed" && !remainingQuestions.some(question => /finish/i.test(question));
+    };
+    assert.equal(await run("Pikachu 74/112 FireRed & LeafGreen", "holo"), true);
+    assert.equal(await run("Pikachu 74/112 Holo FireRed & LeafGreen", "holo", "reverse-holo", "74/112", { Finish: "Holo" }), true);
+    assert.equal(await run("Pikachu 74/112 Holo FireRed & LeafGreen", null, "reverse-holo", "74/112", { Finish: "Holo" }), true, "the seller's word alone");
+    assert.equal(await run("Pikachu 74/112 FireRed & LeafGreen", "non-holo"), false);
+    assert.equal(await run("Pikachu 74/112 FireRed & LeafGreen", "holo", "non-holo"), false);
+    assert.equal(await run("Pikachu 4/112 FireRed & LeafGreen", "holo", "reverse-holo", "4/112"), false, "a rare was sold as a holo too");
+});
+
+test("the set's name in the picture of an EX card is its reverse holo's mark, not an added stamp", async () => {
+    // Pikachu 60/106 Emerald: every reverse holo of ten EX sets carries the set's name, and an added stamp rules a copy out.
+    const name = "Pikachu", number = "60/106";
+    const run = async ({ stamp = "“EX EMERALD” logo stamp at the lower right of the artwork" as string | null, seen = "holo", finish = "reverse-holo" as "reverse-holo" | "non-holo" | "holo", set = "Emerald", finishes = ["reverse-holo", "non-holo"], mark = null as boolean | null } = {}) => {
+        const photo: any = { ...identity(), issues: stamp ? ["special-printing"] : [], unreadableFields: ["set", "year", "grade", "edition"], printingAssessment: { ...originalPrinting(), release: "other", observations: [
+            { feature: "variant-stamp", value: stamp ? "present" : "absent", photoIndices: [1], evidence: stamp ?? "No added stamp." }] },
+            observations: [...[["name", name], ["number", number], ["language", "English"], ["finish", seen], ["grader", "raw"]].map(([field, value]) => ({ field, value, source: "photo", photoIndex: 1, evidence: value })),
+                { field: "set", value: set, source: "title", photoIndex: null, evidence: set }] };
+        const looked: string[] = [], reviewer = createListingReviewer({ ...base, ...analysisCache(() => photo), ...receiptStore(), details: async () => ({ ...details, title: `Pikachu ${number} EX ${set} Holo Stamped`, aspects: {} }),
+            foil: async () => null, mark: async (_url, asked) => { looked.push(asked); return mark; }, finishPrinting: async () => ({ name, number, set, year: 2005, catalogId: "ex9-60", finishes }) as any });
+        const { identityTriage, observations } = await reviewer({ ...input, criteria: parseCardSearch({ name, set, number, finish }) });
+        return [identityTriage, observations.find(item => item.field === "finish" && item.source === "photo")?.value, ...looked];
+    };
+    assert.deepEqual(await run(), ["plausible", "reverse-holo"]);
+    assert.deepEqual(await run({ finish: "holo", finishes: ["holo", "reverse-holo"] }), ["rejected", "reverse-holo"], "it isn't the holo");
+    assert.deepEqual(await run({ finish: "non-holo" }), ["rejected", "reverse-holo"]);
+    assert.equal((await run({ stamp: "“EX EMERALD” and STAFF stamps on the artwork" }))[0], "rejected", "an event's stamp still counts");
+    assert.equal((await run({ stamp: "PRERELEASE stamp on the artwork" }))[0], "rejected");
+    assert.equal((await run({ set: "Hidden Legends" }))[0], "rejected", "a set that doesn't print its name there");
+    // Foil in the artwork, and no word of the stamp.
+    assert.deepEqual(await run({ stamp: null }), ["plausible", "reverse-holo"], "the catalog has no holo of it");
+    assert.deepEqual(await run({ stamp: null, finishes: ["holo", "reverse-holo"], mark: true }), ["plausible", "reverse-holo", "stamp"]);
+    assert.deepEqual(await run({ stamp: null, finishes: ["holo", "reverse-holo"], mark: false }), ["rejected", "holo", "stamp"]);
+});
+
+test("a loose promo stays when its title names the promo set in pieces", async () => {
+    // Mew ex 053, December 26.
+    const name = "Mew ex", number = "053", set = "Scarlet & Violet Promo Cards", target = parseCardSearch({ name, set, number, finish: "holo" });
+    const run = async (title: string, seller: string, printed = number, aspects = {}) => {
+        const photo: any = { ...identity(), unreadableFields: ["set", "year", "grade", "edition"], printingAssessment: { ...originalPrinting(), release: "other", observations: [
+            { feature: "variant-stamp", value: "absent", photoIndices: [1], evidence: "No added stamp." }] },
+            observations: [...[["name", name], ["number", printed], ["language", "English"], ["finish", "holo"], ["grader", "raw"]].map(([field, value]) => ({ field, value, source: "photo", photoIndex: 1, evidence: value })),
+                { field: "set", value: seller, source: "title", photoIndex: null, evidence: seller }] };
+        const reviewer = createListingReviewer({ ...base, ...analysisCache(() => photo), ...receiptStore(), details: async () => ({ ...details, title, aspects }), finishPrinting: async () => undefined });
+        return (await reviewer({ ...input, criteria: target })).identityStatus;
+    };
+    assert.equal(await run("Mew ex SVP 053 Black Star Promo Full Art NM", "Black Star Promo"), "confirmed");
+    assert.equal(await run("Mew EX 053 Promo Holo SV Scarlet & Violet Card NM", "Scarlet & Violet"), "confirmed");
+    assert.equal(await run("Mew ex SVP EN 053 Promo NM", "Promo", "SVP EN 053"), "confirmed");
+    assert.equal(await run("Mew EX 053 Promo Holo SV Scarlet & Violet Card NM", "Scarlet & Violet", "053", { Set: "Scarlet & Violet" }), "confirmed");
+    assert.notEqual(await run("Mew ex SVP EN 151 Promo NM", "Promo", "SVP EN 151"), "confirmed");
+    assert.notEqual(await run("Mew ex 053 Obsidian Flames Holo NM", "Obsidian Flames"), "confirmed");
+});
+
+test("promo slabs pass on their printed label, whatever the photos make of the foil", async () => {
+    // Pikachu 085, December 25: 18 PSA 9 slabs read, none shown.
+    const name = "Pikachu with Grey Felt Hat", number = "085", set = "SV: Scarlet & Violet Promo Cards";
+    const label = "2023 POKEMON SVP EN #085 PIKACHU/GREY FELT HAT MINT POKEMON X VAN GOGH 9";
+    const run = async ({ text = label, seenSet = "SVP EN", printed = "085/SVP EN", finish = "holo", logo = "absent", issues = ["special-printing"], only = "non-holo" } = {}) => {
+        const reading = { ...slabReading(), issues, unreadableFields: ["year"], labelViews: [{ photoIndex: 1, text, certificate: null, editionLine: "blank" }],
+            printingAssessment: { release: "other", edition: null, confidence: "high", observations: [["anniversary-mark", logo], ["edition-stamp", "absent"], ["copyright-line", "present"], ["front-layout", "present"], ["variant-stamp", "absent"]]
+                .map(([feature, value]) => ({ feature, value, photoIndices: [1], evidence: "Seen on the front" })) },
+            observations: [["name", name], ["number", printed], ["set", seenSet], ["language", "English"], ["finish", finish], ["grader", "PSA"], ["grade", "9"]]
+                .filter(([, value]) => value).map(([field, value]) => ({ field, value, source: "photo", photoIndex: 1, evidence: value })) };
+        return createListingReviewer({ ...base, ...receiptStore(), details: async () => ({ ...details, title: "PSA 9 Pikachu with Grey Felt Hat 085", aspects: {}, condition: "Graded" }), read: async () => reading,
+            finishPrinting: async () => ({ name, number, set: "SVP Black Star Promos", catalogId: "svp-085", finishes: only ? [only] : ["holo", "non-holo"], exclusiveFinish: only || undefined }) as any })(
+            { ...input, criteria: parseCardSearch({ name, number, set, grader: "PSA", grade: "9", finish: "non-holo" }) });
+    };
+    for (const change of [{}, { seenSet: "Pokemon x Van Gogh", printed: "085/???", issues: [] }, { logo: "present" }, { finish: "non-holo" }, { seenSet: "Scarlet & Violet Promo (SVP EN)" }]) {
+        const review = await run(change);
+        assert.deepEqual([review.eligibleForComparison, review.verdict, review.slabLabel?.grade], [true, "likely-match", "9"], `${JSON.stringify(change)} ${review.warnings.join(" | ")}`);
+    }
+    for (const change of [{ only: "" }, { issues: ["stock-photo"] }, { text: "2023 P.M. BLACK STAR PROMO POKEMON X VAN GOGH PIKACHU/GFH-2 CARD PK-EN MINT 9", seenSet: "2023 P.M. Black Star Promo", printed: "085/SVP" }])
+        assert.equal((await run(change)).eligibleForComparison, false, JSON.stringify(change));
+    // Item 128255258737: the number wasn't read. That asks for another look; it doesn't prove another card.
+    const unread = { text: "2023 POKEMON SVP EN PIKACHU/GREY FELT HAT MINT 9", printed: "", seenSet: "SVP Black Star Promos" };
+    const open = await run(unread);
+    assert.deepEqual([open.eligibleForComparison, open.labelUnsure, open.identityTriage === "rejected"], [false, "label", false], open.warnings.join(" | "));
+    for (const change of [{ only: "" }, { printed: "027/SVP EN" }, { text: "2023 POKEMON SVP EN #027 PIKACHU MINT 9" }, { seenSet: "Crown Zenith" }])
+        assert.notEqual((await run({ ...unread, ...change })).verdict, "likely-match", JSON.stringify(change));
+});
 
 test("a seller's deep scratch disclosure survives a saved label replay at the same grade and price", async () => {
     const target = { ...input, criteria: parseCardSearch({ ...criteria, grader: "PSA", grade: "9" }) };
@@ -1808,6 +1964,26 @@ test("a title that says Non-1st Edition makes no 1st Edition claim", async () =>
     assert.deepEqual(report.observations.filter(item => item.field === "edition" && item.source === "title"), []);
 });
 
+test("a starter deck Machamp is a 1st Edition by its stamp, whatever its copyright years say", async () => {
+    // "1st ed machamp", December 25: about 150 of 188 checked copies stayed open, and the search ended with two picks.
+    const run = async ({ card = { name: "Machamp", number: "8/102" }, stamp = "present", years = "\u00a91995, 96, 98 Nintendo, Creatures, GAMEFREAK. \u00a91999 Wizards", title = "Machamp 8/102 1st Edition", set = undefined as string | undefined, read = undefined as string | undefined } = {}) => {
+        const mark = (feature: string, value: string, evidence: string) => ({ feature, value, photoIndices: [1], evidence });
+        const target = parseCardSearch({ ...card, set: "Base Set", finish: "holo", edition: "first-edition", condition: "any" });
+        const reader = createListingReviewer({ ...base, ...receiptStore(), details: async () => ({ ...details, title, aspects: set ? { Set: set } : {} }), read: async () => ({
+            observations: Object.entries({ ...card, language: "English", finish: "holo" }).map(([field, value]) => ({ field, value, source: "photo", photoIndex: 1, evidence: "Photo shows " + value })).concat(read ? [{ field: "set", value: read, source: "title", photoIndex: null, evidence: read } as any] : []),
+            issues: [], unreadableFields: ["year", "set", "edition", "grader", "grade"],
+            printingAssessment: { release: "original-base-set", edition: null, confidence: "high", observations: [mark("anniversary-mark", "absent", "No Pikachu logo"), mark("expansion-symbol", "absent", "Blank"),
+                mark("copyright-line", "present", years), mark("edition-stamp", stamp, "The stamp area below the artwork"), mark("artwork-shadow", "present", "Shadow at the right and lower edges"),
+                mark("front-layout", "present", "Base Set layout"), mark("variant-stamp", "absent", "No other stamp")] } }) as any });
+        const report = await reader({ ...input, criteria: target, mode: "initial" });
+        return report.identityTriage === "rejected" ? "ruled out" : report.printingStatus;
+    };
+    for (const change of [{}, { stamp: "unreadable" }, { years: "\u00a91995, 96, 98, 99 Nintendo. \u00a91999 Wizards" }, { years: "\u00a91995, 96, 98 Nintendo. \u00a91999-2000 Wizards" }, { title: "Machamp Deck Exclusives 8/102 1st Edition", set: "Deck Exclusives", read: "Deck Exclusives" }])
+        assert.equal(await run(change), "supported", JSON.stringify(change));
+    // Any other card with a stamp and Unlimited years contradicts itself.
+    assert.equal(await run({ card: { name: "Magneton", number: "9/102" }, title: "Magneton 9/102 1st Edition" }), "unresolved");
+});
+
 test("a 1st Edition stamp missed in the small first photo is settled by the full photos when the title says 1st Edition", async () => {
     const target = parseCardSearch({ name: "Dark Raichu", number: "83/82", set: "Team Rocket", finish: "holo", edition: "first-edition", condition: "any" });
     const seen = (stamp: "present" | "absent") => {
@@ -1899,6 +2075,7 @@ test("a mistaken flag, logo, stamp, foil or series note doesn't remove the right
     for (const [name, first, full, title] of [
         ["ordinary", plain, pichuReading()],
         ["a logo beside the set's own symbol", pichuReading({ stamp: null, issues: ["special-printing"], logo: ["present", "Yellow Pikachu logo with red 30 on cheek"] }), pichuReading()],
+        ["a logo on a card not called a reprint", { ...pichuReading({ stamp: null, issues: ["special-printing"], logo: ["present", "Yellow Pikachu logo with red 25 on lower border"], symbol: ["present", "Set symbol visible beside collector number"] }), printingAssessment: { ...pichuReading({ stamp: null, logo: ["present", "Yellow Pikachu logo with red 25 on lower border"], symbol: ["present", "Set symbol visible beside collector number"] }).printingAssessment, release: "other" } }, pichuReading()],
         ["a special printing flag with nothing seen", pichuReading({ stamp: null, issues: ["special-printing"] }), pichuReading()],
         ["the 1st Edition stamp flagged as special", plain, pichuReading({ issues: ["special-printing"], edition: ["present", "Black 1 EDITION stamp below the artwork"], symbol: ["absent", "Rarity star only"] })],
         ["creases noted as a stamp", plain, pichuReading({ issues: ["special-printing"], stamp: ["present", "Numerous deep fold creases and crumpling visibly cross the card front."] })],

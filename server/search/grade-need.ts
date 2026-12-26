@@ -3,7 +3,7 @@ import { sellerCeiling } from "../../shared/condition-wording.ts";
 import type { ListingReview } from "../../shared/listing-review.ts";
 import { hiddenInHolder } from "./cautious-grade.ts";
 import { blamesReaderLogo } from "./listing-printing.ts";
-import { sellerSaysOutside, sellerSaysWithin } from "./strong-grade.ts";
+import { sellerRulesOut, sellerSaysOutside, sellerSaysWithin } from "./strong-grade.ts";
 
 // Which copies need the stronger AI's grade. There is no fixed number: a copy is graded while its grade could still change
 // what the buyer is shown, and left alone once cheaper graded copies already match the best it could turn out to be.
@@ -34,6 +34,8 @@ export interface Prospect {
     claimed: boolean;
     /** The seller says it is worse than the search asks for, so it is graded only when little else is left. */
     lastResort: boolean;
+    /** Its seller's words keep it out of this search whatever its photos show, so nothing is spent on it. */
+    ruledOut?: boolean;
     /** Nothing but its photos could make it fit a search for one condition. */
     longShot: boolean;
     /** Its title promises nothing, but its full check found it lightly played or better. Counting a first grade of 5 too cost
@@ -52,6 +54,7 @@ export const onlyOneCondition = (criteria: Pick<CardSearchRequest, "condition">)
 /** What a copy could turn out to be, from its title and, once there is one, its full check. */
 export function prospect(listing: Pick<SearchListing, "title" | "condition" | "images">, cents: number, criteria: Pick<CardSearchRequest, "condition" | "set">, review?: ListingReview): Prospect {
     const { title, condition } = listing, lastResort = sellerSaysOutside(title, condition, criteria);
+    if (sellerRulesOut(title, condition, criteria)) return { cents, best: 0, claimed: false, lastResort: true, longShot: false, ruledOut: true, rivals: 1 };
     // One photo proves a heavily played copy at best, whatever the title says, so it only helps to fill up the picks.
     if (listing.images?.length === 1 && !["heavily-played", "damaged"].includes(criteria.condition ?? "any"))
         return { cents, best: 0, claimed: false, lastResort: true, longShot: onlyOneCondition(criteria), rivals: 1 };
@@ -95,6 +98,7 @@ export function expected(copy: Prospect, weight: number): Rival {
 /** No grade this copy could get would change the picks, going by the copies graded so far.
  * Without `fill`, a copy that could only make up the number of picks counts as settled too. */
 export function settled(copy: Prospect, graded: Iterable<Rival>, dry = 0, fill = true): boolean {
+    if (copy.ruledOut) return true;
     const rivals = [...graded];
     // A $232 played Lugia settled a promising one at $390, and the best deal became a $487 copy no better than that one might be.
     if (copy.promising && !copy.lastResort) {
@@ -121,6 +125,14 @@ export function settled(copy: Prospect, graded: Iterable<Rival>, dry = 0, fill =
     if (copy.lastResort) return !fill || shown >= PICKS_WANTED;
     return (!fill || fair >= PICKS_WANTED) && better >= copy.rivals;
 }
+
+/** Whether this copy could be the best deal: its title or its full check says it is lightly played or better, and every graded copy as good costs more. */
+export const couldLead = (copy: Prospect, graded: Iterable<Rival>) => !copy.lastResort && (copy.claimed || Boolean(copy.promising)) &&
+    [...graded].every(other => other.level === null || other.level < copy.best || other.cents > copy.cents);
+
+/** A graded copy's price for its condition, to name the best one while a search still runs. The finished search compares them more
+ * carefully. In three live searches on December 25 this named the same copy among those compared. */
+export const priceForGrade = (cents: number, grade: number) => cents / STEP_PREMIUM ** gradeLevel(grade) / 1.1 ** Math.max(0, grade - 7);
 
 /** The copies most likely to matter come first: a fair price for the condition they probably have. */
 export function byProspect(a: Prospect, b: Prospect, criteria: Pick<CardSearchRequest, "condition">): number {

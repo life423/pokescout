@@ -23,6 +23,9 @@ const OTHER_PRODUCTS: [RegExp, string, RegExp?][] = [
     [/\btopps\b/, "Topps"], [/\bburger king\b/, "Burger King"], [/\brummy\b/, "Rummy"], [/\bmerlin\b/, "Merlin"],
     [/\b(?:action )?flipz\b/, "Flipz"],
     [/\b(?:celebrations?|classic coll(?:ection)?|25th anniversary)\b/, "Celebrations", /celebrations?|classic collection|25th/],
+    // Its code for the 2026 reprints, which keep the original's number: "Magikarp Holofoil [30C - 203/193]". Sellers also write
+    // "30th Anniversary" on ordinary cards, so the photos settle those.
+    [/\b30c\b/, "30th Celebration", /30th|30c|celebration/],
     [/\bbase (?:set )?(?:2|ii)\b/, "Base Set 2", /\bbase (?:set )?(?:2|ii)\b/],
 ];
 export function namedOtherProduct(row: SearchListing, criteria: CardSearchRequest): string | null {

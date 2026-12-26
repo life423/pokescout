@@ -1,39 +1,50 @@
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { useBack } from "../../back.ts";
-import { cardLine, displayName, filterGrades, GRADE_SORTS, MAX_TITLE_LENGTH, renameTitle, SORT_LABELS, suggestGrades, type GradeSort, type SavedGrade } from "../../../../shared/collection/saved-grade.ts";
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react";
+import { entryState, pushEntry, useBack } from "../../back.ts";
+import { cardLine, displayName, filterGrades, GRADE_SORTS, MAX_TITLE_LENGTH, renameTitle, savedGrade, SORT_LABELS, type GradeSort, type SavedGrade } from "../../../../shared/collection/saved-grade.ts";
 import { CONDITION_NAMES } from "../../../../shared/photo-grade.ts";
-import { SuggestionPanel } from "../common/CardPicks.tsx";
-import { useSuggesting } from "../common/smart-suggest.ts";
+import { SwipeRow } from "../put-away/SwipeRow.tsx";
+import { ArchivedTag, ArchiveTitle, usePutAway, type PutAwayActions } from "../put-away/usePutAway.tsx";
+import { SavedSearch } from "../common/SavedSearch.tsx";
 import { GradePhoto } from "./GradePhoto.tsx";
 import styles from "./MyGrades.module.css";
 
 const formatGrade = (value: number | null) => value === null ? "–" : Number.isInteger(value) ? String(value) : value.toFixed(1);
 const dateText = (iso: string, short: boolean) => new Date(iso).toLocaleDateString(undefined, short ? { month: "short", day: "numeric" } : { month: "short", day: "numeric", year: "numeric" });
 
+/** What Back from an opened grade returns to: how far down the list was, and what it showed. */
+export interface GradesPlace { top: number; query: string; sort: GradeSort }
+
 /**
  * My grades: every saved grade, with search, sort, a menu per grade (Open, Rename, Grade again,
- * Delete) and Select for deleting several. Delete always asks first. The page owns loading and
- * saving; this calls back and shows what it's given.
+ * Archive, Delete) and Select for several at once. Archiving or deleting one does the same in Recent
+ * cards, and a message offers Undo. The page owns loading and renaming; this calls back.
  */
-export function MyGrades({ grades, loading = false, error = null, onOpen, onRename, onDelete, onGradeAgain, onGradeNew }: {
+export function MyGrades({ grades, loading = false, error = null, onOpen, onRename, onPutAway, onGradeAgain, onGradeNew, place }: {
     grades: readonly SavedGrade[];
     loading?: boolean;
     error?: string | null;
     onOpen: (grade: SavedGrade) => void;
     onRename: (grade: SavedGrade, title: string | null) => Promise<void> | void;
-    onDelete: (ids: string[]) => Promise<void> | void;
+    /** Saves what was archived, deleted or put back; Recent cards' own way when left out. */
+    onPutAway?: Parameters<typeof usePutAway>[1]["save"];
     onGradeAgain: (grade: SavedGrade) => void;
     onGradeNew: () => void;
+    place?: RefObject<GradesPlace>;
 }) {
-    const [query, setQuery] = useState(""), [sort, setSort] = useState<GradeSort>("newest");
+    const [query, setQuery] = useState(place?.current.query ?? ""), [sort, setSort] = useState<GradeSort>(place?.current.sort ?? "newest");
+    useEffect(() => { if (place) Object.assign(place.current, { query, sort }); }, [place, query, sort]);
     const [selecting, setSelecting] = useState(false), [selected, setSelected] = useState<Set<string>>(new Set());
     const [menu, setMenu] = useState<string | null>(null), [renaming, setRenaming] = useState<string | null>(null);
-    const list = useRef<HTMLElement>(null);
-    useBack(selecting, () => { setSelecting(false); setSelected(new Set()); }, list);
-    const [confirm, setConfirm] = useState<string[] | null>(null), [busy, setBusy] = useState(false), [actionError, setActionError] = useState<string | null>(null);
-    const shown = useMemo(() => filterGrades(grades, query, sort), [grades, query, sort]);
-    const finish = useSuggesting(), suggestions = useMemo(() => finish.typing ? suggestGrades(grades, query) : [], [finish.typing, grades, query]);
-    function find(value: string) { setQuery(value); finish.stop(); }
+    const list = useRef<HTMLElement>(null), page = useRef<HTMLDivElement>(null), [archive, setArchive] = useState(() => Boolean(entryState().gradeArchive));
+    const away = usePutAway(page, { onView: archive ? undefined : openArchive, ...(onPutAway && { save: onPutAway }) });
+    useBack(selecting, () => stopSelecting(), list);
+    const [busy, setBusy] = useState(false), [actionError, setActionError] = useState<string | null>(null);
+    const kept = grades.filter(grade => away.stateOf(grade) !== "deleted"), archived = kept.filter(grade => away.stateOf(grade) === "archived").length;
+    // A search finds archived ones too, and says so. Otherwise each list has only its own.
+    const mine = kept.filter(grade => archive ? away.stateOf(grade) === "archived" : Boolean(query.trim()) || away.stateOf(grade) !== "archived");
+    const shown = filterGrades(mine, query, sort);
+    // What the box can finish and offer: every grade the search looks through.
+    const searched = archive ? mine : kept, cards = useMemo(() => searched.map(savedGrade), [searched.map(grade => grade.id).join(), grades]);
     const ids = useId();
     useEffect(() => { setSelected(previous => new Set([...previous].filter(id => grades.some(grade => grade.id === id)))); }, [grades]);
 
@@ -42,94 +53,100 @@ export function MyGrades({ grades, loading = false, error = null, onOpen, onRena
         setBusy(true); setActionError(null);
         try { await action(); return true; } catch (reason) { setActionError(reason instanceof Error ? reason.message : fallback); return false; } finally { setBusy(false); }
     }
-    async function remove(list: string[]) {
-        if (await run(() => onDelete(list), "Those grades couldn't be deleted.")) { setConfirm(null); setSelecting(false); setSelected(new Set()); }
+    const stopSelecting = () => { setSelecting(false); setSelected(new Set()); };
+    useEffect(() => {
+        const back = () => { setArchive(Boolean(entryState().gradeArchive)); setQuery(""); stopSelecting(); setMenu(null); };
+        window.addEventListener("popstate", back);
+        return () => window.removeEventListener("popstate", back);
+    }, []);
+    /** A step of its own, so Back returns to My grades. */
+    function openArchive() { pushEntry(window.location.href, { gradeArchive: true }); setArchive(true); setQuery(""); stopSelecting(); setMenu(null); window.scrollTo({ top: 0 }); }
+    function putAway(to: "archived" | "deleted" | null) {
+        const items = shown.filter(grade => selected.has(grade.id)).map(item);
+        stopSelecting();
+        away.act(items, to);
     }
-    const confirmName = confirm?.length === 1 ? displayName(grades.find(grade => grade.id === confirm[0]) ?? grades[0]!) : null;
 
-    return <div className={styles.page}>
+    return <div ref={page} className={styles.page}>
         <div className={styles.head}>
             <div>
-                <h1 className={styles.title}>My grades</h1>
-                <p className={styles.lead}>Every card you have graded, with its photos and notes.</p>
+                {archive ? <><button type="button" className={styles.back} onClick={() => window.history.back()}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14.5 5.5-6.5 6.5 6.5 6.5" /></svg>My grades</button><h1 className={styles.title}>Archived</h1></>
+                    : <ArchiveTitle count={archived} landing={away.landing} onOpen={openArchive}><h1 className={styles.title}>My grades</h1></ArchiveTitle>}
+                <p className={styles.lead}>{archive ? "Grades you put away. They stay here until you put them back or delete them." : "Every card you have graded, with its photos and notes."}</p>
             </div>
             <button type="button" className={styles.pill} onClick={onGradeNew}>Grade a card</button>
         </div>
         <section ref={list} className={styles.card} aria-busy={loading || undefined}>
-            {grades.length > 0 && <div className={styles.tools}>
-                <label className={styles.visuallyHidden} htmlFor={`${ids}-q`}>Search my grades</label>
-                <div className={styles.finder}>
-                    <input id={`${ids}-q`} type="search" className={styles.search} value={query} placeholder="Search by card or set" autoComplete="off" enterKeyHint="search"
-                        role="combobox" aria-expanded={suggestions.length > 0} aria-autocomplete="list" aria-controls={finish.id} aria-activedescendant={finish.list.active}
-                        onChange={event => { setQuery(event.target.value); finish.start(); }} onBlur={finish.stop}
-                        onKeyDown={event => {
-                            if (finish.onKey(event, suggestions.length) || event.key !== "Enter" || event.nativeEvent.isComposing) return;
-                            event.preventDefault();
-                            find(suggestions[finish.active]?.value ?? query);
-                        }} />
-                    {suggestions.length > 0 && <SuggestionPanel id={finish.id} items={suggestions} typed={query.trim()} active={finish.active} onPick={item => find(item.value)} />}
-                </div>
+            {(archive ? mine : kept).length > 0 && <div className={styles.tools}>
+                <div className={styles.finder}><SavedSearch text={query} onText={setQuery} cards={cards} label="Search my grades" placeholder="Card, set or grade" state="Grade" noun={count => `${count} grade${count === 1 ? "" : "s"}`} /></div>
                 <label className={styles.visuallyHidden} htmlFor={`${ids}-s`}>Sort</label>
                 <select id={`${ids}-s`} className={styles.sort} value={sort} onChange={event => setSort(event.target.value as GradeSort)}>
                     {GRADE_SORTS.map(value => <option key={value} value={value}>{SORT_LABELS[value]}</option>)}
                 </select>
-                <button type="button" className={styles.secondary} aria-pressed={selecting} onClick={() => { setSelecting(!selecting); setSelected(new Set()); setMenu(null); }}>{selecting ? "Cancel" : "Select"}</button>
+                <button type="button" className={styles.secondary} aria-pressed={selecting} onClick={() => { stopSelecting(); setSelecting(!selecting); setMenu(null); }}>{selecting ? "Cancel" : "Select"}</button>
             </div>}
             {selecting && <div className={styles.bulk} role="toolbar" aria-label="Selected grades">
                 <span aria-live="polite">{selected.size} selected</span>
                 <button type="button" className={styles.secondary} onClick={() => setSelected(selected.size === shown.length ? new Set() : new Set(shown.map(grade => grade.id)))}>{selected.size === shown.length && shown.length ? "Select none" : "Select all"}</button>
-                <button type="button" className={styles.danger} disabled={!selected.size} onClick={() => setConfirm([...selected])}>Delete</button>
+                <button type="button" className={styles.secondary} disabled={!selected.size} onClick={() => putAway(archive ? null : "archived")}>{archive ? "Put back" : "Archive"}</button>
+                <button type="button" className={styles.danger} disabled={!selected.size} onClick={() => putAway("deleted")}>Delete</button>
             </div>}
             {error && <p className={styles.error} role="alert">{error}</p>}
             {actionError && <p className={styles.error} role="alert">{actionError}</p>}
             {loading && !grades.length ? <ul className={styles.rows} aria-label="Loading your grades">{[0, 1, 2].map(index => <li key={index} className={styles.skeleton} />)}</ul>
-                : !grades.length ? <div className={styles.empty}>
+                : archive && !mine.length ? <p className={styles.none}>Nothing archived. Grades you archive wait here.</p>
+                : !kept.length ? <div className={styles.empty}>
                     <p className={styles.emptyTitle}>No grades yet</p>
                     <p>Each card you grade is saved here with its photos and notes.</p>
                     <button type="button" className={styles.primary} onClick={onGradeNew}>Grade a card</button>
                 </div>
-                : !shown.length ? <p className={styles.none}>No grades match "{query}".</p>
+                : !shown.length ? <p className={styles.none}>{query.trim() ? `No grades match "${query}".` : "Every grade is in the archive."}</p>
                 : <>
                     <div className={styles.thead} aria-hidden="true"><span /><span>Card</span><span>PSA</span><span>CGC</span><span>Condition</span><span>Graded</span><span /></div>
                     <ul className={styles.rows}>
-                        {shown.map(grade => <Row key={grade.id} grade={grade} selecting={selecting} checked={selected.has(grade.id)} menuOpen={menu === grade.id} renaming={renaming === grade.id} busy={busy}
+                        {shown.map(grade => <Row key={grade.id} grade={grade} away={away} tagged={!archive && away.stateOf(grade) === "archived"} selecting={selecting} checked={selected.has(grade.id)} menuOpen={menu === grade.id} renaming={renaming === grade.id} busy={busy}
                             onToggle={() => toggle(grade.id)} onOpen={() => onOpen(grade)} onMenu={open => setMenu(open ? grade.id : null)}
                             onRenameStart={() => { setMenu(null); setRenaming(grade.id); }} onRenameEnd={() => setRenaming(null)}
                             onRename={async title => { if (await run(() => onRename(grade, title), "The new name couldn't be saved.")) setRenaming(null); }}
-                            onGradeAgain={() => { setMenu(null); onGradeAgain(grade); }} onDelete={() => { setMenu(null); setConfirm([grade.id]); }} />)}
+                            onGradeAgain={() => { setMenu(null); onGradeAgain(grade); }} />)}
                     </ul>
-                    <p className={styles.foot}>{grades.length} saved grade{grades.length === 1 ? "" : "s"}{shown.length !== grades.length ? `, ${shown.length} shown` : ""}</p>
+                    <p className={styles.foot}>{mine.length} {archive ? "archived" : "saved"} grade{mine.length === 1 ? "" : "s"}{shown.length !== mine.length ? `, ${shown.length} shown` : ""}</p>
                 </>}
         </section>
-        {confirm && <Confirm count={confirm.length} name={confirmName} busy={busy} onCancel={() => setConfirm(null)} onConfirm={() => void remove(confirm)} />}
+        {away.message}
     </div>;
 }
 
-function Row({ grade, selecting, checked, menuOpen, renaming, busy, onToggle, onOpen, onMenu, onRenameStart, onRenameEnd, onRename, onGradeAgain, onDelete }: {
-    grade: SavedGrade; selecting: boolean; checked: boolean; menuOpen: boolean; renaming: boolean; busy: boolean;
+const item = (grade: SavedGrade) => ({ id: grade.id, name: displayName(grade), archived: grade.archived });
+
+function Row({ grade, away, tagged, selecting, checked, menuOpen, renaming, busy, onToggle, onOpen, onMenu, onRenameStart, onRenameEnd, onRename, onGradeAgain }: {
+    grade: SavedGrade; away: PutAwayActions; /** Says it's archived, among ones that aren't. */ tagged: boolean; selecting: boolean; checked: boolean; menuOpen: boolean; renaming: boolean; busy: boolean;
     onToggle: () => void; onOpen: () => void; onMenu: (open: boolean) => void; onRenameStart: () => void; onRenameEnd: () => void;
-    onRename: (title: string | null) => void; onGradeAgain: () => void; onDelete: () => void;
+    onRename: (title: string | null) => void; onGradeAgain: () => void;
 }) {
     const name = displayName(grade), line = cardLine(grade);
     const condition = grade.conditionName ?? (grade.condition ? CONDITION_NAMES[grade.condition] : "–");
-    return <li className={styles.row} data-checked={checked || undefined}>
+    const put = (to: "archived" | "deleted" | null) => { onMenu(false); away.act([item(grade)], to); }, archived = away.stateOf(grade) === "archived";
+    return <SwipeRow item={item(grade)} away={away} disabled={selecting || renaming} className={styles.slot}><div className={styles.row} data-checked={checked || undefined}>
         {selecting ? <label className={styles.check}><input type="checkbox" checked={checked} onChange={onToggle} /><span className={styles.visuallyHidden}>Select {name}</span></label>
             : <GradePhoto className={styles.thumb} src={grade.thumbnailUrl} alt="" />}
         {renaming ? <RenameField grade={grade} busy={busy} onSave={onRename} onCancel={onRenameEnd} />
             : <button type="button" className={styles.open} onClick={selecting ? onToggle : onOpen}>
                 <span className={styles.name}>{name}</span>
-                <span className={styles.metaSmall}>{[line, grade.condition, dateText(grade.gradedAt, true)].filter(Boolean).join(" · ")}</span>
+                {tagged && <ArchivedTag />}
+                {line && <span className={styles.metaSmall}>{line}</span>}
+                <span className={styles.metaSmall}>{[grade.condition && condition, dateText(grade.gradedAt, true)].filter(Boolean).join(" · ")}</span>
                 <span className={styles.metaWide}>{grade.title && grade.card?.name ? `${grade.card.name} · ${line}` : line}</span>
             </button>}
-        <span className={styles.psa}><span className={styles.gradeNum}>{formatGrade(grade.psa)}</span><span className={styles.company}>PSA</span></span>
+        <span className={styles.psa} data-covered><span className={styles.gradeNum}>{formatGrade(grade.psa)}</span><span className={styles.company}>PSA</span></span>
         <span className={styles.cgc}><span className={styles.gradeNum}>{formatGrade(grade.cgc)}</span></span>
         <span className={styles.cell}>{condition}</span>
-        <span className={styles.cell}>{dateText(grade.gradedAt, false)}</span>
+        <span className={styles.cell} data-covered>{dateText(grade.gradedAt, false)}</span>
         {!selecting && <Menu name={name} open={menuOpen} onOpenChange={onMenu} items={[
             { label: "Open", action: () => { onMenu(false); onOpen(); } }, { label: "Rename", action: onRenameStart },
-            { label: "Grade again", action: onGradeAgain }, { label: "Delete", action: onDelete, danger: true },
+            { label: "Grade again", action: onGradeAgain }, { label: archived ? "Put back" : "Archive", action: () => put(archived ? null : "archived") }, { label: "Delete", action: () => put("deleted"), danger: true },
         ]} />}
-    </li>;
+    </div></SwipeRow>;
 }
 
 function RenameField({ grade, busy, onSave, onCancel }: { grade: SavedGrade; busy: boolean; onSave: (title: string | null) => void; onCancel: () => void }) {
@@ -172,18 +189,4 @@ function Menu({ name, open, onOpenChange, items }: { name: string; open: boolean
             {items.map(item => <button key={item.label} type="button" role="menuitem" tabIndex={-1} className={item.danger ? styles.menuDanger : undefined} onClick={item.action}>{item.label}</button>)}
         </div>}
     </div>;
-}
-
-function Confirm({ count, name, busy, onCancel, onConfirm }: { count: number; name: string | null; busy: boolean; onCancel: () => void; onConfirm: () => void }) {
-    const dialog = useRef<HTMLDialogElement>(null), id = useId();
-    useBack(true, onCancel);
-    useEffect(() => { const node = dialog.current; if (node && !node.open) node.showModal(); return () => node?.close(); }, []);
-    return <dialog ref={dialog} className={styles.dialog} aria-labelledby={`${id}-t`} onCancel={event => { event.preventDefault(); onCancel(); }}>
-        <h2 id={`${id}-t`}>{count === 1 ? `Delete ${name}?` : `Delete ${count} grades?`}</h2>
-        <p>{count === 1 ? "Its grade, photos and notes are removed from My grades." : "Their grades, photos and notes are removed from My grades."} This can't be undone.</p>
-        <div className={styles.dialogButtons}>
-            <button type="button" className={styles.secondary} onClick={onCancel} autoFocus>Keep</button>
-            <button type="button" className={styles.danger} disabled={busy} onClick={onConfirm}>{busy ? "Deleting…" : "Delete"}</button>
-        </div>
-    </dialog>;
 }

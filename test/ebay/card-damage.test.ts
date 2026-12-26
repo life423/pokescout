@@ -105,6 +105,20 @@ test("Kabutops seller grade definitions are separate from actual copy damage", (
         assert.equal(sellerDisclosesSevereDamage(sellerDescriptionNotes({ description: own })), true, own);
 });
 
+test("what a grade allows is no fault of the copy sold at that grade", () => {
+    // Wigglytuff 16/64, December 26: two near mint copies at $44.98 lost their place to "Surface: Minor indentations" in this list.
+    const guide = "<p>This card is in Near Mint (NM) condition, meaning it may have minor defects. According to eBay's guidelines for NM condition, the following imperfections are acceptable:</p>"
+        + "<ul><li>Edges: Minor whitening on edges.</li><li>Scratches/Scuffing: Minor surface scratches/scuffs.</li><li>Surface: Minor indentations.</li><li>Corners: Minor chipping on corners.</li><li>Creases: NONE.</li></ul>";
+    const damaged = (description: string) => { const notes = sellerDescriptionNotes({ description }); return sellerDisclosesCardCrease(notes) || sellerDisclosesSevereDamage(notes); };
+    assert.deepEqual(sellerDescriptionNotes({ description: guide }), []);
+    for (const own of ["This card has a crease.", "There is a dent on the back."]) {
+        assert.equal(damaged(`<p>${own}</p>${guide}`), true, `${own}, before`);
+        assert.equal(damaged(`${guide}<p>${own}</p>`), true, `${own}, after`);
+    }
+    assert.equal(damaged("<p>This card has the following flaws:</p><ul><li>Surface: Minor indentations.</li></ul>"), true);
+    assert.equal(damaged("<p>These flaws are not acceptable to some buyers:</p><ul><li>Surface: Minor indentations.</li></ul>"), true);
+});
+
 test("a seller's explanation of each condition says nothing about the copy for sale", () => {
     // Dark Alakazam 407245627378 and Espeon 366860344158, December 24 and 25: clean copies, left out over the Damaged entry.
     const bullets = "<p>Condition guide</p><b>Near Mint (NM)</b><ul><li>Minor edge wear</li></ul><b>Lightly Played (LP)</b><ul><li>Minor scratches</li></ul><b>Heavily Played (HP)</b><ul><li>Heavy whitening</li></ul>" +
@@ -132,6 +146,14 @@ test("what a seller rules out after a crease doesn't take the crease back", () =
     for (const text of ["Little crease on right corner, no bends, no water damage", "Small crease on the back and no scratches"])
         assert.equal(sellerDisclosesCardCrease([text]), true, text);
     for (const text of ["No scratches, creases, no bends", "No creases, no bends, no water damage", "No scratches, no creases and no dents", "Without scratches, creases or dents, no stains"])
+        assert.equal(sellerDisclosesCardCrease([text]), false, text);
+});
+
+test("a title that names one flaw and rules out another, with no comma between, still names the flaw", () => {
+    // Feraligatr 5/111, item 860158143244, December 25: shown as Mint, PSA 9.
+    for (const text of ["Feraligatr 5/111 Rare Neo Genesis Holo LP+ Back indentation No Crease Swirl", "small dent no creases", "Corner crease without scratches"])
+        assert.equal(sellerDisclosesCardCrease([text]), true, text);
+    for (const text of ["NM No indentation No Crease Swirl", "No dents no creases no scratches", "Never bent no creases", "Dented case no scratches"])
         assert.equal(sellerDisclosesCardCrease([text]), false, text);
 });
 

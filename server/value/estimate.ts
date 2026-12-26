@@ -1,8 +1,7 @@
 import { targetLabel, type CheckedSale, type ValueEstimate, type ValueTarget } from "../../shared/market-value.ts";
-import { capWeights, daysBetween, saleTrust, weightedMedian, weightOn } from "../../shared/sale-price.ts";
+import { capWeights, daysBetween, pickSales, saleTrust, weightedMedian, weightOn, WINDOWS } from "../../shared/sale-price.ts";
 import { US_SALES_ENOUGH } from "./clean.ts";
 import type { TitleRead } from "./condition.ts";
-import { median } from "../../shared/median.ts";
 
 // A specific condition uses only sales classified as that condition.
 // "Any condition" is the weighted median of the raw prices themselves, nothing adjusted. A graded card
@@ -11,30 +10,12 @@ import { median } from "../../shared/median.ts";
 // was; and no sale may carry more than 10% (with few sales, an equal share).
 // TCGplayer is shown beside it as its own estimate and never moves it: nothing here reads TCGplayer.
 
-export const WINDOWS = [30, 90, 180] as const;
-export const WINDOW_ENOUGH = 40;
 /** Below this many sales in the chosen condition, the value is called an estimate. */
 export const ESTIMATED_BELOW = 5;
-/** Sales whose adjusted price sits further than this from the median (as a multiple, or 3.5 spreads) are held out. */
-export const OUTLIER_RATIO = 2.5;
-
 const cents = (value: number) => Math.round(value * 100) / 100;
 /** A sale's weight before the cap. */
 export const saleWeight = (sale: CheckedSale, today: string, reads?: ReadonlyMap<number, TitleRead>) =>
     weightOn(sale, today, saleTrust(sale, reads?.get(sale.id)?.confidence));
-
-/** Sales whose price (adjusted to one scale) is far from the rest. Needs 5 or more to judge. */
-function outliers(items: { sale: CheckedSale; price: number }[]): Map<CheckedSale, "outlier-high" | "outlier-low"> {
-    const held = new Map<CheckedSale, "outlier-high" | "outlier-low">();
-    if (items.length < 5) return held;
-    const logs = items.map(item => Math.log(item.price)), middle = median(logs);
-    const spread = Math.max(Math.log(OUTLIER_RATIO), 3.5 * 1.4826 * median(logs.map(value => Math.abs(value - middle))));
-    items.forEach((item, index) => {
-        if (logs[index]! > middle + spread) held.set(item.sale, "outlier-high");
-        else if (logs[index]! < middle - spread) held.set(item.sale, "outlier-low");
-    });
-    return held;
-}
 
 const windowText = (days: number) => `the last ${days} days`;
 const salesText = (count: number) => `${count.toLocaleString("en-US")} sale${count === 1 ? "" : "s"}`;
@@ -57,23 +38,19 @@ export function estimateValue(checked: CheckedSale[], target: ValueTarget, today
         }
     }
     const pool = eligible.filter(sale => sale.counted);
-    const scaled = (sale: CheckedSale) => sale.price;
 
     // The shortest window that holds enough sales, its outliers held out.
-    let used: CheckedSale[] = [], windowDays: number = WINDOWS.at(-1)!;
-    let held = new Map<CheckedSale, "outlier-high" | "outlier-low" | "outside-window">();
-    for (const days of WINDOWS) {
-        const inside = pool.filter(sale => daysBetween(sale.soldOn, today) <= days);
-        const far = outliers(inside.map(sale => ({ sale, price: scaled(sale) })));
-        used = inside.filter(sale => !far.has(sale)); windowDays = days;
-        held = new Map([...far, ...pool.filter(sale => !inside.includes(sale)).map(sale => [sale, "outside-window"] as const)]);
-        if (used.length >= WINDOW_ENOUGH) break;
+    const { used, days: windowDays, held } = pickSales(pool, today);
+    const picked = new Set(used);
+    for (const sale of pool) {
+        // Kept for sales that don't count here too: our own price and the chart can still use them (salesToPrice).
+        sale.trust = saleTrust(sale, reads?.get(sale.id)?.confidence);
+        if (!picked.has(sale)) { sale.counted = false; sale.reason = held.get(sale) ?? "outside-window"; sale.weight = 0; }
     }
-    for (const [sale, reason] of held) { sale.counted = false; sale.reason = reason; sale.weight = 0; }
     const weights = capWeights(used.map(sale => saleWeight(sale, today, reads)));
     const total = weights.reduce((sum, weight) => sum + weight, 0);
-    used.forEach((sale, index) => { sale.counted = true; sale.reason = null; sale.trust = saleTrust(sale, reads?.get(sale.id)?.confidence); sale.weight = total > 0 ? Math.round(weights[index]! / total * 1000) / 1000 : 0; });
-    const middle = weightedMedian(used.map((sale, index) => ({ price: scaled(sale), weight: weights[index]! })));
+    used.forEach((sale, index) => { sale.counted = true; sale.reason = null; sale.weight = total > 0 ? Math.round(weights[index]! / total * 1000) / 1000 : 0; });
+    const middle = weightedMedian(used.map((sale, index) => ({ price: sale.price, weight: weights[index]! })));
     if (middle === null) return NONE;
 
     const label = targetLabel(target), within = windowText(windowDays);

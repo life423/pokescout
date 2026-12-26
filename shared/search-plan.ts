@@ -21,6 +21,8 @@ export interface CatalogChoice {
     fallbackImageEdition?: "first-edition" | "unlimited" | "shadowless";
     /** Display only. Never used for listing identification, condition or price. */
     referenceImage?: { url: string; edition: NonNullable<CatalogChoice["edition"]>; finish: CatalogChoice["finishes"][number]; /** Made by us from another edition's scan, not scanned from a card of this one. */ made?: true };
+    /** A picture kept on this computer, checked to show `edition`. Display only, and only for the page: never saved. */
+    savedImage?: { url: string; edition: NonNullable<CatalogChoice["edition"]> };
     provider?: "PKMNPrices" | "TCGdex";
     /** Additional catalog evidence used to resolve a missing year or finish. */
     metadataSourceUrl?: string;

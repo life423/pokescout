@@ -1,0 +1,132 @@
+// The best copy so far, shown while an ungraded search still runs. No logins or provider requests.
+import assert from "node:assert/strict";
+import test from "node:test";
+import { chromium } from "playwright-core";
+import { dealCriteriaKey, dealEvidenceKey } from "../../shared/deals.ts";
+import { SELLER_CREASE } from "../../shared/condition-wording.ts";
+import { clearStampArea } from "../search/printing-fixture.ts";
+import { fixtureServer } from "./fixture-server.mjs";
+const searchId = "a23e726a-0323-442a-bd36-e57d5bed6015", zip = "60601", at = new Date().toISOString(),
+    inDays = days => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
+const criteria = { name: "Erika's Clefable", number: "3/132", set: "Gym Heroes", condition: "any", grader: "raw", grade: "", finish: "holo", edition: "any", maxPrice: null, minPrice: null };
+const art = "https://i.ebayimg.com/images/g/x/s-l1600.jpg";
+/** Total with shipping, and our grade. */
+const COPIES = [[55.33, 8], [64.99, 9], [38.5, 6], [21, 4], [72, 8], [30, 5], [44, 5], [48, 5]];
+const conditionFor = grade => grade >= 9 ? "mint" : grade >= 7 ? "near-mint" : grade >= 6 ? "lightly-played" : grade >= 4 ? "moderately-played" : "damaged";
+const listings = COPIES.map(([total, g], i) => ({ id: `v1|1200000000${10 + i}|0`, title: `Erika's Clefable 3/132 Gym Heroes Holo Rare Pokemon Card`, url: `https://www.ebay.com/itm/1`, image: art, images: [art, art], sourceFingerprint: String(i % 10).repeat(64), price: total - 5, shipping: 5, total,
+  seller: { username: "sample", feedbackPercentage: 99.8, feedbackScore: 1200 }, condition: "Ungraded", checkedAt: at, detailStatus: "refreshed", match: "candidate", reasons: [], arrives: { from: inDays(4), to: inDays(8) }, returnDays: 30 }));
+const review = i => { const row = listings[i], g = COPIES[i][1]; return { listingId: row.id, checkedAt: at, sourceFingerprint: row.sourceFingerprint, verdict: "likely-match", identityStatus: "confirmed", analysisOutcome: "assessed", mode: "deep", reviewStage: "condition", conditionStatus: "complete", reviewStatus: "complete", printingStatus: "not-required", summary: "Light wear on the back corners. The front is clean.", observations: [], warnings: [], remainingQuestions: [], unresolvedFields: [],
+  photos: [{ url: art, index: 1 }, { url: art, index: 2 }], limitations: "", reviewedPhotoCount: 2, availablePhotoCount: 2, photoCoverage: { attempted: 2, failed: 0, omitted: 0, duplicates: 0 }, eligibleForComparison: true, printingAssessment: clearStampArea(), identityAnalysis: "full-photo-assessment",
+  conditionAssessment: { condition: conditionFor(g), grade: g, cgcGrade: g + .5, summary: "Light wear on the back corners. The front is clean.", confidence: "high", coverage: { front: true, back: true, surface: true }, findings: ["front", "back", "corners", "edges", "surface"].map(area => ({ area, severity: area === "corners" ? "minor" : "none-visible", detail: area === "corners" ? "Slight whitening on two back corners." : "Clean.", photoIndices: [1] })) },
+  refreshedTerms: { price: row.price, shipping: row.shipping, total: row.total, shippingDestination: zip, checkedAt: at, availability: "ACTIVE" } }; };
+const entries = listings.map((_, i) => ({ result: review(i) }));
+// The second of the two finished picks is a 1st Edition.
+for (const [i, value] of [[0, "first-edition"], [1, "unlimited"]]) entries[i].result.resolvedIdentity =
+    [...(entries[i].result.resolvedIdentity ?? []).filter(fact => fact.field !== "edition"), { field: "edition", value, source: "photo", photoIndices: [1], evidence: "The stamp area.", sellerCorrections: [] }];
+// The third's seller calls it heavily played, which lowers the name of its condition and not its PSA 4.
+listings[3].condition = "Heavily played (Poor)";
+Object.assign(entries[3].result, { photoAssessment: entries[3].result.conditionAssessment, conditionAssessment: { ...entries[3].result.conditionAssessment, condition: "heavily-played" } });
+// The first's seller mentions a crease that its photo grade didn't find.
+entries[0].result.conditionAssessment.summary += ` ${SELLER_CREASE}`;
+const evaluation = ids => ({ status: "complete", searchId, criteriaKey: dealCriteriaKey(criteria), shippingDestination: zip, checkedAt: at, basis: "current-offer-comparison", recommendations: ids.map((i, n) => ({ listingId: listings[i].id, label: n ? "good-deal" : "best-overall", reason: "Clean front and light corner wear.", sourceFingerprint: listings[i].sourceFingerprint, total: listings[i].total })),
+  evaluatedListingIds: ids.map(i => listings[i].id), excludedListingIds: [], evidence: ids.map(i => ({ listingId: listings[i].id, key: dealEvidenceKey(entries[i].result) })), marketComparisons: [], notice: "" });
+test("an ungraded search shows its best copy so far, keeps it when stopped, and gives way to the finished picks", async t => {
+    const server = await fixtureServer(t), root = server.resolvedUrls.local[0], origin = new URL(root).origin;
+    const browser = await chromium.launch({ channel: "chrome" });
+    t.after(() => browser.close());
+    const picture = '<svg xmlns="http://www.w3.org/2000/svg" width="250" height="350"><rect width="250" height="350" fill="#b8522e"/></svg>';
+    await Promise.all([360, 390, 820, 1440, 2560].map(async width => {
+        const page = await browser.newPage({ viewport: { width, height: 1000 }, hasTouch: width < 1000, reducedMotion: "reduce" }), errors = [];
+        page.setDefaultTimeout(8000);
+        page.on("pageerror", error => errors.push(error.message));
+        await page.route("**/*", route => {
+            const url = new URL(route.request().url());
+            if (url.href === art) return route.fulfill({ contentType: "image/svg+xml", body: picture });
+            if (url.origin !== origin) return route.abort();
+            if (url.pathname === "/") return route.fulfill({ contentType: "text/html", body: '<meta name="viewport" content="width=device-width,initial-scale=1"><main id="root" style="max-width:1576px;margin:auto;padding:16px"></main>' });
+            if (url.pathname === "/api/card-search/interpret") return route.fulfill({ json: { input: criteria.name, criteria, choices: [], catalogStatus: "skipped", requiresReview: false } });
+            if (url.pathname.startsWith("/api/")) return route.fulfill({ json: { zip, costUsd: 0 } });
+            return route.continue();
+        });
+        await page.goto(root);
+        await page.evaluate(async () => {
+            // The test sends the run's events one at a time.
+            const real = window.fetch, stream = new TransformStream(), writer = stream.writable.getWriter();
+            window.send = events => { for (const event of events) writer.write(new TextEncoder().encode(JSON.stringify(event) + "\n")); };
+            window.fetch = (input, init) => String(input).endsWith("/api/card-search/run") ? Promise.resolve(new Response(stream.readable)) : real(input, init);
+            const { React, createRoot, CardSearch } = await import("/test/browser/raw-fixture.jsx");
+            createRoot(document.getElementById("root")).render(React.createElement(CardSearch, { onShippingSettings() {} }));
+        });
+        const field = page.getByRole("textbox", { name: "Card name" });
+        await field.fill(criteria.name);
+        await field.press("Enter");
+        const send = events => page.evaluate(list => window.send(list), events), reviewed = (i, completed) => ({ type: "reviewed", listingId: listings[i].id, entry: entries[i], completed });
+        const preview = ids => ({ type: "preview", evaluation: ids && evaluation(ids) });
+        const results = page.getByRole("region", { name: "Search results" }), heading = results.getByRole("heading", { name: "Leading", exact: true }), card = results.getByRole("article");
+        await send([{ type: "batch", criteria, data: { searchId, query: criteria.name, checkedAt: at, shippingDestination: zip, totalFound: 8, searched: 8, detailChecks: 8, excluded: 0, verified: [], candidates: listings,
+            identityCandidateIds: listings.map(row => row.id), best: null, notice: "" } }, { type: "phase", phase: "assessing", total: 8 }, ...listings.map(row => ({ type: "started", listingId: row.id })), reviewed(3, 1)]);
+        await results.getByText("Your best deals appear here once the matching copies are checked.").waitFor();
+        assert.equal(await heading.count(), 0, "nothing graded yet");
+        await send([preview([3])]);
+        await heading.waitFor();
+        await page.getByText("The leading copy is below · still checking the rest").first().waitFor();
+        await results.getByText("Still checking 7 more copies, so a better one may take its place.").waitFor();
+        await send([reviewed(0, 2), preview([0])]);
+        await card.getByText("$55.33", { exact: true }).first().waitFor();
+        // A listing its first look finds to be another card has nothing left to check. Feraligatr, December 25: "248 more copies" stayed to the end.
+        await send([{ type: "reviewed", listingId: listings[7].id, entry: { screened: true, otherCard: true }, completed: 3 }]);
+        await results.getByText("Still checking 5 more copies, so a better one may take its place.").waitFor();
+        // Gengar, December 25: 276 copies priced too high to win stayed "still to check" to the end, then "not checked" under "Deal comparison complete".
+        await send([{ type: "skipped", looks: 3, checks: 0 }]);
+        await results.getByText("Still checking 2 more copies, so a better one may take its place.").waitFor();
+        assert.equal(await card.count(), 1, "one copy, not a list");
+        assert.equal(await page.getByText(/✓ Best deal|Your best deals/).count(), 0, "nothing is called a deal yet");
+        const [top, spots] = await Promise.all([card.boundingBox(), page.getByRole("region", { name: "Cards to beat" }).boundingBox()]);
+        assert.ok(top.y + top.height <= spots.y, "it comes before the other conditions");
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "the page scrolls sideways");
+        // Scrolled past, a phone keeps one slim line of the search over the copy; it leads back. Larger screens keep the whole panel in place.
+        const slim = page.getByRole("button", { name: "Back to the search's progress" }), stages = page.getByRole("list", { name: "Search progress" });
+        const shot = name => process.env.POKESCOUT_SHOTS && page.screenshot({ path: `${process.env.POKESCOUT_SHOTS}/${name}-${width}.png` });
+        assert.equal(await slim.count(), 0);
+        await shot("top");
+        await card.evaluate(node => window.scrollTo(0, node.getBoundingClientRect().top + scrollY - 90));
+        await page.waitForTimeout(150);
+        await shot("scrolled");
+        if (width < 640) {
+            const box = await slim.boundingBox();
+            assert.ok(box.y >= 0 && box.height >= 44 && box.y + box.height <= 82, `${box.height} px tall`);
+            for (const size of ["200%", ""]) { await page.evaluate(size => { document.documentElement.style.fontSize = size; }, size); 
+                // The new text size takes a frame to settle, and the line can leave and come back in it.
+                await page.waitForFunction(() => { const node = document.querySelector("[aria-label=\"Back to the search's progress\"]"); return node?.offsetHeight > 0 && node.scrollWidth <= node.clientWidth && node.offsetHeight < innerHeight / 5; }); }
+            await slim.click();
+            await slim.waitFor({ state: "detached" });
+        } else assert.equal(await slim.count(), 0);
+        assert.ok(await stages.evaluate(node => { const { top, bottom } = node.getBoundingClientRect(); return bottom > 0 && top < innerHeight; }), "the panel is in view");
+        if (width === 820) {
+            await page.getByRole("button", { name: "Stop checking" }).click();
+            await page.getByText("Search stopped.").waitFor();
+            await card.getByText("$55.33", { exact: true }).first().waitFor();
+            assert.equal(await heading.count(), 0);
+            assert.equal(await page.getByText(/have a current price check/).count(), 0, "its price wasn't checked again");
+        } else {
+            const reviews = Object.fromEntries([0, 1, 3].map(i => [listings[i].id, { ...entries[i], offerChecked: true }]));
+            await send([reviewed(1, 3), { type: "outcome", outcome: { status: "complete", note: "", criteria, reviews, groups: [], evaluation: evaluation([1, 0, 3]) } }]);
+            await results.getByRole("heading", { name: "Your best deals" }).waitFor();
+            await card.getByText("$64.99", { exact: true }).first().waitFor();
+            // Feraligatr, December 25: a $656.85 1st Edition sat above cheaper, cleaner Unlimited copies with no word why.
+            await card.getByText("1st Edition · More wear than your pick · $9.66 less").waitFor();
+            // Two copies with one grade and different conditions: the row says whose word that is.
+            await card.getByText("Seller’s condition is “Heavily played (Poor)”.").waitFor();
+            await card.getByText("Seller mentions a crease.").first().waitFor();
+            await page.getByRole("region", { name: "Cards to beat" }).getByText("5 weren’t worth opening").waitFor();
+            assert.equal(await page.getByText("not checked").count(), 0);
+            await results.getByText("What was checked").click();
+            await results.getByText("We left 5 listings unopened. Going by the price, delivery and title, they couldn’t beat the copies here.").waitFor();
+            assert.equal(await heading.count(), 0);
+            await page.evaluate(() => window.scrollTo(0, 0));
+            await shot("finished");
+        }
+        assert.deepEqual(errors, []);
+        await page.close();
+    }));
+});

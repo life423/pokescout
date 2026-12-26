@@ -63,6 +63,13 @@ test("titles state conditions plainly, and hedges count as the lower one", () =>
     assert.equal(titleCondition("Chansey 3/102 Base Set no creases"), null);
 });
 
+test("a pack ripped open doesn't make the card Damaged, and a rip in it does", () => {
+    assert.equal(titleCondition("Charizard ex 199/165 pack fresh rip NM"), "NM");
+    assert.equal(titleCondition("Umbreon VMAX pack fresh rip"), null);
+    assert.equal(titleCondition("Charizard 4/102 small rip"), "DMG");
+    assert.equal(titleCondition("Charizard 4/102 ripped"), "DMG");
+});
+
 test("a crystal card's own type isn't a misprint, and its 30th Celebration reprint is another card", () => {
     const check = (set: string, title: string) => identityProblem(sale(300, "2026-12-17", { title }), { ...printing, name: "Lugia", number: "149/147", set }, raw("NM"));
     for (const [set, title] of [["Aquapolis", "Crystal Lugia 149/147 Aquapolis Holo"], ["ME: 30th Celebration", "Crystal Lugia 149/147 30th Celebration NM"]] as const) assert.equal(check(set, title), null, title);
@@ -387,4 +394,40 @@ test("a price far over what copies sell for on eBay is marked, once enough have 
     assert.deepEqual(wrong(20, 4, 30), [], "a few dollars either way is not a mistake");
     // The price sales overrule no longer counts against the others.
     assert.deepEqual(wrongPrices([{ condition: "NM", price: 900 }, { condition: "LP", price: 700 }, { condition: "MP", price: 100 }], [{ condition: "NM", price: 200, salesUsed: 9 }, { condition: "LP", price: 150, salesUsed: 9 }]), ["NM", "LP"]);
+});
+
+test("words that only look like a lot, a slab or a special printing don't leave a sale out", () => {
+    const problem = (title: string, card: Partial<CardPrinting> = {}) => identityProblem(sale(5, TODAY, { title }), { ...printing, ...card }, raw("any"));
+    const garchomp = { name: "Garchomp C LV.X", number: "145/147", set: "Celebrations: Classic Collection" };
+    assert.equal(problem("Garchomp C LV.X 145/147 Celebrations: Classic Collection Holo NM", garchomp), null);
+    assert.equal(problem("Garchomp C LV X #145 Celebrations NM", garchomp), null);
+    assert.equal(problem("Mega Charizard X ex 13/94 NM", { name: "Mega Charizard X ex", number: "13/94", set: "ME02: Phantasmal Flames" }), null);
+    assert.equal(problem("1x Charizard 4/102 Base Set"), null);
+    assert.equal(problem("Charizard 4/102 PSA 10 Contender!"), null);
+    assert.equal(problem("Steelix 15/111 Metal Type Neo Genesis", { name: "Steelix", number: "15/111", set: "Neo Genesis" }), null);
+    assert.equal(problem("Metal Energy 159/162", { name: "Metal Energy", number: "159/162", set: "XY - BREAKthrough" }), null);
+    assert.equal(problem("Lapras 10/62 Fossil 1999-2000 NM", { name: "Lapras", number: "10/62", set: "Fossil" }), null);
+    assert.equal(problem("Machamp 8/102 1st Edition Stamp", { name: "Machamp", number: "8/102" }), null);
+    // The real ones still do.
+    for (const title of ["4x Charizard 4/102", "Charizard 4/102 x4", "Charizard 4/102 x 10", "11x Charizard"]) assert.equal(problem(title), "lot", title);
+    for (const title of ["3 x Garchomp C LV.X 145/147", "Garchomp C LV.X x2"]) assert.equal(problem(title, garchomp), "lot", title);
+    assert.equal(problem("4 x Mega Charizard X ex 13/94", { name: "Mega Charizard X ex", number: "13/94", set: "ME02: Phantasmal Flames" }), "lot");
+    assert.equal(problem("Garchomp C LV.X 145/147 AGS Mint+ 9.5", garchomp), "graded-as-raw");
+    assert.equal(problem("Charizard 4/102 PSA 9 candidate for crossover"), "graded-as-raw");
+    assert.equal(problem("Dark Charizard 4/102 Holo NM Grade 6"), "graded-as-raw");
+    for (const title of ["Charizard High Grade 4/102 Near Mint", "Charizard 4/102 Near Mint could grade 10", "Charizard 4/102 NM grade 9 potential", "Charizard 4/102 NM ungraded grade 9", "Charizard 4/102 NM - Grade 8+", "Charizard 4/102 Near Mint FoilSnap grade 8"]) assert.equal(problem(title), null, title);
+    assert.equal(problem("Charizard 4/102 PSA 10"), "graded-as-raw");
+    assert.equal(problem("Charizard 4/102 Gold Metal Card"), "altered");
+    assert.equal(problem("Charizard 4/102 1999-2000 UK"), "special-printing");
+    assert.equal(problem("Charizard 4/102 Stamped"), "special-printing");
+});
+
+test("foreign copies, numbered CGC labels and cosmos foils are told from the card", () => {
+    const problem = (title: string, card: Partial<CardPrinting> = {}) => identityProblem(sale(5, TODAY, { title }), { ...printing, ...card }, raw("any"));
+    for (const title of ["Umbreon 13/75 Neo Discovery DE MP", "Umbreon 13/75 ITA", "Snorlax Dutch 27/64", "Umbreon ex ブラッキー"]) assert.equal(problem(title, { name: "Umbreon", number: title.match(/\d+\/\d+/)?.[0] ?? "1/1" }), "other-language", title);
+    assert.equal(problem("DARK CHARIZARD COUP DE GRACE 4/102"), null);
+    for (const title of ["CGC NM 8 Charizard 4/102", "Charizard 4/102 CGC NM/M 8", "Charizard 4/102 CGC EX/NM 6"]) assert.equal(problem(title), "graded-as-raw", title);
+    assert.equal(problem("Charizard 4/102 CGC NM/Mint+ 8.5"), "graded-as-raw");
+    assert.equal(problem("Charmander 4/102 Cosmos Holo", { finish: "reverse-holo" }), "special-printing");
+    assert.equal(problem("Charizard 4/102 Cosmos Holo"), null);
 });

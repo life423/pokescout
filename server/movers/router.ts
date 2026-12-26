@@ -2,8 +2,9 @@ import { Router } from "express";
 import { isMoverDirection, isMoverWindow, listKey, type MoversResponse, type MoversSnapshot } from "../../shared/movers/types.ts";
 import { MIN_PRICE } from "./rank.ts";
 import { createMoversStore, type MoversStore } from "./store.ts";
-import { moverPhotoPrinting } from "../../shared/movers/photo.ts";
+import { moverPhotoPrinting, rowEdition } from "../../shared/movers/photo.ts";
 import { catalogLibrary } from "../db/catalog-images.ts";
+import { savedPictures } from "../db/saved-card-pictures.ts";
 
 // Serves the saved snapshot only. Nothing here calls JustTCG.
 // GET /?window=7d&direction=up&limit=50|100&min_price=20
@@ -38,7 +39,7 @@ export function createMoversRouter(options: { store?: MoversStore; cacheMs?: num
         const body: MoversResponse = latest
             ? { status: "ready", generatedAt: latest.generatedAt, window, direction, minPrice,
                 rows: latest.lists[listKey(window, direction)].filter(row => row.price >= minPrice).slice(0, limit).map(row => {
-                    const referencePhotoUrl = catalogLibrary.lookupPrinting(moverPhotoPrinting(row));
+                    const printing = moverPhotoPrinting(row), referencePhotoUrl = catalogLibrary.lookupPrinting(printing) ?? savedPictures.lookup(printing, rowEdition(row));
                     return referencePhotoUrl ? { ...row, referencePhotoUrl } : row;
                 }) }
             : { status: "pending", generatedAt: null, window, direction, minPrice, rows: [] };

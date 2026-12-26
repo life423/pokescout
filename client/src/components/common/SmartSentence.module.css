@@ -1,0 +1,31 @@
+/* One color for each kind of word, in the search box, in a sentence and in their choices: cyan is the card, lavender its condition, gold its price. */
+[data-kind] { --word: var(--foil-cyan); }
+[data-kind="condition"] { --word: var(--foil-lavender); }
+[data-kind="price"] { --word: var(--foil-gold); }
+.word { padding: 3px; border-radius: 7px; color: var(--word); background: color-mix(in oklab, var(--word) 15%, transparent); box-decoration-break: clone; -webkit-box-decoration-break: clone; animation: lit 260ms var(--ease-out); }
+.word[data-open] { box-shadow: 0 0 0 1.5px var(--word); }
+@keyframes lit { from { background: color-mix(in oklab, var(--word) 55%, transparent); } }
+
+.mark { height: 0; margin-bottom: calc(var(--space-3) * -1); }
+.bar { position: relative; z-index: 6; min-width: 0; }
+.bar[data-sticks] { position: sticky; top: 0; }
+.bar[data-short] { pointer-events: none; }
+.bar[data-short] > :not(.sentence) { pointer-events: auto; }
+.sentence { min-height: 72px; margin: 0; color: var(--text); font-size: 1.1875rem; font-weight: 550; line-height: 36px; letter-spacing: normal; text-wrap: pretty; }
+.sentence[inert] { visibility: hidden; }
+.sentence b { font-weight: 750; font-variant-numeric: tabular-nums; }
+/* A full 44 px answers to a finger, without pushing the lines apart. */
+.button { display: inline-flex; align-items: center; justify-content: center; min-width: var(--tap); min-height: var(--tap); margin-block: calc((36px - var(--tap)) / 2); padding: 0; border: 0; background: none; font: inherit; cursor: pointer; white-space: nowrap; }
+.button .word { padding: 3px 7px; line-height: 24px; }
+.button:hover .word { background: color-mix(in oklab, var(--word) 24%, transparent); }
+.button:focus-visible { outline: none; }
+.button:focus-visible .word { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+/* At the top of the screen, in few words. The sentence keeps its place in the page, so nothing moves. */
+.brief { position: absolute; inset: 0 calc(var(--space-4) * -1) auto; display: flex; align-items: center; gap: var(--space-2); min-height: 48px; padding: var(--status-inset, env(safe-area-inset-top, 0px)) var(--space-4) 0;
+    border-bottom: 1px solid var(--border); background: var(--bg); color: var(--text); font-weight: 600; }
+.choices { position: absolute; inset: 100% 0 auto; max-height: calc(100dvh - 9.5rem); overflow-y: auto; overscroll-behavior: contain; border-radius: 20px; box-shadow: var(--elev-3); animation: unfold 200ms var(--ease-out); }
+.choices > * { margin-top: 0; }
+.bar[data-short] .choices { top: calc(48px + var(--status-inset, env(safe-area-inset-top, 0px))); }
+@keyframes unfold { from { opacity: 0; clip-path: inset(0 0 70% 0 round 20px); transform: translateY(-6px); } to { clip-path: inset(0 0 0 0 round 20px); } }
+@media (prefers-reduced-motion: reduce) { .word, .choices { animation: none; } }

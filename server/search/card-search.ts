@@ -7,7 +7,7 @@ import { readCache, writeCache } from "../lib/cache.ts";
 import { labelGrades, type CardSearchRequest, type CardSearchResponse, type SearchListing } from "../../shared/card-search.ts";
 import type { IdentityField, ResolvedListingIdentity } from "../../shared/listing-review.ts";
 import { compareCardNumbers, normalizeCardNumber } from "../../shared/card-number.ts";
-import { catalogSetName, knownExpansionName, sellerSetName, setKey, setsAgree } from "../../shared/sets.ts";
+import { catalogSetName, knownExpansionName, promoWords, reverseIsOnlyFoil, sellerSetName, setKey, setsAgree, titleNamesPromo } from "../../shared/sets.ts";
 import { cents, money } from "../../shared/money.ts";
 import { normalizedPhoto } from "../../shared/listing-evidence.ts";
 import { ebayBudgetFailure } from "../ebay/daily-budget.ts";
@@ -282,10 +282,14 @@ function inspectListingEvidence(details: ListingDetails, request: Required<CardS
     } else reasons.push("Add a card number to compare the same printing.");
     const cardSet = identity("set", "Set");
     if (request.set) {
-        if (cardSet && normalizedSet(cardSet) !== normalizedSet(request.set) && !setsAgree(cardSet, request.set) && contradicts("set")) return { excluded: true, reasons: [] };
+        if (cardSet && normalizedSet(cardSet) !== normalizedSet(request.set) && !setsAgree(cardSet, request.set) && !titleNamesPromo(details.title, cardSet, request.set) && contradicts("set")) return { excluded: true, reasons: [] };
         if (!cardSet) reasons.push("The set is not confirmed in item specifics.");
     } else reasons.push("Add the set to compare the same printing.");
-    const declaredFinish = finishOf(identity("finish", "Finish")), titleFinish = has("finish") ? null : finishOf(details.title);
+    const statedFinish = (words: string | null) => {
+        const finish = finishOf(words);
+        return finish === "holo" && reverseIsOnlyFoil(request.set, normalizeCardNumber(request.number)?.number) ? "reverse-holo" : finish;
+    };
+    const declaredFinish = statedFinish(identity("finish", "Finish")), titleFinish = has("finish") ? null : statedFinish(details.title);
     if (declaredFinish && titleFinish && declaredFinish !== titleFinish) reasons.push("The title and item specifics disagree about the finish.");
     if (request.finish === "any") {
         if (request.grader === "raw" || !has("finish") || !declaredFinish) reasons.push("Choose a finish to compare the same printing.");
@@ -400,7 +404,7 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
     // Base Set slab without naming the set. Browse accepts comma-separated
     // alternatives in parentheses. Keep the name, short number, grader and grade.
     const baseLabel = baseSet && (!request.year || request.year === 1999);
-    const printing = baseLabel ? "(Base Set,1999)" : sellerSetName(request.set);
+    const printing = baseLabel ? "(Base Set,1999)" : promoWords(request.set) ? `(${promoWords(request.set)!.join(",")})` : sellerSetName(request.set);
     // Browse requires every word, so graded queries name only what nearly every
     // seller writes. The card number ("#2", "2/102"), the year and "pokemon" are left out:
     // the category already limits results to Pokemon cards and photos check the rest.

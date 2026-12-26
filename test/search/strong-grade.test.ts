@@ -3,7 +3,7 @@ import test from "node:test";
 import sharp from "sharp";
 import { SearchCostLimitError } from "../../server/ai/spending.ts";
 import { parseCardSearch } from "../../server/search/card-search.ts";
-import { confirmedCard, createStrongGrader, otherPhotos, sellerSaysOutside, sellerSaysWithin, sellerWordsAllow, withStrongGrade } from "../../server/search/strong-grade.ts";
+import { confirmedCard, createStrongGrader, otherPhotos, sellerRulesOut, sellerSaysOutside, sellerSaysWithin, sellerWordsAllow, withStrongGrade } from "../../server/search/strong-grade.ts";
 import { normalizeSavedCondition } from "../../server/search/review-context.ts";
 import type { ConditionAssessment, ListingReview } from "../../shared/listing-review.ts";
 import { clearStampArea } from "./printing-fixture.ts";
@@ -73,6 +73,16 @@ test("only plain words from the seller put a copy outside the searched condition
     for (const [title, label, condition, outside] of [["Pikachu 58/102 MP", null, "near-mint", true], ["Pikachu 58/102 Holo", "Heavily played (Poor)", "near-mint", true], ["Pikachu Damaged", null, "exclude-damaged", true],
         ["Pikachu HP", null, "heavily-played", false], ["Pikachu 60 HP", null, "near-mint", false], ["Pikachu LP/MP", null, "near-mint", false], ["Pikachu 58/102", null, "near-mint", false], ["Pikachu Damaged", null, "any", false]] as const)
         assert.equal(sellerSaysOutside(title, label, { condition }), outside, `${title} ${label} ${condition}`);
+});
+
+test("only a word that no photo grade can outweigh keeps a copy from being checked at all", () => {
+    for (const [title, label, condition, out] of [["Feraligatr 5/111 DMG", null, "near-mint", true], ["Feraligatr 5/111 HP", null, "lightly-played-or-better", true], ["Feraligatr 5/111", "Heavily played (Poor)", "near-mint", true],
+        ["Feraligatr **MP to HP**", null, "near-mint", true], ["Feraligatr Damaged", null, "exclude-damaged", true], ["Feraligatr creased", null, "near-mint", true], ["Feraligatr ink on back", null, "any", true],
+        // The photos decide these.
+        ["Feraligatr 5/111 MP", null, "near-mint", false], ["Feraligatr 5/111 HP 120", null, "near-mint", false], ["Feraligatr LP/HP", null, "near-mint", false], ["Feraligatr DMG", null, "any", false],
+        ["Feraligatr HP", null, "exclude-damaged", false], ["Feraligatr MP/HP", null, "heavily-played", false], ["Feraligatr HP", null, "damaged", false], ["Feraligatr creased", null, "lightly-played-or-better", false],
+        ["Feraligatr no creases", null, "near-mint", false], ["Feraligatr 5/111", null, "near-mint", false]] as const)
+        assert.equal(sellerRulesOut(title, label, { condition }), out, `${title} ${label} ${condition}`);
 });
 
 test("the seller's title only says which copies are graded first in a search for one condition", () => {
@@ -203,7 +213,7 @@ test("a reverse holo sold as the holo is another card, when the card is sold as 
     const run = async (seen: "holo" | "reverse-holo" | null | Error, finish: "holo" | "reverse-holo" | "any" = "holo", finishes = ["holo", "reverse-holo"]) => {
         const looked: string[] = [], wanted = { ...criteria(), finish };
         const result = await gradeWith({ read: async () => ({ criteria: wanted, review: listed }), save: async (_id, _criteria, value) => value,
-            images: (async (urls: string[]) => urls.map(url => ({ url, dataUrl: url }))) as never, printing: async () => ({ finishes }) as never,
+            images: (async (urls: string[]) => urls.map(url => ({ url, dataUrl: url }))) as never, printing: async () => ({ set: "Expedition Base Set", finishes }) as never,
             foil: async url => { looked.push(url); if (seen instanceof Error) throw seen; return seen; },
             grade: (async () => ({ status: "graded", card: { name: "Pikachu", number: "58/102", set: null }, assessment: reading("lightly-played", 6, "moderate") })) as never })(searchId, listed.listingId, signal);
         return { looked: looked.length > 0, triage: result!.identityTriage === "rejected", eligible: result!.eligibleForComparison, graded: result!.strongGrade === true, finish: result!.observations[0]!.value };
@@ -217,15 +227,67 @@ test("a reverse holo sold as the holo is another card, when the card is sold as 
     assert.deepEqual(await run("reverse-holo", "any"), { looked: false, ...kept });
 });
 
+test("an ordinary card that passed as its reverse holo is another card", async () => {
+    // Snorlax 143/165, December 26: a plain copy, read as foil from a bright scan, became the first pick in a search for the reverse holo.
+    const listed = { ...checked(), observations: [{ field: "finish", value: "reverse-holo", source: "photo", photoIndex: 1, evidence: "Foil pattern visible across card face", relation: "supports" }] } as ListingReview;
+    const run = async (plain: boolean | null | Error, finish: "reverse-holo" | "non-holo" | "holo" = "reverse-holo", finishes = ["reverse-holo", "non-holo"]) => {
+        const looked: string[] = [], result = await gradeWith({ read: async () => ({ criteria: { ...criteria(), finish }, review: { ...listed, observations: listed.observations.map(item => ({ ...item, value: finish })) } }), save: async (_id, _criteria, value) => value,
+            images: (async (urls: string[]) => urls.map(url => ({ url, dataUrl: url }))) as never, printing: async () => ({ set: "SV: Scarlet & Violet 151", finishes }) as never,
+            foil: async () => { looked.push("foil"); return null; }, plain: async () => { looked.push("plain"); if (plain instanceof Error) throw plain; return plain; },
+            grade: (async () => ({ status: "graded", card: { name: "Pikachu", number: "58/102", set: null }, assessment: reading("lightly-played", 6, "moderate") })) as never })(searchId, listed.listingId, signal);
+        return [looked[0] ?? null, result!.identityTriage === "rejected" ? result!.observations[0]!.value : result!.strongGrade === true];
+    };
+    assert.deepEqual(await run(true), ["plain", "non-holo"]);
+    assert.deepEqual(await run(false), ["plain", true]);
+    assert.deepEqual(await run(null), ["plain", true], "an unclear photo says nothing against the copy");
+    assert.deepEqual(await run(new Error("offline")), ["plain", true]);
+    assert.deepEqual(await run(true, "reverse-holo", ["holo", "reverse-holo"]), ["foil", true], "the pair of foils keeps its own look");
+    assert.deepEqual(await run(true, "non-holo"), [null, true]);
+    assert.deepEqual(await run(true, "reverse-holo", ["reverse-holo"]), [null, true]);
+});
+
+test("an older set's own mark tells its reverse holo from the ordinary card and the holo", async () => {
+    // Pikachu 74/112, December 26: three of four picks for the reverse holo were ordinary cards.
+    const listed = { ...checked(), observations: [{ field: "finish", value: "reverse-holo", source: "photo", photoIndex: 1, evidence: "Foil pattern across card", relation: "supports" }] } as ListingReview;
+    const run = async (reverse: boolean | null, { number = "74/112", set = "FireRed & LeafGreen", finish = "reverse-holo", finishes = ["reverse-holo", "non-holo"] } = {}) => {
+        const looked: string[] = [], result = await createStrongGrader({ number: async () => number, read: async () => ({ criteria: { ...criteria(), number, set, finish: finish as "holo" }, review: { ...listed, observations: listed.observations.map(item => ({ ...item, value: finish })), resolvedIdentity: listed.resolvedIdentity?.filter(item => !["number", "set"].includes(item.field)) } }), save: async (_id, _criteria, value) => value,
+            images: (async (urls: string[]) => urls.map(url => ({ url, dataUrl: url }))) as never, printing: async () => ({ set, finishes }) as never,
+            foil: async () => { looked.push("foil"); return null; }, plain: async () => { looked.push("plain"); return true; }, mark: async (_url, mark) => { looked.push(mark); return reverse; },
+            grade: (async () => ({ status: "graded", card: { name: "Pikachu", number, set: null }, assessment: reading("lightly-played", 6, "moderate") })) as never })(searchId, listed.listingId, signal);
+        return [looked[0], result!.identityTriage === "rejected" ? result!.observations[0]!.value : result!.strongGrade === true];
+    };
+    assert.deepEqual(await run(false), ["symbols", "non-holo"]);
+    assert.deepEqual(await run(true), ["symbols", true]);
+    assert.deepEqual(await run(null), ["symbols", true], "an unclear photo says nothing against the copy");
+    const deoxys = { number: "4/107", set: "Deoxys", finishes: ["holo", "reverse-holo"] };
+    assert.deepEqual(await run(false, deoxys), ["stamp", "holo"]);
+    assert.deepEqual(await run(true, { ...deoxys, finish: "holo" }), ["stamp", "reverse-holo"]);
+    assert.deepEqual(await run(false, { ...deoxys, finish: "holo" }), ["stamp", true]);
+    assert.deepEqual(await run(false, { number: "124/165", set: "Expedition Base Set" }), ["strips", "non-holo"]);
+});
+
+test("the listing's first photo is asked for the mark too when the notes name only another front", async () => {
+    // Pikachu 74/112, December 26: the first photo showed the foil, but only the second one was asked about and hid it.
+    const asked: string[] = [], base = checked(reading("lightly-played", 6, "moderate", 2, 3)), listed = { ...base, photos: ["first.jpg", "second.jpg", "back.jpg"].map((url, index) => ({ index: index + 1, url })), reviewedPhotoCount: 3,
+        resolvedIdentity: base.resolvedIdentity?.filter(item => !["number", "set"].includes(item.field)),
+        observations: [{ field: "finish", value: "reverse-holo", source: "photo", photoIndex: 2, evidence: "Foil", relation: "supports" }] } as ListingReview;
+    const number = "74/112", set = "FireRed & LeafGreen";
+    const result = await createStrongGrader({ number: async () => number, read: async () => ({ criteria: { ...criteria(), number, set, finish: "reverse-holo" }, review: listed }), save: async (_id, _criteria, value) => value,
+        images: (async (urls: string[]) => urls.map(url => ({ url, dataUrl: url }))) as never, printing: async () => ({ set, finishes: ["reverse-holo", "non-holo"] }) as never,
+        mark: async url => { asked.push(url); return url === "first.jpg"; },
+        grade: (async () => ({ status: "graded", card: { name: "Pikachu", number, set: null }, assessment: reading("lightly-played", 6, "moderate") })) as never })(searchId, listed.listingId, signal);
+    assert.deepEqual([asked, result!.strongGrade], [["second.jpg", "first.jpg"], true]);
+});
+
 test("a copy whose printed number isn't the searched one is another card, whatever the seller and the first check say", async () => {
     // Jolteon 4/64, December 24: an ordinary 20/64 sold as the holo 4/64 became the best deal. The full check had repeated the title's number.
     const original = { ...checked(), photos: [...checked().photos, { index: 3, url: "corner.jpg" }], reviewedPhotoCount: 3,
         observations: [{ field: "number", value: "58/102", source: "photo", photoIndex: 3, evidence: "58/102", relation: "supports" }] } as ListingReview;
-    const run = async (read: string | null, enlarged: Record<string, string | null> = {}, listed: ListingReview = original) => {
+    const run = async (read: string | null, enlarged: Record<string, string | null> = {}, listed: ListingReview = original, noSuchCard = "") => {
         const looked: string[] = [];
         const result = await createStrongGrader({ read: async () => ({ criteria: criteria(), review: listed }), save: async (_id, _criteria, value) => value,
             images: (async (urls: string[]) => urls.map(url => ({ url, dataUrl: url }))) as never,
-            number: async url => { looked.push(url); return enlarged[url] ?? null; },
+            number: async url => { looked.push(url); return enlarged[url] ?? null; }, printing: async (_name, number) => number === noSuchCard ? undefined : { set: "Base Set", finishes: ["non-holo"] } as never,
             grade: (async () => ({ status: "graded", card: { name: "Pikachu", number: read, set: null }, assessment: reading("lightly-played", 6, "moderate") })) as never })(searchId, listed.listingId, signal);
         if (!result) return { looked, right: null };
         return { looked, right: confirmedCard(result!, criteria()), graded: result!.strongGrade === true, triage: result!.identityTriage, summary: result!.summary, number: result!.observations[0]!.value };
@@ -245,6 +307,9 @@ test("a copy whose printed number isn't the searched one is another card, whatev
     assert.match(other.summary, /60\/64/);
     assert.equal((await run("60/64")).right, false, "no enlarged photo takes the other number back");
     assert.equal((await run(null, { "corner.jpg": "60/64" })).right, false);
+    // Mewtwo ex 101/109, December 26: dark print on dark purple, read once as 006/165.
+    assert.deepEqual(Object.values(await run(null, { "front.jpg": "006/165" }, original, "006/165")).slice(1, 3), [true, true], "one reading of a number no card of this name has");
+    assert.equal((await run("006/165", { "front.jpg": "006/165" }, original, "006/165")).right, false, "the grader read it too");
     assert.equal((await run(null)).right, true, "a number too small to read says nothing against the copy");
     assert.equal((await run(null, { "front.jpg": "58/102" })).right, true);
     // The catalog settled its finish or set by that number, so somebody has to read it without the title.

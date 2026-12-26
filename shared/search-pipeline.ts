@@ -28,6 +28,8 @@ export type SearchRunEvent =
     | { type: "started"; listingId: string }
     | { type: "reviewed"; listingId: string; entry: ReviewEntry; completed: number }
     | { type: "resolved"; group: PrintingGroup }
+    /** Running totals of copies that could no longer change the picks. */
+    | { type: "skipped"; looks: number; checks: number }
     | { type: "preview"; evaluation: DealEvaluation | null }
     /** Null when there is no usual price to show. Never part of ranking. */
     | { type: "sales"; sales: RecentSales | null }

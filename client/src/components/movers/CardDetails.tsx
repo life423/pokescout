@@ -2,6 +2,7 @@ import { useState, type KeyboardEvent, type PointerEvent } from "react";
 import type { MoverRow, MoverWindow } from "../../../../shared/movers/types.ts";
 import { centralDay } from "../../central-day.ts";
 import { cardName, dollars, money, percent, WINDOW_LABELS } from "./format.ts";
+import { VALUE_ICON } from "../../page-icons.tsx";
 import { Thumb } from "./Thumb.tsx";
 import styles from "./CardDetails.module.css";
 
@@ -113,7 +114,7 @@ export function CardDetails({ row, listWindow, generatedAt, id, onClose, onCheck
         row.range30 && { label: "30-day low", value: money(row.range30.low) },
         row.range30 && { label: "30-day high", value: money(row.range30.high) },
         row.range30 && { label: "30-day average", value: money(row.range30.avg) },
-        { label: "Sales, 7 days", value: String(row.sales7d) },
+        !row.weekLow && { label: "Sales, 7 days", value: String(row.sales7d) },
         { label: "Sales, 30 days", value: String(row.sales30d) },
         row.moves?.["24h"] !== undefined && { label: "24-hour change", value: percent(row.moves["24h"]), up: row.moves["24h"] >= 0 },
     ].filter((s): s is { label: string; value: string; up?: boolean } => Boolean(s));
@@ -133,14 +134,14 @@ export function CardDetails({ row, listWindow, generatedAt, id, onClose, onCheck
                     <span>in {WINDOW_LABELS[window]}</span>
                 </p>
                 {day && <p className={styles.was}>was {money(previous)} on {dayText(addDays(day, -WINDOW_DAYS[window]))}</p>}
-                <p className={styles.sales}>{row.sales7d} sale{row.sales7d === 1 ? "" : "s"} this week · {row.sales30d} in 30 days</p>
+                <p className={styles.sales}>{row.weekLow ? `${row.sales30d} sale${row.sales30d === 1 ? "" : "s"}` : `${row.sales7d} sale${row.sales7d === 1 ? "" : "s"} this week · ${row.sales30d}`} in 30 days</p>
                 <dl className={styles.stats} data-count={stats.length}>
                     {stats.map(stat => <div key={stat.label}><dt>{stat.label}</dt><dd data-up={stat.up}>{stat.value}</dd></div>)}
                 </dl>
             </div>
 
             <div className={styles.actions}>
-                <button type="button" onClick={() => onCheckValue(row)}><Icon path="M3.5 12.5V4.5a1 1 0 0 1 1-1h8l8 8-9 9z M8.5 8.5h.01" size={16} />Check value<Icon path="m9 6 6 6-6 6" size={14} /></button>
+                <button type="button" onClick={() => onCheckValue(row)}><Icon path={VALUE_ICON} size={18} />Check value<Icon path="m9 6 6 6-6 6" size={14} /></button>
                 {onBuy && <button type="button" onClick={() => onBuy(row)}><Icon path="M11 17.5a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13z m5-1.5 4.5 4.5" size={16} />Buy on eBay<Icon path="m9 6 6 6-6 6" size={14} /></button>}
                 </div>
 

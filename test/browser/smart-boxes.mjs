@@ -113,8 +113,12 @@ test("every card box finishes words, opens a set's cards and searches only when 
         await page.close();
     }
     for (const width of [360, 1440]) {
-        const { page, list } = await start("MyGrades", "/client/src/components/collection/MyGrades.tsx", width, { grades: [grade("a", "Charizard", "Base Set"), grade("b", "Charizard", "Base Set 2"), grade("c", "Chansey", "Base Set")] });
-        const field = page.getByRole("combobox", { name: "Search my grades" });
+        const { page, list, panel } = await start("MyGrades", "/client/src/components/collection/MyGrades.tsx", width, { grades: [grade("a", "Charizard", "Base Set"), grade("b", "Charizard", "Base Set 2"), { ...grade("c", "Chansey", "Base Set"), psa: 6 }] });
+        if (width === 360) {
+            const lines = page.getByRole("listitem").first().getByRole("button", { name: /Charizard/ }).first().locator("span:visible");
+            for (const line of (await lines.all()).slice(1)) assert.ok(await line.evaluate(el => el.scrollWidth <= el.clientWidth), `cut off: ${await line.innerText()}`);
+        }
+        const field = page.getByRole("textbox", { name: "Search my grades" });
         await field.pressSequentially("ch");
         await list.getByRole("option", { name: /Charizard.*2 grades/ }).click();
         assert.equal(await field.inputValue(), "Charizard");
@@ -126,7 +130,30 @@ test("every card box finishes words, opens a set's cards and searches only when 
         await field.press("Enter");
         assert.equal(await field.inputValue(), "base");
         assert.equal(await list.count(), 0);
+        // A set the person has lights up, and only what goes with it is offered.
+        await field.fill("base set 2");
+        await page.getByText("3 saved grades, 1 shown").waitFor();
+        await field.fill("char base set");
+        await page.getByText("3 saved grades, 1 shown").waitFor();
+        await field.press("Escape");
+        await field.fill("");
+        await page.getByRole("button", { name: "any set" }).click();
+        await panel.getByRole("button", { name: /Base Set 2.*1 grade/ }).waitFor();
+        await page.keyboard.press("Escape");
+        await field.fill("chansey");
+        await field.press("Enter");
+        assert.equal(await page.getByRole("button", { name: "any set" }).count(), 0, "one set left is no choice");
+        await field.fill("");
+        await field.press("Enter");
+        await page.getByRole("button", { name: "any grade" }).click();
+        await panel.getByRole("group", { name: "PSA" }).getByRole("button", { name: "PSA 8", exact: true }).waitFor();
+        assert.equal(await panel.getByRole("button", { name: /PSA 10/ }).count(), 0);
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+        await panel.getByRole("button", { name: "PSA 8", exact: true }).click();
+        assert.equal(await field.inputValue(), "PSA 8");
+        await page.getByText("3 saved grades, 2 shown").waitFor();
+        await page.getByRole("button", { name: "Clear", exact: true }).click();
+        assert.equal(await field.inputValue(), "");
         await page.close();
     }
 });

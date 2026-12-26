@@ -13,6 +13,7 @@ import { RecentPreview } from "./components/history/RecentPreview.tsx";
 import { HISTORY_NAME } from "./components/history/words.ts";
 import { PAGE_ICONS } from "./page-icons.tsx";
 import { HeaderLinks } from "./components/common/HeaderLinks";
+import { PutAwayLeftover } from "./components/put-away/usePutAway.tsx";
 import { PhoneDock } from "./components/common/PhoneDock.tsx";
 import { ReplayBanner } from "./components/find/ReplayBanner";
 import { PhotoGrader } from "./components/grade/PhotoGrader";
@@ -81,11 +82,13 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
     });
     /** Opens a page as a step Back can undo. `value` and the rest are what Check value should look up; `flip` is a search for Flip to run. */
     function openPage(next: View, { value, card, printing, target }: ValueStart = {}, flip?: string) {
+        // The start screen is already one step behind a card typed there.
+        if (next === "value" && next === view && !value && entryState().lookedUp) { window.history.back(); return; }
         const url = new URL(window.location.href), leavesFlip = next === "flip" && next === view && url.searchParams.has("q"), leavesRecent = next === "history" && next === view && Boolean(entryState().past?.stepped);
         for (const name of ["view", "q", "card"]) url.searchParams.delete(name);
         if (flip) { url.searchParams.set("view", "flip"); url.searchParams.set("q", flip); }
         // A card opened from Check value's own start screen is a step too, so Back returns to that screen.
-        if (next !== view || leavesFlip || leavesRecent || value && value !== valueSearch.value) pushEntry(url, { view: next, value, card, printing, target, movers: undefined, past: undefined, gradeView: undefined });
+        if (next !== view || leavesFlip || leavesRecent || value && value !== valueSearch.value) pushEntry(url, { view: next, value, card, printing, target, movers: undefined, past: undefined, gradeView: undefined, gradeArchive: undefined, lookedUp: undefined });
         else if (value !== valueSearch.value) window.history.replaceState({ ...entryState(), value, card, printing, target }, "", url);
         if (next === "value" && next === view && !value) setValueStart(count => count + 1);
         if (leavesFlip) setFlipStart(count => count + 1);
@@ -95,7 +98,7 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
     }
     /** Opens one past search or grade from Find's start screen, one step from it, so Back returns there. */
     function openRecent(entry: HistoryEntry) {
-        pushEntry(window.location.pathname, { view: "history", past: { open: entry, stepped: true, from: "find" }, value: undefined, card: undefined, printing: undefined, target: undefined, movers: undefined, gradeView: undefined });
+        pushEntry(window.location.pathname, { view: "history", past: { open: entry, stepped: true, from: "find" }, value: undefined, card: undefined, printing: undefined, target: undefined, movers: undefined, gradeView: undefined, gradeArchive: undefined, lookedUp: undefined });
         setView("history");
         window.scrollTo({ top: 0 });
     }
@@ -122,8 +125,8 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
     const canFlip = import.meta.env.DEV || Boolean(account?.flips);
     const wide = useWide(), phone = usePhone(), recentInBar = useRecentInBar();
     const pages = PAGES.filter(item => item.view === "flip" ? canFlip : item.view === "auctions" ? SNIPER_SHOWN && wide : true);
-    // A phone's bar has room for four: Movers opens from Check value's start screen there, so that tab stays lit on it.
-    const tabs = phone ? pages.filter(item => item.view !== "movers") : pages;
+    // A phone's bar has three pages and Menu. Flip is in the menu; Movers is too, and opens from Check value's start screen, so that tab stays lit on it.
+    const tabs = phone ? pages.filter(item => item.view !== "movers" && item.view !== "flip") : pages;
     const barred = (view === "admin" || view === "training") && !account?.isAdmin || view === "flip" && !canFlip || view === "auctions" && !SNIPER_SHOWN;
     const page = signedOut || barred ? "search" : view;
     const tab = phone && page === "movers" ? "value" : page;
@@ -184,13 +187,14 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
 
     return <div className={styles.shell} data-page={page}>
         {account && !signedOut && <ReplayBanner />}
+        {account && !signedOut && <PutAwayLeftover onUndone={() => setHistoryStart(count => count + 1)} />}
         <header className={styles.header}><a className={styles.brand} href="/" aria-label="Pokescout home" onClick={event => { if (event.metaKey || event.ctrlKey || event.shiftKey) return; event.preventDefault(); openPage("search"); }}>
             <h1 className={styles.title}>Pokescout</h1>
         </a>
         {account && !signedOut && <>
             {/* The everyday pages: a top nav, or on phones a dock at the bottom that holds the menu too. */}
             {phone ? <PhoneDock tabs={tabs} tab={tab} onTab={openPage} onSignOut={account.account ? leave : null}
-                items={[history, { label: "Movers", current: page === "movers", onSelect: () => openPage("movers") }, ...sniper, { label: "Account", current: page === "account", onSelect: () => openPage("account") }, ...admin]} />
+                items={[...canFlip ? [{ label: "Flip", current: page === "flip", onSelect: () => openPage("flip") }] : [], history, { label: "Movers", current: page === "movers", onSelect: () => openPage("movers") }, ...sniper, { label: "Account", current: page === "account", onSelect: () => openPage("account") }, ...admin]} />
             : <nav ref={navRef} className={styles.nav} aria-label="Workspace" data-section={tabs.some(item => item.view === tab) ? tab : undefined}>
                 <span className={styles.navIndicator} aria-hidden="true" />
                 {tabs.map(item => <button key={item.view} type="button" className={styles.navButton} data-section={item.view} aria-current={tab === item.view ? "page" : undefined}

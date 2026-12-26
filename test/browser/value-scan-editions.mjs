@@ -34,7 +34,7 @@ test("Value scan shows no condition and lets the edition be switched", async t =
             const body = JSON.parse(route.request().postData());
             valued.push(body);
             const answer = { printing: printing(body.catalogId), tcgplayer: [{ condition: "NM", price: 410 }], target: body.target, sales, salesCoverage: { sampled: 40, complete: true },
-                anyConditionSaleIds: [], mix: { NM: 1 }, estimate: { price: 455, salesUsed: 8, inCondition: 8, windowDays: 30 }, checkedAt: "2026-12-21T00:00:00Z" };
+                otherSaleIds: [], mix: { NM: 1 }, estimate: { price: 455, salesUsed: 8, inCondition: 8, windowDays: 30 }, checkedAt: "2026-12-21T00:00:00Z" };
             return route.fulfill({ contentType: "application/x-ndjson", body: JSON.stringify({ value: answer }) + "\n" });
         }
         if (url.pathname.startsWith("/api/")) return route.fulfill({ json: { days: [] } });
@@ -53,6 +53,12 @@ test("Value scan shows no condition and lets the edition be switched", async t =
     assert.deepEqual(await editions.getByRole("button").allInnerTexts(), ["Unlimited", "Shadowless", "1st Edition"]);
     assert.equal(await editions.getByRole("button", { name: "Shadowless" }).getAttribute("aria-pressed"), "true");
     await page.getByText(/Picked from your photo/).waitFor();
+    // A phone says it in a line under the sentence, whose edition is a lit word.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByText("Edition picked from your photo. Tap it to change it.").waitFor();
+    assert.equal(await page.getByRole("button", { name: "Edition: Shadowless" }).count(), 1);
+    await page.setViewportSize({ width: 820, height: 1180 });
+    await editions.waitFor();
     // The page makes no condition call from the scan photo, and the value opens on every condition.
     assert.equal(await page.getByText(/Looks (?:NM|LP|MP|HP|DMG)|from photo ·/i).count(), 0);
     await page.waitForFunction(() => document.body.innerText.includes("Shadowless · 4/102"));

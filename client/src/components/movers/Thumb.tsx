@@ -1,5 +1,5 @@
 import type { MoverRow } from "../../../../shared/movers/types.ts";
-import { isLibraryImage } from "../../../../shared/catalog-photo.ts";
+import { isAppImage, isLibraryImage } from "../../../../shared/catalog-photo.ts";
 import { moverPhotoPrinting } from "../../../../shared/movers/photo.ts";
 import { smallScan } from "../../../../shared/backup-scan.ts";
 import { useStockPhoto } from "../common/StockPhoto.tsx";
@@ -8,7 +8,7 @@ import { useStockPhoto } from "../common/StockPhoto.tsx";
  * so its pictures fill in sooner; `large` is for the open card. */
 export function Thumb({ className, row, src: image = row?.imageUrl, large = false }: { className: string; row?: MoverRow; src?: string; large?: boolean }) {
     const source = image?.startsWith("https://") || isLibraryImage(image) ? image : undefined;
-    const reference = isLibraryImage(row?.referencePhotoUrl) ? row?.referencePhotoUrl : undefined;
+    const reference = isAppImage(row?.referencePhotoUrl) ? row?.referencePhotoUrl : undefined;
     const { src, onError } = useStockPhoto(row ? moverPhotoPrinting(row) : null, "movers", [reference, source && !large ? smallScan(source) : null, source]);
     if (src) {
         return <span className={className} data-image="true">

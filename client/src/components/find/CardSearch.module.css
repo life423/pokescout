@@ -25,6 +25,9 @@
 .terms { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-4); padding: 0 var(--space-3) 0 var(--space-5); }
 .term { min-width: var(--tap); min-height: var(--tap); padding: 0; border: 0; background: none; color: var(--link); font: inherit; font-size: var(--text-md); text-align: left; cursor: pointer; }
 .term > span { padding-bottom: 2px; border-bottom: 1px dashed color-mix(in oklch, var(--section-find) 70%, transparent); }
+/* The arrow says it opens a choice: "Buy now" alone read as a way to pay. */
+.pick::after { content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 2px 3px 8px; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.pick[aria-expanded="true"]::after { margin-bottom: -1px; transform: rotate(-135deg); }
 .term:hover, .term[aria-expanded="true"] { color: var(--text); }
 .term[aria-expanded="true"] > span { border-bottom: 1px solid var(--section-find); }
 .termsEnd { margin-left: auto; display: inline-flex; flex-wrap: wrap; gap: 0 var(--space-5); }
@@ -169,6 +172,8 @@
 .altCard { composes: orbit halo from "./Orbit.module.css"; }
 
 .progressShell { position: sticky; top: var(--space-2); z-index: 5; margin: var(--space-4) 0; }
+/* A phone has no room for it over the copies: SearchProgress shows a slim bar there instead. */
+@media (max-width: 40rem) { .progressShell { position: static; } }
 
 /* "Not this card?": hovering draws the card from the deck; choosing it flips it into the panel. */
 .altCard::after { border-radius: 22px; }
@@ -207,6 +212,13 @@
 .lay { display: grid; grid-template-columns: minmax(0, 1fr); column-gap: var(--space-5); align-items: start; }
 .layMain { min-width: 0; }
 .layMain > :first-child { margin-top: var(--space-4); }
+/* The best copy so far sits right under the progress; the other conditions follow it. */
+.layMain[data-early] { display: flex; flex-direction: column; }
+.layMain[data-early] > .finishedSpots { order: 1; margin-top: 0; }
+.layMain[data-early] > .results { margin: var(--space-4) 0 var(--space-5); }
+.layMain[data-early] .resultsHeader { margin-bottom: 0; }
+.layMain[data-early] .resultNotice { margin-bottom: var(--space-2); }
+.layMain[data-early] :is(.timestamp, .searchCoverage)[hidden] { display: none; }
 @media (min-width: 73.75rem) {
     .lay[data-rail] { --rail: 340px; grid-template-columns: minmax(0, 1fr) var(--rail); }
     .lay[data-rail] > .completionPanel { grid-column: 2; grid-row: 1; position: sticky; top: var(--space-4); }

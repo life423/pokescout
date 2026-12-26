@@ -110,7 +110,7 @@ test("Find filters fit without sideways scrolling and keep the selections reacha
     await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
     await layout(360, "larger-text");
     const auction = panel.getByRole("button", { name: "Auctions", exact: true });
-    await form.getByRole("button", { name: "Buy now", exact: true }).tap();
+    await form.getByRole("button", { name: "Buy now, change listing type", exact: true }).tap();
     assert.equal(await auction.evaluate(button => {
         const range = document.createRange();
         range.selectNodeContents(button.lastChild);
@@ -127,7 +127,7 @@ test("Find filters fit without sideways scrolling and keep the selections reacha
     await page.keyboard.press("Escape");
     assert.equal(await filter("Condition").getAttribute("aria-expanded"), "false");
     assert.equal(await filter("Condition").evaluate(el => el === document.activeElement), true);
-    await form.getByRole("button", { name: "Buy now", exact: true }).tap();
+    await form.getByRole("button", { name: "Buy now, change listing type", exact: true }).tap();
     await panel.getByRole("button", { name: "Auctions", exact: true }).tap();
     await filter("Condition").focus();
     await page.keyboard.press("Enter");
@@ -135,7 +135,7 @@ test("Find filters fit without sideways scrolling and keep the selections reacha
     await panel.getByRole("button", { name: "Close options" }).tap();
     await layout(393, "graded");
     assert.equal(await filter("Condition").getAttribute("aria-label"), "Condition PSA 9");
-    assert.equal(await form.getByRole("button", { name: "Auctions", exact: true }).count(), 1);
+    assert.equal(await form.getByRole("button", { name: "Auctions, change listing type", exact: true }).count(), 1);
     assert.deepEqual(errors, []);
 });
 
@@ -395,7 +395,9 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
             }
             const original = window.fetch;
             window.searchRequests = [];
+            // The server lost the search, so the page can't pick it up again by itself.
             window.fetch = (url, options) => url !== "/api/card-search/run/continue" ? original(url, options) :
+                JSON.parse(options.body).follow ? Promise.resolve(new Response("{}", { status: 409 })) :
                 Promise.resolve(new Response(new ReadableStream({ start(controller) {
                     window.searchRequests.push(JSON.parse(options.body).searchId);
                     const send = event => controller.enqueue(new TextEncoder().encode(JSON.stringify(event) + "\n"));
@@ -639,7 +641,7 @@ test("Find only warns about a different seller set, retaining other corrections"
         const { React, createRoot, SearchListingCard } = await import("/test/browser/raw-fixture.jsx");
         const cases = [
             ["BS2", "Base Set 2"], ["", ""], ["", "Unknown"], ["Base Set", "Base Set 2"],
-            ["BS2", "Jungle"], ["BS2", "Base Set 2", true],
+            ["BS2", "Jungle"], ["BS2", "Base Set 2", true], ["", "2000 Pokemon Base Set 2 Unlimited"], ["", "1st Edition"],
         ];
         const cards = cases.map(([titleSet, specific, wrongFinish], index) => {
             const listing = { id: String(index), title: ["Alakazam", titleSet, "1/130", wrongFinish ? "Non-holo" : "Holo"].filter(Boolean).join(" "),
@@ -668,7 +670,7 @@ test("Find only warns about a different seller set, retaining other corrections"
         await page.setViewportSize({ width, height: 900 });
         const warnings = await rows.evaluateAll(nodes => nodes.map(row =>
             row.textContent.match(/Photo identification differs from the listing’s ([^.]+)/)?.[1] ?? ""));
-        assert.deepEqual(warnings, ["", "", "", "set", "set", "finish"]);
+        assert.deepEqual(warnings, ["", "", "", "set", "set", "finish", "", ""]);
         assert.equal(await rows.first().locator("h3").innerText(), "Alakazam BS2 1/130 Holo");
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     }

@@ -67,8 +67,8 @@ export const MAX_EXTRA_LOOKS = 8, MAX_NOTE_LOOKS = 3;
 
 /** What one new photo showed. The page has the photo itself, under its look. */
 export interface MintSeen { look: string; side: "front" | "back"; place: string; found: string; wear: boolean;
-    /** Where the flaw is in that photo, so a crop keeps it in view, and where the spot is on the card. */
-    focus?: string; at?: { x: number; y: number };
+    /** The point in that photo to look at, whether it is known well enough to move in on, and where the spot is on the card. */
+    focus?: string; close?: boolean; at?: { x: number; y: number };
     /** Other spots that look the same. */
     more?: { x: number; y: number }[] }
 export interface MintOutcome { title: string; summary: string; findings: MintSeen[];

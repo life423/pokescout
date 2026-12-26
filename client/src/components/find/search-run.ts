@@ -30,6 +30,7 @@ export interface SearchRunHandlers {
     reviewed(listingId: string, entry: ReviewEntry, completed: number): void;
     resolved(group: PrintingGroup): void;
     preview(evaluation: DealEvaluation | null): void;
+    skipped(looks: number, checks: number): void;
     sales(sales: RecentSales | null): void;
 }
 export type SearchRunResult = { kind: "outcome"; outcome: WorkflowOutcome } | { kind: "refused"; message: string } | { kind: "stopped" };
@@ -37,25 +38,58 @@ export type SearchRunResult = { kind: "outcome"; outcome: WorkflowOutcome } | { 
 const headers = { "Content-Type": "application/json", "X-Pokemon-Flipper": "1" };
 
 export class SearchInterrupted extends Error {
-    constructor() { super("Connection lost before the search finished."); }
+    /** `ended`: the server no longer has this run, so watching it again is no use. */
+    constructor(readonly ended = false) { super("Connection lost before the search finished."); }
 }
 
-/** Start ("run") or reattach to ("run/continue") a search and follow it to its outcome, over as many connections as it takes. */
+/** Seconds before each try at getting a lost connection back. One that held for STEADY_MS starts them over. */
+const RETRY_AFTER = [0, 1, 2, 4, 8, 8], STEADY_MS = 10_000;
+/** Resolves after `seconds`, once the page is in front: a phone cuts off an app in the background. */
+async function readyToRetry(seconds: number, signal: AbortSignal) {
+    const until = (start: (done: () => void) => () => void) => new Promise<void>((resolve, reject) => {
+        const finish = () => { stop(); signal.removeEventListener("abort", cancel); resolve(); };
+        const cancel = () => { stop(); reject(signal.reason); };
+        const stop = start(finish);
+        signal.addEventListener("abort", cancel, { once: true });
+    });
+    signal.throwIfAborted();
+    if (seconds) await until(done => { const timer = setTimeout(done, seconds * 1000); return () => clearTimeout(timer); });
+    if (document.hidden) await until(done => {
+        const shown = () => { if (!document.hidden) done(); };
+        document.addEventListener("visibilitychange", shown);
+        return () => document.removeEventListener("visibilitychange", shown);
+    });
+}
+
+/** Start ("run") or reattach to ("run/continue") a search and follow it to its outcome, over as many connections as it takes.
+ * A lost connection is picked up again by watching the same run, which never starts new checks. */
 export async function streamSearchRun(route: "run" | "run/continue", body: object, handlers: SearchRunHandlers, signal: AbortSignal,
     onResponse?: () => void): Promise<SearchRunResult> {
+    let searchId: string | undefined, tries = 0;
+    const known = (id: string | null) => { if (id) searchId = id; };
     for (;;) {
-        const result = await followStream(route, body, handlers, signal, onResponse);
-        if (!("type" in result)) return result;
-        route = "run/continue"; body = { searchId: result.searchId, from: result.from }; onResponse = undefined;
+        const began = Date.now();
+        try {
+            const result = await followStream(route, body, handlers, signal, known, onResponse);
+            if (!("type" in result)) return result;
+            route = "run/continue"; body = { searchId: result.searchId, from: result.from };
+        } catch (error) {
+            if (Date.now() - began > STEADY_MS) tries = 0;
+            if (!(error instanceof SearchInterrupted) || error.ended || !searchId || tries >= RETRY_AFTER.length) throw error;
+            await readyToRetry(RETRY_AFTER[tries++], signal);
+            route = "run/continue"; body = { searchId, follow: true };
+        }
+        onResponse = undefined;
     }
 }
 async function followStream(route: "run" | "run/continue", body: object, handlers: SearchRunHandlers, signal: AbortSignal,
-    onResponse?: () => void): Promise<SearchRunResult | StreamHandover> {
+    known: (searchId: string | null) => void, onResponse?: () => void): Promise<SearchRunResult | StreamHandover> {
     const response = await fetch(`/api/card-search/${route}`, { method: "POST", headers, body: JSON.stringify(body), signal }).catch(() => {
         signal.throwIfAborted();
         throw new SearchInterrupted();
     });
     onResponse?.();
+    if (!response.ok && "follow" in body) throw new SearchInterrupted(response.status < 500);
     if (!response.ok) {
         const refusal = await response.json().catch(() => null) as { error?: string } | null;
         // Out of searches for today is a calm note, not an error.
@@ -64,6 +98,7 @@ async function followStream(route: "run" | "run/continue", body: object, handler
         throw new Error(refusal?.error || "The search could not start. Try again.");
     }
     if (!response.body) throw new Error("No search updates were received.");
+    known(response.headers.get("X-Search-Id"));
     const reader = response.body.getReader(), decoder = new TextDecoder();
     let buffer = "";
     try {
@@ -86,11 +121,12 @@ async function followStream(route: "run" | "run/continue", body: object, handler
                     throw error;
                 }
                 switch (event.type) {
-                    case "batch": rememberSearch(event.data.searchId, event.criteria.name); handlers.batch(event.data, event.criteria); break;
+                    case "batch": known(event.data.searchId); rememberSearch(event.data.searchId, event.criteria.name); handlers.batch(event.data, event.criteria); break;
                     case "phase": handlers.phase(event.phase, event.total); break;
                     case "started": handlers.started(event.listingId); break;
                     case "reviewed": handlers.reviewed(event.listingId, event.entry, event.completed); break;
                     case "resolved": handlers.resolved(event.group); break;
+                    case "skipped": handlers.skipped(event.looks, event.checks); break;
                     case "preview": handlers.preview(event.evaluation); break;
                     case "sales": handlers.sales(event.sales); break;
                     case "outcome":

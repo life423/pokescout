@@ -34,7 +34,9 @@ test("delivery dates read as days, whatever the time zone, and past ones are dro
 
 test("only a plain eBay listing address becomes a link", () => {
     const listing = { url: "https://www.ebay.com/itm/120000000001", shipping: 5, seller: null } as Parameters<typeof copyTerms>[0];
-    assert.deepEqual(copyTerms(listing), { url: listing.url, shipping: 5, feedback: null, arrives: undefined, returnDays: undefined });
+    assert.deepEqual(copyTerms(listing), { url: listing.url, shipping: 5, feedback: null, feedbackScore: null, arrives: undefined, returnDays: undefined });
+    const few = copyTerms({ ...listing, seller: { username: "new", feedbackPercentage: 100, feedbackScore: 1 } } as typeof listing);
+    assert.deepEqual([few?.feedback, few?.feedbackScore], [100, 1], "a perfect score comes with how few sales are behind it");
     assert.equal(copyTerms({ ...listing, url: "javascript:alert(1)" }), undefined);
     assert.equal(copyTerms({ ...listing, url: "https://www.ebay.com.example.com/itm/1" }), undefined);
 });
@@ -56,13 +58,16 @@ const sale = (price: number, day: number, type = "fixed_price", counted = true) 
 function sources(sales: unknown[], price: number | null = 465) {
     const asked: unknown[] = [];
     return { asked, deps: { catalog: async () => ({ status: "matched", truncated: false, candidates: [card] }),
-        value: async (request: unknown) => { asked.push(request); return { pokescout: price === null ? null : { price }, sales, estimate: { windowDays: 90 } }; } } as unknown as Parameters<typeof recentSales>[3] };
+        value: async (request: unknown) => { asked.push(request); return { pokescout: price === null ? null : { price }, sales, checkedAt: "2026-12-10T18:00:00Z" }; } } as unknown as Parameters<typeof recentSales>[3] };
 }
 
 test("recent sales are the ones behind Check value's price for the same slab, newest first", async () => {
     const { asked, deps } = sources([sale(450, 2), sale(480, 9), sale(9, 5, "fixed_price", false), sale(465, 4), ...[1, 2, 3].map(day => sale(500, day))]);
     const found = await recentSales(criteria, review, new AbortController().signal, deps);
-    assert.deepEqual({ ...found, prices: found?.prices.slice(0, 2) }, { label: "PSA 9", usual: 465, count: 6, days: 90, prices: [480, 465] });
+    assert.deepEqual({ ...found, prices: found?.prices.slice(0, 2) }, { label: "PSA 9", usual: 465, count: 6, days: 180, prices: [480, 465] });
+    // Once the Buy It Now sales are old, a slab's price rests on its auctions too, and so do these.
+    const old = sources([...[1, 2, 3, 4, 5].map(day => ({ ...sale(2400, day), soldOn: `2026-09-0${day}` })), ...[7, 8].map(day => sale(1450, day, "auction"))]);
+    assert.equal((await recentSales(criteria, review, new AbortController().signal, old.deps))?.count, 7);
     assert.deepEqual(asked, [{ catalogId: "pkmnprices-7", finish: "non-holo", firstEdition: false, target: { kind: "graded", grader: "PSA", grade: "9", qualifier: null } }]);
 });
 

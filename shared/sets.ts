@@ -15,7 +15,7 @@ register("Sun & Moon", "SM Base Set", "SM Base", "Sun & Moon Base Set", "Sun & M
 register("Wizards Black Star Promos", "Wizards Black Star Promo", "WoTC Promo", "WoTC Promos", "WoTC Black Star Promo",
     "WoTC Black Star Promos", "Wizards of the Coast Black Star Promo", "Wizards of the Coast Black Star Promos");
 /** Every set from the XY era on, by its registered name. */
-const modernSets = new Set<string>(["SM Black Star Promos", "SWSH Black Star Promos", "XY Black Star Promos"]);
+const modernSets = new Set<string>(["SM Black Star Promos", "SWSH Black Star Promos", "XY Black Star Promos", "SVP Black Star Promos", "MEP Black Star Promos"]);
 // Main English expansions in release order, so the position is the printed code.
 for (const { code, era, names } of [
     { code: "SM", era: "Sun & Moon", names: ["Sun & Moon", "Guardians Rising", "Burning Shadows", "Crimson Invasion", "Ultra Prism", "Forbidden Light",
@@ -54,6 +54,36 @@ for (const [name, ...eras] of [["SM", "Sun & Moon"], ["SWSH", "Sword & Shield", 
     CODED_PROMOS.set(promo, plainText(name));
     register(promo, ...[name, ...eras].flatMap(era => ["Black Star Promo", "Black Star Promos", "Promo", "Promos", "Promo Cards"].map(kind => `${era} ${kind}`)));
 }
+// Scarlet & Violet and Mega Evolution promos print a plain number (085) beside "SVP EN" or "MEP EN". Without the era in the number,
+// a bare "Promo" doesn't fit them: it could be the Wizards or Nintendo card with that number.
+const PLAIN_PROMOS: [code: string, short: string, era: string][] = [["SVP", "SV", "Scarlet & Violet"], ["MEP", "ME", "Mega Evolution"]];
+for (const [code, short, era] of PLAIN_PROMOS) {
+    const kinds = ["Black Star Promo", "Black Star Promos", "Promo", "Promos", "Promo Card", "Promo Cards"], printed = [code, `${code} EN`];
+    register(`${code} Black Star Promos`, ...printed, ...[short, era, `${short} ${era}`, ...printed, ...printed.flatMap(mark => [`${mark} ${short}`, `${mark} ${code}`, `${mark} ${era}`])]
+        .flatMap(name => kinds.map(kind => `${name} ${kind}`)), ...printed.flatMap(mark => kinds.map(kind => `${era} ${kind} ${mark}`)));
+}
+const plainPromo = (set: string) => PLAIN_PROMOS.find(([code]) => knownExpansionName(set) === `${code} Black Star Promos`);
+/** A number read together with this promo set's printed mark ("SVP EN 053", "053 SVP") without the mark, as the catalog writes it. In a search
+ * for any other set the mark stays, because it tells the SVP promo 027 from the Wizards one. */
+export function promoNumber(value: string, set: string): string {
+    const code = plainPromo(set)?.[0];
+    return code && new RegExp(`^(?:[A-J][ -]?)?${code}(?:[ -]?EN)?[ #-]*(\\d{1,3})$|^#?(\\d{1,3})[ /-]*${code}(?:[ -]?EN)?$`, "i").exec(value.trim())?.slice(1).find(Boolean) || value;
+}
+/** Whether part of a seller's title was read as a set, while the whole title names this promo set. "Mew ex SVP 053 Black Star Promo" and
+ * "Mew ex 053 Promo Holo SV Scarlet & Violet" both mean the SVP promos, though "Black Star Promo" and "Scarlet & Violet" alone don't. */
+export function titleNamesPromo(title: string, part: string, set: string): boolean {
+    const promo = plainPromo(set);
+    if (!promo) return false;
+    const [code, short, era] = promo.map(plainText) as [string, string, string], text = plainText(title);
+    if (!new RegExp(`\\b${code}\\d*\\b`).test(text) && !(/\bpromos?\b/.test(text) && new RegExp(`\\b(?:${short}|${era})\\b`).test(text))) return false;
+    const words = new Set(["en", "black", "star", "promo", "promos", "card", "cards", code, short, ...era.split(" ")]);
+    return plainText(part).split(" ").every(word => words.has(word) || /^0\d\d$/.test(word) || new RegExp(`^${code}\\d{1,3}$`).test(word));
+}
+/** The words sellers and labels use for an era's promo set, whose catalog name almost no title spells out. */
+export function promoWords(set: string): string[] | undefined {
+    const name = knownExpansionName(set) ?? "", code = PLAIN_PROMOS.some(([plain]) => name === `${plain} Black Star Promos`) || CODED_PROMOS.has(name) ? name.split(" ")[0]! : null;
+    return code ? ["Promo", code] : undefined;
+}
 
 export function knownExpansionName(value: string): string | undefined {
     return expansionNames.get(plainText(value).replace(/^pokemon /, "").replace(/\b(sun|sword) and (moon|shield)\b/, "$1 $2"));
@@ -61,7 +91,14 @@ export function knownExpansionName(value: string): string | undefined {
 
 /** Whether a catalog set is from the XY era (2013) or later. A set it can't place counts as older. */
 export function isModernSet(name: string): boolean {
-    return /^(?:XY|SM|SWSH|SV|ME)\d*\s*[:-]|^Celebrations\b/i.test(name.trim()) || modernSets.has(knownExpansionName(name) ?? "");
+    const set = name.trim();
+    if (/^(?:XY|SM|SWSH|SV|ME)\d*\s*[:-]|^(?:Celebrations|Pok[eé]mon GO)\b|^151$/i.test(set)) return true;
+    // Black Star Promos go by their era or its code: "SV: Scarlet & Violet Promo Cards", "SVP Black Star Promos", "Sword & Shield Promo".
+    if (/^(?:XY|SMP?|SWSHP?|SVP?|MEP?|Sun (?:&|and) Moon|Sword (?:&|and) Shield|Scarlet (?:&|and) Violet|Mega Evolution)(?: EN)? (?:Black Star )?Promos?\b/i.test(set)) return true;
+    // McDonald's has had a set nearly every year since 2011, named by the year; the 25th anniversary one is from 2021.
+    if (/^McDonald['’]?s\b/i.test(set)) return /\b25th\b/i.test(set) || Number(/\b20\d\d\b/.exec(set)?.[0] ?? 0) > 2013;
+    // A subset ("Hidden Fates: Shiny Vault") is as old as the set it came in.
+    return [set, set.split(":")[0]!].some(known => modernSets.has(knownExpansionName(known) ?? ""));
 }
 
 // Early sets have no code, era or other spelling to register, only a name.
@@ -81,7 +118,7 @@ export function canonicalBaseSet2(key: string): string {
 // A set's name as a lookup key, so the price sources' spellings match:
 // "SWSH09: Brilliant Stars" and "Brilliant Stars" are the same set, and a
 // printing in the name ("Base Set (Shadowless)") is still Base Set.
-export const setKey = (name: string): string => writtenKey(knownExpansionName(name) ?? name);
+export const setKey = (name: string): string => writtenKey(fullSetName(name) ?? name);
 /** The key for a name as it's written, without joining the sources' different names for one set. */
 function writtenKey(name: string): string {
     return canonicalBaseSet2(name
@@ -117,6 +154,13 @@ const ERA_FIRST = new RegExp(["ex (?=(?:ruby sapphire|team magma vs team aqua|fi
     "(?:hgss|hs|heartgold soulsilver) (?=(?:unleashed|undaunted|triumphant)$)",
     "(?:bw|black white) (?=(?:emerging powers|noble victories|next destinies|dark explorers|dragons exalted|boundaries crossed|plasma storm|plasma freeze|plasma blast|legendary treasures)$)",
 ].map(era => `^${era}`).join("|"));
+/** The older sets that are left out above, by the spelling two names are compared in. */
+const ERA_SETS = new Map(["Ruby & Sapphire", "Team Magma vs Team Aqua", "FireRed & LeafGreen", "Team Rocket Returns", "Deoxys", "Emerald", "Delta Species", "Legend Maker", "Holon Phantoms", "Dragon Frontiers", "Power Keepers",
+    "Diamond & Pearl", "Mysterious Treasures", "Secret Wonders", "Great Encounters", "Majestic Dawn", "Legends Awakened", "Stormfront", "Rising Rivals", "Arceus", "Unleashed", "Undaunted", "Triumphant",
+    "Black & White", "Emerging Powers", "Noble Victories", "Next Destinies", "Dark Explorers", "Dragons Exalted", "Boundaries Crossed", "Plasma Storm", "Plasma Freeze", "Plasma Blast", "Legendary Treasures",
+].map(name => [comparable(name), name]));
+/** The catalog's name for a value already known to be a set. "EX Emerald" is Emerald: with the era left on, the catalog found no card at all. */
+export const fullSetName = (value: string): string | undefined => knownExpansionName(value) ?? ERA_SETS.get(comparable(value));
 /** One spelling for a set's name, for comparing two of them. */
 function comparable(name: string): string {
     const text = plainText(knownExpansionName(name) ?? name).replace(/^pokemon (?=.)/, "").replace(/ and /g, " ").replace(/\bfire red leaf green\b/, "firered leafgreen")
@@ -198,7 +242,7 @@ export function setsAgree(a: string, b: string): boolean {
 const SHORTENED: [catalog: string, written: string][] = [["Expedition Base Set", "Expedition"], ["Scarlet & Violet 151", "151"]];
 /** The set name nearly every seller writes. eBay requires every query word, so
  * a word sellers leave out would hide their listings. */
-export const sellerSetName = (set: string) => SHORTENED.find(([catalog]) => setKey(catalog) === setKey(set))?.[1] ?? knownExpansionName(set)?.replace(/^EX /, "") ?? set;
+export const sellerSetName = (set: string) => SHORTENED.find(([catalog]) => setKey(catalog) === setKey(set))?.[1] ?? fullSetName(set)?.replace(/^EX /, "") ?? set;
 /** The catalog name for a shortened set name; any other name is returned unchanged. */
 export const catalogSetName = (name: string) => SHORTENED.find(([, written]) => setKey(written) === setKey(name))?.[0] ?? name;
 
@@ -211,7 +255,7 @@ export const setSearchNames = (set: string): string[] =>
 
 // Full English expansion names, for telling which set a photo note is about. An era that
 // prefixes other sets' names ("Sun & Moon: Team Up") is left out, because it settles nothing.
-const EXPANSIONS = ["Base Set", "Base Set 2", "Jungle", "Fossil", "Team Rocket", "Gym Heroes", "Gym Challenge", "Neo Genesis", "Neo Discovery", "Neo Revelation", "Neo Destiny",
+export const EXPANSIONS: readonly string[] = ["Base Set", "Base Set 2", "Jungle", "Fossil", "Team Rocket", "Gym Heroes", "Gym Challenge", "Neo Genesis", "Neo Discovery", "Neo Revelation", "Neo Destiny",
     "Legendary Collection", "Expedition", "Expedition Base Set", "Aquapolis", "Skyridge", "Ruby & Sapphire", "Sandstorm", "Dragon", "Team Magma vs Team Aqua", "Hidden Legends",
     "FireRed & LeafGreen", "Team Rocket Returns", "Deoxys", "Emerald", "Unseen Forces", "Delta Species", "Legend Maker", "Holon Phantoms", "Crystal Guardians", "Dragon Frontiers",
     "Power Keepers", "Mysterious Treasures", "Secret Wonders", "Great Encounters", "Majestic Dawn", "Legends Awakened", "Stormfront", "Rising Rivals", "Supreme Victors", "Arceus",
@@ -235,4 +279,20 @@ export function namesAnotherExpansion(note: string, set: string): boolean {
     return note.split(/[.,;]/).filter(part => !/\b(?:no|not|without)\b/i.test(part))
         .some(part => (plainText(part).match(EXPANSION_NAME) ?? []).some(name => !(own.match(EXPANSION_NAME) ?? [own]).includes(name)
             && plainText(catalogSetName(name)) !== own));
+}
+
+// The EX sets, 2003 to 2007. Their reverse holos have the foil in the artwork, and from Team Rocket Returns on also the set's name printed there.
+const EX_SETS = ["Ruby & Sapphire", "Sandstorm", "Dragon", "Team Magma vs Team Aqua", "Hidden Legends", "FireRed & LeafGreen"].map(setKey);
+const STAMPED_REVERSES = ["Team Rocket Returns", "Deoxys", "Emerald", "Unseen Forces", "Delta Species", "Legend Maker", "Holon Phantoms", "Crystal Guardians", "Dragon Frontiers", "Power Keepers"].map(setKey);
+export const stampsItsReverses = (set: string): boolean => STAMPED_REVERSES.includes(setKey(set));
+/** Whether a reverse holo of this set has its foil in the artwork, where other sets put a holo's. */
+export const foilsArtworkOfReverses = (set: string): boolean => EX_SETS.includes(setKey(set)) || stampsItsReverses(set);
+/** Whether a note about a stamp names only the set, which marks the reverse holos of these sets. An event's name beside it is an added stamp. */
+export function namesReverseStamp(note: string, set: string): boolean {
+    return stampsItsReverses(set) && (" " + plainText(note) + " ").includes(" " + setKey(set) + " ") && !/\b(?:pre-?release|staff|winner|league|championships?|promo\w*)\b/i.test(note);
+}
+/** Whether a card's only foil version is its reverse holo, with the foil in the artwork where other sets put a holo's. That is FireRed & LeafGreen
+ * from 18 to 103, except 32: "holo" in a photo note or a seller's words means the reverse holo there. */
+export function reverseIsOnlyFoil(set: string, number: number | null | undefined): boolean {
+    return setKey(set) === "firered leafgreen" && number != null && number >= 18 && number <= 103 && number !== 32;
 }

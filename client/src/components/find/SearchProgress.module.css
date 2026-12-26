@@ -17,6 +17,17 @@
 .track li[data-state="active"] .stageLabel { color: var(--stage); font-weight: 650; }
 .track li[data-state="done"] .stageLabel { color: var(--stage); }
 
+/* Phones, scrolled past the panel: one line and the track, over the copies. */
+.slim { position: fixed; z-index: 6; top: calc(var(--space-2) + env(safe-area-inset-top)); left: var(--space-4); right: var(--space-4); display: grid; gap: 8px; min-height: var(--tap); padding: 10px 14px 12px; border: 0; border-radius: 14px;
+    background: color-mix(in srgb, var(--verified) 4%, var(--layer-2)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--verified) 20%, transparent), var(--elev-2); color: var(--text); font: inherit; text-align: left; cursor: pointer; animation: slide 220ms var(--ease-out); }
+.slimText { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 var(--space-3); font-size: var(--text-sm); }
+.slimTrack { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; }
+.slim .bar[data-state="done"] { background: var(--stage-pick); }
+.slim .bar[data-state="active"] { background: color-mix(in srgb, var(--stage) 25%, var(--border-soft)); }
+.slim .bar[data-state="active"]::after { content: ""; position: absolute; inset: 0; width: 60%; background: linear-gradient(90deg, transparent, var(--stage), var(--text), var(--stage), transparent); animation: travel 1.4s cubic-bezier(.45, 0, .55, 1) infinite; }
+@keyframes slide { from { opacity: 0; transform: translateY(-12px); } }
+@media (prefers-reduced-motion: reduce) { .slim { animation: none; } }
+
 .headline { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
 .headline h3 { font-size: 1.0625rem; font-weight: 700; letter-spacing: -.01em; }
 .checkedCount { color: var(--verified); font-size: var(--text-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }

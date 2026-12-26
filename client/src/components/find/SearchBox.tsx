@@ -1,6 +1,7 @@
 import { useRef, type CSSProperties, type MouseEvent, type ReactNode, type Ref } from "react";
 import type { SearchWord } from "../../../../shared/search-words.ts";
 import type { ChoiceKind } from "./search-fields.ts";
+import sentence from "../common/SmartSentence.module.css";
 import styles from "./SearchBox.module.css";
 
 export interface SearchPrompt { kind: Exclude<ChoiceKind, "type">; label: string; value: string; /** Already a word in the box. */ written: boolean; /** What it says while open, when that isn't "any". */ open?: string }
@@ -8,8 +9,8 @@ export interface SearchPrompt { kind: Exclude<ChoiceKind, "type">; label: string
 /** The search box. Words it understands light up and open their choices when tapped; the details still open follow as
  * prompts. The textarea's own text is clear and the same text is drawn behind it, so typing and selecting stay native and the
  * box grows with its words. */
-export function SearchBox({ boxRef, fieldRef, text, words, prompts, covers, ready, open, id = "card-name", label = "Card name", placeholder = "Try 1999 Charizard holo", list, describedBy, onText, onOpen, onEngage, children }: {
-    boxRef: Ref<HTMLDivElement>; fieldRef: { current: HTMLTextAreaElement | null }; text: string; words: SearchWord[]; prompts: SearchPrompt[]; /** What the search covers now, as cards. */ covers: string[]; /** There is enough to search. */ ready: boolean; open: ChoiceKind | null; id?: string; label?: string; placeholder?: string; /** The suggestions showing under the box, and the one the arrow keys are on. */ list?: { id: string; active?: string }; describedBy?: string;
+export function SearchBox({ boxRef, fieldRef, text, words, prompts, covers, ready, open, id = "card-name", label = "Card name", placeholder = "Try 1999 Charizard holo", list, describedBy, compact, onText, onOpen, onEngage, children }: {
+    boxRef: Ref<HTMLDivElement>; fieldRef: { current: HTMLTextAreaElement | null }; text: string; words: SearchWord[]; prompts: SearchPrompt[]; /** What the search covers now, as cards. */ covers: string[]; /** There is enough to search. */ ready: boolean; open: ChoiceKind | null; id?: string; label?: string; placeholder?: string; /** The suggestions showing under the box, and the one the arrow keys are on. */ list?: { id: string; active?: string }; describedBy?: string; /** Smaller, for narrowing a list under it instead of starting a search. */ compact?: boolean;
     onText: (text: string) => void; onOpen: (kind: ChoiceKind, byKeyboard: boolean) => void; onEngage: () => void; children: ReactNode;
 }) {
     const drawn = useRef<HTMLDivElement>(null);
@@ -18,10 +19,10 @@ export function SearchBox({ boxRef, fieldRef, text, words, prompts, covers, read
     const pieces: ReactNode[] = [];
     let at = 0;
     for (const { kind, start, end } of words) {
-        pieces.push(text.slice(at, start), <span key={start} data-kind={kind} data-open={open === kind || undefined}>{text.slice(start, end)}</span>);
+        pieces.push(text.slice(at, start), <span key={start} className={sentence.word} data-kind={kind} data-open={open === kind || undefined}>{text.slice(start, end)}</span>);
         at = end;
     }
-    return <div ref={boxRef} className={styles.box} data-ready={ready || undefined} data-covers={covers.length || undefined}>
+    return <div ref={boxRef} className={styles.box} data-ready={ready || undefined} data-compact={compact || undefined} data-covers={covers.length || undefined}>
         <span className={styles.glow} aria-hidden="true" />
         <div className={styles.request} onClick={event => { if (event.target === event.currentTarget) fieldRef.current?.focus(); }}>
             <label className={styles.field}><span className={styles.hidden}>{label}</span>

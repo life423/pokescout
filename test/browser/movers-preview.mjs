@@ -3,7 +3,7 @@ import test from "node:test";
 import { chromium } from "playwright-core";
 import { fixtureServer } from "./fixture-server.mjs";
 
-const TABS = { phone: ["Find", "Value", "Flip", "Grade"], larger: ["Find", "Value", "Flip", "Movers", "Grade"] };
+const TABS = { phone: ["Find", "Value", "Grade"], larger: ["Find", "Value", "Flip", "Movers", "Grade"] };
 async function openApp(t, { width, movers, touch = width < 1000, hold = false }) {
     const server = await fixtureServer(t);
     const browser = await chromium.launch({ channel: "chrome" });
@@ -28,6 +28,8 @@ async function openApp(t, { width, movers, touch = width < 1000, hold = false })
                 set: "EX Hidden Legends", number: `${i + 1}/101`, printing: "Holofoil", price: 1234.5 - i, previousPrice: 1000, changePct: sign * (40 - i), changeUsd: sign * 234.5, sales7d: 9, sales30d: 30 }));
             return route.fulfill({ json: { status: state.movers === "pending" ? "pending" : "ready", generatedAt: state.movers === "pending" ? null : "2026-12-23T13:10:00Z", window: query.window, direction: query.direction, minPrice: 20, rows } });
         }
+        if (url.pathname.startsWith("/api/flips")) return route.fulfill({ status: 503, json: { error: "Flips are unavailable right now." } });
+        if (url.pathname === "/api/value/scan") return route.fulfill({ status: 503, json: { error: "Scanning is unavailable right now." } });
         if (url.pathname === "/api/value/find") { state.finds.push(route.request().postDataJSON()); return route.fulfill({ json: { input: "card", options: [], target: null, notes: [], truncated: false } }); }
         if (url.pathname.startsWith("/api/")) return route.fulfill({ json: { mode: "off", zip: "12345", signInRequired: true, isAdmin: true, flips: true, searches: null, available: true,
             account: { email: "tester@example.com", name: "Tester", picture: null }, unlimited: true } });
@@ -51,6 +53,10 @@ test("on a phone, Movers opens from Check value's start screen and leaves once a
     const rows = preview.getByRole("listitem");
     await rows.first().waitFor();
     assert.equal(await rows.count(), 5);
+    const source = await preview.getByText("TCGplayer market prices, Near Mint").boundingBox();
+    assert.ok(source.y < (await rows.first().boundingBox()).y, "whose prices these are comes before them");
+    const name = preview.getByText("Riser With A Rather Long Name 1", { exact: true });
+    assert.ok(await name.evaluate(el => el.scrollHeight <= el.clientHeight + 1 && el.scrollWidth <= el.clientWidth), "a long name shows whole");
     await preview.getByRole("button", { name: "Losers", exact: true }).click();
     await preview.getByText("Faller With A Rather Long Name 1", { exact: true }).waitFor();
     assert.deepEqual([state.lists.at(-1).window, state.lists.at(-1).direction], ["24h", "down"]);
@@ -58,6 +64,7 @@ test("on a phone, Movers opens from Check value's start screen and leaves once a
     // See all: the whole list, same side, Value still lit; Back returns to the start screen on that side.
     await preview.getByRole("button", { name: "See all losers" }).click();
     await page.getByRole("heading", { level: 1, name: /^Biggest losers/ }).waitFor();
+    await page.getByRole("list", { name: "Top movers" }).getByRole("listitem").first().waitFor();
     assert.equal(await page.getByRole("list", { name: "Top movers" }).getByRole("listitem").count(), 12);
     assert.match(await tabs.locator('[aria-current="page"]').innerText(), /Value/);
     await page.goBack();
@@ -79,6 +86,38 @@ test("on a phone, Movers opens from Check value's start screen and leaves once a
     await tabs.getByRole("button", { name: "Value" }).click();
     await rows.first().waitFor();
     assert.equal(await box.inputValue(), "");
+    const depth = () => page.evaluate(() => history.state.depth ?? 0), start = await depth();
+
+    // Back from a scan, still on the page, shows the start screen. Its photo is gone, so Forward has nothing to show and stays there.
+    const jpeg = await page.evaluate(() => { const canvas = document.createElement("canvas"); canvas.width = 63; canvas.height = 88; return canvas.toDataURL("image/jpeg").split(",")[1]; });
+    await page.locator('input[type="file"]').first().setInputFiles({ name: "card.jpg", mimeType: "image/jpeg", buffer: Buffer.from(jpeg, "base64") });
+    await preview.waitFor({ state: "detached" });
+    assert.equal(await depth(), start + 1);
+    await page.goBack();
+    await rows.first().waitFor();
+    await page.evaluate(() => history.forward());
+    await page.waitForTimeout(300);
+    assert.deepEqual([await depth(), await rows.first().isVisible()], [start, true]);
+
+    // Back from a typed card returns to the start screen too, one step however many cards were typed.
+    for (const card of ["Jirachi", "Mewtwo"]) { await box.fill(card); await box.press("Enter"); await page.waitForFunction(card => history.state.value === card, card); }
+    await preview.waitFor({ state: "detached" });
+    assert.equal(await depth(), start + 1);
+    // Another page and back looks up the last one again.
+    await tabs.getByRole("button", { name: "Find" }).click();
+    await page.waitForFunction(() => document.title.endsWith("Find a card"));
+    const asked = state.finds.length;
+    assert.equal(await page.evaluate(() => window.__pokescoutBack()), true);
+    await page.waitForFunction(() => document.querySelector("#value-title")?.closest("section").querySelector("textarea, input[type=search]")?.value === "Mewtwo");
+    await page.waitForTimeout(200);
+    assert.deepEqual([state.finds.length, state.finds.at(-1).input ?? state.finds.at(-1).text ?? state.finds.at(-1).query], [asked + 1, "Mewtwo"]);
+    assert.equal(await page.evaluate(() => window.__pokescoutBack()), true);
+    await rows.first().waitFor();
+    assert.deepEqual([await box.inputValue(), await depth()], ["", start]);
+    await page.goForward();
+    await preview.waitFor({ state: "detached" });
+    await page.goBack();
+    await rows.first().waitFor();
     // The menu has Movers too.
     await page.getByRole("button", { name: /^(open |close )?menu$/i }).click();
     await page.getByRole("button", { name: "Movers", exact: true }).click();
@@ -128,4 +167,37 @@ test("a slow, failed or empty list says so and keeps See all", async t => {
     assert.equal(await preview.getByRole("button", { name: "See all gainers" }).count(), 1);
     assert.deepEqual(state.errors, []);
     await page.close();
+});
+
+test("Movers keeps its place, and Flip its unsearched words, while another page is open", async t => {
+    const { page, tabs, state } = await openApp(t, { width: 390, movers: "ready" });
+    await page.setViewportSize({ width: 390, height: 420 });
+    // Flip is in the menu on a phone.
+    const go = async (tab, title) => {
+        if (tab === "Flip") await page.getByRole("button", { name: "Open menu" }).click();
+        await (tab === "Flip" ? page.getByRole("navigation", { name: "Menu" }) : tabs).getByRole("button", { name: tab, exact: true }).click();
+        await page.waitForFunction(title => document.title.endsWith(title), title);
+    };
+    await page.getByRole("button", { name: /^See all/ }).click();
+    const last = page.locator('[data-card^="up-12"], [data-card^="down-12"]');
+    await last.waitFor();
+    const top = await page.evaluate(() => { window.scrollTo(0, document.documentElement.scrollHeight); return window.scrollY; });
+    assert.ok(top > 500);
+    await go("Find", "Find a card");
+    await page.goBack();
+    await last.waitFor();
+    await page.waitForFunction(top => Math.abs(window.scrollY - top) < 2, top);
+
+    await go("Flip", "Flip a card");
+    const box = page.getByLabel("Set or card name");
+    // The bar is away while someone types.
+    await box.fill("gym heroes"); await box.blur();
+    await go("Find", "Find a card");
+    await go("Flip", "Flip a card");
+    assert.equal(await box.inputValue(), "gym heroes");
+    await box.fill(""); await box.blur();
+    await go("Find", "Find a card");
+    await go("Flip", "Flip a card");
+    assert.equal(await box.inputValue(), "");
+    assert.deepEqual(state.errors, []);
 });

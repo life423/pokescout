@@ -147,9 +147,17 @@ test("control outlines and signal colors reach 3:1 against the surfaces they sit
     }
 });
 
-test("the phone's dock reads from its brightest corner down to the tabs", () => {
-    for (const [text, background, floor] of [["text", "dock-high", 4.5], ["text-muted", "dock-high", 4.5], ["text-soft", "dock-high", 4.5], ["error-text", "dock-mid", 4.5], ["text", "dock-bar", 4.5], ["text-soft", "dock-bar", 4.5], ["primary", "dock-bar", 4.5]] as [string, Paint, number][])
+test("the phone's dock reads on its open sheet and on the tabs under it", () => {
+    for (const [text, background, floor] of [["text", "dock-sheet", 4.5], ["text-soft", "dock-sheet", 4.5], ["dock-tab", "dock-sheet", 4.5], ["text", "bg", 4.5], ["dock-tab", "bg", 4.5]] as [string, Paint, number][])
         assert.ok(wcag(text, background) >= floor, `--${text} on --${background}: WCAG ${wcag(text, background).toFixed(2)}`);
+    // Closed, there is no box: the tabs stay readable over the brightest thing that can scroll under them, a white card picture.
+    // Browsers blend see-through layers in display values, not linear light.
+    const overWhite = (name: string) => {
+        const [, l, c, h, alpha] = resolve(name).match(/^oklch\(([\d.]+)%\s+([\d.]+)\s+([\d.]+)\s*\/\s*([\d.]+)\)$/)!.map(Number);
+        return linear([l / 100, c, h]).map(v => decode(encode(v) * alpha + 1 - alpha)) as Rgb;
+    };
+    for (const [color, shade, floor] of [["dock-tab", "dock-fade-name", 4.5], ["text", "dock-fade-name", 4.5], ["dock-tab", "dock-fade-top", 3], ["text", "dock-fade-top", 3]] as [string, string, number][])
+        assert.ok(wcag(color, overWhite(shade)) >= floor, `--${color} over a white picture: WCAG ${wcag(color, overWhite(shade)).toFixed(2)}`);
 });
 
 test("the verified deal is the most chromatic color in the interface", () => {
@@ -168,6 +176,16 @@ test("the words on Find's best deal read where its panel is greenest", () => {
         assert.ok(wcag(text, greenest) >= 4.5, `--${text}: WCAG ${wcag(text, greenest).toFixed(2)}`);
         assert.ok(apca(text, greenest) >= 60, `--${text}: APCA Lc ${apca(text, greenest).toFixed(1)}`);
     }
+});
+
+test("Find's best pick reads all over its blue card", () => {
+    const pairs: [string, string][] = ["text", "text-soft", "ocean-quiet", "deal", "link", "warning"].flatMap(text => [[text, "ocean-high"], [text, "ocean-low"]] as [string, string][]);
+    for (const [text, background] of [...pairs, ["deal", "ocean-badge"], ["ocean-grade", "ocean-chip"], ["ocean-grade", "ocean-ask"], ["on-primary", "ocean-action"], ["on-primary", "ocean-action-end"]]) {
+        assert.ok(wcag(text, background) >= 4.5, `--${text} on --${background}: WCAG ${wcag(text, background).toFixed(2)}`);
+        assert.ok(apca(text, background) >= 60, `--${text} on --${background}: APCA Lc ${apca(text, background).toFixed(1)}`);
+    }
+    for (const background of ["ocean-high", "ocean-low"]) for (const edge of ["ocean-edge", "ocean-ask-edge"]) assert.ok(wcag(edge, background) >= 3, `--${edge} on --${background}: ${wcag(edge, background).toFixed(2)}`);
+    for (const name of ["ocean-grade", "ocean-action", "ocean-action-end"]) assert.ok(lch(name)[1] < lch("deal")[1], `--${name} stays calmer than the deal`);
 });
 
 test("neutrals share one hue and step up in lightness", () => {

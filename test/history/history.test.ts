@@ -18,6 +18,7 @@ import { sellerKey } from "../../server/db/observations.ts";
 import { flipsRouter } from "../../server/flips/router.ts";
 import { createFlipSearches } from "../../server/flips/saved.ts";
 import { findRecord, flipRecord, flipSettings, valueRecord, type SavedSearch } from "../../server/history/record.ts";
+import { putAway } from "../../server/history/put-away.ts";
 import { historyRoutes } from "../../server/history/routes.ts";
 import { PAGE, pastSearches, remember } from "../../server/history/store.ts";
 import { localApi } from "../../server/lib/local-api.ts";
@@ -92,7 +93,7 @@ test("no saved eBay copy is ever deleted for its age, only by its owner or the s
     }
 });
 
-test("saving a search again keeps the copies it replaces, which only a seller's deletion or Remove clears", async () => {
+test("saving a search again keeps the copies it replaces, which only a seller's deletion clears", async () => {
     const directory = await temp(), store = pastSearches(directory, undefined, undefined, soon), first = flip(1);
     const [stays, goes] = first.copies as [SavedSearch["copies"][number], SavedSearch["copies"][number]];
     await store.save("me", first);
@@ -106,8 +107,6 @@ test("saving a search again keeps the copies it replaces, which only a seller's 
     assert.equal(search.kind === "flip" && search.market.cards[0]!.listings.length, 1, "only the newest version is shown");
     await store.purgeSellers([goes.seller]);
     assert.deepEqual((await saved()).replaced, [stays]);
-    await store.remove("me", [uuid(1)]);
-    assert.equal(await saved(), undefined);
 });
 
 test("an auction search keeps what was asked and how many there were, never the auctions", async () => {
@@ -173,11 +172,12 @@ test("a Find search is kept once it settles, not while it waits for a choice", (
     assert.equal(search.kind === "find" && search.complete, false);
 });
 
-async function server(store: ReturnType<typeof pastSearches>, grades: SavedGrade[] = [], extra?: (app: express.Express) => void) {
+async function server(store: ReturnType<typeof pastSearches>, grades: SavedGrade[] = [], extra?: (app: express.Express) => void, given?: ReturnType<typeof putAway>) {
+    const marks = given ?? putAway(await temp());
     const app = express().use(express.json());
     let account: { id: string } | undefined = { id: "me" };
     app.use((_req, res, next) => { res.locals.account = account; next(); });
-    app.use("/api/history", historyRoutes({ searches: store, grades: { list: async owner => owner === "me" ? grades : [] } }));
+    app.use("/api/history", historyRoutes({ searches: store, marks, grades: { list: async owner => owner === "me" ? grades : [] } }));
     extra?.(app);
     const listener = app.listen(0, "127.0.0.1");
     await once(listener, "listening");
@@ -200,19 +200,57 @@ test("the list joins searches and grades by date, filters, and belongs only to i
         assert.deepEqual(await kinds("?kind=flip"), ["flip"]);
         assert.deepEqual(await kinds("?q=UMBREON%20evolving"), ["grade"]);
         assert.deepEqual(await kinds("?q=100%25"), []);
+        assert.deepEqual(await kinds("?q=gengar%20near%20mint"), ["value"]);
+        assert.deepEqual(await kinds("?q=psa%209"), ["grade"]);
+        assert.deepEqual(await kinds("?q=psa%209&kind=flip"), []);
+        const { cards } = (await app.call("/api/history/cards")).body;
+        assert.deepEqual(cards.map(({ kind, name, set, states }: any) => [kind, name, set, states]), [["value", "Gengar ex", "30th Celebration", ["Near mint"]], ["grade", "Umbreon VMAX", "Evolving Skies", ["PSA 9", "CGC 9.5"]], ["flip", "Delta Reign", "Delta Reign", []]]);
         assert.equal((await app.call("/api/history/" + uuid(1))).body.search.market.cards[0].listings.length, 2);
         assert.equal((await app.call("/api/history/nope")).status, 404);
         app.as("someone-else");
         assert.deepEqual(await kinds(), []);
+        assert.deepEqual((await app.call("/api/history/cards")).body, { cards: [] });
         assert.equal((await app.call("/api/history/" + uuid(1))).status, 404);
-        await app.call("/api/history", "DELETE", { ids: [uuid(1)] });
+        await app.call("/api/history", "PATCH", { ids: [uuid(1)], put: "deleted" });
         app.as();
         assert.equal((await app.call("/api/history")).status, 401);
         app.as("me");
-        assert.deepEqual(await kinds(), ["value", "grade", "flip"], "another account can't remove it");
-        assert.equal((await app.call("/api/history", "DELETE", { ids: ["x"] })).status, 400);
-        assert.equal((await app.call("/api/history", "DELETE", { ids: [uuid(1)] })).status, 200);
+        assert.deepEqual(await kinds(), ["value", "grade", "flip"], "another account can't delete it");
+        const put = (ids: string[], put: unknown) => app.call("/api/history", "PATCH", { ids, put });
+        assert.equal((await put(["x"], "deleted")).status, 400);
+        assert.equal((await put([uuid(1)], "gone")).status, 400);
+        assert.equal((await put([uuid(1)], "deleted")).status, 200);
         assert.deepEqual(await kinds(), ["value", "grade"]);
+        assert.equal((await app.call("/api/history/" + uuid(1))).status, 404);
+        assert.ok(await store.get("me", uuid(1)), "a deleted search is only hidden");
+        await put([uuid(1)], null);
+        assert.deepEqual(await kinds(), ["value", "grade", "flip"], "Undo brings it back");
+    } finally { app.close(); }
+});
+
+test("archived ones leave the list for the archive, a search still finds them, and looking one up again brings it back", async () => {
+    const marks = putAway(await temp()), store = pastSearches(await temp(), undefined, undefined, soon, marks);
+    await store.save("me", flip(1));
+    await store.save("me", valueRecord(value(), new Date("2026-12-23T20:00:00Z")));
+    const app = await server(store, [grade(1, "2026-12-23T19:00:00.000Z")], undefined, marks);
+    try {
+        const list = async (query = "") => { const { entries, archived } = (await app.call("/api/history" + query)).body; return [entries.map((entry: any) => entry.kind + (entry.archived ? "*" : "")), archived]; };
+        const put = (ids: string[], put: unknown) => app.call("/api/history", "PATCH", { ids, put });
+        await put([uuid(1), uuid(901)], "archived");
+        assert.deepEqual(await list(), [["value"], 2]);
+        assert.deepEqual(await list("?archived=1"), [["grade*", "flip*"], 2]);
+        assert.deepEqual(await list("?archived=1&kind=flip"), [["flip*"], 2]);
+        assert.deepEqual(await list("?q=eevee%20umbreon"), [[], 2]);
+        assert.deepEqual(await list("?q=umbreon"), [["grade*"], 2]);
+        await put([uuid(901)], "deleted");
+        assert.deepEqual((await app.call("/api/history/cards")).body.cards.map((card: any) => [card.kind, card.archived]), [["value", undefined], ["flip", true]]);
+        assert.deepEqual(await list("?archived=1"), [["flip*"], 1]);
+        assert.deepEqual(await list("?q=umbreon"), [[], 1]);
+        // Undo puts a deleted one back where it was: the archive.
+        await put([uuid(901)], "archived");
+        assert.deepEqual(await list("?archived=1"), [["grade*", "flip*"], 2]);
+        await store.save("me", flip(1));
+        assert.deepEqual(await list(), [["value", "flip"], 1]);
     } finally { app.close(); }
 });
 
@@ -313,7 +351,7 @@ test("a Find search that named its card up front still gets its picture, by the 
     const app = express();
     app.use("/api", localApi);
     app.use((req, res, next) => { res.locals.account = { id: String(req.headers["x-me"] ?? "me") }; next(); });
-    app.use("/api/history", historyRoutes({ searches: store, grades: { list: async () => [] }, picture: (criteria, signal) => searchPicture(criteria, signal, peek) }));
+    app.use("/api/history", historyRoutes({ searches: store, marks: putAway(await temp()), grades: { list: async () => [] }, picture: (criteria, signal) => searchPicture(criteria, signal, peek) }));
     const listener = app.listen(0, "127.0.0.1");
     await once(listener, "listening");
     try {

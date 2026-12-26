@@ -111,6 +111,10 @@ test("set aliases and name punctuation are normalized before catalog lookup", as
     assert.equal(result.status, "matched");
     assert.equal(f.calls[0]?.searchParams.get("name"), "base set 2");
     assert.equal(f.calls[1]?.searchParams.get("name"), "Charizard");
+    // TCGdex finds nothing for "ruby sapphire": the "&" is part of the label.
+    const ruby = fixtures({}, [], [set("ex1", "Ruby & Sapphire", 2003, 109)]);
+    await resolveCatalog({ name: "Delcatty", number: "5/109", set: "EX Ruby and Sapphire" }, ruby.deps);
+    assert.deepEqual(ruby.calls.map(call => call.searchParams.get("name")), ["ruby & sapphire", "Delcatty"], "the set is found, so its cards are asked for");
 });
 
 test("promos keep their catalog number without a made-up collection denominator", async () => {

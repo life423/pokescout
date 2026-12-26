@@ -33,7 +33,7 @@ export function GradeDesk({ result, cards, photos, offer, note, more, actions, h
     const marks = (side: "front" | "back") => findings.flatMap((item): CardMark[] => item.side !== side ? [] : [...item.at ? [item.at] : [], ...item.more ?? []]
         .map((at, spot) => ({ id: `${item.look}-${spot}`, at, state: item === main ? "wear" : item.wear ? "also" : "done", label: item.wear ? "!" : undefined })));
     const card = (item: MintSeen) => <li key={item.look} data-wear={item === main ? "main" : item.wear ? "also" : undefined}>
-        {photos[item.look] && <img src={photos[item.look]} alt="" style={{ objectPosition: item.focus }} />}<p><strong>{item.place}</strong><span>{item.found}</span></p></li>;
+        {photos[item.look] && <div className={css.close} data-in={item.close || undefined}><img src={photos[item.look]} alt="" style={{ objectPosition: item.focus, transformOrigin: item.focus }} /></div>}<p><strong>{item.place}</strong><span>{item.found}</span></p></li>;
     const why = <section className={css.why} aria-labelledby="why-this-grade"><h3 id="why-this-grade">Why this grade</h3><ul>{areas.map(area => {
         const [label, level] = area.severity ? LEVEL[area.severity] : ["No notes", 0];
         return <li key={area.area} data-worst={area.area === worst && !main || undefined}>

@@ -2,9 +2,9 @@ import { createHash } from "node:crypto";
 import type { CardSearchRequest } from "../../../shared/card-search.ts";
 import type { CatalogChoice } from "../../../shared/search-plan.ts";
 import { compareCardNumbers, normalizeCardNumber } from "../../../shared/card-number.ts";
-import { knownExpansionName, setKey } from "../../../shared/sets.ts";
+import { fullSetName, setKey } from "../../../shared/sets.ts";
 import { isTwoEditionSet } from "../../../shared/catalog-photo.ts";
-import { canonicalCatalogName, sameCatalogName } from "../../identity/catalog-name.ts";
+import { alwaysFoil, canonicalCatalogName, sameCatalogName } from "../../identity/catalog-name.ts";
 import { readCache, writeCache } from "../../lib/cache.ts";
 import { ProviderError, readBoundedText } from "../../lib/http.ts";
 import { requireLiveProvider } from "../../lib/saved-provider-evidence.ts";
@@ -79,9 +79,8 @@ function yearOf(value: unknown): number | null {
     const year = Number(value.slice(0, 4));
     return year >= 1996 && year <= 2100 ? year : null;
 }
-/** Pokémon GX, EX, ex, BREAK and gold stars are always foil, but the catalog lists those of its XY and Sun & Moon sets as plain. */
-const ALWAYS_HOLO = /[\s-](?:ex|gx|break)$|[\u2605\u2606]$/i;
-const foilListedPlain = ({ name, variants }: RecordValue) => ALWAYS_HOLO.test(String(name).trim()) && object(variants) && variants.normal === true && !variants.holo && !variants.reverse;
+// The catalog lists the foil-only cards of its XY and Sun & Moon sets as plain.
+const foilListedPlain = ({ name, variants }: RecordValue) => alwaysFoil(String(name)) && object(variants) && variants.normal === true && !variants.holo && !variants.reverse;
 function finishesOf(card: RecordValue): CatalogCard["finishes"] {
     const { variants } = card;
     if (!object(variants)) return [];
@@ -340,9 +339,10 @@ async function resolveTcgDexCatalog(query: CatalogQuery, options: Partial<Catalo
     if (!validQuery(query)) return empty("not-found");
     // TCGdex searches the literal English label. A normalized "sun moon"
     // misses "Sun & Moon"; do not reuse a cached miss from that spelling.
-    const literalSet = query.year && query.set?.includes("&") ? query.set : undefined;
+    const setLabel = query.set && (fullSetName(query.set)?.replace(/^EX /, "") ?? (query.set.includes("&") ? query.set : undefined))?.toLowerCase();
+    const literalSet = setLabel?.includes("&") ? setLabel : undefined;
     const key = cacheKey(query) + (scope ? ":sets:" + scope.join(",") : "") +
-        (literalSet ? ":set-label:" + literalSet.toLowerCase() : "");
+        (literalSet ? ":set-label:" + literalSet : "");
     // Cache/storage errors deliberately escape. An unavailable owner database must
     // never be treated as a cache miss followed by replacement provider work.
     const saved = await dependencies.read(key, CACHE_HOURS);
@@ -361,8 +361,7 @@ async function resolveTcgDexCatalog(query: CatalogQuery, options: Partial<Catalo
         if (query.year || query.set) {
             const filters: Record<string, string> = {};
             if (query.year) filters.releaseDate = String(query.year);
-            // A known set is asked for by its own label, which already keeps the "&".
-            if (query.set) filters.name = knownExpansionName(query.set)?.replace(/^EX /, "").toLowerCase() ?? literalSet ?? setKey(query.set);
+            if (query.set) filters.name = setLabel ?? setKey(query.set);
             const sets = list(await dependencies.fetch(page("sets", filters, SET_PAGE), signal));
             truncated = sets.length >= SET_PAGE;
             setIds = sets.slice(0, SET_PAGE).filter(set => !query.set || setKey(query.set) === setKey(set.name)).map(set => set.id);

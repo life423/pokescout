@@ -9,6 +9,7 @@ import { requireSpendingLease } from "../lib/spending-lease.ts";
 import { randomUUID } from "node:crypto";
 import { pkmnPricesGet } from "../pricing/pkmnprices.ts";
 import { withPriceResearchSignal } from "../pricing/research-budget.ts";
+import { pkmnPricesCreditsLeft } from "../lib/provider-usage.ts";
 import { getProviderContext, withProviderContext, type CreditFeature } from "../lib/provider-context.ts";
 import { withAiUsageContext } from "../ai/usage-context.ts";
 import { catalogEdition, pkmnCatalogImage, printedCatalogName, resolvePkmnPricesCatalog } from "../search/catalog/pkmnprices-catalog.ts";
@@ -24,12 +25,13 @@ import { matchesDatedCard, matchesDatedOption, matchesRequest, numberedPromo, pr
 import { POKEMON_NAMES, tidyCardText } from "../../shared/card-text.ts";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
 import type { ListedCard } from "../../shared/movers/types.ts";
-import type { CardPrices, CardPrinting, CardValue, CheckedSale, ConditionEstimate, ConditionPrice, DailyPrice, DailyVolume, SoldSale, ValueTarget } from "../../shared/market-value.ts";
+import type { CardPrices, CardPrinting, CardValue, CheckedSale, ConditionEstimate, ConditionPrice, DailyPrice, DailyVolume, DropReason, SoldSale, ValueTarget } from "../../shared/market-value.ts";
 import { CONDITION_CODES, valueConditionForFilter } from "../../shared/photo-grade.ts";
 import { checkSales, needsRead } from "./clean.ts";
 import { READ_BATCH, readTitles } from "./condition.ts";
 import { estimateValue } from "./estimate.ts";
-import { pokescoutPrice, pokescoutPriceInOrder } from "../../shared/pokescout-price.ts";
+import { nearbyDays, pokescoutPrice, pokescoutPriceInOrder } from "../../shared/pokescout-price.ts";
+import { salesToPrice } from "../../shared/sale-price.ts";
 import { isModernSet } from "../../shared/sets.ts";
 import { closedDayEstimate, dayObservation, daySeries, readDays } from "./daily-estimate.ts";
 import { loadConditionHistory, loadVolume, parseConditionPrices, VOLUME_PERIODS, volumeReads, volumeRowsPerDay } from "./market-data.ts";
@@ -63,11 +65,25 @@ export function printingFrom(detail: unknown, finish: Finish, firstEdition = fal
 // Each lookup is its own accounting scope: its PKMNPrices reads and AI checks are recorded under a fresh
 // id, and its credits are hard-capped (pricing/research-budget.ts refuses a request that could pass the cap).
 // The caps are the fewest credits each lookup needs, plus a little:
-//  - a value: the card record (1) and up to six pages of 20 sales;
+//  - a value: the card record (1) and up to six pages of 20 sales, more when Check value reads further (DEEPER);
 //  - a card's prices: the card record;
 //  - finding a card: a few catalog searches of 8 rows and their card records;
 //  - a graph series: the card record and that range's rows.
 export const CREDIT_CAPS = { value: 121, prices: 2, find: 100 } as const;
+/** On a busy card the newest 120 sales can be a week's, with hardly any in the chosen condition. A Check value lookup then reads
+ * older ones until the condition has `enough` sales or `most` rows are held: each time as many rows as the ones in hand say it
+ * takes, from `step` to `longest`, because every extra round is seconds of waiting. Each row costs a credit once, so it stops
+ * while today's credits are still above `reserve`. */
+export const DEEPER = { enough: 20, step: 40, longest: 200, most: 500, reserve: 5_000 } as const;
+/** How many more rows to read when `used` of the newest `rows` count. With none yet, as many again. */
+export function deeperStep(rows: number, used: number): number {
+    const wanted = used ? (DEEPER.enough - used) * rows / used : rows;
+    return Math.min(DEEPER.longest, Math.max(DEEPER.step, Math.ceil(wanted / 20) * 20));
+}
+/** What one press of "Load older sales" reads, and the most rows a card's list is ever read to. */
+export const OLDER = { step: 100, most: 1_000 } as const;
+/** Why a real sale of this very card can be out of the price and still worth listing. */
+const LISTED: ReadonlySet<DropReason | null> = new Set<DropReason | null>(["other-condition", "outside-window", "foreign-seller"]);
 export const seriesCap = (days: number, rowsPerDay: number) => 1 + seriesRows(days, rowsPerDay) + 10;
 /** A chart's sale counts: the first read, and the longer one a quiet card may need after it. */
 export const volumeCap = (period: Parameters<typeof volumeReads>[0]) => { const { first, most } = volumeReads(period), rows = volumeRowsPerDay(true); return seriesCap(first, rows) + (most > first ? seriesRows(most, rows) : 0); };
@@ -83,17 +99,19 @@ const cardId = (catalogId: string) => {
     return Number(match[1]);
 };
 
-export interface ValueRequest { onPrimary?: (value: CardValue) => void; catalogId: string; finish?: Finish; firstEdition?: boolean; target: ValueTarget; today?: string }
+export interface ValueRequest { onPrimary?: (value: CardValue) => void; catalogId: string; finish?: Finish; firstEdition?: boolean; target: ValueTarget; today?: string;
+    /** Reads further back when the chosen condition has few sales (DEEPER). */ deeper?: boolean;
+    /** Reads the next older sales first (OLDER). */ older?: boolean }
 
-export interface ValueDeps { get: typeof pkmnPricesGet; sales: ReturnType<typeof createSalesStore>; read: typeof readTitles; label: PhotoLabel; log: LogWrongEdition }
-const LIVE: ValueDeps = { get: pkmnPricesGet, sales: salesStore, read: readTitles, label: labelCatalogPhoto, log: logWrongEdition };
+export interface ValueDeps { get: typeof pkmnPricesGet; sales: ReturnType<typeof createSalesStore>; read: typeof readTitles; label: PhotoLabel; log: LogWrongEdition; creditsLeft: typeof pkmnPricesCreditsLeft }
+const LIVE: ValueDeps = { get: pkmnPricesGet, sales: salesStore, read: readTitles, label: labelCatalogPhoto, log: logWrongEdition, creditsLeft: pkmnPricesCreditsLeft };
 
 export async function valueCard(request: ValueRequest, signal?: AbortSignal, deps: Partial<ValueDeps> = {}): Promise<CardValue> {
-    const { get, sales: store, read, label, log } = { ...LIVE, ...deps };
+    const { get, sales: store, read, label, log, creditsLeft } = { ...LIVE, ...deps };
     // A nested lookup (e.g. auctions) never reads or records the public graph.
     const standalone = getProviderContext().creditCap === undefined;
     const id = cardId(request.catalogId);
-    return scoped(signal, "check-value", CREDIT_CAPS.value, async () => {
+    return scoped(signal, "check-value", request.deeper ? 1 + DEEPER.most : CREDIT_CAPS.value, async () => {
         const start = performance.now();
         const detail = await get(`/cards/${id}?currency=usd`, 24);
         const detailDone = performance.now();
@@ -122,46 +140,110 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
         const unfiltered = hasFirstEdition(detail, finish);
         // A new card's sales arrive a page at a time: each full batch of titles is read while the next pages load.
         // The batches stay the size they'd be with every sale in hand, so there are no extra calls.
-        const waiting: SoldSale[] = [], early = new Set<number>(), started: ReturnType<typeof read>[] = [];
-        const { sales, complete, first } = await store.load({ cardId: id, variant: unfiltered ? null : printing.variant, target: request.target }, page => {
-            for (const sale of needsRead(page, printing, request.target)) if (!early.has(sale.id)) { early.add(sale.id); waiting.push(sale); }
-            while (waiting.length >= READ_BATCH) {
-                const batch = read(waiting.splice(0, READ_BATCH), signal, { cardId: id, fresh: true });
-                batch.catch(() => {});
-                started.push(batch);
-            }
-        });
+        const pages = () => {
+            const waiting: SoldSale[] = [], early = new Set<number>(), started: ReturnType<typeof read>[] = [];
+            return {
+                onSales(page: SoldSale[]) {
+                    for (const sale of needsRead(page, printing, request.target)) if (!early.has(sale.id)) { early.add(sale.id); waiting.push(sale); }
+                    while (waiting.length >= READ_BATCH) {
+                        const batch = read(waiting.splice(0, READ_BATCH), signal, { cardId: id, fresh: true });
+                        batch.catch(() => {});
+                        started.push(batch);
+                    }
+                },
+                /** The reads begun so far and one of the sales they leave out. */
+                finish(asked: readonly SoldSale[], fresh: boolean) {
+                    const begun = new Set([...early].filter(saleId => !waiting.some(sale => sale.id === saleId)));
+                    return Promise.all([...started, read(asked.filter(sale => !begun.has(sale.id)), signal, { cardId: id, fresh })]);
+                },
+            };
+        };
+        const newest = pages();
+        const query = { cardId: id, variant: unfiltered ? null : printing.variant, target: request.target };
+        let { sales, complete, first, rows } = await store.load(query, newest.onSales);
         signal?.throwIfAborted();
         const salesDone = performance.now();
-        const asked = needsRead(sales, printing, request.target);
-        const begun = new Set([...early].filter(saleId => !waiting.some(sale => sale.id === saleId)));
-        const answers = await Promise.all([...started, read(asked.filter(sale => !begun.has(sale.id)), signal, { cardId: id, fresh: first })]);
+        let asked = needsRead(sales, printing, request.target);
+        const answers = await newest.finish(asked, first === true);
         const reads = new Map(answers.flatMap(answer => [...answer.reads]));
         signal?.throwIfAborted();
+        const today = request.today ?? new Date().toISOString().slice(0, 10);
+        const judged = () => {
+            const unread = new Set(asked.filter(sale => !reads.has(sale.id)).map(sale => sale.id));
+            const usable = sales.filter(sale => !unread.has(sale.id));
+            return { unread, usable, checked: checkSales(usable, printing, request.target, reads) };
+        };
+        const raw = request.target.kind === "raw";
+        /** The whole answer from the sales in hand. TCGplayer's current prices join later. */
+        const answer = () => {
+            const { unread, usable, checked } = judged();
+            // Every condition from the same sales, each worked out on its own copy (an estimate marks the sales it used).
+            let anySales: CheckedSale[] = [];
+            const salesIn = new Map<ConditionCode, CheckedSale[]>();
+            const conditions: ConditionEstimate[] = raw ? (["any", ...CONDITION_CODES] as const).map(condition => {
+                const copy = checked.map(sale => ({ ...sale }));
+                const each = estimateValue(copy, { kind: "raw", condition }, today, reads);
+                if (condition === "any") anySales = copy;
+                else salesIn.set(condition, salesToPrice(copy));
+                return { condition, price: each.price, estimated: each.estimated, salesUsed: each.salesUsed, windowDays: each.windowDays };
+            }) : [];
+            const estimate = estimateValue(checked, request.target, today, reads);
+            if (!complete && estimate.price !== null) estimate.basis += "; based on a limited saved sample, so older sales may be missing";
+            const result: CardValue = { printing, target: request.target, estimate, sales: checked,
+                // The mixed estimate judges the sales of every condition, so its copy knows which prices are far from the rest.
+                otherSaleIds: (raw ? anySales : checked).filter((sale, index) => !checked[index]!.counted && (sale.counted || LISTED.has(sale.reason))).map(sale => sale.id),
+                salesCoverage: { sampled: sales.length, complete, ...(rows !== undefined && rows < OLDER.most && { older: true }) }, tcgplayer, conditions, mix: raw ? conditionMix(anySales) : {}, checkedAt: new Date().toISOString(), notes: [] };
+            // Our own price: from the sales now, then with the market price of each condition JustTCG has one for, once it answers.
+            const priced = (market: readonly ConditionPrice[]) => {
+                if (request.target.kind === "graded") result.pokescout = pokescoutPrice(request.target, salesToPrice(checked), today, null);
+                else if (request.target.condition !== "any") {
+                    const condition = request.target.condition, salesOf = (code: ConditionCode) => salesIn.get(code) ?? [], modern = isModernSet(printing.set);
+                    const price = pokescoutPriceInOrder(condition, salesOf, today, code => market.find(row => row.condition === code)?.price ?? null, modern);
+                    result.pokescout = price?.nearby ? { ...price, nearby: { ...price.nearby, days: nearbyDays(condition, salesOf, price.nearby, today, modern) } } : price;
+                }
+            };
+            priced([]);
+            return { result, unread, usable, conditions, estimate, priced };
+        };
+        let shown = false;
+        // A saved list can hold sales from before its cursor, so what is held counts too, and a step that brings nothing new is the last.
+        let failed = answers.some(answer => answer.failed);
+        const readOlder = async (most: number): Promise<boolean> => {
+            const left = await creditsLeft().catch(() => null);
+            if (left === null || left < DEEPER.reserve) return false;
+            const held = sales.length, next = pages();
+            // The sales in hand still price the card when older ones can't be read.
+            const older = await store.load(query, next.onSales, most).catch(error => {
+                signal?.throwIfAborted();
+                console.error("Older sales could not be read:", error instanceof Error ? error.message : error);
+                return null;
+            });
+            if (!older) return false;
+            ({ sales, complete, rows } = older);
+            asked = needsRead(sales, printing, request.target);
+            const answers = await next.finish(asked.filter(sale => !reads.has(sale.id)), true);
+            for (const answer of answers) for (const [saleId, value] of answer.reads) reads.set(saleId, value);
+            signal?.throwIfAborted();
+            failed = answers.some(answer => answer.failed);
+            return sales.length > held;
+        };
+        if (request.older && rows !== undefined && rows < OLDER.most) await readOlder(Math.min(rows + OLDER.step, OLDER.most));
+        else if (request.deeper && band) while (!failed && rows !== undefined && Math.max(rows, sales.length) < DEEPER.most) {
+            const used = estimateValue(judged().checked, request.target, today, reads).salesUsed;
+            if (used >= DEEPER.enough) break;
+            // Twenty more pages take several seconds: the page gets what is in hand first, and our own price once they are read.
+            if (!shown && request.onPrimary) {
+                const { result } = answer();
+                result.sold = await soldSummaries(result, null);
+                request.onPrimary(result);
+                shown = true;
+            }
+            // A saved list ahead of its cursor is catching up on sales it holds, so it goes a short step at a time.
+            if (!await readOlder(Math.min(rows + (sales.length > rows ? DEEPER.step : deeperStep(rows, used)), DEEPER.most))) break;
+        }
         const titlesDone = performance.now();
         printing.image = await photo;
-        const unread = new Set(asked.filter(sale => !reads.has(sale.id)).map(sale => sale.id));
-        const usable = sales.filter(sale => !unread.has(sale.id));
-        const checked = checkSales(usable, printing, request.target, reads);
-        const today = request.today ?? new Date().toISOString().slice(0, 10);
-        const raw = request.target.kind === "raw";
-        // Every condition from the same sales, each worked out on its own copy (an estimate marks the sales it used).
-        let anySales: CheckedSale[] = [];
-        const salesIn = new Map<ConditionCode, CheckedSale[]>();
-        const conditions: ConditionEstimate[] = raw ? (["any", ...CONDITION_CODES] as const).map(condition => {
-            const copy = checked.map(sale => ({ ...sale }));
-            const each = estimateValue(copy, { kind: "raw", condition }, today, reads);
-            if (condition === "any") anySales = copy;
-            else salesIn.set(condition, copy.filter(sale => sale.counted));
-            return { condition, price: each.price, estimated: each.estimated, salesUsed: each.salesUsed, windowDays: each.windowDays };
-        }) : [];
-        const estimate = estimateValue(checked, request.target, today, reads);
-        if (!complete && estimate.price !== null) estimate.basis += "; based on a limited saved sample, so older sales may be missing";
-        const result: CardValue = { printing, target: request.target, estimate, sales: checked,
-            ...(request.target.kind === "raw" && request.target.condition !== "any" && {
-                anyConditionSaleIds: anySales.filter(sale => sale.counted).map(sale => sale.id),
-            }),
-            salesCoverage: { sampled: sales.length, complete }, tcgplayer, conditions, mix: raw ? conditionMix(anySales) : {}, checkedAt: new Date().toISOString(), notes: [] };
+        const { result, unread, usable, conditions, estimate, priced } = answer();
         if (band) {
             const liveDay = result.checkedAt.slice(0, 10);
             const prior = await history ?? [];
@@ -177,19 +259,12 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
             result.pokescoutDays = prior;
         }
         result.sold = await soldSummaries(result, null);
-        // Our own price: from the sales now, then with the market price of each condition JustTCG has one for, once it answers.
-        const priced = (market: readonly ConditionPrice[]) => {
-            if (request.target.kind === "graded") result.pokescout = pokescoutPrice(request.target, checked.filter(sale => sale.counted), today, null);
-            else if (request.target.condition !== "any") result.pokescout = pokescoutPriceInOrder(request.target.condition, code => salesIn.get(code) ?? [], today,
-                code => market.find(row => row.condition === code)?.price ?? null, isModernSet(printing.set));
-        };
-        priced([]);
         observe(() => ({ table: "value_snapshots", key: digest(JSON.stringify([id, printing.variant, request.target, result.checkedAt])),
             data: { printing: projectPrinting(printing), variant: printing.variant, target: request.target, checkedAt: result.checkedAt,
                 price: estimate.price, salesUsed: estimate.salesUsed, conditions, tcgplayer } }));
         const primaryDone = performance.now();
+        if (opinion || shown) request.onPrimary?.(result);
         if (opinion) {
-            request.onPrimary?.(result);
             result.sold = await soldSummaries(result, opinion);
             // The same reply prices every condition and grade of this printing, more than the page shows. Already in hand: no wait, no call.
             const quotes = await opinion.quotes(printing).catch(() => []);
@@ -264,9 +339,29 @@ function memoryStore() {
 
 export interface PrintingOption { catalogId: string; name: string; number: string; set: string; finish: Finish; firstEdition: boolean; edition: CardPrinting["edition"]; image: string | null }
 
-type CardQuery = { name: string; number?: string | null; set?: string | null; datedChoice?: CatalogChoice };
+type CardQuery = { name: string; number?: string | null; set?: string | null; datedChoice?: CatalogChoice; totalMissing?: boolean };
+/** Classic Collection reprints keep the original's name and number, so a list of only those may be missing the original.
+ * It's looked for when a full number was typed and the reprint wasn't asked for by name. */
+const onlyReprints = (cards: readonly { set: string }[], number: string | null | undefined, words: string) =>
+    cards.length > 0 && Boolean(number?.includes("/")) && !/\b(?:celebrations?|classic)\b/i.test(words) && cards.every(card => /\bclassic collection\b/i.test(card.set));
 /** "004/102" and "4" are the same card; "TG13/TG30" is "tg13". */
 const localNumber = (number: string) => number.split("/")[0]!.trim().toLowerCase().replace(/^0+(?=\w)/, "");
+const BASE_SET = /^base set(?: \(shadowless\))?$/i;
+/** Base Set's Unlimited copies are on one catalog record and its Shadowless and 1st Edition copies on another, and a
+ * name-and-number search finds only one of them. Bring in the other so every edition is a choice. */
+export async function withBaseSetEditions(options: PrintingOption[], printings: typeof printingOptions, signal?: AbortSignal): Promise<PrintingOption[]> {
+    const known = options.find(option => BASE_SET.test(option.set));
+    if (!known) return options;
+    const sets = ["Base Set", "Base Set (Shadowless)"].filter(set => !options.some(option => option.set.toLowerCase() === set.toLowerCase()));
+    const found = (await Promise.all(sets.map(set => printings({ name: known.name, number: known.number, set }, signal).catch(error => {
+        signal?.throwIfAborted();
+        console.warn("Other editions not found:", error instanceof Error ? error.message : error);
+        return [];
+    }))))
+        .flat().filter(option => BASE_SET.test(option.set) && localNumber(option.number) === localNumber(known.number));
+    const all = [...options, ...found];
+    return all.filter((option, index) => all.findIndex(other => other.catalogId === option.catalogId && other.finish === option.finish && other.firstEdition === option.firstEdition) === index);
+}
 
 // Words people type that aren't part of a card's name or set: years, finishes, editions, filler.
 const NOISE = /\b(?:(?:19|20)\d{2}|pok[eé]mon|tcg|cards?|holo(?:foil|graphic)?|non[\s-]?holo|reverse(?:[\s-]holo)?|foil|1st(?:\s+ed(?:ition)?)?|first\s+edition|unlimited|shadowless|english|eng)\b/gi;
@@ -281,10 +376,12 @@ export function catalogQueries(card: CardQuery): CardQuery[] {
     if (!set && words.length) {
         const cleaned = words.join(" ");
         if (cleaned.toLowerCase() !== name.toLowerCase()) tries.push({ name: cleaned, number, set: null });
+        // Its form stays with the name: a "Charizard VMAX" is never an ordinary Charizard. An "EX" may be the set's ("Rayquaza EX Dragon").
+        const shortest = Math.max(1, words.findIndex(word => /^(?:gx|v|vmax|vstar)$/i.test(word)) + 1);
         // Short names first: most card names are one or two words, and the rest is the set.
-        for (let split = 1; split < words.length && tries.length < 4; split++)
+        for (let split = shortest; split < words.length && tries.length < 4; split++)
             tries.push({ name: words.slice(0, split).join(" "), number, set: words.slice(split).join(" ") });
-        if (words.length > 1 && tries.length < 4) tries.push({ name: words[0]!, number, set: null });
+        if (words.length > shortest && tries.length < 4) tries.push({ name: words.slice(0, shortest).join(" "), number, set: null });
     }
     const seen = new Set<string>();
     return tries.filter(query => { const key = JSON.stringify([query.name.toLowerCase(), query.number, query.set?.toLowerCase() ?? null]); if (seen.has(key)) return false; seen.add(key); return true; }).slice(0, 4);
@@ -448,17 +545,53 @@ async function findTypedCard(input: string, signal: AbortSignal | undefined, dep
             }
             options = options.filter(wanted);
         }
+        // Base Set's Shadowless and 1st Edition copies are a record of their own, so with no edition typed they're offered beside Unlimited.
+        else if (!dated && options.length && options.every(option => /^base set$/i.test(option.set)) && new Set(options.map(option => option.catalogId)).size === 1) {
+            options = await withBaseSetEditions(options, deps.printings, signal);
+        }
         if (dated) options = options.filter(option => choices.some(reference => matchesDatedOption(reference, option, criteria.number)));
         // A finish the collector typed must match. One filled in from the catalog is only a preference.
         const typedFinish = dated && /\b(?:holo|reverse|foil)/i.test(input);
         if (criteria.finish && criteria.finish !== "any" && (typedFinish || options.some(o => o.finish === criteria.finish)))
             options = options.filter(o => o.finish === criteria.finish);
+        if (!dated && onlyReprints(options, criteria.number, input)) {
+            const originals = await deps.printings({ name: criteria.name, number: criteria.number, totalMissing: true }, signal);
+            options = [...originals.filter(option => !explicit || optionEdition(option) === explicit), ...options];
+        }
+        const notes: string[] = [];
+        if (plan.year == null && !options.length && !/\bpromos?\b/i.test(input)) {
+            const near = await nearbyCards(criteria, input, signal, deps.printings);
+            options = near.options.filter(option => (!explicit || optionEdition(option) === explicit)
+                && (!criteria.finish || criteria.finish === "any" || option.finish === criteria.finish));
+            if (options.length && near.note) notes.push(near.note);
+        }
         const band = valueConditionForFilter(criteria.condition);
         const target: ValueTarget | null = criteria.grader && criteria.grader !== "raw" && criteria.grade ? { kind: "graded", grader: criteria.grader, grade: criteria.grade, qualifier: null }
             : band ? { kind: "raw", condition: band } : null;
         console.info("value-timing-ms", JSON.stringify({ printings: Math.round(performance.now() - catalogDone) }));
-        return { input: plan.input, options, target, notes: plan.notes.filter(note => note.startsWith("Read “")), truncated: Boolean(plan.truncated) };
+        return { input: plan.input, options, target, notes: [...plan.notes.filter(note => note.startsWith("Read “")), ...notes], truncated: Boolean(plan.truncated) };
     });
+}
+
+/** "Neo" and "Gym" name a series, not a set: "umbreon neo" is in Neo Discovery. */
+const SERIES: [RegExp, string[]][] = [[/\bneo\b(?!\s+(?:genesis|discovery|revelation|destiny)\b)/i, ["Neo Genesis", "Neo Discovery", "Neo Revelation", "Neo Destiny"]],
+    [/\bgym\b(?!\s+(?:heroes|challenge)\b)/i, ["Gym Heroes", "Gym Challenge"]]];
+const SHORT_SETS: [RegExp, string][] = [[/\bbase\b(?!\s+(?:set\s+)?2\b)(?:\s+set\b)?/i, "Base Set"], [/\b(?:team\s+)?rocket\b(?!['’]?s\b|\s+returns\b)/i, "Team Rocket"]];
+/** When nothing matches: the card in every set of a typed series, then, for a number the set doesn't have on that card, the
+ * card's real ones there ("charizard 5/102 base" is 4/102). The note says which number was wrong. */
+async function nearbyCards({ name, number, set }: { name: string; number?: string; set?: string }, input: string, signal: AbortSignal | undefined, printings: typeof printingOptions): Promise<{ options: PrintingOption[]; note?: string }> {
+    const series = SERIES.find(([typed]) => typed.test(input))?.[1];
+    if (series) {
+        const options = (await Promise.all(series.map(each => printings({ name, number: number || null, set: each }, signal)))).flat();
+        const found = options.filter((option, index) => series.includes(option.set) && options.findIndex(other => other.catalogId === option.catalogId && other.finish === option.finish && other.firstEdition === option.firstEdition) === index);
+        if (found.length) return { options: found };
+    }
+    // "base" and "rocket" are how people say Base Set and Team Rocket; the word can also be left in the name, or nowhere.
+    const short = SHORT_SETS.find(([typed]) => typed.test(set || input)), where = short?.[1] ?? set;
+    if (!number?.includes("/") || !where) return { options: [] };
+    const options = await printings({ name: short && !set ? name.replace(short[0], " ").replace(/\s+/g, " ").trim() || name : name, number: null, set: where }, signal);
+    const plain = (printed: string) => printed.replace(/^0+(?=\d)/, ""), numbers = [...new Set(options.map(option => plain(option.number)))];
+    return { options, note: `${where} has no ${options[0]?.name ?? name} ${number}. ${numbers.length === 1 ? `It’s ${numbers[0]}.` : "These are the ones it has."}` };
 }
 
 /** The exact card a price list named, by TCGplayer id, so nothing is read from text and no AI is used. Its printing comes
@@ -578,13 +711,20 @@ export async function printingOptions(card: CardQuery, signal?: AbortSignal, res
             const unique = found.filter((item, index) => found.findIndex(other => other.catalogId === item.catalogId && other.finish === item.finish && other.firstEdition === item.firstEdition) === index);
             return unique;
         }
+        // Records with no set total. A promo never has one, so it isn't the card of a full fraction.
+        const withoutTotal = async (query: CardQuery) => ((await resolve({ name: query.name, number: query.number!, totalMissing: true }, signal))?.candidates ?? [])
+            .filter(choice => !/\bpromos?\b/i.test(choice.set) && (!query.set || setNames(choice.set, query.set)));
+        if (card.totalMissing) return card.number?.includes("/") ? await options(await withoutTotal(card)) : [];
         const undated = numberedPromo(card) ? { ...card, name: card.name.replace(NOISE, " ").replace(/\s+/g, " ").trim() || card.name } : card;
         for (const query of catalogQueries(undated)) {
-            const found = await resolve({ name: query.name, ...(query.number && { number: query.number }), ...(query.set && { set: query.set }) }, signal);
+            const found = await resolve({ name: query.name, ...(query.number && { number: query.number }), ...(query.set && { set: query.set }),
+                // With its set and full number typed, "Umbreon 17/17" doesn't need the "Star".
+                ...(query.set && query.number?.includes("/") && { formOptional: true }) }, signal);
             // The catalog matches loosely: every word asked for ("charizard ex" in "151") must be in the card's name or set.
             const candidates = (found?.candidates ?? []).filter(choice => setNames(`${choice.name} ${choice.set}`, `${query.name.replace(NOISE, " ")} ${query.set ?? ""}`));
-            if (candidates.length) return await options(candidates);
+            if (candidates.length) return await options(onlyReprints(candidates, card.number, `${card.name} ${card.set ?? ""}`)
+                ? [...await withoutTotal({ ...query, set: query.set ?? card.set }), ...candidates] : candidates);
         }
-        return [];
+        return card.set && card.number?.includes("/") ? await options(await withoutTotal(card)) : [];
     });
 }

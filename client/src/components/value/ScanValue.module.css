@@ -1,4 +1,4 @@
-.scanValue { display: grid; gap: var(--space-5); }
+.scanValue { --chosen: var(--text); --chosen-fill: color-mix(in oklab, var(--text) 16%, transparent); display: grid; gap: var(--space-5); }
 .note { color: var(--text-muted); font-size: var(--text-sm); }
 .pick { display: grid; gap: var(--space-3); }
 .pickHead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); }
@@ -11,7 +11,7 @@
 .option:hover { background: var(--surface-hover); border-color: var(--border-control); }
 .option:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .option[aria-pressed="true"] { border-color: var(--chosen); background: var(--chosen-fill); }
-.option img, .noArt { flex: none; width: 64px; aspect-ratio: 63 / 88; object-fit: cover; border-radius: 4px; background: var(--surface-image); }
+.option img, .noArt { flex: none; width: 64px; aspect-ratio: 63 / 88; object-fit: contain; border-radius: var(--card-corner); }
 .optionText { display: grid; gap: 2px; min-width: 0; }
 .optionText strong { font-size: var(--text-md); font-weight: 700; }
 .optionText > span { color: var(--text-soft); font-size: var(--text-sm); }
@@ -26,8 +26,4 @@
 .edition:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .edition[aria-pressed="true"] { border-color: var(--chosen); color: var(--chosen); background: var(--chosen-fill); font-weight: 650; }
 .editionNote { grid-column: 1 / -1; color: var(--quiet-action); font-size: var(--text-sm); line-height: 1.55; }
-@media (max-width: 40rem) {
-    .editionPanel { grid-template-columns: 1fr; }
-    .editions { display: grid; grid-template-columns: repeat(auto-fill, minmax(6.5rem, 1fr)); }
-    .edition { min-width: 0; }
-}
+@media (max-width: 40rem) { .scanValue { gap: var(--space-3); } }

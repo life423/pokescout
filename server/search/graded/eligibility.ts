@@ -73,4 +73,6 @@ export function checkSlab(review: ListingReview, status: SlabStatus, criteria: R
     const conflict = labelConflict(label, views);
     if (conflict) return problem(conflict);
     review.slabLabel = label;
+    // A label whose card number went unread hasn't named another card.
+    if (criteria.number && !number && !review.eligibleForComparison) review.labelUnsure = "label";
 }

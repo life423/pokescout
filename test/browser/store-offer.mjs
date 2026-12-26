@@ -41,11 +41,11 @@ test("In a store? opens the offer from the Pokescout price: a sheet on a phone, 
         const price = store.getByRole("textbox");
         assert.equal(await price.evaluate(node => node === document.activeElement), true, "the shop's price is ready to type");
 
-        // Straight from the Pokescout price: $384.05 for LP, 10% off for a fair bargain, rounded down to $345.
-        assert.match(await store.innerText(), /Open at\s+\$345\s+Most to pay \$384\.05/);
+        // Straight from the Pokescout price: $399.55 for LP, 10% off for a fair bargain, rounded down to $355.
+        assert.match(await store.innerText(), /Open at\s+\$355\s+Most to pay \$399\.55/);
         await price.fill("430");
-        assert.match(await store.innerText(), /Counter\s+Start at\s+\$345\s+Most to pay \$384\.05/);
-        assert.match(await store.innerText(), /\$345 is 10% under the \$384\.05 Pokescout price\. The shop is asking \$430, 12% more\./);
+        assert.match(await store.innerText(), /Counter\s+Start at\s+\$355\s+Most to pay \$399\.55/);
+        assert.match(await store.innerText(), /\$355 is 11% under the \$399\.55 Pokescout price\. The shop is asking \$430, 8% more\./);
 
         const box = await store.locator("xpath=..").boundingBox();
         if (phone) {
@@ -66,9 +66,9 @@ test("In a store? opens the offer from the Pokescout price: a sheet on a phone, 
         assert.deepEqual(clipped, [], "no text is cut off");
         if (SHOTS) await page.screenshot({ path: `${SHOTS}/store-counter-${width}.png` });
 
-        // The sticker between the opening and the most to pay: offer $345, and paying it is fair.
+        // The sticker between the opening and the most to pay: offer $355, and paying it is fair.
         await price.fill("360");
-        assert.match(await store.innerText(), /Fair to pay\s+Start at\s+\$345/);
+        assert.match(await store.innerText(), /Fair to pay\s+Start at\s+\$355/);
         assert.match(await store.innerText(), /The shop's \$360 is already under the Pokescout price, so paying it is fair if they won't come down\./);
 
         // A price of $0, or one that isn't a price, gets no verdict.
@@ -82,16 +82,16 @@ test("In a store? opens the offer from the Pokescout price: a sheet on a phone, 
         await price.fill("430");
         await store.getByRole("button", { name: "Firm" }).click();
         await store.getByRole("button", { name: "NM", exact: true }).click();
-        await page.locator("[class*='_choices_'] button[aria-pressed='true']").filter({ hasText: /^NM$/ }).waitFor({ state: "attached" });
-        await store.locator("[class*='_most_']").getByText(/\$(?!384\.05)/).waitFor();
+        await page.locator(width <= 640 ? "[data-now] [aria-label='Condition: Near Mint']" : "[class*='_choices_'] button[aria-pressed='true'][aria-label='Near Mint']").waitFor({ state: "attached" });
+        await store.locator("[class*='_most_']").getByText(/\$(?!399\.55)/).waitFor();
         assert.equal(await price.inputValue(), "430");
         assert.equal(await store.getByRole("button", { name: "Firm" }).getAttribute("aria-pressed"), "true");
         await store.getByRole("button", { name: "LP", exact: true }).click();
-        await store.locator("[class*='_most_']").getByText("$384.05").waitFor();
+        await store.locator("[class*='_most_']").getByText("$399.55").waitFor();
 
         // The reasons are one tap away.
         await store.getByText("Why this price?").click();
-        await store.getByText("Most to pay $384.05, the Pokescout price.").waitFor();
+        await store.getByText("Most to pay $399.55, the Pokescout price.").waitFor();
         if (SHOTS && width === 390) await page.screenshot({ path: `${SHOTS}/store-why-${width}.png` });
 
         // Escape closes it; on a phone, so does tapping outside.
@@ -104,6 +104,17 @@ test("In a store? opens the offer from the Pokescout price: a sheet on a phone, 
             await store.waitFor({ state: "detached" });
         }
 
+        await page.close();
+    });
+
+    await t.test("the phone's Back closes the sheet and keeps the price", async () => {
+        const page = await open(390);
+        const button = page.getByRole("button", { name: "In a store?" });
+        await button.click();
+        await sheet(page).waitFor();
+        assert.equal(await page.evaluate(() => window.__pokescoutBack()), true);
+        await sheet(page).waitFor({ state: "detached" });
+        assert.equal(await button.getAttribute("aria-expanded"), "false");
         await page.close();
     });
 

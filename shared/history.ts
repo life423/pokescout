@@ -1,6 +1,7 @@
 import type { CardPrices, CardValue } from "./market-value.ts";
 import type { CardSearchRequest } from "./card-search.ts";
 import type { FlipMarket } from "./calculators/market.ts";
+import type { SavedCard } from "./saved-words.ts";
 
 // Past searches and grades: what a person looked up and what came back, exactly as it was then.
 // Opening one never reads eBay, prices or AI again. Grades keep their own store (shared/collection/saved-grade.ts)
@@ -22,6 +23,8 @@ export interface HistoryEntry {
     /** Set, number, and the condition or grade asked for. */
     detail: string;
     imageUrl: string | null;
+    /** Set on an archived one, which the list shows only in the archive or in a search. */
+    archived?: true;
     result:
         | { kind: "find"; bestCents: number | null; copies: number }
         | { kind: "auctions"; auctions: number; windowHours: number }
@@ -60,8 +63,14 @@ export interface PastSearchDetails {
     listingsExpired: boolean;
 }
 
+/** Archived ones wait in the archive. Deleted ones are hidden. */
+export type PutAway = "archived" | "deleted";
+/** Every past search and grade, as its search box knows them. */
+export interface HistoryCards { cards: (SavedCard & { kind: HistoryKind; archived?: true })[] }
 export interface HistoryPage {
     entries: HistoryEntry[];
+    /** How many are in the archive. */
+    archived: number;
     /** Pass as `before` for older entries; null at the end. */
     next: string | null;
 }

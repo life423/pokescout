@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { pkmnCatalogImage, resolvePkmnPricesCatalog } from "../../server/search/catalog/pkmnprices-catalog.ts";
+import { namesCatalogCard, pkmnCatalogImage, resolvePkmnPricesCatalog } from "../../server/search/catalog/pkmnprices-catalog.ts";
 import { askDayObservation, summarizeAsks, type AskSummary } from "../../server/value/ask-day.ts";
 import { pricedPrinting } from "../../server/search/catalog/priced-printing.ts";
 import { parseCardSearch } from "../../server/search/card-search.ts";
@@ -168,6 +168,9 @@ test("cancellation after an accepted response prevents any further provider work
 test("reference artwork is limited to the documented image CDN", () => {
     assert.equal(pkmnCatalogImage("https://images.pkmnprices.com/cards/10.jpg"), "https://images.pkmnprices.com/cards/10.jpg");
     assert.equal(pkmnCatalogImage("https://images.pkmnprices.com/cards/800fb58f375d90e8.webp"), "https://images.pkmnprices.com/cards/800fb58f375d90e8.webp");
+    // Newer cards, such as the 30th Celebration, have 20 characters.
+    assert.equal(pkmnCatalogImage("https://images.pkmnprices.com/cards/0123456789abcdef0123.webp"), "https://images.pkmnprices.com/cards/0123456789abcdef0123.webp");
+    for (const name of ["0123456789abcdef012", "0123456789abcdef01234", "0123456789abcdefghij"]) assert.equal(pkmnCatalogImage(`https://images.pkmnprices.com/cards/${name}.webp`), undefined);
     for (const url of ["https://evil.test/cards/10.jpg", "https://images.pkmnprices.com.evil.test/cards/10.jpg", "http://images.pkmnprices.com/cards/10.jpg",
         "https://images.pkmnprices.com:8443/cards/10.jpg", "https://user:pass@images.pkmnprices.com/cards/10.jpg", "https://images.pkmnprices.com/cards/10.jpg?secret=x",
         "https://images.pkmnprices.com/cards/10.jpg#hash", "https://images.pkmnprices.com/cards/%2F10.jpg"]) assert.equal(pkmnCatalogImage(url), undefined);
@@ -302,4 +305,35 @@ test("an EX or GX left off or hyphenated still finds the one card with that set 
     const porygon = shelf([]);
     await resolvePkmnPricesCatalog({ name: "Porygon-Z", number: "6/100", set: "Stormfront" }, undefined, porygon);
     assert.deepEqual(porygon.names, ["Porygon-Z"]);
+});
+
+test("a one-digit lettered number is looked up again the way the catalog writes it", async () => {
+    const espeon = card({ name: "Espeon", number: "H09", total_set_number: "H32", set: { id: 1, name: "Aquapolis" } });
+    const f = fixture({ detail: { ...espeon, prices: [{ variant: "Holofoil", market_price: 12 }] }, set: { ...set, name: "Aquapolis" } }), asked: (string | null)[] = [];
+    const get = async (path: string) => {
+        const number = new URL(path, "https://api.pkmnprices.com/v1").searchParams.get("number");
+        if (!path.startsWith("/cards?")) return f.get(path);
+        asked.push(number);
+        return page(number === "H09" ? [espeon] : []);
+    };
+    const result = await resolvePkmnPricesCatalog({ name: "Espeon", number: "H9/H32", set: "Aquapolis" }, undefined, { get });
+    assert.equal(result?.candidates[0]?.number, "H09/H32");
+    assert.deepEqual(asked, ["H9", "H09"]);
+});
+
+test("a gold star is found without its Delta Species label, and without the Star when its set and full number are typed", () => {
+    assert.ok(namesCatalogCard("Charizard Star (Delta Species)", { name: "Charizard Star" }));
+    assert.ok(namesCatalogCard("Charizard Star (Delta Species)", { name: "Charizard", number: "100/101", set: "Dragon Frontiers", formOptional: true }));
+    assert.ok(namesCatalogCard("Umbreon Star", { name: "Umbreon", number: "17/17", set: "POP Series 5", formOptional: true }));
+    assert.ok(!namesCatalogCard("Umbreon Star", { name: "Umbreon", set: "POP Series 5", formOptional: true }));
+    assert.ok(!namesCatalogCard("Gardevoir ex (Delta Species)", { name: "Gardevoir ex" }));
+});
+
+test("a card only ever printed in foil keeps one finish when a stray plain price is listed", async () => {
+    const finishes = async (name: string) => {
+        const f = fixture({ briefs: [card({ name })], detail: { ...card({ name }), prices: [{ variant: "Holofoil", market_price: 12 }, { variant: "Normal", market_price: 3 }] } });
+        return (await resolvePkmnPricesCatalog({ name, number: "10/102", set: "Base Set" }, undefined, f))?.candidates[0]?.finishes;
+    };
+    assert.deepEqual(await finishes("Milotic ex"), ["holo"]);
+    assert.deepEqual(await finishes("Milotic"), ["holo", "non-holo"], "an ordinary card is still asked about");
 });

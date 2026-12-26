@@ -14,14 +14,17 @@ test("Back closes what's open, then goes back a page, and photos taken for a gra
     const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, reducedMotion: "reduce" });
     page.setDefaultTimeout(5000);
     const errors = [];
+    let archived = false;
     page.on("pageerror", error => errors.push(error.message));
     await page.route("**/*", route => {
         const url = new URL(route.request().url());
         if (url.origin !== new URL(origin).origin) return route.abort();
         if (url.pathname === "/") return route.fulfill({ contentType: "text/html", body: '<meta name="viewport" content="width=device-width,initial-scale=1"><main id="root"></main>' });
-        if (url.pathname === "/api/my-grades") return route.fulfill({ json: [saved] });
+        if (url.pathname === "/api/my-grades") return route.fulfill({ json: [{ ...saved, ...(archived && { archived: true }) }] });
+        if (url.pathname === "/api/history" && route.request().method() === "PATCH") { archived = route.request().postDataJSON().put === "archived"; return route.fulfill({ json: { ok: true } }); }
         if (url.pathname === "/api/my-grades/one") return route.fulfill({ json: { ...saved, confidence: "medium", areas: [], summary: "Edge wear.", costUsd: null } });
         if (url.pathname.startsWith("/api/value") || url.pathname.startsWith("/api/movers")) return route.fulfill({ status: 503, json: { error: "Not in this test." } });
+        if (url.pathname === "/api/card-search/suggest") return route.fulfill({ json: { suggestions: [{ kind: "card", name: "Charizard", value: "Charizard", detail: "Base Set · 4/102", images: [] }] } });
         if (url.pathname.startsWith("/api/")) return route.fulfill({ json: { mode: "off", zip: "12345", signInRequired: true, isAdmin: true, searches: null, available: true, costUsd: 0,
             account: { email: "tester@example.com", name: "Tester", picture: null }, gradesLeft: 2, unlimited: true } });
         return route.continue();
@@ -73,6 +76,15 @@ test("Back closes what's open, then goes back a page, and photos taken for a gra
     assert.equal(await back(), true); await on("Find");
     assert.equal(await edition.count(), 0);
     await page.getByRole("button", { name: "Add a detail" }).waitFor();
+    // It puts away the cards offered while someone types, which stand where the details go.
+    await page.locator("#card-name").fill("charizar");
+    const offered = page.getByText("Base Set · 4/102");
+    await offered.waitFor();
+    await page.getByRole("button", { name: "Add a detail" }).tap();
+    await edition.waitFor();
+    assert.equal(await offered.count(), 0);
+    await page.getByRole("button", { name: "Hide details" }).tap();
+    await page.locator("#card-name").fill("");
     assert.equal(await back(), true); await on("Value");
 
     // The menu closes first and the page behind it stays; Account is a page of its own, one step back from there.
@@ -124,6 +136,22 @@ test("Back closes what's open, then goes back a page, and photos taken for a gra
     await page.getByText("Why this grade", { exact: true }).waitFor();
     await page.goBack();
     await page.getByRole("button", { name: /Poliwag/ }).first().waitFor();
+    // The archive is a step of its own between them.
+    const put = async name => { await more.click(); await page.getByRole("menuitem", { name }).click(); };
+    await put("Archive");
+    await page.getByRole("button", { name: "Archived, 1" }).click();
+    await page.getByRole("button", { name: /^Poliwag/ }).click();
+    await page.getByText("Why this grade", { exact: true }).waitFor();
+    await page.goBack();
+    await page.getByRole("heading", { name: "Archived" }).waitFor();
+    await page.getByRole("button", { name: /^Poliwag/ }).waitFor();
+    await page.goBack();
+    await page.getByRole("heading", { name: "My grades" }).waitFor();
+    await page.getByRole("button", { name: "Archived, 1" }).click();
+    await put("Put back");
+    await page.getByText("Nothing archived.").waitFor();
+    await page.goBack();
+    await page.getByRole("button", { name: /^Poliwag/ }).waitFor();
     await page.goBack();
     await taken.first().waitFor(); await on("Grade");
     assert.equal(await back(), true); await on("Value");
@@ -191,4 +219,52 @@ test("Back closes a listing's details, unless its page is in the background", as
     assert.equal(await back(), true);
     await expanded(false);
     assert.equal(await back(), false);
+});
+
+test("Back from a saved grade returns to the same place in My grades, and its form fits the largest text", async t => {
+    const server = await fixtureServer(t), browser = await chromium.launch({ channel: "chrome" });
+    t.after(() => browser.close());
+    const origin = server.resolvedUrls.local[0], page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, reducedMotion: "reduce" });
+    page.setDefaultTimeout(5000);
+    const grades = Array.from({ length: 30 }, (_, index) => ({ ...saved, id: `g${index}`, card: { ...saved.card, name: index % 2 ? "Poliwag" : "Growlithe", number: `${index}/102` } }));
+    await page.route("**/*", route => {
+        const url = new URL(route.request().url());
+        if (url.origin !== new URL(origin).origin) return route.abort();
+        if (url.pathname === "/") return route.fulfill({ contentType: "text/html", body: '<meta name="viewport" content="width=device-width,initial-scale=1"><main id="root"></main>' });
+        if (url.pathname === "/api/my-grades") return route.fulfill({ json: grades });
+        if (url.pathname.startsWith("/api/my-grades/")) return route.fulfill({ json: { ...saved, confidence: "medium", areas: [], summary: "Edge wear.", costUsd: null, savedToGrades: true, savedForTraining: true } });
+        if (url.pathname.startsWith("/api/value")) return route.fulfill({ status: 503, json: { error: "Not in this test." } });
+        if (url.pathname.startsWith("/api/")) return route.fulfill({ json: { gradesLeft: 2, unlimited: true } });
+        return route.continue();
+    });
+    await page.goto(origin);
+    await page.evaluate(async () => {
+        const { React, createRoot } = await import("/test/browser/raw-fixture.jsx");
+        const { PhotoGrader } = await import("/client/src/components/grade/PhotoGrader.tsx");
+        await import("/client/src/styles/tokens.css"); await import("/client/src/styles/base.css");
+        createRoot(document.getElementById("root")).render(React.createElement(PhotoGrader, { active: true }));
+    });
+    await page.getByRole("button", { name: "My grades" }).click();
+    const search = page.getByRole("textbox", { name: "Search my grades" }), rows = page.getByRole("button", { name: /^(?!More|Archive|Delete).*Poliwag/ });
+    await search.fill("poliwag"); await search.press("Enter");
+    await page.getByRole("button", { name: /Growlithe/ }).first().waitFor({ state: "detached" });
+    await rows.last().scrollIntoViewIfNeeded();
+    const before = await page.evaluate(() => scrollY);
+    assert.ok(before > 200, `scrolled to ${before}`);
+    await rows.last().click();
+    await page.getByText("Why this grade", { exact: true }).waitFor();
+    assert.equal(await page.evaluate(() => scrollY), 0, "the grade opens at its top");
+    await page.goBack();
+    await rows.last().waitFor();
+    assert.equal(await search.inputValue(), "poliwag");
+    await page.waitForFunction(top => Math.abs(scrollY - top) < 2, before);
+    await page.waitForTimeout(300);
+    assert.ok(Math.abs(await page.evaluate(() => scrollY) - before) < 2, "it stays there");
+
+    await rows.first().click();
+    await page.evaluate(() => { document.documentElement.style.fontSize = "32px"; });
+    await page.setViewportSize({ width: 360, height: 780 });
+    await page.getByText("Know the real grade?").click();
+    await page.getByRole("button", { name: "Save correction" }).waitFor();
+    assert.deepEqual(await page.evaluate(() => [document.documentElement.scrollWidth, [...document.querySelectorAll("details *")].filter(element => element.getBoundingClientRect().right > innerWidth).length]), [360, 0]);
 });

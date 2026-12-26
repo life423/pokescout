@@ -46,9 +46,10 @@ test("every page names itself in the browser tab, and a phone's tabs never cover
     };
     await open("");
     for (const [tab, title] of Object.entries(TITLES)) {
-        // Movers has no tab on a phone; the menu opens it, as Check value's "See all" does.
-        if (tab === "Movers") await page.getByRole("button", { name: /^(open |close )?menu$/i }).tap();
-        await (tab === "Movers" ? page : tabs).getByRole("button", { name: tab }).tap();
+        // Flip and Movers have no tab on a phone; the menu opens them.
+        const inMenu = tab === "Flip" || tab === "Movers";
+        if (inMenu) await page.getByRole("button", { name: /^(open |close )?menu$/i }).tap();
+        await (inMenu ? page.getByRole("navigation", { name: "Menu", exact: true }) : tabs).getByRole("button", { name: tab }).tap();
         await titled(title);
         // The fixture's own root is a main too.
         assert.equal(await page.locator("#root main").count(), 1, `${title} has one main landmark`);
@@ -80,8 +81,9 @@ test("every page names itself in the browser tab, and a phone's tabs never cover
     await page.getByRole("heading", { level: 1, name: /flips in/ }).waitFor();
     await titled("Flip a card");
     await clear("Flip's list", page.locator("button[data-card], [data-card]").last());
-    // Flip's lit tab goes back to its start page, and Back returns to the list.
-    await tabs.getByRole("button", { name: "Flip" }).tap();
+    // Flip in the menu goes back to its start page, and Back returns to the list.
+    await page.getByRole("button", { name: "Open menu" }).tap();
+    await page.getByRole("navigation", { name: "Menu", exact: true }).getByRole("button", { name: "Flip" }).tap();
     await page.getByRole("heading", { level: 3, name: "Or start here" }).waitFor();
     assert.equal(new URL(page.url()).searchParams.get("q"), null);
     await page.goBack();

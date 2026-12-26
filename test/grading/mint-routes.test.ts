@@ -79,6 +79,15 @@ test("a flaw found up close holds the 8 or lowers the grade, and is shown first"
     } finally { app.close(); }
 });
 
+test("the result moves in on the spot the final look points to, clean corners too", async () => {
+    const app = await server({ looks: [], finals: [count => graded(9, 9.5, { closeLooks: sees(count, { 0: { x: .3, y: .25 }, 3: { sees: "flaw", found: "A small white nick on the curve", x: .4, y: 7 } }) })] });
+    try {
+        const { body: { id } } = await app.post("", {}), { body: { looks } } = await app.post(`/${id}/looks`, {});
+        const { findings } = (await app.post(`/${id}/final`, { looks, progress: progress() })).body.mint;
+        assert.deepEqual(findings.map((item: any) => [item.look, item.focus, item.close]), [["back-bottom-left", "50% 78%", undefined], ["back-top-left", "30% 25%", true]], "an impossible point is left out");
+    } finally { app.close(); }
+});
+
 test("one nick in two photos is listed once, and an unreadable corner isn't called clean", async () => {
     const near = look({ side: "back", x: .12, y: .86, place: "Back, blue border at the bottom left", question: null, ask: "Take a close-up of that corner" });
     const app = await server({ looks: [], note: [near], finals: [count => graded(9, 9.5, { closeLooks: sees(count, { 1: { sees: "unclear" }, 3: { sees: "flaw", found: "Small white nick" }, 4: { sees: "flaw", found: "White nick on corner curve" } }) })] });

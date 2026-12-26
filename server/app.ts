@@ -18,6 +18,7 @@ import { assertSqlStorageReady, closeDatabase } from "./storage/index.ts";
 import { startHistoryArchive } from "./db/history.ts";
 import { startDatabase, stopDatabase } from "./db/index.ts";
 import { catalogLibrary } from "./db/catalog-images.ts";
+import { hasSavedPictures, savedPictures } from "./db/saved-card-pictures.ts";
 import { reportPhotoGap } from "./search/catalog/catalog-photo-gap.ts";
 import { requestDestination, shippingDestinationRoutes, withShippingDestination } from "./ebay/shipping-destination.ts";
 import { zipPlaceRoutes } from "./ebay/zip-places.ts";
@@ -40,6 +41,7 @@ import { replayMode, replayStatus, withReplayProviders } from "./lib/dev-replay.
 import { findRecord } from "./history/record.ts";
 import { searchPicture } from "./search/catalog/past-picture.ts";
 import { historyRoutes } from "./history/routes.ts";
+import { putAway } from "./history/put-away.ts";
 import { pastSearches, remember } from "./history/store.ts";
 import { replayPlanner, searchRecordings } from "./search/search-recordings.ts";
 import { prepareCardSearch } from "./search/plan.ts";
@@ -152,9 +154,9 @@ app.use(["/api/photo-grade", "/api/value", "/api/auctions", "/api/card-search"],
     if (!gone.signal.aborted) next();
 });
 app.use("/api/photo-grade", photoGradeRoutes({ balance }));
-app.use("/api/my-grades", gradeHistoryRoutes());
-const history = pastSearches();
-app.use("/api/history", historyRoutes({ picture: searchPicture, searches: history }));
+const history = pastSearches(), marks = putAway();
+app.use("/api/my-grades", gradeHistoryRoutes(undefined, marks));
+app.use("/api/history", historyRoutes({ picture: searchPicture, searches: history, marks }));
 app.use("/api/value", valueRoutes(undefined, history));
 // Biggest movers: reads the saved daily snapshot only; the scan runs on its own schedule (MOVERS_ENABLED).
 app.use("/api/movers", createMoversRouter());
@@ -204,6 +206,11 @@ app.use("/api", (req, res) => {
 app.use("/catalog/images", rateLimit({ windowMs: 60_000, max: 300 }));
 app.get("/catalog/images/:digest.webp", catalogLibrary.image);
 app.use("/catalog/images", (_req, res) => { res.sendStatus(404); });
+// Pictures kept on this computer. The hosted app has none.
+if (hasSavedPictures()) {
+    void savedPictures.refresh();
+    app.get("/catalog/pictures/:id", rateLimit({ windowMs: 60_000, max: 300 }), savedPictures.serve);
+}
 
 const favorites = await createFavorites();
 app.get("/favorites/catalog.json", (_req, res) => {

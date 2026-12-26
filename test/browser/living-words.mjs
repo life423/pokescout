@@ -84,6 +84,22 @@ test("words light up as they are typed, and each choice becomes a word in the bo
     assert.deepEqual(errors, []);
 });
 
+test("an old error goes away once the search is changed", async t => {
+    const { page, box, panel, prompt, pick, errors } = await open(t);
+    const alert = page.getByRole("alert").filter({ hasText: "Search update" });
+    const fail = async () => { await page.getByRole("button", { name: /^Find/ }).last().click(); await alert.waitFor(); };
+    await box.fill("Gengar Fossil");
+    await fail();
+    await box.fill("Gengar Fossil 5/62");
+    await alert.waitFor({ state: "detached" });
+    await fail();
+    await prompt("any condition").click();
+    await panel.getByRole("button", { name: "PSA", exact: true }).click();
+    await pick("9");
+    await alert.waitFor({ state: "detached" });
+    assert.deepEqual(errors, []);
+});
+
 test("a tap on a lit word opens its choices without the keyboard, and typing still places the cursor", async t => {
     const { page, box, panel } = await open(t);
     await box.fill("Raichu 14/102 PSA 9");
@@ -98,6 +114,21 @@ test("a tap on a lit word opens its choices without the keyboard, and typing sti
     assert.equal(await page.evaluate(() => document.activeElement.id), "card-name", "the name itself is for typing");
 });
 
+test("a card printed in two finishes asks which one right on the card, and the answer starts the search", async t => {
+    const milotic = { catalogId: "ex9-8", name: "Milotic", set: "Emerald", number: "8/106", year: 2005, finishes: ["holo", "reverse-holo"], sourceUrl: "" };
+    const { page, box, runs } = await open(t, { plan: { input: "Milotic", source: "ai", year: null, requiresReview: true, catalogStatus: "matched", choices: [milotic], notes: [],
+        criteria: { name: "Milotic", year: 0, number: "8/106", set: "Emerald", grade: "", finish: "any", condition: "any", grader: "raw", edition: "any", minPrice: null, maxPrice: null } } });
+    await box.fill("Milotic 8/106 Emerald");
+    await box.press("Enter");
+    const question = page.getByRole("group", { name: "Which finish?" });
+    await question.waitFor();
+    assert.deepEqual(await question.getByRole("button").allTextContents(), ["Holo", "Reverse holo"]);
+    assert.equal(runs.length, 0);
+    await question.getByRole("button", { name: "Reverse holo" }).click();
+    await page.getByRole("alert").waitFor();
+    assert.deepEqual(runs.map(run => [run.number, run.set, run.finish]), [["8/106", "Emerald", "reverse-holo"]]);
+});
+
 test("a card already picked is searched, never asked for again", async t => {
     const pikachu = { catalogId: "pkmnprices-12837", provider: "PKMNPrices", name: "Pikachu", set: "Base Set", number: "058/102", year: 1999, finishes: ["non-holo"], sourceUrl: "" };
     const { page, box, runs } = await open(t, { plan: { input: "Pikachu", source: "ai", year: 1999, requiresReview: true, catalogStatus: "ambiguous", truncated: true, choices: [pikachu], notes: [],
@@ -105,7 +136,7 @@ test("a card already picked is searched, never asked for again", async t => {
     await box.fill("Pikachu Base Set 058/102 1999 1st Edition Non-holo");
     await box.press("Enter");
     await page.getByText("If this is your card, find deals.").waitFor();
-    assert.equal(await page.getByText("Choose a finish above").count(), 0, "the finish is already chosen");
+    assert.equal(await page.getByText("Which finish?").count(), 0, "the finish is already chosen");
     assert.equal(runs.length, 0);
     await page.locator("form button[type=submit]").click();
     await page.getByRole("alert").waitFor();

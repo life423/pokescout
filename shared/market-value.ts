@@ -127,8 +127,8 @@ export interface PokescoutPrice {
     /** The price worked out from the nearest conditions, when it counted in the market price's place. */
     nearby?: NearbyPrice;
 }
-/** What one condition should sell for, going by the conditions beside it. */
-export interface NearbyPrice { price: number; lastSale: string; from: { condition: ConditionCode; sales: number }[] }
+/** What one condition should sell for, going by the conditions beside it. `days`: what they said on each earlier day, for the chart. */
+export interface NearbyPrice { price: number; lastSale: string; from: { condition: ConditionCode; sales: number }[]; days?: DailyPrice[] }
 
 export interface CardValue {
     /** Absent for any condition, and null when nothing has sold and no market price is known. */
@@ -139,10 +139,10 @@ export interface CardValue {
     target: ValueTarget;
     estimate: ValueEstimate;
     sales: CheckedSale[];
-    /** IDs used by the separate Any condition estimate for this same printing. */
-    anyConditionSaleIds?: number[];
-    /** Whether the saved provider sample exhausted its 180-day result set. */
-    salesCoverage?: { sampled: number; complete: boolean };
+    /** Real sales of this same printing (or grade) that don't set this price: other or unstated conditions, older ones, sellers abroad. */
+    otherSaleIds?: number[];
+    /** Whether the saved provider sample exhausted its 180-day result set. `older`: more of it can still be read. */
+    salesCoverage?: { sampled: number; complete: boolean; older?: boolean };
     tcgplayer: ConditionPrice[];
     /** Raw cards: our estimate for every condition, from the same sales. Empty for a graded card. */
     conditions: ConditionEstimate[];

@@ -78,6 +78,8 @@
 @media (max-width: 40rem) {
     .header { flex-wrap: nowrap; padding: calc(var(--space-3) + env(safe-area-inset-top)) var(--space-4) var(--space-3); }
     .main { padding-inline: var(--space-4); padding-bottom: calc(var(--space-6) + 88px + env(safe-area-inset-bottom)); }
+    /* Check value starts right under the bar, so a card's chart fits on the first screen. */
+    .shell[data-page="value"] .main { padding-top: 0; }
     /* Phones: the header is only the name, on the page itself. The pages and the menu are in the dock (PhoneDock.module.css). */
     .header { border-bottom-color: transparent; }
 }

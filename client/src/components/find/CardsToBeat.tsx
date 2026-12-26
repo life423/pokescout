@@ -32,8 +32,8 @@ const fly: Fly = (section, target, id) => {
 };
 
 /** left: what is still unchecked while the search runs; leave it out once the search is over and bestId names its winner.
- * unchecked: listings a finished search never reached. onOpen: shows the listing of the copy that was tapped. */
-export interface CardsToBeatProps { spots: Spot[]; listings: PricedListing[]; photos: CheckedPhoto[]; left?: Left; bestId?: string | null; unchecked?: number; onOpen?: (id: string) => void;
+ * unchecked: listings a finished search never reached. notWorthOpening: those it left alone because they couldn't win. onOpen: shows the listing of the copy that was tapped. */
+export interface CardsToBeatProps { spots: Spot[]; listings: PricedListing[]; photos: CheckedPhoto[]; left?: Left; bestId?: string | null; unchecked?: number; notWorthOpening?: number; onOpen?: (id: string) => void;
     /** A search with one spot has room to say more about its leader. */ about?: LeaderAbout }
 
 /** Phones have no room for several stacks side by side, so there they turn on a ring. */
@@ -42,7 +42,7 @@ export function CardsToBeat(props: CardsToBeatProps) {
     return phone && props.spots.length > 1 ? <CardRing {...props} /> : <SpotRow {...props} />;
 }
 
-function SpotRow({ spots, listings, photos, left, bestId, unchecked = 0, onOpen, about }: CardsToBeatProps) {
+function SpotRow({ spots, listings, photos, left, bestId, unchecked = 0, notWorthOpening = 0, onOpen, about }: CardsToBeatProps) {
     const section = useRef<HTMLElement>(null);
     const copies = useMemo(() => keptCopies(photos, listings, spots), [photos, listings, spots]);
     const { placed, arriving } = useLandings(copies, spots.length, section, fly);
@@ -55,7 +55,7 @@ function SpotRow({ spots, listings, photos, left, bestId, unchecked = 0, onOpen,
     return <section ref={section} className={styles.section} data-finished={!left || undefined} aria-label="Cards to beat">
         <div className={styles.head}>
             <h4>Cards to beat</h4>
-            <p><BeatStatus left={left} unchecked={unchecked} unquoted={unquoted} back={styles.miniBack} /></p>
+            <p><BeatStatus left={left} unchecked={unchecked} notWorthOpening={notWorthOpening} unquoted={unquoted} back={styles.miniBack} /></p>
         </div>
         <div className={styles.table}>
             {left && <div className={styles.deck} data-empty={left.count === 0 || undefined} aria-hidden="true">

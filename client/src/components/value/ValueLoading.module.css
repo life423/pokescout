@@ -9,7 +9,7 @@
 .hero { display: grid; gap: var(--space-5); }
 @container (min-width: 68rem) { .hero { width: max(24rem, calc((100% - var(--space-6)) / 3.1)); } }
 .identity { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-4); align-items: center; }
-.art { width: clamp(5.5rem, 12vw, 8rem); aspect-ratio: 63 / 88; border-radius: var(--radius-control); }
+.art { width: clamp(5.5rem, 12vw, 8rem); aspect-ratio: 63 / 88; border-radius: var(--card-corner); }
 .name { display: grid; gap: var(--space-3); }
 .name i, .ours i, .estimate i { display: block; height: 12px; border-radius: 6px; background: var(--surface-raised); }
 .name i:first-child { width: 65%; height: 26px; }
@@ -28,3 +28,11 @@
 .ours i:nth-of-type(1) { width: 55%; height: 56px; margin: var(--space-2) 0; border-radius: 12px; }
 .note { color: var(--text-soft); font-size: var(--text-md); }
 @media (max-width: 37rem) { .steps li + li::after { display: none; } }
+/* A phone's result: a small card, the condition switch and chips, our price, then the chart (CardValue.module.css). */
+.choices { display: none; }
+@media (max-width: 40rem) {
+    .hero { gap: var(--space-3); }
+    .art { width: 3.5rem; }
+    .choices { display: block; height: 100px; border-radius: var(--radius-card); background: var(--surface-panel); opacity: .6; }
+    .ours { min-height: 10rem; padding: var(--space-4); }
+}

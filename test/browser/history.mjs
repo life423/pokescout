@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import test from "node:test";
 import { chromium } from "playwright-core";
+import { fitsSaved, readSaved, savedEntry } from "../../shared/saved-words.ts";
 import { fixtureServer } from "./fixture-server.mjs";
 
 // Set POKESCOUT_SHOTS to a folder to keep a picture of each state, and POKESCOUT_ART to one with card pictures for them.
@@ -40,15 +41,15 @@ const grade = { id: uuid(9), status: "graded", retake: null, card: { name: "Umbr
 // Like the server: the list gives a Find search an address that answers where its picture is.
 const served = item => item.kind === "find" ? { ...item, imageUrl: `/api/history/${item.id}/picture` } : item;
 
-async function open(t, { width, height = width < 700 ? 844 : 1300, query = "?view=history", scale = 1 }) {
+async function open(t, { width, touch = false, height = width < 700 ? 844 : 1300, query = "?view=history", scale = 1 }) {
     const server = await fixtureServer(t);
     const browser = await chromium.launch({ channel: "chrome" });
     t.after(() => browser.close());
     const origin = server.resolvedUrls.local[0];
-    const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: scale, reducedMotion: "reduce", timezoneId: "America/Chicago" });
+    const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: scale, reducedMotion: touch ? "no-preference" : "reduce", hasTouch: touch, isMobile: touch, timezoneId: "America/Chicago" });
     page.setDefaultTimeout(8000);
     await page.clock.setFixedTime(new Date(NOW));
-    const state = { calls: [], entries: [...entries], fail: false, bodies: {}, flips: true }, errors = [];
+    const state = { calls: [], entries: [...entries], fail: false, bodies: {}, put: {}, flips: true }, errors = [];
     page.on("pageerror", error => errors.push(error.message));
     const font = art && await fs.readFile(`${art}/font.woff2`).catch(() => null);
     await page.route("**/*", async route => {
@@ -65,13 +66,15 @@ async function open(t, { width, height = width < 700 ? 844 : 1300, query = "?vie
         if (url.pathname === "/api/account") return route.fulfill({ json: { signInRequired: true, isAdmin: true, flips: state.flips, available: true, searches: { unlimited: true, freeToday: false, paid: 0, nextFreeAt: "" }, account: { email: "tester@example.com", name: "Tester", picture: null } } });
         if (url.pathname === "/api/shipping-destination") return route.fulfill({ json: { zip: "12345" } });
         if (url.pathname === "/api/my-grades/" + uuid(9)) return route.fulfill({ json: grade });
+        if (url.pathname === "/api/history/cards") return route.fulfill({ json: { cards: [...state.entries, older].filter(item => state.put[item.id] !== "deleted").map(item => ({ ...savedEntry(served(item)), kind: item.kind, ...(state.put[item.id] === "archived" && { archived: true }) })) } });
         if (url.pathname === "/api/history") {
             if (state.fail) return route.fulfill({ status: 503, json: { error: "Down." } });
-            if (request.method() === "DELETE") { state.entries = state.entries.filter(({ id }) => !request.postDataJSON().ids.includes(id)); return route.fulfill({ json: { ok: true } }); }
-            if (url.searchParams.has("before")) return route.fulfill({ json: { entries: [served(older)], next: null } });
+            if (request.method() === "PATCH") { const { ids, put } = request.postDataJSON(); for (const id of ids) state.put[id] = put; return route.fulfill({ json: { ok: true } }); }
+            if (url.searchParams.has("before")) return route.fulfill({ json: { entries: [served(older)], archived: 0, next: null } });
             const kind = url.searchParams.get("kind"), q = url.searchParams.get("q")?.toLowerCase();
-            const found = state.entries.filter(item => (!kind || item.kind === kind) && (!q || `${item.name} ${item.detail}`.toLowerCase().includes(q)));
-            return route.fulfill({ json: { entries: found.map(served), next: kind || q || !found.length ? null : found.at(-1).at } });
+            const archive = url.searchParams.has("archived"), is = (item, put) => state.put[item.id] === put;
+            const found = state.entries.filter(item => !is(item, "deleted") && (archive ? is(item, "archived") : q || !is(item, "archived")) && (!kind || item.kind === kind) && (!q || fitsSaved(savedEntry(item), readSaved(q, state.entries.map(savedEntry)))));
+            return route.fulfill({ json: { entries: found.map(item => ({ ...served(item), ...(is(item, "archived") && { archived: true }) })), archived: state.entries.filter(item => is(item, "archived")).length, next: archive || kind || q || !found.length ? null : found.at(-1).at } });
         }
         const pictured = [...entries, older].find(({ id }) => url.pathname === `/api/history/${id}/picture`);
         if (pictured) return route.fulfill({ json: { url: pictured.imageUrl } });
@@ -165,13 +168,14 @@ test("On a phone, choosing Recent cards in the menu closes the open card, and Ba
     await page.getByRole("button", { name: "Recent cards", exact: true }).waitFor();
     await page.getByRole("button", { name: /^(open |close )?menu$/i }).click();
     await page.locator("header").getByRole("button", { name: "Recent cards", exact: true }).click();
-    await page.getByRole("searchbox").filter({ visible: true }).waitFor();
-    assert.equal(await page.locator("[data-entry]:visible").count() > 1, true, "the list is back");
+    await page.getByRole("textbox", { name: "Search your recent cards" }).filter({ visible: true }).waitFor();
+    // The list is back once it has loaded.
+    await page.locator("[data-entry]:visible").nth(1).waitFor();
     await page.goBack();
     await page.locator("[data-entry]:visible").first().waitFor({ state: "hidden" });
 });
 
-test("Search, filters, older entries and removing one", async t => {
+test("Search, filters, older entries and deleting one", async t => {
     const { page, state, errors, shot, row } = await open(t, { width: 390 });
     const chip = name => page.getByRole("group", { name: "Show" }).getByRole("button", { name, exact: true });
     await row("Charizard").waitFor();
@@ -189,18 +193,18 @@ test("Search, filters, older entries and removing one", async t => {
     await page.getByRole("button", { name: "Clear search" }).click();
 
     await row("Haunter").click();
-    await page.getByRole("button", { name: "Remove from recent cards" }).click();
-    await page.getByRole("button", { name: "Keep it" }).click();
-    assert.ok(!state.calls.includes("DELETE /api/history"));
-    await page.getByRole("button", { name: "Remove from recent cards" }).click();
-    await page.getByRole("button", { name: "Remove", exact: true }).click();
+    await page.getByRole("button", { name: "Delete Haunter" }).filter({ visible: true }).click();
+    await page.getByText("Haunter deleted").waitFor();
     await row("Charizard").waitFor();
     assert.equal(await row("Haunter").count(), 0);
-    assert.deepEqual(state.bodies["/api/history"], { ids: [uuid(5)] });
-    // A grade is deleted in My grades, not here.
+    assert.deepEqual(state.bodies["/api/history"], { ids: [uuid(5)], put: "deleted" });
+    await page.getByRole("button", { name: "Undo" }).click();
+    await row("Haunter").waitFor();
+    assert.deepEqual(state.bodies["/api/history"], { ids: [uuid(5)], put: null });
+    // A grade can be put away here too.
     await row("Umbreon VMAX").click();
     await page.getByText("Why this grade").waitFor();
-    assert.equal(await page.getByRole("button", { name: "Remove from recent cards" }).count(), 0);
+    await page.getByRole("button", { name: "Archive Umbreon VMAX" }).filter({ visible: true }).waitFor();
 
     state.fail = true;
     await page.goBack();
@@ -209,6 +213,39 @@ test("Search, filters, older entries and removing one", async t => {
     state.fail = false;
     await page.getByRole("button", { name: "Try again" }).click();
     await row("151").waitFor();
+    assert.deepEqual(errors, []);
+});
+
+for (const width of [360, 1440]) test(`The search box finishes and lights up what is saved, at ${width}`, async t => {
+    const { page, state, errors, row, overflow } = await open(t, { width });
+    await row("Charizard").waitFor();
+    assert.equal(state.calls.includes("GET /api/history/cards"), false, "only a box in use needs it");
+    const field = page.getByLabel("Search your recent cards"), list = page.getByRole("listbox", { name: "Suggestions" }), panel = page.locator("#search-option-panel").filter({ visible: true }), shown = count => page.waitForFunction(count => document.querySelectorAll("[data-entry]").length === count, count);
+    await field.pressSequentially("char");
+    await list.getByRole("option", { name: /^Charizard ex/ }).waitFor();
+    assert.ok(await overflow() <= 0);
+    await list.getByRole("option", { name: /^Charizard\s*1 saved/ }).click();
+    assert.equal(await field.inputValue(), "Charizard");
+    await shown(2);
+    // Both sets with a Charizard, and no other.
+    await page.getByRole("button", { name: "any set" }).click();
+    assert.deepEqual(await panel.locator("b").allTextContents(), ["Any set", "151", "Base Set"]);
+    assert.ok(await overflow() <= 0);
+    await panel.getByRole("button", { name: /^151/ }).click();
+    assert.equal(await field.inputValue(), "Charizard 151");
+    await shown(1);
+    await field.fill("");
+    await field.press("Enter");
+    await page.getByRole("button", { name: "any condition" }).click();
+    await panel.getByRole("button", { name: "Near mint", exact: true }).click();
+    await shown(2);
+    // A filter leaves only what it holds to choose from.
+    await page.getByRole("group", { name: "Show" }).getByRole("button", { name: "Value", exact: true }).click();
+    await shown(1);
+    await field.fill("gengar");
+    await shown(1);
+    assert.equal(await page.getByRole("button", { name: "any set" }).count(), 0);
+    assert.deepEqual(lookups(state), []);
     assert.deepEqual(errors, []);
 });
 
@@ -337,4 +374,141 @@ test("Find keeps its favorites on larger screens and when recent cards don't loa
     await phone.page.getByRole("button", { name: "Find", exact: true }).first().click();
     await phone.page.getByRole("heading", { name: "Start with a favorite" }).waitFor();
     assert.deepEqual([...large.errors, ...phone.errors], []);
+});
+
+/** A finger dragging across a card, as the phone sends it. */
+async function drag(page, box, from, to, dy = 0) {
+    const touch = await page.context().newCDPSession(page), y = box.y + box.height / 2;
+    const send = (type, points) => touch.send("Input.dispatchTouchEvent", { type, touchPoints: points });
+    await send("touchStart", [{ x: from, y }]);
+    for (let step = 1; step <= 8; step++) { await send("touchMove", [{ x: from + (to - from) * step / 8, y: y + dy * step / 8 }]); await page.waitForTimeout(16); }
+    await page.waitForTimeout(60);
+    await send("touchMove", [{ x: to, y: y + dy }]);
+    await send("touchEnd", []);
+}
+
+test("On a phone, a swipe shows Archive and Delete, and an archived card can be found and put back", async t => {
+    const { page, state, errors, overflow, row, shot } = await open(t, { width: 390, touch: true });
+    const front = name => page.locator("[data-put-front]").filter({ has: page.getByText(name, { exact: true }) });
+    const opened = () => page.locator("[data-put-row][data-open]").count(), box = name => front(name).boundingBox();
+    const patches = () => state.calls.filter(call => call.startsWith("PATCH")).length;
+    await row("Gengar").waitFor();
+    // Scrolling, a short pull and a swipe from the edge, which is Android's Back, all leave it closed.
+    await drag(page, await box("Gengar"), 200, 190, -80);
+    assert.equal(await opened(), 0);
+    await page.evaluate(() => scrollTo(0, 0));
+    await drag(page, await box("Gengar"), 300, 260);
+    assert.equal(await opened(), 0);
+    await drag(page, await box("Gengar"), 384, 100);
+    assert.equal(await opened(), 0);
+    await drag(page, await box("Gengar"), 300, 90);
+    await page.waitForTimeout(350);
+    assert.equal(await opened(), 1);
+    assert.equal(Math.round((await box("Gengar")).x), 16 - 180);
+    assert.ok(await overflow() <= 0);
+    assert.equal(patches(), 0, "a swipe alone changes nothing");
+    await shot("swiped");
+    // Pressing the card, another card or Back closes it without opening anything.
+    await page.touchscreen.tap(60, (await box("Gengar")).y + 20);
+    await page.waitForFunction(() => !document.querySelector("[data-put-row][data-open]"));
+    assert.equal(await page.locator("#history-entry").count(), 0);
+    await page.waitForTimeout(300);
+    await drag(page, await box("Gengar"), 300, 90);
+    assert.equal(await page.evaluate(() => window.__pokescoutBack()), true);
+    await page.waitForFunction(() => !document.querySelector("[data-put-row][data-open]"));
+    await page.waitForTimeout(300);
+
+    await drag(page, await box("Gengar"), 300, 90);
+    await page.waitForTimeout(300);
+    await page.getByRole("button", { name: "Archive Gengar" }).tap();
+    await page.getByText("Gengar archived").waitFor();
+    await page.locator("[data-archive-button][data-lit]").waitFor();
+    assert.equal(await page.locator("[class*=ghost]").count(), 0, "the flying card is gone once it lands");
+    assert.equal(await row("Gengar").count(), 0);
+    await shot("archived");
+    await page.getByRole("button", { name: "Undo" }).tap();
+    await row("Gengar").waitFor();
+    assert.equal(await page.locator("[data-archive-button]").count(), 0);
+    await drag(page, await box("Gengar"), 300, 90);
+    await page.waitForTimeout(300);
+    await page.getByRole("button", { name: "Archive Gengar" }).tap();
+    await page.getByRole("button", { name: "View archive" }).tap();
+    await page.getByRole("heading", { level: 2, name: "Archived" }).waitFor();
+    await row("Gengar").waitFor();
+    assert.equal(await page.locator("[data-entry]:visible").count(), 1);
+    await shot("archive");
+    await row("Gengar").tap();
+    await page.getByText("Each condition that day").waitFor();
+    await page.goBack();
+    await page.goBack();
+    await page.getByRole("button", { name: "Archived, 1" }).waitFor();
+    // A search finds it, and says where it is.
+    await page.getByLabel("Search your recent cards").fill("gengar");
+    await row("Gengar").getByText("Archived", { exact: true }).waitFor();
+    await page.getByLabel("Search your recent cards").fill("");
+    await row("Charizard").waitFor();
+    await page.getByRole("button", { name: "Archived, 1" }).tap();
+    await row("Gengar").waitFor();
+    await drag(page, await box("Gengar"), 300, 90);
+    await page.waitForTimeout(300);
+    await page.getByRole("button", { name: "Put back Gengar" }).tap();
+    await page.getByText("Nothing archived").waitFor();
+    await page.getByRole("button", { name: "Recent cards", exact: true }).first().tap();
+    await row("Gengar").waitFor();
+    assert.equal(await page.locator("[data-archive-button]").count(), 0);
+
+    // Undo stays in reach on the next page, and works there or back on this one.
+    const tab = name => page.getByRole("navigation", { name: "Workspace" }).getByRole("button", { name }).tap();
+    for (const back of [false, true]) {
+        await drag(page, await box("Gengar"), 300, 90);
+        await page.waitForTimeout(300);
+        await page.getByRole("button", { name: "Delete Gengar" }).tap();
+        await tab("Find");
+        await page.waitForFunction(() => document.title.endsWith("Find a card"));
+        await page.getByText("Gengar deleted").waitFor();
+        if (back) { await page.goBack(); await row("Charizard").waitFor(); assert.equal(await row("Gengar").count(), 0); }
+        await page.getByRole("button", { name: "Undo" }).tap();
+        if (!back) { await page.getByText("Gengar deleted").waitFor({ state: "detached" }); await page.goBack(); }
+        await row("Gengar").waitFor();
+        await page.waitForTimeout(300);
+    }
+
+    // One that can't be saved comes back and says so.
+    await page.route("**/api/history", route => route.request().method() === "PATCH" ? route.fulfill({ status: 503, json: { error: "Down." } }) : route.fallback());
+    await drag(page, await box("Gengar"), 300, 90);
+    await page.waitForTimeout(300);
+    await page.getByRole("button", { name: "Delete Gengar" }).tap();
+    await page.getByText("Gengar couldn't be deleted. Try again.").waitFor();
+    await row("Gengar").waitFor();
+    assert.deepEqual(errors, []);
+});
+
+test("With a mouse or keys, the same two choices show on the card and beside what is open", async t => {
+    const { page, state, errors, shot, overflow, row } = await open(t, { width: 2560 });
+    await page.getByText("The 3 best copies then").waitFor();
+    const archive = page.locator("[data-put-buttons]").getByRole("button", { name: "Archive Gengar" });
+    const seen = () => archive.evaluate(node => getComputedStyle(node.closest("[data-put-buttons]")).opacity);
+    assert.equal(await seen(), "0");
+    await row("Gengar").hover();
+    await page.waitForTimeout(250);
+    assert.equal(await seen(), "1");
+    if (shots) await page.screenshot({ path: `${shots}/hover-2560.png` });
+    // Opening one with the mouse doesn't leave its price covered.
+    await row("Gengar").click();
+    await page.mouse.move(1, 1);
+    await page.waitForTimeout(250);
+    assert.equal(await seen(), "0");
+    await row("Charizard").focus();
+    await page.keyboard.press("Tab"); await page.keyboard.press("Tab"); await page.keyboard.press("Tab"); await page.keyboard.press("Tab");
+    assert.equal(await archive.evaluate(node => node === document.activeElement), true);
+    await page.keyboard.press("Enter");
+    await page.getByText("Gengar archived").waitFor();
+    assert.equal(await row("151").evaluate(node => node === document.activeElement), true, "the keys carry on from the next card");
+    assert.deepEqual(state.bodies["/api/history"], { ids: [uuid(2)], put: "archived" });
+    await page.getByRole("heading", { level: 3, name: "Charizard", exact: true }).waitFor();
+    await shot("archived");
+    await page.getByRole("button", { name: "Delete Charizard", exact: true }).last().click();
+    await page.getByRole("heading", { level: 3, name: "151", exact: true }).waitFor();
+    for (const width of [1440, 1280, 1000, 820, 641, 390, 360, 320]) { await page.setViewportSize({ width, height: 900 }); await page.waitForTimeout(100); assert.ok(await overflow() <= 0, `sideways scroll at ${width}`); }
+    assert.deepEqual(errors, []);
 });

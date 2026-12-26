@@ -54,7 +54,8 @@ test("a page that breaks says so and leaves the rest of the app working", async 
     for (const width of [360, 390, 820, 1440, 2560]) {
         await page.setViewportSize({ width, height: 900 });
         assert.ok((await broken.getByRole("button", { name: "Reload Pokescout" }).boundingBox()).height >= 44);
-        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+        // The top bar takes a moment to change between its wide and phone forms.
+        await page.waitForFunction(() => document.documentElement.scrollWidth <= innerWidth, undefined, { timeout: 5_000 });
         if (process.env.POKESCOUT_UI_AUDIT === "1") await page.screenshot({ path: `output/page-broken-${width}.png` });
     }
     // Another page opens normally, and the broken one gets a new try.

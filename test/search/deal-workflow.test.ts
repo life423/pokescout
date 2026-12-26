@@ -22,7 +22,7 @@ import { rankSlabs } from "../../server/search/graded/rank.ts";
 import { parseCardSearch, runCardSearch, searchByCardNumber, type SearchItem } from "../../server/search/card-search.ts";
 import { runGradedSelection } from "../../server/search/graded/run.ts";
 import { planGradedWork } from "../../shared/graded-queue.ts";
-import { DELIVERY_LOOKUP_CAP } from "../../server/ebay/search-budget.ts";
+import { DELIVERY_LOOKUP_CAP, LEADER_LOOKUPS } from "../../server/ebay/search-budget.ts";
 import { createAiSpendingGuard, SearchCostLimitError } from "../../server/ai/spending.ts";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -617,6 +617,53 @@ function regraded(f: ReturnType<typeof harness>, grades: (readonly [ConditionAss
     };
     return asked;
 }
+
+test("an ungraded search shows its best graded copy while it runs, and the page accepts it", async () => {
+    // Three searches on December 25 had a graded copy after 37 seconds and showed nothing until 190 to 246.
+    const f = harness(Array.from({ length: 6 }, () => card())), criteria = exact(card());
+    f.rows.forEach((row, i) => { row.price = row.total = [20, 30, 40, 44, 90, 95][i]!; });
+    const grades = [["damaged", 2], ["moderately-played", 4], ["near-mint", 8], ["near-mint", 9], ["mint", 10], null] as const;
+    regraded(f, [...grades], criteria);
+    const shown: (string | null)[] = [], phases: string[] = [];
+    f.events.phase = phase => { phases.push(phase); };
+    f.events.preview = evaluation => {
+        const pick = evaluation?.recommendations[0];
+        shown.push(pick?.listingId ?? null);
+        // What the page does with it.
+        const { recommendations } = rankOffers(f.data, f.completed, criteria, false, evaluation);
+        assert.deepEqual(recommendations.map(row => [row.listing.id, row.label]), pick ? [[pick.listingId, "best-overall"]] : []);
+        assert.ok(!phases.includes("comparing"));
+    };
+    await runDealWorkflow(f.data, criteria, f.services, f.events, new AbortController().signal, { workers: 1 });
+    assert.ok(!shown.includes(f.rows[0]!.id), "a damaged copy is never the best so far");
+    assert.equal(shown[0], f.rows[1]!.id);
+    assert.equal(shown.at(-1), f.rows[3]!.id, "$44 for a 9 beats $40 for an 8 and $90 for a 10");
+    assert.equal(new Set(shown).size, shown.length, "each only once");
+    // A copy that is gone at its price check gives up its place.
+    const g = harness(Array.from({ length: 2 }, () => card())), refresh = g.services.refresh, seen: (string | null)[] = [];
+    g.rows.forEach((row, i) => { row.price = row.total = 30 + i; });
+    regraded(g, [["near-mint", 8], ["near-mint", 8]], criteria);
+    g.services.refresh = async (row, wanted, signal) => ({ ...await refresh(row, wanted, signal), ...(row.id === g.rows[0]!.id && { offerAvailable: false }) });
+    g.events.preview = evaluation => { seen.push(evaluation?.recommendations[0]?.listingId ?? null); };
+    await runDealWorkflow(g.data, criteria, g.services, g.events, new AbortController().signal, { workers: 1 });
+    assert.deepEqual(seen, g.rows.map(row => row.id));
+});
+
+test("a copy whose seller's words keep it out of the search costs no photo check, even when few picks are found", async () => {
+    // Feraligatr 5/111, December 25: a Near Mint search paid for strong grades of "DMG" and "HP Damaged" copies while it was short of picks.
+    const f = harness(Array.from({ length: 4 }, () => card())), criteria: CardSearchRequest = { ...exact(card()), condition: "near-mint" };
+    f.rows.forEach((row, i) => { row.price = row.total = 20 + 10 * i; row.title += ["", " DMG", " HP", " MP"][i]!; });
+    const asked = regraded(f, f.rows.map(() => ["near-mint", 8]), criteria);
+    const outcome = await runDealWorkflow(f.data, criteria, f.services, f.events, new AbortController().signal, { workers: 1 });
+    assert.equal(outcome.status, "complete");
+    assert.deepEqual(asked, [f.rows[0]!.id, f.rows[3]!.id], "a copy called played is still graded, last");
+    assert.deepEqual(f.calls.filter(call => call.id === f.rows[1]!.id || call.id === f.rows[2]!.id), []);
+    const all = harness(Array.from({ length: 2 }, () => card())), any = exact(card());
+    all.rows.forEach((row, i) => { row.price = row.total = 20 + 10 * i; }); all.rows[1]!.title += " DMG";
+    assert.equal(regraded(all, [["near-mint", 8], ["damaged", 2]], any).length, 0);
+    await runDealWorkflow(all.data, any, all.services, all.events, new AbortController().signal, { workers: 1 });
+    assert.ok(all.calls.some(call => call.id === all.rows[1]!.id && call.stage === "deep"), "any condition takes damaged copies too");
+});
 
 test("grading stops once cheaper graded copies already match the best a dearer one could be", async () => {
     const f = harness(Array.from({ length: 60 }, () => card())), criteria = exact(card());
@@ -1498,7 +1545,7 @@ test("a copy with no delivery cost is graded from its photos, then compared only
 for (const late of [false, true]) test("every copy without a delivery cost gets a photo check, and the cheapest get the lookups" + (late ? ", late pages included" : ""), async () => {
     // Dark Raichu 83/82, December 23: 120 of 291 copies were never looked at.
     const f = harness(Array.from({ length: 60 }, () => card()));
-    const lookups = undelivered(f), cheapest = [...f.rows].sort((a, b) => a.price! - b.price!).slice(0, DELIVERY_LOOKUP_CAP).map(row => row.id);
+    const lookups = undelivered(f), cheapest = [...f.rows].sort((a, b) => a.price! - b.price!).slice(0, DELIVERY_LOOKUP_CAP + LEADER_LOOKUPS).map(row => row.id);
     const first = { ...f.data, candidates: f.rows.slice(0, 40), identityCandidateIds: f.rows.slice(0, 40).map(row => row.id) };
     async function* later() { await new Promise<void>(resolve => setImmediate(resolve)); yield f.data; }
     let compared: string[] = [];
@@ -1531,8 +1578,26 @@ test("a search never asks for more delivery lookups than its limit, even when no
     const f = harness(Array.from({ length: 30 }, () => card()));
     const lookups = undelivered(f, null);
     await runDealWorkflow(f.data, exact(card()), f.services, f.events, new AbortController().signal);
-    assert.equal(lookups.length, DELIVERY_LOOKUP_CAP);
-    assert.equal(new Set(lookups).size, DELIVERY_LOOKUP_CAP);
+    assert.equal(lookups.length, DELIVERY_LOOKUP_CAP + LEADER_LOOKUPS);
+    assert.equal(new Set(lookups).size, lookups.length);
+});
+
+test("spare eBay calls look up copies that could be the best deal, and no others", async () => {
+    // Erika's Clefable 3/132, December 25: a clean $34.99 copy was checked after the 14 lookups were spent, and the best deal cost $55.33.
+    for (const first of [6, 5]) {
+        const f = harness(Array.from({ length: 30 }, () => card())), criteria = exact(card()), review = f.services.review;
+        f.rows.forEach((row, i) => { row.price = row.total = 20 + i; });
+        const lookups = undelivered(f), late = f.rows.slice(14, 16), clean = new Set(late.map(row => row.id));
+        f.services.review = async (...args) => {
+            const value = await review(...args), grade = clean.has(args[0].id) ? first : 5;
+            return args[2] !== "deep" ? value : { ...value, conditionAssessment: { ...value.conditionAssessment!, condition: grade === 6 ? "lightly-played" : "moderately-played", grade, cgcGrade: grade } };
+        };
+        regraded(f, f.rows.map(row => clean.has(row.id) ? ["near-mint", 8] : ["heavily-played", 3]), criteria);
+        const outcome = await runDealWorkflow(f.data, criteria, f.services, f.events, new AbortController().signal);
+        assert.ok(lookups.length <= DELIVERY_LOOKUP_CAP + LEADER_LOOKUPS);
+        assert.equal(outcome.evaluation!.evaluatedListingIds.includes(late[0]!.id), first === 6, `first grade ${first}`);
+        if (first === 5) assert.equal(lookups.length, DELIVERY_LOOKUP_CAP);
+    }
 });
 
 test("a copy sold as near mint gets its delivery cost and a strong grade, whatever its first grade said", async () => {
@@ -1657,11 +1722,12 @@ test("only as many copies without a delivery cost are fully checked as the looku
     const lookups = undelivered(f);
     regraded(f, f.rows.map(() => ["heavily-played", 3]), criteria);
     const outcome = await runDealWorkflow(f.data, criteria, f.services, f.events, new AbortController().signal);
-    assert.equal(lookups.length, DELIVERY_LOOKUP_CAP);
-    assert.deepEqual([...lookups].sort(), f.rows.slice(0, DELIVERY_LOOKUP_CAP).map(row => row.id).sort(), "the cheapest ones");
+    // The two further ones were already checked, and might have beaten these.
+    assert.equal(lookups.length, DELIVERY_LOOKUP_CAP + 2);
+    assert.deepEqual([...lookups].sort(), f.rows.slice(0, DELIVERY_LOOKUP_CAP + 2).map(row => row.id).sort(), "the cheapest ones");
     const checked = new Set(f.calls.filter(call => call.stage === "deep").map(call => call.id));
     assert.ok(checked.size <= DELIVERY_LOOKUP_CAP + 16, `${checked.size} full checks`);
-    assert.equal(outcome.evaluation!.evaluatedListingIds.length, DELIVERY_LOOKUP_CAP);
+    assert.equal(outcome.evaluation!.evaluatedListingIds.length, DELIVERY_LOOKUP_CAP + 2);
 });
 
 test("a search whose graded copies all pass the final check doesn't go back", async () => {
@@ -1687,8 +1753,8 @@ test("no delivery is looked up once the money for grades is spent, unless no cop
         const outcome = await runDealWorkflow(f.data, criteria, f.services, f.events, new AbortController().signal);
         assert.equal(outcome.status, "limited");
         // With no money left, no more copies are checked, so only those already checked can be looked up.
-        assert.equal(lookups.length, paid ? 4 : DELIVERY_LOOKUP_CAP);
-        assert.equal(outcome.evaluation!.evaluatedListingIds.length, paid || DELIVERY_LOOKUP_CAP);
+        assert.equal(lookups.length, paid ? 4 : DELIVERY_LOOKUP_CAP + 2);
+        assert.equal(outcome.evaluation!.evaluatedListingIds.length, paid || DELIVERY_LOOKUP_CAP + 2);
     }
 });
 
@@ -1713,6 +1779,28 @@ test("a copy that cheaper graded copies have settled spends no lookup", async ()
     regraded(f, f.rows.map(() => ["lightly-played", 6]), exact(card()));
     await runDealWorkflow(f.data, exact(card()), f.services, f.events, new AbortController().signal);
     assert.deepEqual(lookups, []);
+});
+
+test("the page is told how many copies could no longer change the picks", async () => {
+    // Gengar, December 25: 274 copies were left alone, and the page kept calling them "still to check".
+    const f = harness(Array.from({ length: 40 }, () => card())), told: [number, number][] = [], criteria = { ...exact(card()), condition: "near-mint" as const };
+    f.rows.forEach((row, i) => { row.price = row.total = i < 6 ? 10 + i : 900 + i; if (i < 6) row.title += " NM"; });
+    regraded(f, f.rows.map(() => ["near-mint", 8]), criteria);
+    const read = f.services.review;
+    f.services.review = async (...args) => { if (args[2] === "initial") await delay(5); return read(...args); };
+    const outcome = await runDealWorkflow(f.data, criteria, f.services, { ...f.events, skipped: (looks, checks) => { told.push([looks, checks]); } }, new AbortController().signal);
+    assert.equal(outcome.status, "complete");
+    const opened = new Set(f.calls.filter(call => call.stage === "initial").map(call => call.id)).size;
+    assert.ok(told.at(-1)![0] > 0);
+    assert.equal(told.at(-1)![0] + opened, 40, "every listing was opened or told of");
+});
+
+test("a failed check beside good picks doesn't call the whole search incomplete", async () => {
+    const f = harness(Array.from({ length: 4 }, () => card())), read = f.services.review;
+    f.services.review = async (...args) => { if (args[0].id === f.rows[3]!.id) throw new Error("The connection dropped."); return read(...args); };
+    const outcome = await runDealWorkflow(f.data, exact(card()), f.services, f.events, new AbortController().signal);
+    assert.equal(outcome.status, "partial");
+    assert.equal(outcome.note, "1 listing had no usable photo check and was left out. These deals compare the rest.");
 });
 
 test("choosing a printing keeps its copies that have no delivery cost", async () => {

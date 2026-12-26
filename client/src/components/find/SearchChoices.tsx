@@ -1,7 +1,7 @@
 import { isBackupScan } from "../../../../shared/backup-scan.ts";
 import { useEffect, useState, type CSSProperties, type ReactNode, type Ref } from "react";
 import type { CardPeek } from "../../../../shared/card-peek.ts";
-import { isVerifiedCatalogPhoto, editionsOf, isLibraryImage, isTwoEditionSet, type PhotoEdition } from "../../../../shared/catalog-photo.ts";
+import { isVerifiedCatalogPhoto, editionsOf, isAppImage, isTwoEditionSet, type PhotoEdition } from "../../../../shared/catalog-photo.ts";
 import type { PhotoGap, PhotoStandIn } from "../../../../shared/catalog-photo-gap.ts";
 import { labelGrades, type RawConditionFilter } from "../../../../shared/card-search.ts";
 import { conditionNames, editionLabels, finishLabels, type ChoiceKind, type SearchInput } from "./search-fields.ts";
@@ -25,7 +25,7 @@ const BARE_EDGE: Spot = { x: .8, y: .45, zoom: 2.7 };
 /** Only the artwork, with no edition mark in sight. */
 const ARTWORK: Spot = { x: .52, y: .32, zoom: 2.5 };
 
-const allowed = (url: string) => isLibraryImage(url) || isVerifiedCatalogPhoto(url) || isBackupScan(url) || /^https:\/\/(?:images\.pkmnprices\.com|assets\.tcgdex\.net)\/[^?#]*$/.test(url);
+const allowed = (url: string) => isAppImage(url) || isVerifiedCatalogPhoto(url) || isBackupScan(url) || /^https:\/\/(?:images\.pkmnprices\.com|assets\.tcgdex\.net)\/[^?#]*$/.test(url);
 
 /** The true picture of one version, the closest honest stand-in, or nothing. */
 function pictureOf(card: CardPeek | null, edition: PhotoEdition | undefined, finish?: Finish) {
@@ -47,12 +47,12 @@ const gapFor = (card: CardPeek, edition: PhotoEdition, finish: Finish | undefine
 interface ChoiceProps { shown: SearchInput; card: CardPeek | null; /** The lookup is finished, so a missing picture really is missing. */ settled: boolean; /** `typed` keeps a value being typed in its field; a tapped choice becomes a word in the box. */ choose: (kind: Exclude<ChoiceKind, "type">, changes: Partial<SearchInput>, typed?: boolean) => void }
 
 /** The choices for one word of the search, right under the box. */
-export function SearchChoices({ sets, panelRef, kind, onClose, budgetError = "", listingType = "buy-now", onListingType = () => {}, gradesOnly, ...choice }: ChoiceProps & {
-    sets: { name: string; picks: SetPick[]; loading: boolean; chosen: string; onPick: (choice: ChosenSet) => void }; panelRef: Ref<HTMLDivElement>; kind: ChoiceKind; onClose: () => void; budgetError?: string; listingType?: ListingType; onListingType?: (value: ListingType) => void; /** Only a grade can be asked for, not a raw condition. */ gradesOnly?: boolean;
+export function SearchChoices({ sets, panelRef, kind, onClose, budgetError = "", listingType = "buy-now", onListingType = () => {}, gradesOnly, priced, ...choice }: ChoiceProps & {
+    sets: { name: string; picks: SetPick[]; loading: boolean; chosen: string; onPick: (choice: ChosenSet) => void }; panelRef: Ref<HTMLDivElement>; kind: ChoiceKind; onClose: () => void; budgetError?: string; listingType?: ListingType; onListingType?: (value: ListingType) => void; /** Only a grade can be asked for, not a raw condition. */ gradesOnly?: boolean; /** One copy is being priced: a single condition, and only the editions it has prices for. */ priced?: { editions: readonly PhotoEdition[] };
 }) {
     const { shown, choose } = choice;
     const titles: Record<ChoiceKind, string> = { printing: `${sets.name || "Card"} sets`, condition: gradesOnly ? "Graded or not" : "Condition", edition: "Which edition?", finish: "Which finish?", price: "Price with shipping", type: "What to search" };
-    const any = kind === "edition" ? { label: "Any edition", on: shown.edition === "any", clear: { edition: "any" } }
+    const any = kind === "edition" && priced ? null : kind === "edition" ? { label: "Any edition", on: shown.edition === "any", clear: { edition: "any" } }
         : kind === "finish" ? { label: "Any finish", on: shown.finish === "any", clear: { finish: "any" } }
         : kind === "price" ? { label: "Any price", on: !shown.minPrice && !shown.maxPrice, clear: { minPrice: "", maxPrice: "" } }
         : kind === "condition" && !gradesOnly ? { label: "Any condition", on: shown.grader === "raw" && shown.condition === "any", clear: { condition: "any", grader: "raw" } } : null;
@@ -61,8 +61,8 @@ export function SearchChoices({ sets, panelRef, kind, onClose, budgetError = "",
             {/* "Any" is an answer even when it already applies, so it always closes the choices. */}
             {any && <button type="button" className={styles.any} aria-pressed={any.on} onClick={() => { if (!any.on) choose(kind as "price", any.clear); onClose(); }}>{any.label}</button>}
             <button type="button" className={styles.close} aria-label="Close options" onClick={onClose}><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16"><path d="M4 10l4-4 4 4" stroke="currentColor" strokeWidth="1.8" fill="none" strokeLinecap="round" /></svg></button></div>
-        {kind === "condition" && <ConditionChoices {...choice} gradesOnly={gradesOnly} />}
-        {kind === "edition" && <EditionChoices {...choice} picks={sets.picks} />}
+        {kind === "condition" && <ConditionChoices {...choice} gradesOnly={gradesOnly} priced={!!priced} />}
+        {kind === "edition" && <EditionChoices {...choice} picks={sets.picks} only={priced?.editions} />}
         {kind === "finish" && <FinishChoices {...choice} />}
         {kind === "price" && <PriceChoices {...choice} error={budgetError} />}
         {kind === "printing" && <SetPicks key={sets.name} picks={sets.picks} loading={sets.loading} chosen={sets.chosen} onPick={sets.onPick} />}
@@ -75,11 +75,11 @@ const Tile = ({ label, note, on, onChoose, children }: { label: string; note?: s
     <button type="button" className={styles.tile} aria-pressed={on} aria-label={label} onClick={onChoose}>{children}<span className={styles.caption}><b>{label}</b>{note && <small>{note}</small>}</span></button>;
 
 const EDITIONS: PhotoEdition[] = ["first-edition", "shadowless", "unlimited"];
-function EditionChoices({ shown, card, settled, choose, picks }: ChoiceProps & { picks: readonly SetPick[] }) {
+function EditionChoices({ shown, card, settled, choose, picks, only }: ChoiceProps & { picks: readonly SetPick[]; only?: readonly PhotoEdition[] }) {
     // With no set chosen, only the editions the named card was printed in. A set printed once still shows every choice when asked
     // for, as outlines: the person may know better than the catalog.
     const set = card?.set || shown.set, named = picks.filter(pick => pick.exact), sets = set ? [set] : (named.length ? named : picks).map(pick => pick.set);
-    const printed = new Set(sets.filter(isTwoEditionSet).flatMap(editionsOf)), editions = EDITIONS.filter(edition => !printed.size || printed.has(edition) || edition === shown.edition);
+    const printed = new Set(sets.filter(isTwoEditionSet).flatMap(editionsOf)), editions = EDITIONS.filter(edition => only ? only.includes(edition) : !printed.size || printed.has(edition) || edition === shown.edition);
     const base = editions.includes("shadowless");
     const known = card && isTwoEditionSet(card.set) ? card : null;
     const views = editions.map(edition => {
@@ -111,18 +111,18 @@ function FinishChoices({ shown, card, settled, choose }: ChoiceProps) {
         {views.some(view => view.sources.length && !view.exact) && <p className={styles.note}>Same photo, with the shine added.</p>}</>;
 }
 
-function ConditionChoices({ shown, card, settled, choose, gradesOnly }: ChoiceProps & { gradesOnly?: boolean }) {
+function ConditionChoices({ shown, card, settled, choose, gradesOnly, priced }: ChoiceProps & { gradesOnly?: boolean; priced?: boolean }) {
     const graded = shown.grader !== "raw";
     const extra = (["lightly-played-or-better", "moderately-played-or-better"] as const).filter(value => shown.condition === value);
     return <>
-        <div className={styles.graders} role="group" aria-label="Card type">{["raw", "PSA", "CGC", "BGS"].map(grader => <button key={grader} type="button" aria-pressed={shown.grader === grader}
+        <div className={styles.graders} role="group" aria-label="Card type">{["raw", "PSA", "CGC", "BGS", ...priced ? ["SGC"] : []].map(grader => <button key={grader} type="button" aria-pressed={shown.grader === grader}
             onClick={() => choose("condition", grader === "raw" ? { grader, condition: shown.condition } : { grader, grade: labelGrades(grader).includes(shown.grade) ? shown.grade : "9", condition: "any" })}>{grader === "raw" ? "Ungraded" : grader}</button>)}</div>
         {graded ? <GradeChoices shown={shown} card={card} settled={settled} choose={choose} /> : !gradesOnly && <>
             <div className={styles.tiles} data-wear="">{WEAR.map(([condition, note], wear) => <button key={condition} type="button" className={styles.wear} style={{ "--m": `${34 - wear * 5}%` } as CSSProperties} aria-label={conditionNames[condition]}
                 aria-pressed={shown.condition === condition} onClick={() => choose("condition", { grader: "raw", condition })}><WornCard wear={wear} /><span><b>{conditionNames[condition]}</b><small>{note}</small></span></button>)}</div>
-            <div className={styles.wide}>{(["mint-or-near-mint", "exclude-damaged", ...extra] as const).map(condition => <button key={condition} type="button" className={styles.wear} style={{ "--m": "20%" } as CSSProperties}
+            {!priced && <><div className={styles.wide}>{(["mint-or-near-mint", "exclude-damaged", ...extra] as const).map(condition => <button key={condition} type="button" className={styles.wear} style={{ "--m": "20%" } as CSSProperties}
                 aria-pressed={shown.condition === condition} onClick={() => choose("condition", { grader: "raw", condition })}><b>{conditionNames[condition]}</b></button>)}</div>
-            <p className={styles.note}>We grade condition from seller photos.</p></>}
+            <p className={styles.note}>We grade condition from seller photos.</p></>}</>}
     </>;
 }
 
