@@ -495,6 +495,29 @@ test("a holo read as a reverse holo gets a separate look at its foil before it i
     assert.deepEqual(await run("reverse-holo", { read: "holo", finish: "reverse-holo", title: "Charizard 6/165 Expedition" }), { looked: true, kept: true });
 });
 
+test("a first look's misread number or unclear foil goes to the full check instead of ruling the copy out", async () => {
+    // Alakazam 1/110, December 25: two holos were read as reverse holos from one small photo, one of them also as 3/110.
+    const name = "Alakazam", number = "1/110", set = "Legendary Collection", target = parseCardSearch({ name, set, number, finish: "holo" });
+    const run = async (first: [string, string], full: [string, string], { seen = null as "holo" | "reverse-holo" | null, title = "Alakazam Holo Pokemon Legendary Collection #1 2002", twin = false } = {}) => {
+        const reading = ([printed, finish]: [string, string]): any => ({ ...identity(), unreadableFields: ["year", "grade", "edition"], printingAssessment: { ...originalPrinting(), release: "other", observations: [
+            ["anniversary-mark", "absent", "No Pikachu logo"], ["expansion-symbol", "present", "Legendary Collection symbol"], ["variant-stamp", "absent", "No extra stamp."]].map(([feature, value, evidence]) => ({ feature, value, photoIndices: [1], evidence })) },
+            observations: [["name", name], ["number", printed], ["language", "English"], ["finish", finish], ["grader", "raw"]].map(([field, value]) => ({ field, value, source: "photo", photoIndex: 1, evidence: field === "finish" ? "Foil pattern across the card" : value })) });
+        const reviewer = createListingReviewer({ ...base, ...receiptStore(), details: async () => ({ ...details, title, aspects: {} }), foil: async () => seen, page: async () => null,
+            read: async request => request.schemaName === "listing_full_assessment_v2" ? fullOutput(reading(full)) : reading(first),
+            finishPrinting: async (_name: string, asked: string) => asked === number || twin ? { name, number: asked, set, catalogId: "lc-1", finishes: ["holo", "reverse-holo"] } as any : undefined });
+        const small = await reviewer({ ...input, criteria: target });
+        return small.identityTriage === "plausible" ? (await reviewer({ ...input, criteria: target, mode: "deep" })).identityTriage : "first look";
+    };
+    assert.equal(await run([number, "reverse-holo"], [number, "holo"]), "plausible");
+    assert.equal(await run(["3/110", "reverse-holo"], [number, "holo"]), "plausible");
+    assert.equal(await run(["3/110", "holo"], ["3/110", "holo"]), "rejected", "the full check reads the same number");
+    assert.equal(await run([number, "reverse-holo"], [number, "reverse-holo"]), "rejected", "the full check reads the same foil");
+    assert.equal(await run([number, "reverse-holo"], [number, "holo"], { seen: "reverse-holo" }), "first look");
+    assert.equal(await run(["3/110", "holo"], [number, "holo"], { twin: true }), "first look", "the name has a card with that number");
+    assert.equal(await run(["3/110", "holo"], [number, "holo"], { title: "Alakazam 3/110 Legendary Collection" }), "first look", "the seller names that number");
+    assert.equal(await run(["1/102", "holo"], [number, "holo"]), "first look", "another set's total");
+});
+
 test("a full look that loses sight of the foil doesn't rule out a card printed only as a holo", async () => {
     // Dark Gengar 6/105, December 24: the first look saw its foil, the full one called it non-holo.
     const name = "Dark Gengar", number = "6/105", set = "Neo Destiny", offer = { ...details, title: "Dark Gengar 6/105 Neo Destiny", aspects: { Set: set } };
@@ -1096,6 +1119,28 @@ function slabReading(grader = "PSA", grade = "9", slabStatus = "standard") {
         labelViews: [{ photoIndex: 1, text: grader + " " + grade, certificate: null, editionLine: "unreadable" }],
         observations: [...identity().observations, read("finish", "holo"), read("grader", grader), read("grade", grade)] };
 }
+
+test("promo slabs pass on their printed label, whatever the photos make of the foil", async () => {
+    // Pikachu 085, December 25: 18 PSA 9 slabs read, none shown.
+    const name = "Pikachu with Grey Felt Hat", number = "085", set = "SV: Scarlet & Violet Promo Cards";
+    const label = "2023 POKEMON SVP EN #085 PIKACHU/GREY FELT HAT MINT POKEMON X VAN GOGH 9";
+    const run = async ({ text = label, seenSet = "SVP EN", printed = "085/SVP EN", finish = "holo", logo = "absent", issues = ["special-printing"], only = "non-holo" } = {}) => {
+        const reading = { ...slabReading(), issues, unreadableFields: ["year"], labelViews: [{ photoIndex: 1, text, certificate: null, editionLine: "blank" }],
+            printingAssessment: { release: "other", edition: null, confidence: "high", observations: [["anniversary-mark", logo], ["edition-stamp", "absent"], ["copyright-line", "present"], ["front-layout", "present"], ["variant-stamp", "absent"]]
+                .map(([feature, value]) => ({ feature, value, photoIndices: [1], evidence: "Seen on the front" })) },
+            observations: [["name", name], ["number", printed], ["set", seenSet], ["language", "English"], ["finish", finish], ["grader", "PSA"], ["grade", "9"]]
+                .map(([field, value]) => ({ field, value, source: "photo", photoIndex: 1, evidence: value })) };
+        return createListingReviewer({ ...base, ...receiptStore(), details: async () => ({ ...details, title: "PSA 9 Pikachu with Grey Felt Hat 085", aspects: {}, condition: "Graded" }), read: async () => reading,
+            finishPrinting: async () => ({ name, number, set: "SVP Black Star Promos", catalogId: "svp-085", finishes: only ? [only] : ["holo", "non-holo"], exclusiveFinish: only || undefined }) as any })(
+            { ...input, criteria: parseCardSearch({ name, number, set, grader: "PSA", grade: "9", finish: "non-holo" }) });
+    };
+    for (const change of [{}, { seenSet: "Pokemon x Van Gogh", printed: "085/???", issues: [] }, { logo: "present" }, { finish: "non-holo" }, { seenSet: "Scarlet & Violet Promo (SVP EN)" }]) {
+        const review = await run(change);
+        assert.deepEqual([review.eligibleForComparison, review.verdict, review.slabLabel?.grade], [true, "likely-match", "9"], `${JSON.stringify(change)} ${review.warnings.join(" | ")}`);
+    }
+    for (const change of [{ only: "" }, { issues: ["stock-photo"] }, { text: "2023 P.M. BLACK STAR PROMO POKEMON X VAN GOGH PIKACHU/GFH-2 CARD PK-EN MINT 9", seenSet: "2023 P.M. Black Star Promo", printed: "085/SVP" }])
+        assert.equal((await run(change)).eligibleForComparison, false, JSON.stringify(change));
+});
 
 test("a seller's deep scratch disclosure survives a saved label replay at the same grade and price", async () => {
     const target = { ...input, criteria: parseCardSearch({ ...criteria, grader: "PSA", grade: "9" }) };

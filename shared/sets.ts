@@ -15,7 +15,7 @@ register("Sun & Moon", "SM Base Set", "SM Base", "Sun & Moon Base Set", "Sun & M
 register("Wizards Black Star Promos", "Wizards Black Star Promo", "WoTC Promo", "WoTC Promos", "WoTC Black Star Promo",
     "WoTC Black Star Promos", "Wizards of the Coast Black Star Promo", "Wizards of the Coast Black Star Promos");
 /** Every set from the XY era on, by its registered name. */
-const modernSets = new Set<string>(["SM Black Star Promos", "SWSH Black Star Promos", "XY Black Star Promos"]);
+const modernSets = new Set<string>(["SM Black Star Promos", "SWSH Black Star Promos", "XY Black Star Promos", "SVP Black Star Promos", "MEP Black Star Promos"]);
 // Main English expansions in release order, so the position is the printed code.
 for (const { code, era, names } of [
     { code: "SM", era: "Sun & Moon", names: ["Sun & Moon", "Guardians Rising", "Burning Shadows", "Crimson Invasion", "Ultra Prism", "Forbidden Light",
@@ -53,6 +53,19 @@ for (const [name, ...eras] of [["SM", "Sun & Moon"], ["SWSH", "Sword & Shield", 
     const promo = `${name} Black Star Promos`;
     CODED_PROMOS.set(promo, plainText(name));
     register(promo, ...[name, ...eras].flatMap(era => ["Black Star Promo", "Black Star Promos", "Promo", "Promos", "Promo Cards"].map(kind => `${era} ${kind}`)));
+}
+// Scarlet & Violet and Mega Evolution promos print a plain number (085) beside "SVP EN" or "MEP EN". Without the era in the number,
+// a bare "Promo" doesn't fit them: it could be the Wizards or Nintendo card with that number.
+const PLAIN_PROMOS: [code: string, short: string, era: string][] = [["SVP", "SV", "Scarlet & Violet"], ["MEP", "ME", "Mega Evolution"]];
+for (const [code, short, era] of PLAIN_PROMOS) {
+    const kinds = ["Black Star Promo", "Black Star Promos", "Promo", "Promos", "Promo Card", "Promo Cards"], printed = [code, `${code} EN`];
+    register(`${code} Black Star Promos`, ...printed, ...[short, era, `${short} ${era}`, ...printed, ...printed.flatMap(mark => [`${mark} ${short}`, `${mark} ${code}`, `${mark} ${era}`])]
+        .flatMap(name => kinds.map(kind => `${name} ${kind}`)), ...printed.flatMap(mark => kinds.map(kind => `${era} ${kind} ${mark}`)));
+}
+/** The words sellers and labels use for an era's promo set, whose catalog name almost no title spells out. */
+export function promoWords(set: string): string[] | undefined {
+    const name = knownExpansionName(set) ?? "", code = PLAIN_PROMOS.some(([plain]) => name === `${plain} Black Star Promos`) || CODED_PROMOS.has(name) ? name.split(" ")[0]! : null;
+    return code ? ["Promo", code] : undefined;
 }
 
 export function knownExpansionName(value: string): string | undefined {
