@@ -103,7 +103,7 @@ test("blank and whitespace Pixel bounds place a missing quote by its item price 
     assert.deepEqual(prioritizeRawListings([unknown, high, low], { ...criteria, maxPrice: 0 }), [unknown, low, high]);
 });
 
-test("exact price: prioritize matches and missing quotes that could reach the price, without dropping stale offers", () => {
+test("exact price: prioritize delivered matches, then missing quotes, without dropping stale offers", () => {
     const target = parseCardSearch({ name: "Raichu", set: "Base Set", number: "14/102", minPrice: 39.88, maxPrice: 39.88 });
     const tooCheap = row("Raichu 14/102", 19.99);
     const exact = { ...row("Raichu 14/102", 39.88), price: 34.88, shipping: 5 };
@@ -112,7 +112,7 @@ test("exact price: prioritize matches and missing quotes that could reach the pr
     const unknown = { ...row("Raichu 14/102", 1), price: 30, shipping: null, total: null };
     const inventory = [tooCheap, tooHigh, bargain, unknown, exact];
     const scheduled = prioritizeRawListings(inventory, target);
-    assert.deepEqual(scheduled, [unknown, exact, bargain, tooCheap, tooHigh]);
+    assert.deepEqual(scheduled, [exact, bargain, unknown, tooCheap, tooHigh]);
     assert.deepEqual(inventory, [tooCheap, tooHigh, bargain, unknown, exact]);
 });
 

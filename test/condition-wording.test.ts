@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { agreeingNotes, agreesWithSeller, listedAsDamaged, sellerCeiling, sellerConditionClass, sellerWarningText, withinSellerCeiling, withoutConditionSpecifics, withoutConditionWording } from "../shared/condition-wording.ts";
+import { agreeingNotes, agreesWithSeller, listedAsDamaged, sellerCeiling, sellerConditionClass, sellerPlayWords, sellerWarningText, withinSellerCeiling, withoutConditionSpecifics, withoutConditionWording } from "../shared/condition-wording.ts";
 
 test("condition words leave the title, card identity stays", () => {
     assert.equal(withoutConditionWording("Charizard ex 199/165 151 NM/M Pack Fresh"), "Charizard ex 199/165 151");
@@ -79,7 +79,7 @@ test("the notes behind a grade never sum the card up as another condition", () =
 
 test("DM in a title means damaged, unless it asks for a message", () => {
     // Kangaskhan 21/64 and Hitmonchan 7/102, December 26: both copies said DM, and one was graded like any other.
-    for (const title of ["Kangaskhan (21) Unlimited [JU - 21/64] DM", "Raichu 14/102 DM Base Set Pokemon", "Moltres (12)-12/62-Fossil-DM-Holo Rare"]) {
+    for (const title of ["Kangaskhan (21) Unlimited [JU - 21/64] DM", "Raichu 14/102 DM Base Set Pokemon", "Moltres (12)-12/62-Fossil-DM-Holo Rare", "Pinsir (9) [Unlimited Holofoil DM - Jungle 09/64]", "Kabutops (24) Unlimited [FO - 24/62]DM", "Kangaskhan (21, DM-Flake/Edge) - Jungle"]) {
         assert.equal(listedAsDamaged(title), true, title);
         assert.equal(sellerCeiling(title), "damaged", title);
         assert.equal(sellerWarningText(title), "Seller’s title says “DM” (damaged).");
@@ -87,5 +87,13 @@ test("DM in a title means damaged, unless it asks for a message", () => {
     }
     assert.equal(sellerCeiling("Jumpluff 7/111 HP/DM"), "heavily-played");
     for (const title of ["Pichu 12/111 NM DM me with offers", "Pichu 12/111 DM for photos", "Pichu 12/111 dm", "PICHU 12/111 DM ME WITH OFFERS", "Pichu 12/111 please DM", "Pichu 12/111 DM’s open",
+        "Pichu 12/111 SEND DM", "Pichu 12/111 DM OPEN", "Pichu 12/111 DM: OFFERS WELCOME", "Pichu 12/111 DM-ME FOR PHOTOS", "Pichu Neo Genesis DM Holo",
         "Reshiram GX 11/70 Dragon Majesty | DM", "Reshiram GX DM 11/70"]) assert.equal(listedAsDamaged(title), false, title);
+});
+
+test("the seller's own title says it is played, whatever eBay's condition field says", () => {
+    for (const field of ["Near mint or better", "Ungraded", "", null]) assert.match(sellerPlayWords("Kangaskhan 21/64 Jungle MP", field) ?? "", /MP/, `${field}`);
+    assert.equal(sellerPlayWords("Kangaskhan 21/64 Jungle", "Lightly played (Excellent)"), "Lightly played (Excellent)");
+    for (const [title, field] of [["Kangaskhan 21/64 NM", "Lightly played (Excellent)"], ["Kangaskhan 21/64 NM/LP", ""], ["Kangaskhan 21/64", "Near mint or better"], ["Kangaskhan 21/64", ""]] as const)
+        assert.equal(sellerPlayWords(title, field), null, title);
 });

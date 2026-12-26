@@ -1,5 +1,5 @@
 import { type CardSearchRequest, type SearchListing, matchesRawCondition } from "../../shared/card-search.ts";
-import { sellerCeiling, sellerNamesPlay } from "../../shared/condition-wording.ts";
+import { sellerCeiling, sellerPlayWords } from "../../shared/condition-wording.ts";
 import type { ListingReview } from "../../shared/listing-review.ts";
 import { GRADE_PREMIUM } from "./grade-premium.ts";
 import { hiddenInHolder } from "./cautious-grade.ts";
@@ -48,6 +48,8 @@ export interface Prospect {
     /** Its title promises nothing, but its full check found it lightly played or better. Counting a first grade of 5 too cost
      * five cents more a search in replays, for no better best deals. */
     promising?: boolean;
+    /** Only a middling first grade says it may be clean, so a lightly played one is no miss, and is as good as it promised. */
+    hoped?: boolean;
     /** How many graded copies at least as good, for no more money, settle this one. */
     rivals: number;
 }
@@ -74,7 +76,7 @@ export function prospect(listing: Pick<SearchListing, "title" | "condition" | "i
     const first = assessment && criteria.set && blamesReaderLogo(assessment, criteria.set) ? undefined
         // A copy whose holder hides its wear, or with major wear and no grade, counts as played at best, like a low grade.
         : assessment?.grade ?? (review && (hiddenInHolder(review) || review.gradeOpen && assessment?.findings.some(item => item.severity === "major")) ? PLAYED_GRADE : undefined);
-    const looksClean = (first ?? 0) >= HOPEFUL_GRADE && !sellerNamesPlay(title, condition);
+    const looksClean = (first ?? 0) >= HOPEFUL_GRADE && !sellerPlayWords(title, condition);
     if (onlyOneCondition(criteria)) {
         // Every copy that fits a search for one condition is as good as the next. The others may still fit, whatever their titles say.
         const claimed = sellerSaysWithin(title, condition, criteria), clean = CLEAN_ONLY.includes(criteria.condition!);
@@ -88,21 +90,26 @@ export function prospect(listing: Pick<SearchListing, "title" | "condition" | "i
         const worn = first <= WORN_GRADE;
         return { cents, best: worn ? 0 : 1, claimed, lastResort: lastResort || worn, longShot: false, rivals: 1 };
     }
-    return { cents, best: claimed || looksClean || (first ?? 0) >= 7 ? 3 : 2, claimed, lastResort, longShot: false, promising: !claimed && gradeLevel(first ?? 0) >= 2, rivals: 1 };
+    return { cents, best: claimed || looksClean || (first ?? 0) >= 7 ? 3 : 2, claimed, lastResort, longShot: false,
+        promising: !claimed && gradeLevel(first ?? 0) >= 2, hoped: !claimed && looksClean && first! < 7, rivals: 1 };
 }
+
+/** The best it can be said to promise. */
+const promise = (copy: Prospect) => copy.hoped ? 2 : copy.best;
 
 /** The seller's words or the first grade say this copy could be near mint. */
 export const mayBeClean = (copy: Prospect) => copy.best === 3 && !copy.longShot && !copy.lastResort;
 
 /** Whether a graded copy counts toward the dry streak: true for a miss, false for a find, null when its title already said what to expect. */
 export function missed(copy: Prospect, graded: Rival): boolean | null {
-    return copy.claimed || copy.lastResort || copy.best < 2 ? null : (graded.level ?? -1) < copy.best;
+    return copy.claimed || copy.lastResort || copy.best < 2 ? null : (graded.level ?? -1) < promise(copy);
 }
 
 /** The best condition the seller's words allow: 3 when they say near mint or nothing. */
 function levelSaid(title: string, condition?: string | null): Level {
-    if (!sellerNamesPlay(title, condition)) return 3;
-    return sellerCeiling(title, condition) ? 0 : /\b(?:lightly[ -]played|lp|excellent)\b/i.test(`${title} | ${condition ?? ""}`) ? 2 : 1;
+    const words = sellerPlayWords(title, condition);
+    if (!words) return 3;
+    return sellerCeiling(title, condition) ? 0 : /\b(?:lightly[ -]played|lp|excellent)\b/i.test(words) ? 2 : 1;
 }
 
 /** A strongly graded copy as the others have to beat it. It can be picked at its grade, but one whose own seller calls it worse
@@ -128,7 +135,7 @@ export function settled(copy: Prospect, graded: Iterable<Rival>, dry = 0, fill =
     const rivals = [...graded];
     // A $232 played Lugia settled a promising one at $390, and the best deal became a $487 copy no better than that one might be.
     if (copy.promising && !copy.lastResort) {
-        const asGood = rivals.filter(other => other.level !== null && other.level >= copy.best);
+        const asGood = rivals.filter(other => other.level !== null && other.level >= promise(copy));
         if (asGood.length && asGood.every(other => other.cents > copy.cents)) return false;
     }
     const hopeful = mayBeClean(copy);

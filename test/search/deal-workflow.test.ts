@@ -1649,6 +1649,7 @@ test("delivery lookups stop once the copies already looked up settle the rest", 
 
 test("a copy dropped at the final check no longer settles the dearer ones left alone because of it", async () => {
     // Dark Dragonite 5/82, December 24: a non-holo 22/82 read as the holo got a 7 at $84.13, so the $105 copies were never looked up. Then it was dropped.
+    // The dearer ones cost under 1.6 times the played copies: past that, a copy nobody opened stays settled by them, with or without a delivery cost.
     for (const fails of [false, true]) {
         const f = harness(Array.from({ length: 12 }, () => card())), criteria = exact(card());
         f.rows.forEach((row, i) => { row.price = row.total = i < 8 ? 60 + i : 85 + i; });

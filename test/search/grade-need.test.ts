@@ -121,6 +121,7 @@ test("a copy whose own seller calls it played doesn't end the look at better one
     const sold = (title: string, criteria: Parameters<typeof rival>[2] = any) => rival(review, 310, criteria, { title: `Kangaskhan 21/64 Jungle ${title}`, condition: "" });
     assert.equal(sold("MP").level, 1);
     assert.equal(sold("LP").level, 2);
+    assert.equal(rival(review, 310, any, { title: "Kangaskhan 21/64 Jungle MP", condition: "Near mint or better" }).level, 1, "whatever eBay's condition field says");
     assert.equal(sold("Heavily Played").level, 0);
     assert.deepEqual([sold(""), sold("NM"), sold("NM/LP")].map(copy => copy.level), [3, 3, 3], "saying nothing counts against no copy");
     assert.equal(sold("MP", nearMint).level, null, "in a search for clean copies it fills no place either");
@@ -135,4 +136,16 @@ test("a cheaper clean copy settles a dearer one only when no higher grade could 
     assert.equal(settled(maybe(1300), clean(7), 0, false), false, "a 9 is worth two steps more than a 7");
     assert.equal(settled(maybe(1330), clean(7), 0, false), true);
     assert.equal(settled(maybe(1010), clean(9), 0, false), true);
+});
+
+test("a copy that may be clean and comes out lightly played is no miss, and settles nothing dearer", () => {
+    const seen = (grade: number, cents: number, criteria: Parameters<typeof prospect>[2] = any) =>
+        prospect({ title: "Pichu 12/111 Neo Genesis", condition: "" }, cents, criteria, { conditionAssessment: { grade } } as Parameters<typeof prospect>[3]);
+    assert.deepEqual([5, 6].map(grade => missed(seen(grade, 1500), graded(1500, 2))), [false, false]);
+    assert.deepEqual([5, 6].map(grade => missed(seen(grade, 1500), graded(1500, 1))), [true, true]);
+    assert.equal(missed(seen(7, 1500), graded(1500, 2)), true, "a first grade of 7 promised more");
+    assert.equal(missed(seen(6, 1500, nearMint), { ...graded(1500, 2), level: null }), true, "nor does it fit a search for clean copies");
+    // Five lightly played copies at $120 and a played one at $35: a $100 copy first graded 6 is still the cheapest of its kind.
+    const known = [...Array.from({ length: 5 }, () => graded(120, 2)), graded(35, 1)];
+    assert.equal(settled(seen(6, 10000), known), false);
 });

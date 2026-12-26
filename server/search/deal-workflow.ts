@@ -23,16 +23,17 @@ export function prioritizeRawListings(rows: SearchListing[], criteria: CardSearc
     // still reach the floor. Recheck every quote, including stale ones, in turn.
     const lower = Math.round((minimum ?? 0) * 100);
     const upper = Math.round((maximum ?? Infinity) * 100);
-    const within: SearchListing[] = [], outside: SearchListing[] = [];
+    const within: SearchListing[] = [], unknown: SearchListing[] = [], outside: SearchListing[] = [];
     for (const row of rows) {
         // Copies eBay gave no delivery cost for take their place among the others by item price: most are ordinary offers.
         // Dragonite 4/62, December 26: 110 of 235 copies with a cost were opened and 2 of 225 without, and a shopper's best buy was one of those.
         const quoted = row.total !== null && Number.isFinite(row.total), cents = Math.round((quoted ? row.total! : row.price ?? 0) * 100);
-        ((!quoted || cents >= lower) && cents <= upper ? within : outside).push(row);
+        // A search for one exact price starts with the copies known to cost that.
+        ((!quoted || cents >= lower) && cents <= upper ? !quoted && lower === upper ? unknown : within : outside).push(row);
     }
-    const early = within.filter(row => namesEarlyPrint(row, criteria)).sort(byLowestCost);
+    const early = [...within, ...unknown].filter(row => namesEarlyPrint(row, criteria)).sort(byLowestCost);
     const first = new Set([...early.filter(row => numberInTitle(row.title).length), ...early]);
-    return [...first, ...[within, outside].flatMap(group => orderByPrinting(group.filter(row => !first.has(row)), criteria))];
+    return [...first, ...[within, unknown, outside].flatMap(group => orderByPrinting(group.filter(row => !first.has(row)), criteria))];
 }
 
 const namesCard = (row: SearchListing, criteria: CardSearchRequest) => row.title.toLowerCase().includes(criteria.name.trim().toLowerCase());
