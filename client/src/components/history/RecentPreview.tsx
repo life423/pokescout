@@ -10,7 +10,7 @@ const COUNT = 3;
 /** The newest few, with a card looked up the same way twice shown once. */
 export function latest(entries: HistoryEntry[]): HistoryEntry[] {
     const seen = new Map<string, HistoryEntry>();
-    for (const entry of entries) { const key = JSON.stringify([entry.kind, entry.name, entry.detail]); if (!seen.has(key)) seen.set(key, entry); }
+    for (const entry of entries) { const key = JSON.stringify([entry.kind, entry.name, entry.detail, entry.same ?? entry.limits]); if (!seen.has(key)) seen.set(key, entry); }
     return [...seen.values()].slice(0, COUNT);
 }
 

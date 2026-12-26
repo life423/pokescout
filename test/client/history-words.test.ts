@@ -24,6 +24,8 @@ test("a row leads with what came back, and says so when nothing did", () => {
     assert.deepEqual(row({ kind: "flip", flips: 0, bestProfitCents: null }), { figure: "0 flips", note: "", line: "Nothing met your goals" });
     assert.deepEqual(row({ kind: "flip", flips: 2, bestProfitCents: 8_229 }, "151"), { figure: "+$82.29", note: "best flip", line: "151 · 2 flips found" });
     assert.equal(row({ kind: "auctions", auctions: 1, windowHours: 1 }).figure, "1 auction");
+    // One saved without its time window still has a row.
+    assert.equal(row({ kind: "auctions", auctions: 1 } as never).note, "");
 });
 
 const line = (over: Partial<HistoryEntry>, hoursOld: number): HistoryEntry => ({ id: "f", kind: "find", at: new Date(Date.now() - hoursOld * 3_600_000).toISOString(), name: "Charizard", detail: "Base Set · 4/102", imageUrl: null, result: { kind: "find", bestCents: 68_900, copies: 5 }, ...over });

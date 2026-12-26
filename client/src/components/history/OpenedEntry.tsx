@@ -31,7 +31,7 @@ export function OpenedEntry({ entry, focus, actions, away, onLeft }: { entry: Hi
     return <article className={styles.panel} aria-labelledby="history-entry">
         <header className={styles.head}>
             <EntryPhoto entry={entry} className={styles.photo} />
-            <div>{!card && <KindTag kind={entry.kind} long />}<h3 id="history-entry" ref={heading} tabIndex={-1}>{entry.name}</h3>{detail && <p>{detail}</p>}</div>
+            <div>{!card && <KindTag kind={entry.kind} long />}<h3 id="history-entry" ref={heading} tabIndex={-1}>{entry.name}</h3>{detail && <p>{detail}</p>}{!card && entry.limits && <p>{entry.limits}</p>}</div>
         </header>
         {card ? <CardLine entry={entry} actions={actions} onLeft={onLeft} /> : <Alone entry={entry} actions={actions} />}
         <PutAwayButtons item={entry} away={away} className={styles.put} />
@@ -61,13 +61,15 @@ function Facts({ items }: { items: [label: string, value: string | null | undefi
     // The first is what the search or grade came to; it stands out unless it came to nothing.
     return known.length ? <dl className={styles.facts}>{known.map(([label, value], index) => <div key={label} data-main={index === 0 && known[0] === items[0] || undefined}><dt>{label}</dt><dd>{value}</dd></div>)}</dl> : null;
 }
+/** For one saved without its window. */
+const AUCTION_HOURS = 10;
 const EXPIRED = "eBay listings are only shown for 6 hours, so this is the summary.";
 
 function Search({ entry, search, expired, actions }: { entry: HistoryEntry; search: PastSearch; expired: boolean; actions: HistoryActions }) {
     switch (search.kind) {
         case "auctions": return <>
-            <Checked at={entry.at} action="Search again" onAction={() => actions.find({ criteria: search.criteria, auctionHours: search.windowHours })}>Bids change by the minute, so the auctions aren't kept.</Checked>
-            <Facts items={[["Auctions found", String(search.auctions)], ["Ending within", count(search.windowHours, "hour")]]} />
+            <Checked at={entry.at} action="Search again" onAction={() => actions.find({ criteria: search.criteria, auctionHours: search.windowHours ?? AUCTION_HOURS })}>Bids change by the minute, so the auctions aren't kept.</Checked>
+            <Facts items={[["Auctions found", String(search.auctions)], ["Ending within", search.windowHours ? count(search.windowHours, "hour") : null]]} />
         </>;
         case "unfinished": return <Checked at={entry.at} verb="Tried" action={search.refused ? "Change the words" : "Try again"} onAction={() => actions.find({ criteria: search.criteria, ...(search.refused && { hold: true }) })}>{search.reason}</Checked>;
         case "flip": return <Flip entry={entry} search={search} expired={expired} actions={actions} />;
