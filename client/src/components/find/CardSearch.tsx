@@ -916,7 +916,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
                 {gate?.hint && <span className={styles.balanceHint}>{gate.hint}</span>}
                 <span className={styles.termsEnd}>
                     {(form.name || result || plan) && <button type="button" className={styles.quietButton} onClick={newSearch}>New search</button>}
-                    <button type="button" className={styles.quietButton} onClick={() => setEveryPrompt(!everyPrompt)}>{everyPrompt ? "Hide details" : "Add a detail"}</button>
+                    <button type="button" className={styles.quietButton} onClick={() => { finish.stop(); setEveryPrompt(!everyPrompt); }}>{everyPrompt ? "Hide details" : "Add a detail"}</button>
                 </span>
             </div>
             {zipIsDefault && !gate?.signedOut && <p className={styles.zipNudge}>Shipping to {DEFAULT_SHIPPING_PLACE}. <button type="button" className={styles.quietButton} onClick={() => setZipPrompt(true)}>Use your ZIP</button></p>}
