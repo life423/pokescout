@@ -6,7 +6,7 @@ import { fixtureServer } from "./fixture-server.mjs";
 const TITLES = { Find: "Find a card", Value: "Check value", Flip: "Flip a card", Movers: "Movers", Grade: "Grade a card" };
 
 test("every page names itself in the browser tab, and a phone's tabs never cover the end of it", async t => {
-    const server = await fixtureServer(t);
+    const server = await fixtureServer(t, { flip: true });
     const browser = await chromium.launch({ channel: "chrome" });
     t.after(() => browser.close());
     const origin = server.resolvedUrls.local[0];

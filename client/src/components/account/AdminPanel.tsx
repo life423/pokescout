@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { request } from "../../api";
+import { FLIP_SHOWN } from "../flips/shown.ts";
 import styles from "./AdminPanel.module.css";
 
 interface Member {
@@ -112,7 +113,7 @@ export function AdminPanel({ onChange }: { onChange: () => void }) {
                     "Paid searches": summary.paidSearches, "Unlimited searches": summary.unlimitedSearches,
                     "AI cost of these searches": money(Object.values(summary.settledUsd).reduce((a, b) => a + b, 0))
                 }).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
-                <p><small>The daily budget is shared with grades, flips and test runs on your computer, and includes money set aside but never spent. So it runs higher than the cost of the searches here.</small></p>
+                <p><small>The daily budget is shared with grades{FLIP_SHOWN && ", flips"} and test runs on your computer, and includes money set aside but never spent. So it runs higher than the cost of the searches here.</small></p>
                 <small>AI cost by search type · {Object.entries(summary.settledUsd).map(([kind, value]) => kind + " " + money(value)).join(" · ")}</small>
             </section>
             <section><h3>Accounts</h3><label className={styles.filter}>Filter by email<input type="search" value={query} onChange={e => setQuery(e.target.value)} /></label>
