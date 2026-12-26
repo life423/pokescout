@@ -45,7 +45,8 @@ test("the page says what the photos show, and leaves out what our check couldn't
     // Koga's Beedrill 9/132, December 26: the best pick's notes ended with a line that "is not confirmed as damage".
     for (const [said, shown] of [
         ["Sharp corners and a clean-looking holo, with light whitening along the back right edge. The fine line on the front bottom border is clear in only one view and is not confirmed as damage.", "Sharp corners and a clean-looking holo, with light whitening along the back right edge."],
-        ["No holo scratches are confirmed; a fine curved line on the lower yellow border is clear only in photo 4.", "A fine curved line on the lower yellow border is clear only in photo 4."],
+        ["No holo scratches are confirmed; a fine curved line on the lower yellow border is clear only in photo 4.", "A fine curved line on the lower yellow border is visible in photo 4."],
+        ["Fine lines on the holo are visible from only one angle.", "Fine lines on the holo are visible from one angle."],
         ["Corners look sharp overall, though fine wear is difficult to rule out; the front appears slightly off-center.", "Corners look sharp overall; the front appears slightly off-center."],
         ["No crease is visible; the holder limits fine inspection. Front centering appears slightly uneven.", "No crease is visible. Front centering appears slightly uneven."],
         // What a buyer needs to know stays: found wear, a possible crease, and several copies for sale.

@@ -28,7 +28,7 @@ export function settledText(text: string): string {
         const said = clear.join(", ");
         return [(clear[0] === parts[0] ? said : said.replace(/^(?:and|but|though|although|while)\s+/, "")) + end];
     }).join(" ").replace(/;$/, ".").replace(/;(\s+[A-Z])/g, ".$1");
-    return kept.replace(/(^|[.!?]\s+)([a-z])/g, (_, before: string, letter: string) => before + letter.toUpperCase());
+    return kept.replace(/\b(?:visible|clear) (?:only (in|from)|(in|from) only) /g, (_, only?: string, first?: string) => `visible ${only ?? first} `).replace(/(^|[.!?]\s+)([a-z])/g, (_, before: string, letter: string) => before + letter.toUpperCase());
 }
 
 /** What a finding comes to when its own words only say what was hard to see. */
