@@ -25,6 +25,16 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
         return { page, chart, reading: () => chart.getAttribute("aria-valuetext"), tip: page.locator("figure [data-side]") };
     };
 
+    // All, Buy It Now or Auction at the chart; the eBay list has the same choice.
+    const onChart = (page, name) => page.getByRole("group", { name: "Sales on the chart" }).getByRole("button", { name, exact: true });
+    // On a phone the condition is a lit word of the sentence, which opens the search box's choices.
+    const pickCondition = async (page, name) => {
+        const word = page.locator("[data-now] [data-kind=condition]");
+        if (!await word.count()) return page.getByRole("group", { name: "Condition" }).getByRole("button", { name, exact: true }).click();
+        await word.click();
+        await page.locator("#search-option-panel").getByRole("button", { name: new RegExp(`^${name}$`, "i") }).click();
+    };
+
     await t.test("all three lines are solid and unbroken", async () => {
         const { page, chart } = await open("full");
         const days = Number(await chart.getAttribute("aria-valuemax")) + 1;
@@ -32,7 +42,9 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
             const drawn = page.locator(`polyline[class*="${line}"]`);
             assert.equal(await drawn.count(), 1, line);
             assert.equal(await drawn.evaluate(element => getComputedStyle(element).strokeDasharray), "none");
-            assert.equal(await drawn.evaluate(element => element.points.numberOfItems), days, line);
+            // The eBay line waits for its tenth sale; ours covers the whole chart.
+            const points = await drawn.evaluate(element => element.points.numberOfItems);
+            if (line === "ebayLine") assert.ok(points > days * .9, line); else assert.equal(points, days, line);
         }
         assert.equal(await page.locator("polyline").count(), 3);
         // Each line is named once, at its end, with its latest price. Nothing else needs a key.
@@ -47,14 +59,16 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
             const { page, chart, reading } = await open("types", { viewport: { width, height: 900 } });
             const place = () => page.locator("figure").evaluate(element => { const box = element.getBoundingClientRect(); return [Math.round(box.top + scrollY), Math.round(box.height)]; });
             const before = await place();
-            await page.getByRole("button", { name: "Auction vs Buy It Now" }).click();
+            await onChart(page, "Auction").click();
             assert.equal(await page.locator("polyline").count(), 2);
-            for (const [name, id] of [["Buy It Now", "ebay"], ["Auction", "auction"]]) assert.match(await page.locator(`svg text[data-line="${id}"]`).textContent(), new RegExp("^" + name + "\\$\\d+$"));
-            assert.match(await page.locator("figure > p").first().innerText(), /^Auctions sell for about \$\d+ less than Buy It Now\.$/);
+            for (const [name, id] of [["Buy It Now", "ebay"], ["Auction", "auction"]]) assert.match(await page.locator(`figure [data-line="${id}"]`).textContent(), new RegExp("^" + name + " ?\\$\\d+$"));
+            assert.match(await page.locator("figure > [class*=sentence]").innerText(), /^Auctions sell for about \$\d+ less than Buy It Now\.$/);
             await chart.press("End");
             assert.match(await reading(), /^Dec 20, Lightly Played\. Buy It Now \$[\d.]+, 27 sales so far\. Auction \$[\d.]+, 9 sales so far$/);
             assert.deepEqual(await place(), before, "nothing below the chart moves");
-            await page.getByRole("button", { name: "Market price" }).click();
+            await onChart(page, "Buy It Now").click();
+            assert.deepEqual(await place(), before, "nothing below the chart moves");
+            await onChart(page, "All").click();
             assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "width " + width);
             // An accepted offer says Buy It Now; a sale of unknown kind says nothing.
             await page.getByRole("button", { name: /^Show \d+ more$/ }).click();
@@ -79,16 +93,20 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
             await list.getByText(/^9 auction sales of this card · back to /).waitFor();
             assert.equal(await rows.count(), 9);
             assert.equal(await list.getByText("Auction", { exact: true }).count(), 9);
-            await button(/^Buy It Now/).click();
+            assert.equal(await onChart(page, "Auction").getAttribute("aria-pressed"), "true", "the chart follows the list");
+            // The chosen kind stands out and the other stays to compare with.
+            assert.equal(await page.locator("polyline[data-quiet][class*=ebayLine]").count(), 1);
+            assert.equal(await page.locator("polyline[data-quiet][class*=auctionLine]").count(), 0);
+            await onChart(page, "Buy It Now").click();
             await list.getByText(/^27 Buy It Now sales of this card · back to /).waitFor();
             assert.equal(await list.getByText("Buy It Now", { exact: true }).count(), await rows.count());
             // The choice stays through a change of condition.
-            await page.getByRole("button", { name: "NM", exact: true }).or(page.getByRole("button", { name: "Near Mint", exact: true })).first().click();
+            await pickCondition(page, "Near Mint");
             await list.getByText(/^27 Buy It Now sales of this card · back to /).waitFor();
             await button(/^All/).click();
             await list.getByText(/^45 sales of this card · back to /).waitFor();
-            await list.getByRole("button", { name: "Compare on the chart" }).click();
-            const view = page.getByRole("button", { name: "Auction vs Buy It Now" });
+            await list.getByRole("button", { name: "See on the chart" }).click();
+            const view = onChart(page, "All");
             assert.equal(await view.getAttribute("aria-pressed"), "true");
             assert.ok(await view.evaluate(element => { const box = element.getBoundingClientRect(); return element === document.activeElement && box.top >= 0 && box.bottom <= innerHeight; }), "the chart is in view at " + width);
             assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "width " + width);
@@ -97,7 +115,7 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
         // A kind with no sales can't be chosen, and there is nothing to compare.
         const { page } = await open("full");
         assert.ok(await page.getByRole("button", { name: "Auction 0", exact: true }).isDisabled());
-        assert.equal(await page.getByRole("button", { name: "Compare on the chart" }).count(), 0);
+        assert.equal(await page.getByRole("button", { name: "See on the chart" }).count(), 0);
         await page.close();
     });
 
@@ -129,25 +147,24 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
         const { page } = await open("types", { viewport: { width: 390, height: 560 } });
         // What MainActivity.java asks on the phone's Back button.
         const back = () => page.evaluate(() => window.__pokescoutBack());
-        const compare = page.getByRole("button", { name: "Compare on the chart" }), view = name => page.getByRole("button", { name, exact: true });
+        const compare = page.getByRole("button", { name: "See on the chart" }), view = name => onChart(page, name);
         const inView = locator => locator.evaluate(element => { const box = element.getBoundingClientRect(); return box.top >= 0 && box.bottom <= innerHeight; });
         assert.equal(await back(), false);
         await compare.click();
         assert.equal(await inView(compare), false);
         assert.equal(await back(), true);
-        await page.waitForFunction(() => document.activeElement?.hasAttribute("data-compare"));
+        await page.waitForFunction(() => document.activeElement?.hasAttribute("data-to-chart"));
         assert.ok(await inView(compare), "the sales are in view again");
-        assert.equal(await view("Market price").getAttribute("aria-pressed"), "true", "the chart is as it was");
+        assert.equal(await view("All").getAttribute("aria-pressed"), "true", "the chart is as it was");
         assert.equal(await back(), false, "one Back is enough");
         // Choosing a view or a condition, or scrolling back by hand, moves on from the comparison.
-        await compare.click(); await view("Market price").click();
+        await compare.click(); await view("All").click();
         assert.equal(await back(), false);
-        await compare.click(); await page.getByRole("button", { name: "NM", exact: true }).or(page.getByRole("button", { name: "Near Mint", exact: true })).first().click();
+        await compare.click(); await pickCondition(page, "Near Mint");
         assert.equal(await back(), false);
         await compare.click(); await page.waitForTimeout(100);
         await compare.scrollIntoViewIfNeeded(); await page.waitForTimeout(100);
         assert.equal(await back(), false);
-        assert.equal(await view("Auction vs Buy It Now").getAttribute("aria-pressed"), "true");
         await page.close();
     });
 
@@ -167,7 +184,7 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
 
     await t.test("too few auctions for a line are labeled dots, and mixed conditions ask for one", async () => {
         const { page } = await open("few-auctions");
-        await page.getByRole("button", { name: "Auction vs Buy It Now" }).click();
+        await onChart(page, "Auction").click();
         await page.getByText("Each dot is one auction sale.").waitFor();
         assert.equal(await page.locator("polyline").count(), 1);
         assert.equal(await page.locator("svg circle[data-kind=auction]").count(), 3);
@@ -177,8 +194,8 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
         await page.mouse.move(dot.x - 3, dot.y + 40);
         assert.match(await page.locator("[class*=tip]").first().innerText(), /Auction \$[\d.]+\s+one sale/);
         await page.mouse.move(0, 0);
-        await page.getByRole("button", { name: "Any condition", exact: true }).click();
-        await page.getByText(/^Choose a condition or grade above to compare/).waitFor();
+        await pickCondition(page, "Any condition");
+        await page.getByText(/^Choose a condition or grade above to see auction prices/).waitFor();
         assert.equal(await page.locator("polyline").count(), 0);
         await page.close();
     });
@@ -200,7 +217,7 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
     });
 
     await t.test("a tap reads a day, stays after the finger lifts and moves nothing", async () => {
-        const { page, chart, reading, tip } = await open("full", { hasTouch: true, viewport: { width: 390, height: 844 } });
+        const { page, chart, reading, tip } = await open("full", { hasTouch: true, viewport: { width: 820, height: 1100 } });
         await chart.scrollIntoViewIfNeeded();
         const figure = page.locator("figure"), height = (await figure.boundingBox()).height;
         const hint = page.getByText("Touch the chart to read a day."), hintBox = await hint.boundingBox();
@@ -214,9 +231,9 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
         assert.equal((await figure.boundingBox()).height, height);
         const [box, tipBox] = [await chart.boundingBox(), await tip.boundingBox()];
         assert.ok(tipBox.y >= box.y + box.height, "the tooltip sits below the chart, clear of the finger");
-        assert.ok(tipBox.x >= 0 && tipBox.x + tipBox.width <= 390, "the tooltip stays on the screen");
+        assert.ok(tipBox.x >= 0 && tipBox.x + tipBox.width <= 820, "the tooltip stays on the screen");
         assert.equal(await place(), before, "a reading moves nothing below the chart");
-        // The reading lies over what is below the chart on a phone, so scrolling on puts it away.
+        // The reading lies over what is below the chart, so scrolling on puts it away.
         await tip.waitFor();
         await page.evaluate(() => window.scrollBy(0, 60));
         await tip.waitFor({ state: "detached" });
@@ -320,7 +337,8 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
         await Promise.all([390, 1440].map(async width => {
             const { page } = await open("slow", { viewport: { width, height: 844 } });
             await page.locator("polyline").first().waitFor();
-            const chip = page.getByRole("button", { name: "Near Mint", exact: true });
+            if (width === 390) await page.locator("[data-now] [data-kind=condition]").click();
+            const chip = page.getByRole("button", { name: width === 390 ? "Near mint" : "Near Mint", exact: true });
             await chip.evaluate(element => element.scrollIntoView({ block: "center" }));
             const place = () => page.evaluate(() => ({ height: document.documentElement.scrollHeight, scroll: Math.round(scrollY) }));
             const before = await place();
@@ -332,7 +350,8 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
             await chip.click();
             await page.getByText("Loading the price history…").waitFor();
             await page.locator('polyline[class*="pokescoutLine"]').waitFor();
-            for (const now of [...await page.evaluate(() => window.seen), await place()]) assert.deepEqual(now, before, "width " + width);
+            const seen = await page.evaluate(() => window.seen), after = await place();
+            for (const now of [...seen, after]) assert.deepEqual(now, before, "width " + width);
             await page.close();
         }));
     });
@@ -373,13 +392,40 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
 
     await t.test("a short sample's pace is counted over the days it reaches back, not the whole price window", async () => {
         const { page } = await open("short-sample");
-        assert.equal(await page.locator("figure > p").first().innerText(), "Sells about 4 times a week. Last sold yesterday.");
+        assert.equal(await page.locator("figure > p").first().innerText(), "Sells about 4 times a week. Last sold yesterday. The eBay line starts Dec 10.");
         await page.close();
+    });
+
+    await t.test("a card whose saved sales go back only weeks still shows months of TCGplayer prices, and says where the sales start", async () => {
+        const { page, chart, reading } = await open("busy-recent"), days = () => chart.getAttribute("aria-valuemax").then(Number);
+        const points = name => page.locator(`polyline[class*="${name}"]`).evaluate(line => line.points.numberOfItems);
+        assert.equal(await days(), 90);
+        assert.equal(await points("line"), 91);
+        assert.ok(await points("ebayLine") < 25);
+        assert.equal(await points("pokescoutLine"), 91, "ours covers the whole chart");
+        assert.match(await page.locator("figure > p").first().innerText(), /Last sold today\. The eBay line starts (?:Nov|Dec) \d+\.$/);
+        await chart.press("Home");
+        assert.match(await reading(), /^Sep 21, Lightly Played\. Pokescout \$[\d.]+, from TCGplayer's price, before our eBay sales start\. TCGplayer Lightly Played \$[\d.]+\. The eBay line starts /);
+        // Every range draws a longer chart than the one before.
+        for (const [name, length] of [["30D", 30], ["180D", 180], ["1Y", 365]]) {
+            await page.getByRole("button", { name, exact: true }).click();
+            await page.waitForFunction(length => document.querySelector('[role="slider"]')?.getAttribute("aria-valuemax") === String(length), length);
+        }
+        // Before a slab's first sales, its line follows the Near Mint card's price, which isn't drawn as the slab's own.
+        await page.getByRole("button", { name: "PSA", exact: true }).click();
+        await page.locator("figcaption").getByText("PSA 9").waitFor();
+        await page.getByRole("button", { name: "1Y", exact: true }).click();
+        await page.waitForFunction(() => document.querySelector('[role="slider"]')?.getAttribute("aria-valuemax") === "365");
+        assert.equal(await points("pokescoutLine"), 366);
+        assert.equal(await page.locator("figure svg").getByText("TCGplayer").count(), 0);
+        const slab = page.locator("figure").getByRole("slider");
+        await slab.press("Home");
+        assert.match(await slab.getAttribute("aria-valuetext"), /PSA 9\. Pokescout \$[\d.,]+, from the ungraded card's price, before our eBay sales start\. The eBay line starts /);
     });
 
     await t.test("an unavailable volume feed cannot turn Any into zero sales", async () => {
         const { page } = await open("no-volume");
-        await page.getByRole("button", { name: "Any condition", exact: true }).click();
+        await pickCondition(page, "Any condition");
         const figure = page.locator("figure");
         await figure.getByText("Sales volume unavailable", { exact: true }).waitFor();
         await figure.locator("svg").press("End");

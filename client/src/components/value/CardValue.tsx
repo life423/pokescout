@@ -15,6 +15,12 @@ import { StockPhoto } from "../common/StockPhoto.tsx";
 import { StoreOffer } from "../shop/StoreOffer.tsx";
 import { useBack } from "../../back.ts";
 import { usePhone } from "../../phone.ts";
+import { SmartSentence, SmartWord } from "../common/SmartSentence.tsx";
+import { SearchChoices } from "../find/SearchChoices.tsx";
+import { useCardPeek } from "../find/card-peek.ts";
+import { editionLabels, initialSearch, type SearchInput } from "../find/search-fields.ts";
+import type { PhotoEdition } from "../../../../shared/catalog-photo.ts";
+import type { RawConditionFilter } from "../../../../shared/card-search.ts";
 
 // One card's value, laid out by Andrew's rules for this page:
 // - Pokescout's own price leads, in violet: what a copy sells for with Buy It Now, and what it goes for at auction beside it
@@ -28,14 +34,17 @@ import { usePhone } from "../../phone.ts";
 //   when a card's history starts later than the range, the chart starts there and says so.
 // - Our price is the chart's third line: one solid, unbroken violet line in a single style (Andrew, Dec 22). What backs a
 //   day is said in the tooltip only.
-// - A switch above the chart shows the market price (the default) or auctions against Buy It Now, two eBay lines (Andrew, Dec 23).
+// - One choice, All (the default), Buy It Now or Auction, sets the chart and the eBay list together (Andrew, Dec 25: "Market price"
+//   and "Auction vs Buy It Now" were confusing). Choosing a kind draws both kinds, so they can be compared (Andrew, Dec 23), its own on top.
 //   Every line is named at its right end with its latest price. How often the card sells is a sentence, not bars.
 // - Sources come in two tabs, eBay sales and TCGplayer. No lists of left-out sales, no shares, no process notes,
 //   no confidence label. The eBay list shows the sales that set the price, then every other real sale of the card (Andrew,
 //   Dec 25: a much longer list), as every sale, or Buy It Now or auctions alone, with how many each has. Counts agree everywhere; "Estimated" shows when few sales were in the chosen condition.
 // - A phone puts them in the order people ask (Andrew, Dec 25): the right card, its price in my condition, which way the price is
-//   going, what copies sold for. So the condition comes before the price, the chart right after it, and the two source prices,
-//   already named at the ends of the chart's lines, under the chart.
+//   going, what copies sold for. So one sentence says it, "A Near Mint Unlimited copy sells for $30.84", and its lit words are
+//   the controls, as in the search box (Andrew, Dec 25). The chart comes next, then our price and the two source prices. Scrolled
+//   past, the sentence stays at the top in few words. One line above a phone's chart names its lines with their prices, today's or the touched day's, so the lines get the
+//   width their end labels take on a larger screen and no reading covers what follows. JustTCG's totals are in the TCGplayer tab.
 // - TCGplayer's prices show at once; the eBay side fills in when its sales are read.
 
 const money = (value: number) => value >= 1000 ? `$${Math.round(value).toLocaleString("en-US")}` : `$${value.toFixed(2)}`;
@@ -49,8 +58,9 @@ const dayLabel = (date: string) => new Date(`${date}T12:00:00`).toLocaleDateStri
 const monthLabel = (date: string) => new Date(`${date}T12:00:00`).toLocaleDateString("en-US", { month: "short", year: "numeric" });
 const percent = (share: number) => `${Math.round(share * 100)}%`;
 
-type ChartView = "all" | "types";
 type SaleFilter = "all" | SaleKind;
+/** The one choice of sales, offered at the chart and at the eBay list. */
+const SALE_FILTERS = [["all", "All"], ["fixed", KIND_NAMES.fixed], ["auction", KIND_NAMES.auction]] as const;
 export interface ValueSuggestion { label: string; target: ValueTarget }
 
 /** One key per selection, whatever order its fields arrive in. */
@@ -71,11 +81,12 @@ export interface ValueCard { name: string; set: string; number: string; finish: 
     /** Its picture is still on its way, or was waited for and there is none. */
     photo?: "waiting" | "none" }
 
-export function CardValuePanel({ catalogId, finish, expectedEdition, firstEdition = expectedEdition === "first-edition", initialTarget, suggestions = [], card, onChangePrinting, editionMenu, remember = false, foldSales = false }: {
+export function CardValuePanel({ catalogId, finish, expectedEdition, firstEdition = expectedEdition === "first-edition", initialTarget, suggestions = [], card, onChangePrinting, editions, onTarget, remember = false, foldSales = false }: {
     catalogId: string; finish?: string; firstEdition?: boolean; initialTarget?: ValueTarget; suggestions?: ValueSuggestion[];
     card?: ValueCard; expectedEdition?: ValueCard["edition"]; onChangePrinting?: () => void;
-    /** On a phone, the button beside the name that opens the card's editions. */
-    editionMenu?: ReactNode;
+    /** On a phone, the edition as a word of the sentence. `guessed`: a photo picked it. */
+    editions?: { value: PhotoEdition; choices: PhotoEdition[]; guessed: boolean; onPick: (edition: PhotoEdition) => void };
+    onTarget?: (target: ValueTarget) => void;
     /** The person looked this card up themselves, so it joins their history. */
     remember?: boolean;
     /** Keeps the sales behind one button, where the page goes on below. */
@@ -91,14 +102,20 @@ export function CardValuePanel({ catalogId, finish, expectedEdition, firstEditio
     // While another condition loads, both columns keep the height they had, so the page doesn't shrink and scroll itself away
     // from the buttons just used.
     const priceColumn = useRef<HTMLDivElement>(null), chartColumn = useRef<HTMLDivElement>(null);
-    const [held, setHeld] = useState({ price: 0, chart: 0 });
-    const hold = () => setHeld({ price: priceColumn.current?.offsetHeight ?? 0, chart: chartColumn.current?.offsetHeight ?? 0 });
+    const graph = useRef<HTMLDivElement>(null), frame = useRef<HTMLElement>(null);
+    const [held, setHeld] = useState({ price: 0, chart: 0, graph: 0 });
+    const hold = () => setHeld({ price: priceColumn.current?.offsetHeight ?? 0, chart: chartColumn.current?.offsetHeight ?? 0, graph: graph.current?.offsetHeight ?? 0 });
+    // The word of a phone's sentence whose choices are open.
+    const [word, setWord] = useState<"condition" | "edition" | null>(null);
+    const closeWord = useCallback(() => setWord(null), []);
     // The one condition their history keeps: the one looked up or, after a scan that names none, the first one chosen.
     // Looking at the others afterwards doesn't change what was saved.
     const kept = useRef<ValueTarget | null>(initialTarget ?? null);
-    const choose = (next: ValueTarget, asMint = false) => {
+    const choose = (next: ValueTarget, { asMint = false, more = false } = {}) => {
         hold();
-        setCompared(null);
+        if (!more) setWord(null);
+        onTarget?.(next);
+        setAtChart(false);
         if (!sameTarget(next, ANY)) kept.current ??= next;
         setMint(asMint);
         setTarget(next);
@@ -113,33 +130,30 @@ export function CardValuePanel({ catalogId, finish, expectedEdition, firstEditio
     const [error, setError] = useState<string | null>(null);
     const [attempt, setAttempt] = useState(0);
     const [prices, setPrices] = useState<CardPrices | null>(null);
-    const [view, setView] = useState<ChartView>("all");
-    // Kept through a change of condition, like the chart's view.
+    // Which sales the chart and the eBay list show. Kept through a change of condition.
     const [saleFilter, setSaleFilter] = useState<SaleFilter>("all");
-    // "Compare on the chart" leaves the sales list, so the phone's Back returns to it, with the chart as it was.
-    const [compared, setCompared] = useState<{ from: ChartView } | null>(null);
+    // "See on the chart" leaves the sales list, so the phone's Back returns to it.
+    const [atChart, setAtChart] = useState(false);
     const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
-    const compareButton = () => chartColumn.current?.querySelector<HTMLButtonElement>("[data-compare]");
-    useBack(compared !== null, () => {
-        setView(compared!.from);
-        setCompared(null);
-        const button = compareButton();
+    const chartButton = () => chartColumn.current?.querySelector<HTMLButtonElement>("[data-to-chart]");
+    useBack(atChart, () => {
+        setAtChart(false);
+        const button = chartButton();
         button?.focus({ preventScroll: true });
         button?.scrollIntoView({ block: "center", behavior: calm() });
     }, chartColumn);
     // Scrolling back to the list by hand is a return too, so Back is free to leave the page again.
     useEffect(() => {
-        const button = compared && compareButton();
+        const button = atChart && chartButton();
         if (!button) return;
         let left = false;
-        const watch = new IntersectionObserver(([entry]) => { if (!entry!.isIntersecting) left = true; else if (left) setCompared(null); });
+        const watch = new IntersectionObserver(([entry]) => { if (!entry!.isIntersecting) left = true; else if (left) setAtChart(false); });
         watch.observe(button);
         return () => watch.disconnect();
-    }, [compared]);
-    const compare = () => {
-        setCompared({ from: view });
-        setView("types");
-        const button = chartColumn.current?.querySelector<HTMLButtonElement>('[data-view="types"]');
+    }, [atChart]);
+    const showChart = () => {
+        setAtChart(true);
+        const button = chartColumn.current?.querySelector<HTMLButtonElement>('[data-view][aria-pressed="true"]');
         button?.focus({ preventScroll: true });
         button?.closest("figure")?.scrollIntoView({ block: "start", behavior: calm() });
     };
@@ -218,7 +232,7 @@ export function CardValuePanel({ catalogId, finish, expectedEdition, firstEditio
         <span className={styles.fieldLabel}>From your scan</span>
         {suggestions.map(item => <button key={item.label} type="button" className={styles.chip} aria-pressed={!mint && sameTarget(item.target, target)} onClick={() => pick(item.target)}>{item.label}</button>)}
     </div>;
-    const choices = <Choices phone={phone} target={target} mint={mint} onPick={pick} onMint={() => choose(NEAR_MINT, true)} />;
+    const choices = <Choices target={target} mint={mint} onPick={pick} onMint={() => choose(NEAR_MINT, { asMint: true })} />;
     const activity = !mint && current?.sold && <div className={styles.marketActivity} aria-live="polite">
         <strong>JustTCG</strong>
         {quotePending ? <span>Loading sales…</span>
@@ -226,7 +240,17 @@ export function CardValuePanel({ catalogId, finish, expectedEdition, firstEditio
                 {[`${window.days} days`, salesCount(window), averageText(window)].filter(Boolean).join(" · ")}
             </span>) : <span>Sales unavailable for this selection</span>}
     </div>;
-    return <section className={styles.frame} aria-label="Card value" aria-busy={loading}><div className={styles.panel} data-folds={foldSales || undefined}>
+    const sentence = phone && identity && <ValueSentence card={{ name: identity.name, set: set ?? "", number: identity.number }} target={target} mint={mint} editions={editions} open={word} onOpen={setWord} onClose={closeWord}
+        price={error ? "" : !current || quotePending ? null : mint || !current.pokescout ? "" : money(current.pokescout.price)} sticks={!foldSales}
+        onPick={(next, more) => choose(next, { more })} onMint={() => choose(NEAR_MINT, { asMint: true })} onUp={() => frame.current?.scrollIntoView({ block: "start", behavior: calm() })} />;
+    const price = <div ref={priceColumn} className={styles.block} aria-live="polite" style={{ minHeight: !mint && (loading || quotePending) && held.price || undefined }}>
+        <OurPrice phone={phone} edition={edition} target={target} mint={mint} current={current} settling={quotePending} error={error} onRetry={() => setAttempt(n => n + 1)} onPick={pick}
+            inStore={inStore} onInStore={() => setInStore(open => !open)} />
+        {inStore && !mint && <StoreOffer target={target} pokescout={current ? current.pokescout ?? null : undefined} settling={quotePending} onPick={pick} onClose={closeStore} />}
+        {estimatesLead && estimates}
+    </div>;
+    return <section ref={frame} className={styles.frame} aria-label="Card value" aria-busy={loading}>
+    <div className={styles.panel} data-folds={foldSales || undefined}>
         <div className={styles.side}>
             {identity && <div className={styles.identity}>
                 {identity.photo === "waiting" ? <EmptyPhoto className={styles.art} waiting /> : <StockPhoto where="check-value" printing={{ catalogId, name: identity.name, set: identity.set, number: identity.number || null,
@@ -235,35 +259,30 @@ export function CardValuePanel({ catalogId, finish, expectedEdition, firstEditio
                     fallback={identity.photo === "none" ? <EmptyPhoto className={styles.art}>No picture yet</EmptyPhoto> : null} />}
                 <div className={styles.named}>
                     <h3>{identity.name}</h3>
-                    <p>{[set, !editionMenu && edition, identity.number, FINISH_NAMES[identity.finish]].filter(Boolean).join(" · ")}</p>
+                    <p>{[set, !editions && edition, identity.number, FINISH_NAMES[identity.finish]].filter(Boolean).join(" · ")}</p>
                     {onChangePrinting && <button type="button" className={styles.change} onClick={onChangePrinting}>Change printing</button>}
                 </div>
-                {editionMenu}
             </div>}
-            {phone && <>{choices}{fromScan}</>}
-            <div ref={priceColumn} className={styles.block} aria-live="polite" style={{ minHeight: !mint && (loading || quotePending) && held.price || undefined }}>
-                <OurPrice phone={phone} edition={edition} target={target} mint={mint} current={current} settling={quotePending} error={error} onRetry={() => setAttempt(n => n + 1)} onPick={pick}
-                    inStore={inStore} onInStore={() => setInStore(open => !open)} />
-                {inStore && !mint && <StoreOffer target={target} pokescout={current ? current.pokescout ?? null : undefined} settling={quotePending} onPick={pick} onClose={closeStore} />}
-                {estimatesLead && estimates}
-            </div>
+            {phone && <>{sentence}{editions?.guessed && <p className={styles.basis}>Edition picked from your photo. Tap it to change it.</p>}{fromScan}</>}
+            {!phone && price}
             {!phone && <>{fromScan}{choices}{activity}</>}
         </div>
         <div ref={chartColumn} className={styles.side} style={{ minHeight: !mint && loading && held.chart || undefined }}>
-            {mint ? <div className={styles.mintGraph}><h4>Mint price over time</h4><p>The line starts once enough sold copies are graded Mint.</p></div>
-                : current ? <>
-                    <TrendGraph key={targetKey(current.target)} phone={phone} value={current} settling={quotePending} view={view} onView={next => { setCompared(null); setView(next); }} mix={rawAnswer?.mix ?? null} tcgplayer={tcgplayer} firstEdition={firstEdition} />
-                    {!estimatesLead && estimates}
-                    {phone && activity}
-                    {foldSales && <button type="button" className={styles.fold} aria-expanded={salesOpen} aria-controls={salesOpen ? salesId : undefined} onClick={() => setSalesOpen(open => !open)}>
-                        {salesOpen ? "Hide" : "See"} {salesWords(current)}<span aria-hidden="true">{salesOpen ? "−" : "+"}</span></button>}
-                    {salesOpen && <div id={salesId}><Sources value={current} tcgplayer={tcgplayer} tcgSales={quotePending ? "loading" : quote?.conditions ?? null}
-                        filter={saleFilter} onFilter={setSaleFilter} onCompare={compare}
-                        older={{ load: loadOlder, loading: olderFor !== null, failed: olderFailed }} /></div>}
-                </> : <>
-                    {loading && <div className={styles.graphWait} aria-hidden="true" />}
-                    {!estimatesLead && estimates}
-                </>}
+            {phone && mint && price}
+            <div ref={graph} style={{ minHeight: phone && !mint && loading && held.graph || undefined }}>
+                {mint ? <div className={styles.mintGraph}><h4>Mint price over time</h4><p>The line starts once enough sold copies are graded Mint.</p></div>
+                    : current ? <TrendGraph key={targetKey(current.target)} phone={phone} value={current} settling={quotePending} filter={saleFilter} onFilter={next => { setAtChart(false); setSaleFilter(next); }} mix={rawAnswer?.mix ?? null} tcgplayer={tcgplayer} firstEdition={firstEdition} />
+                    : loading && <div className={styles.graphWait} aria-hidden="true" />}
+            </div>
+            {phone && !mint && price}
+            {!mint && !estimatesLead && estimates}
+            {!mint && current && <>
+                {foldSales && <button type="button" className={styles.fold} aria-expanded={salesOpen} aria-controls={salesOpen ? salesId : undefined} onClick={() => setSalesOpen(open => !open)}>
+                    {salesOpen ? "Hide" : "See"} {salesWords(current)}<span aria-hidden="true">{salesOpen ? "−" : "+"}</span></button>}
+                {salesOpen && <div id={salesId}><Sources activity={phone && activity} value={current} tcgplayer={tcgplayer} tcgSales={quotePending ? "loading" : quote?.conditions ?? null}
+                    filter={saleFilter} onFilter={setSaleFilter} onChart={showChart}
+                    older={{ load: loadOlder, loading: olderFor !== null, failed: olderFailed }} /></div>}
+            </>}
         </div>
     </div>
     </section>;
@@ -398,45 +417,72 @@ function Estimates({ edition, target, current, rawAnswer, tcgplayer, error, onRe
     </div>;
 }
 
+const CONDITION_WORDS: Partial<Record<RawConditionFilter, ConditionCode>> = { "near-mint": "NM", "lightly-played": "LP", "moderately-played": "MP", "heavily-played": "HP", damaged: "DMG" };
+/** A phone's whole choice of copy, said with its price: "A Near Mint Unlimited copy sells for $30.84". The lit words open the
+ * search box's own choices. */
+function ValueSentence({ card, target, mint, editions, price, sticks, open, onOpen, onClose, onPick, onMint, onUp }: {
+    card: { name: string; set: string; number: string }; target: ValueTarget; mint: boolean; editions: Parameters<typeof CardValuePanel>[0]["editions"]; /** Null while it is worked out, and empty when there is none. */ price: string | null; sticks: boolean;
+    open: "condition" | "edition" | null; onOpen: (word: "condition" | "edition" | null) => void; onClose: () => void; onPick: (target: ValueTarget, more?: boolean) => void; onMint: () => void; onUp: () => void;
+}) {
+    const graded = target.kind === "graded" ? target : null, any = !mint && sameTarget(target, ANY);
+    // Going back to raw or graded returns to what was chosen in it.
+    const last = useRef<{ raw: ValueTarget; graded: ValueTarget }>({ raw: ANY, graded: { kind: "graded", grader: "PSA", grade: "9", qualifier: null } });
+    last.current[target.kind] = target;
+    const peek = useCardPeek({ name: card.name, set: card.set, number: card.number }, open === "edition" || open === "condition" && graded !== null);
+    const shown: SearchInput = { ...initialSearch, name: card.name, set: card.set, number: card.number, edition: editions?.value ?? "any",
+        ...graded ? { grader: graded.grader, grade: graded.grade } : { condition: mint ? "mint" : Object.entries(CONDITION_WORDS).find(([, code]) => target.kind === "raw" && code === target.condition)?.[0] ?? "any" } };
+    function choose(changes: Partial<SearchInput>) {
+        if (changes.edition) { onClose(); if (changes.edition !== editions!.value) editions!.onPick(changes.edition as PhotoEdition); return; }
+        if (changes.grader && changes.grader !== "raw") { onPick({ kind: "graded", grader: changes.grader as "PSA", grade: changes.grade!, qualifier: null }, changes.grader !== graded?.grader); return; }
+        if (graded && changes.grader === "raw") { onPick(last.current.raw, true); return; }
+        if (changes.condition === "mint") onMint();
+        else onPick({ kind: "raw", condition: CONDITION_WORDS[changes.condition as RawConditionFilter] ?? "any" });
+    }
+    const toggle = (word: "condition" | "edition") => () => onOpen(open === word ? null : word);
+    const condition = <SmartWord kind="condition" label="Condition" value={any ? "" : mint ? "Mint" : targetLabel(target)} open={open === "condition"} onOpen={toggle("condition")} />;
+    const edition = editions && <SmartWord kind="edition" label="Edition" value={editionLabels[editions.value]!} open={open === "edition"} onOpen={toggle("edition")} />;
+    const article = graded?.grader === "SGC" ? "An" : "A";
+    return <SmartSentence onClose={onClose} brief={sticks && <><button type="button" className={styles.briefName} aria-label={`Back up to ${card.name}`} onClick={onUp}>{card.name}</button>{condition}{price && <span className={styles.briefPrice}>{price}</span>}</>}
+        choices={open && <SearchChoices kind={open} panelRef={null} onClose={onClose} shown={shown} card={peek.card} settled={peek.settled} choose={(_, changes) => choose(changes)}
+            sets={{ name: card.name, picks: [], loading: false, chosen: card.set, onPick: () => {} }} priced={{ editions: editions?.choices ?? [] }} />}>
+        {any ? <>Pick a {condition} to price {edition ? <>this {edition} copy</> : "this copy"}</> : <>{article} {condition} {edition}{edition && " "}copy <span className={styles.sells} data-own-line={!edition || undefined}>{price === "" ? "has no price yet" : <>sells for <b>{price ?? "…"}</b></>}</span></>}
+    </SmartSentence>;
+}
+
 /** Condition chips for a raw card, then graded chips with the grade beside the chosen company. */
-function Choices({ phone, target, mint, onPick, onMint }: { phone: boolean; target: ValueTarget; mint: boolean; onPick: (target: ValueTarget) => void; onMint: () => void }) {
+function Choices({ target, mint, onPick, onMint }: { target: ValueTarget; mint: boolean; onPick: (target: ValueTarget) => void; onMint: () => void }) {
     const graded = target.kind === "graded" ? target : null;
     const grade = graded?.grade ?? "9";
-    // A phone shows one kind at a time, and going back to a kind returns to what was chosen in it.
-    const last = useRef<{ raw: ValueTarget; graded: ValueTarget }>({ raw: NEAR_MINT, graded: { kind: "graded", grader: "PSA", grade: "9", qualifier: null } });
-    last.current[target.kind] = target;
-    const conditions = <div className={styles.chips} role="group" aria-label="Condition">
-        {!phone && <span className={styles.fieldLabel}>Condition</span>}
-        {(["any", "Mint", ...CONDITION_CODES] as const).map(condition => <button key={condition} type="button" className={styles.chip}
-            aria-pressed={condition === "Mint" ? mint : !mint && target.kind === "raw" && target.condition === condition}
-            aria-label={condition === "any" ? "Any condition" : condition === "Mint" ? condition : CONDITION_NAMES[condition]}
-            onClick={() => condition === "Mint" ? onMint() : onPick({ kind: "raw", condition })}>{condition === "any" ? "Any" : condition}</button>)}
-    </div>;
-    const companies = <div className={styles.chips} role="group" aria-label="Grading company">
-        {!phone && <span className={styles.fieldLabel}>Graded</span>}
-        {GRADERS.map(item => <button key={item} type="button" className={styles.chip} aria-pressed={graded?.grader === item}
-            onClick={() => onPick({ kind: "graded", grader: item, grade: gradesFor(item).includes(grade) ? grade : "9", qualifier: null })}>{item}</button>)}
-        {graded && <label className={styles.gradeSelect}><span className={styles.srOnly}>Grade</span>
-            <select aria-label="Grade" value={graded.grade} onChange={event => onPick({ ...graded, grade: event.target.value, qualifier: null })}>
-                {gradesFor(graded.grader).map(item => <option key={item} value={item}>Grade {item}</option>)}</select></label>}
-    </div>;
     return <div className={styles.choices}>
-        {phone && <div className={styles.views} role="group" aria-label="Kind of copy">{([["raw", "Ungraded"], ["graded", "Graded"]] as const).map(([kind, name]) =>
-            <button key={kind} type="button" aria-pressed={target.kind === kind} onClick={() => { if (target.kind !== kind) onPick(last.current[kind]); }}>{name}</button>)}</div>}
-        {(!phone || !graded) && conditions}
-        {(!phone || graded) && companies}
+        <div className={styles.chips} role="group" aria-label="Condition">
+            <span className={styles.fieldLabel}>Condition</span>
+            {(["any", "Mint", ...CONDITION_CODES] as const).map(condition => <button key={condition} type="button" className={styles.chip}
+                aria-pressed={condition === "Mint" ? mint : !mint && target.kind === "raw" && target.condition === condition}
+                aria-label={condition === "any" ? "Any condition" : condition === "Mint" ? condition : CONDITION_NAMES[condition]}
+                onClick={() => condition === "Mint" ? onMint() : onPick({ kind: "raw", condition })}>{condition === "any" ? "Any" : condition}</button>)}
+        </div>
+        <div className={styles.chips} role="group" aria-label="Grading company">
+            <span className={styles.fieldLabel}>Graded</span>
+            {GRADERS.map(item => <button key={item} type="button" className={styles.chip} aria-pressed={graded?.grader === item}
+                onClick={() => onPick({ kind: "graded", grader: item, grade: gradesFor(item).includes(grade) ? grade : "9", qualifier: null })}>{item}</button>)}
+            {graded && <label className={styles.gradeSelect}><span className={styles.srOnly}>Grade</span>
+                <select aria-label="Grade" value={graded.grade} onChange={event => onPick({ ...graded, grade: event.target.value, qualifier: null })}>
+                    {gradesFor(graded.grader).map(item => <option key={item} value={item}>Grade {item}</option>)}</select></label>}
+        </div>
     </div>;
 }
 
 const RANGES = [30, 90, 180, 365] as const;
+/** The chart says where the eBay line starts once it misses more than this much of the range. */
+const LATE_SHARE = 1 / 3;
 /** The chart's height on a phone, short enough to end above the tab bar. CardValue.module.css waits with the same number. */
-const PHONE_CHART = 192;
-/** The selection over time, in one of two views over the same days.
- * Market price: what it sold for on eBay, TCGplayer's daily price and, when given, Pokescout's estimate. A specific condition
+const PHONE_CHART = 168;
+/** The selection over time, as all sales or by how they sold, over the same days.
+ * All: what it sold for on eBay, TCGplayer's daily price and, when given, Pokescout's estimate. A specific condition
  * or grade uses its own matching sales; Any condition uses PKMNPrices' daily medians of raw sales in every condition.
- * Auction vs Buy It Now: two eBay lines from the same checked sales, each priced the way the value is.
+ * Buy It Now or Auction: two eBay lines from the same checked sales, each priced the way the value is. The chosen one stands out.
  * No line breaks: a day without a price keeps the last one. */
-function TrendGraph({ phone, value, settling, view, onView, mix, tcgplayer, firstEdition }: { phone: boolean; value: CardValue; settling: boolean; view: ChartView; onView: (view: ChartView) => void; mix: CardValue["mix"] | null; tcgplayer: Prices | null; firstEdition: boolean }) {
+function TrendGraph({ phone, value, settling, filter, onFilter, mix, tcgplayer, firstEdition }: { phone: boolean; value: CardValue; settling: boolean; filter: SaleFilter; onFilter: (filter: SaleFilter) => void; mix: CardValue["mix"] | null; tcgplayer: Prices | null; firstEdition: boolean }) {
     // Opens on the shortest range that holds this selection's sales, so a slab that sold four months ago isn't an empty chart.
     const [range, setRange] = useState<typeof RANGES[number]>(() => fittingRange(value));
     const [volume, setVolume] = useState<DailyVolume[] | "failed" | null>(null);
@@ -445,7 +491,8 @@ function TrendGraph({ phone, value, settling, view, onView, mix, tcgplayer, firs
     const specific = graded || condition !== "any";
     // The TCGplayer line: the chosen condition's price, or for "any condition" the main conditions of the eBay sales' mix
     // (each at least 15% of it), weighted by their shares. Each condition's history costs credits, so the small ones are left out.
-    const shares = useMemo<Partial<Record<ConditionCode, number>>>(() => condition === "any" ? mainConditions(mix ?? {}) : condition ? { [condition]: 1 } : {}, [condition, mix && JSON.stringify(mix)]);
+    // TCGplayer has no price for a slab: the Near Mint card's isn't drawn, but Pokescout's line follows it before the slab's first sales.
+    const shares = useMemo<Partial<Record<ConditionCode, number>>>(() => condition === "any" ? mainConditions(mix ?? {}) : { [condition ?? "NM"]: 1 }, [condition, mix && JSON.stringify(mix)]);
     const [histories, setHistories] = useState<Partial<Record<ConditionCode, DailyPrice[]>> | "failed" | null>(null);
     useEffect(() => {
         const codes = Object.keys(shares) as ConditionCode[];
@@ -480,14 +527,15 @@ function TrendGraph({ phone, value, settling, view, onView, mix, tcgplayer, firs
         for (const sale of priceable) if (sale.counted || sale.reason === "outside-window") counts.set(sale.soldOn, (counts.get(sale.soldOn) ?? 0) + 1);
         return [...counts.entries()].map(([date, sales]) => ({ date, sales, median: null })).sort((a, b) => a.date.localeCompare(b.date));
     }, [volume, specific, priceable]);
-    // The eBay and TCGplayer lines share a start date within the selected range, or later when the
-    // history starts later. The eBay side starts on the first day with ten sales behind it (before PKMNPrices had gathered
+    // Each line starts as far back in the selected range as its own history goes: a busy card's saved sales can reach back only
+    // weeks, and TCGplayer's daily prices months. Pokescout's line covers both. The eBay side starts on the first day with ten sales behind it (before PKMNPrices had gathered
     // that many, a day's median would rest on one or two; a slab with fewer in all starts on its first sale), and the
     // TCGplayer side on its first recorded price.
     let running = 0;
     const firstSales = allDays.find(day => (running += day.sales) >= WINDOW_SALES)?.date ?? allDays[0]?.date;
     const tcgFirst = histories && histories !== "failed" ? (Object.keys(shares) as ConditionCode[]).map(code => histories[code]?.map(day => day.date).sort()[0]).filter((day): day is string => !!day).sort().at(-1) : undefined;
-    const earliest = [rangeStart, firstSales, tcgFirst].filter((day): day is string => !!day && day <= today).sort().at(-1)!;
+    const from = (first: string | undefined) => first && first > rangeStart && first <= today ? first : rangeStart;
+    const earliest = from(firstSales);
     const fullEbay = useMemo(() => specific ? priceLine(priceable, daysFrom(earliest, today), pricedOn)
         : rollingMedian(allDays.flatMap(day => day.median ? [{ date: day.date, price: day.median, count: day.sales }] : []), earliest, today).line, [specific, priceable, allDays, earliest, today, pricedOn]);
     // While PKMNPrices was still starting to collect a card's sales, it caught only a few a day and their medians swing: the
@@ -499,10 +547,11 @@ function TrendGraph({ phone, value, settling, view, onView, mix, tcgplayer, firs
     const sourceStart = usual >= WINDOW_SALES ? fullEbay.find(point => salesIn14(point.date) * 2 >= usual)?.date ?? earliest : earliest;
     const ebayLine = fullEbay.filter(point => point.date >= sourceStart);
     // The line ends on the price in the tile above it.
-    const tcgLine = useMemo(() => histories && histories !== "failed" ? combineHistories(endOn(histories, tcgplayer ?? [], today), shares, sourceStart, today) : [], [histories, tcgplayer, shares, sourceStart, today]);
+    const tcgStart = from(tcgFirst), lineStart = tcgFirst && tcgStart < sourceStart ? tcgStart : sourceStart;
+    const tcgLine = useMemo(() => histories && histories !== "failed" ? combineHistories(endOn(histories, tcgplayer ?? [], today), shares, tcgStart, today) : [], [histories, tcgplayer, shares, tcgStart, today]);
     // Drawn with the price above it, once the market price that counts with it is in.
     const ours = settling ? null : value.pokescout;
-    const oursLine = useMemo(() => ours ? pokescoutLine(value.target, priceable, ours, tcgLine, daysFrom(sourceStart, today)) : [], [value, priceable, ours, tcgLine, sourceStart, today]);
+    const oursLine = useMemo(() => ours ? pokescoutLine(value.target, priceable, ours, tcgLine, daysFrom(lineStart, today), allDays.length ? sourceStart : undefined) : [], [value, priceable, ours, tcgLine, lineStart, sourceStart, allDays, today]);
     // Auctions and Buy It Now: the same sales, split by how they sold.
     const typeLines = useMemo(() => {
         const kinds = salesByType(priceable);
@@ -521,14 +570,17 @@ function TrendGraph({ phone, value, settling, view, onView, mix, tcgplayer, firs
     const windowStart = value.estimate.windowDays ? isoDay(Date.parse(today) - value.estimate.windowDays * DAY_MS) : rangeStart;
     const oldestSaved = value.salesCoverage?.complete === false ? value.sales.map(sale => sale.soldOn).sort()[0] : undefined;
     const paceStart = oldestSaved && oldestSaved > windowStart ? oldestSaved : windowStart;
-    const comparing = view === "types";
+    const kinds = salesListed(value).kinds, chosen = shownFilter(filter, kinds), comparing = chosen !== "all";
+    const quiet = (kind: SaleKind) => comparing && chosen !== kind || undefined;
     const series: { id: "ebay" | "tcgplayer" | "pokescout" | "auction"; name: string; line: DailyPrice[]; look: string | undefined }[] = (comparing
         ? [{ id: "ebay" as const, name: "Buy It Now", line: typeLines.fixed, look: styles.ebayLine }, { id: "auction" as const, name: "Auction", line: typeLines.auction, look: styles.auctionLine }]
-        : [{ id: "tcgplayer" as const, name: "TCGplayer", line: tcgLine, look: styles.line }, { id: "ebay" as const, name: "eBay sold", line: ebayLine, look: styles.ebayLine },
+        : [{ id: "tcgplayer" as const, name: "TCGplayer", line: graded ? [] : tcgLine, look: styles.line }, { id: "ebay" as const, name: "eBay sold", line: ebayLine, look: styles.ebayLine },
             { id: "pokescout" as const, name: "Pokescout", line: oursLine, look: styles.pokescoutLine }]).filter(item => item.line.length);
+    // The chosen kind is drawn last, over the other.
+    if (chosen === "fixed") series.reverse();
     const shownDots = comparing && specific ? dots : [];
     const firstShown = [...series.map(item => item.line[0]!.date), ...shownDots.map(dot => dot.sale.soldOn)].sort()[0];
-    const start = comparing ? series.length && firstShown ? firstShown : rangeStart : sourceStart;
+    const start = series.length && firstShown ? firstShown : rangeStart;
     const spanDays = Math.round((Date.parse(today) - Date.parse(start)) / DAY_MS);
     const single = !comparing && oursLine.length === 1 ? oursLine[0] : undefined;
     const prices = [...series.flatMap(item => item.line.map(point => point.price)), ...shownDots.map(dot => dot.sale.price)];
@@ -552,12 +604,15 @@ function TrendGraph({ phone, value, settling, view, onView, mix, tcgplayer, firs
         : dotSentence({ auction: dotsOf("auction"), fixed: dotsOf("fixed") }, rangeName)
         : noVolume ? "Sales volume unavailable" : specific ? paceSentence(allDays, paceStart, today, dayLabel)
         : volume ? paceSentence(allDays, isoDay(Date.parse(today) - 30 * DAY_MS), today, dayLabel) : "";
-    const views = <div className={styles.views} role="group" aria-label="What the chart shows">{([["all", "Market price"], ["types", "Auction vs Buy It Now"]] as const).map(([key, name]) =>
-        <button key={key} data-view={key} type="button" aria-pressed={view === key} onClick={() => { onView(key); setHover(null); }}>{name}</button>)}</div>;
-    const ranges = <div className={styles.ranges} role="group" aria-label="Range">{RANGES.map(days => <button key={days} type="button" aria-pressed={range === days} onClick={() => { setRange(days); setHover(null); }}>{days === 365 ? "1Y" : `${days}D`}</button>)}</div>;
-    const pace = <p className={styles.sentence}>{comparing && (["auction", "fixed"] as const).map(kind => dotsOf(kind) ? <i key={kind} className={styles.keyDot} data-kind={kind} /> : null)}{sentence}</p>;
+    // Said so the eBay line's later start doesn't read as "no sales until then". The other view keeps its place, so nothing below moves.
+    const late = ebayLine.length > 0 && !!lineStart && (Date.parse(sourceStart) - Date.parse(lineStart)) > (Date.parse(today) - Date.parse(lineStart)) * LATE_SHARE;
+    // With no Near Mint price to follow, a slab's graph is its own sales, so a range past the first of them would draw the same chart again.
+    const offered = graded && histories && !tcgFirst ? RANGES.filter((days, index) => !index || days === range || isoDay(Date.parse(today) - RANGES[index - 1]! * DAY_MS) > (allDays[0]?.date ?? today)) : RANGES;
+    const views = <SaleSwitch label="Sales on the chart" shown={chosen} kinds={kinds} onFilter={next => { onFilter(next); setHover(null); }} chart />;
+    const ranges = offered.length > 1 && <div className={styles.ranges} role="group" aria-label="Range">{offered.map(days => <button key={days} type="button" aria-pressed={range === days} onClick={() => { setRange(days); setHover(null); }}>{days === 365 ? "1Y" : `${days}D`}</button>)}</div>;
+    const pace = <p className={styles.sentence}>{comparing && (["auction", "fixed"] as const).map(kind => dotsOf(kind) ? <i key={kind} className={styles.keyDot} data-kind={kind} /> : null)}{sentence}{late && <span data-hidden={comparing || undefined} aria-hidden={comparing || undefined}> The eBay line starts {dayLabel(sourceStart)}.</span>}</p>;
     // A phone keeps one line above the chart, its title and range, so the chart sits as high as it can. The rest follows it.
-    const head = phone ? <div className={styles.graphHead} data-line><figcaption>{comparing ? "Sold on eBay" : "Price over time"}<span className={styles.srOnly}> · {what}</span></figcaption>{ranges}</div> : <>
+    const head = phone ? <div className={styles.graphHead} data-line><figcaption>{hover ? dayLabel(hover) : comparing ? "Sold on eBay" : "Price over time"}<span className={styles.srOnly}> · {what}</span></figcaption>{ranges}</div> : <>
         <div className={styles.graphHead}>
             <figcaption>{comparing ? "What it sold for on eBay" : "Price over time"} · {what}</figcaption>
             <div className={styles.graphControls}>{views}{ranges}</div>
@@ -566,9 +621,10 @@ function TrendGraph({ phone, value, settling, view, onView, mix, tcgplayer, firs
     </>;
     const foot = phone && <>{views}{pace}</>;
     const waiting = !comparing && ((volume === null && !specific) || histories === null);
-    if (comparing && !specific) return <figure className={styles.graph}>{head}
-        <p className={styles.pickCondition}>Choose a condition or grade above to compare. With every condition mixed, a worn copy sold at auction would look like a bargain.</p>{foot}</figure>;
+    if (chosen !== "all" && !specific) return <figure className={styles.graph}>{head}
+        <p className={styles.pickCondition}>Choose a condition or grade above to see {chosen === "auction" ? "auction" : KIND_NAMES.fixed} prices. With every condition mixed, a worn copy sold at auction would look like a bargain.</p>{foot}</figure>;
     if (waiting || !prices.length) return <figure className={styles.graph}>{head}
+        {waiting && phone && <p className={styles.readout} aria-hidden="true">&nbsp;</p>}
         {waiting ? <div className={styles.graphBox}><div className={styles.graphWait} data-chart aria-hidden="true" /><p className={styles.waitNote}>Loading the price history…</p>
             <p className={styles.tipHint} data-hidden aria-hidden="true">Touch the chart to read a day.</p></div> : null}
         {!comparing && !waiting && <p className={styles.graphNote}>{histories === "failed" || volume === "failed" ? "Price history couldn’t be loaded."
@@ -576,7 +632,7 @@ function TrendGraph({ phone, value, settling, view, onView, mix, tcgplayer, firs
             : `No ${graded ? what : "raw"} sales to chart in the last ${rangeName}.`}</p>}{foot}</figure>;
 
     // Wide screens get a tall chart: about a third as tall as it is wide.
-    const W = Math.max(280, width), H = Math.round(Math.min(400, Math.max(phone ? PHONE_CHART : 240, W * 0.32))), pad = { left: 56, right: 84, top: 16, bottom: 30 };
+    const W = Math.max(280, width), H = Math.round(Math.min(400, Math.max(phone ? PHONE_CHART : 240, W * 0.32))), pad = phone ? { left: 48, right: 10, top: 10, bottom: 26 } : { left: 56, right: 84, top: 16, bottom: 30 };
     const plotH = H - pad.top - pad.bottom, plotW = W - pad.left - pad.right;
     const x = (date: string) => pad.left + (spanDays ? (Date.parse(date) - Date.parse(start)) / (spanDays * DAY_MS) : 0.5) * plotW;
     const sorted = [...prices].sort((a, b) => a - b);
@@ -619,14 +675,14 @@ function TrendGraph({ phone, value, settling, view, onView, mix, tcgplayer, firs
         setHover(isoDay(next));
     };
     const on = <T extends DailyPrice>(line: T[]) => hover ? line.find(point => point.date === hover) : undefined;
-    const tcgOn = on(tcgLine), ebayOn = on(ebayLine), oursOn = on(oursLine), fixedOn = on(typeLines.fixed), auctionOn = on(typeLines.auction);
+    const tcgOn = graded ? undefined : on(tcgLine), ebayOn = on(ebayLine), oursOn = on(oursLine), fixedOn = on(typeLines.fixed), auctionOn = on(typeLines.auction);
     const dotsOn = shownDots.filter(dot => dot.sale.soldOn === hover);
     const soldOn = allDays.find(day => day.date === hover)?.sales ?? 0;
-    const soldText = noVolume || (hover && hover < sourceStart) ? "Sales volume unavailable" : `${soldOn} sold ${specific ? `as ${what}` : "raw, every condition"}`;
+    const soldText = noVolume || (hover && hover < sourceStart) ? noVolume ? "Sales volume unavailable" : `The eBay line starts ${dayLabel(sourceStart)}` : `${soldOn} sold ${specific ? `as ${what}` : "raw, every condition"}`;
     const behind = (point: LinePoint) => point.latest ? `last ${point.count.toLocaleString("en-US")} sales` : `${point.count.toLocaleString("en-US")} ${point.count === 1 ? "sale" : "sales"}${point.window ? ` over ${point.window} days` : " so far"}`;
     const reading = hover && [`${dayLabel(hover)}, ${what}`, ...comparing
         ? [fixedOn && `Buy It Now ${money(fixedOn.price)}, ${behind(fixedOn)}`, auctionOn && `Auction ${money(auctionOn.price)}, ${behind(auctionOn)}`, ...dotsOn.map(dot => `${KIND_NAMES[dot.kind]} ${money(dot.sale.price)}, one sale`)]
-        : [oursOn && `Pokescout ${money(oursOn.price)}, ${basisText(oursOn, dayLabel)}`,
+        : [oursOn && `Pokescout ${money(oursOn.price)}, ${basisText(oursOn, dayLabel, "", graded)}`,
             ebayOn && `eBay ${money(ebayOn.price)}, ${behind(ebayOn)}`, tcgOn && `${tcgName} ${money(tcgOn.price)}`, soldText]].filter(Boolean).join(". ");
     // A screen reader moves through the days like a slider and hears each day's reading.
     const slider = (value.pokescout || comparing) && { role: "slider", "aria-label": `${what} prices by day, since ${dayLabel(start)}`, "aria-valuemin": 0, "aria-valuemax": spanDays,
@@ -636,23 +692,33 @@ function TrendGraph({ phone, value, settling, view, onView, mix, tcgplayer, firs
     // Every line is named at its right end with its latest price, so no line needs a key or is told apart by color alone.
     const ends = spreadLabels(series.map(({ id, name, line }) => ({ id, name, price: line.at(-1)!.price, y: y(line.at(-1)!.price) })), 34, pad.top + 8, pad.top + plotH - 8);
 
+    // A phone's one line of names and prices. A kind of sale shown as dots has a price only on a day one sold.
+    const dotPrice = (id: string) => dotsOn.find(dot => (dot.kind === "fixed" ? "ebay" : "auction") === id)?.sale.price;
+    const named = comparing ? [{ id: "ebay", name: "Buy It Now", line: typeLines.fixed }, { id: "auction", name: "Auction", line: typeLines.auction }]
+        : [{ id: "pokescout", name: "Pokescout", line: oursLine }, { id: "ebay", name: "eBay", line: ebayLine }, { id: "tcgplayer", name: "TCGplayer", line: graded ? [] : tcgLine }].filter(item => item.line.length);
+    const readout = phone && <p className={styles.readout} aria-hidden={slider ? true : undefined}>{named.map(({ id, name, line }) => {
+        const price = (hover ? on<DailyPrice>(line) : line.at(-1))?.price ?? dotPrice(id);
+        return <span key={id} className={styles.lineName} data-line={id}>{name} <b>{price === undefined ? hover ? "none" : "" : dollars(price)}</b></span>;
+    })}</p>;
+
     return <figure className={styles.graph}>
         {head}
+        {readout}
         <div ref={graphRef} className={styles.graphBox} style={{ minHeight: phone ? PHONE_CHART : 240 }}>
             {/* Drawn only once its width is known, so it never paints at a guessed size first. */}
-            {width > 0 && <svg key={view} viewBox={`0 0 ${W} ${H}`} width="100%" role="img" tabIndex={0} aria-label={`${what} prices since ${dayLabel(start)}. Use the arrow keys to read each day.`} {...slider}
+            {width > 0 && <svg key={comparing ? "kinds" : "all"} viewBox={`0 0 ${W} ${H}`} width="100%" role="img" tabIndex={0} aria-label={`${what} prices since ${dayLabel(start)}. Use the arrow keys to read each day.`} {...slider}
                 onPointerMove={follow} onPointerDown={follow} onPointerLeave={event => { if (event.pointerType === "mouse") setHover(null); }} onKeyDown={step} onBlur={() => setHover(null)}>
                 {ticks.map(tick => <g key={tick}><line className={styles.grid} x1={pad.left} x2={W - pad.right} y1={y(tick)} y2={y(tick)} />
                     <text className={styles.axis} x={pad.left - 8} y={y(tick) + 4} textAnchor="end">{axisMoney(tick)}</text></g>)}
-                {series.map(item => item.line.length > 1 && <polyline key={item.id} className={item.look} points={path(item.line)} />)}
+                {series.map(item => item.line.length > 1 && <polyline key={item.id} className={item.look} data-quiet={quiet(item.id === "auction" ? "auction" : "fixed")} points={path(item.line)} />)}
                 {single && <circle className={styles.pokescoutPoint} cx={x(single.date)} cy={y(single.price)} r={4} />}
-                {placed.map((dot, index) => <circle key={index} className={styles.saleDot} data-kind={dot.kind} cx={dot.x} cy={dot.y} r={5.5} />)}
+                {placed.map((dot, index) => <circle key={index} className={styles.saleDot} data-kind={dot.kind} data-quiet={quiet(dot.kind)} cx={dot.x} cy={dot.y} r={5.5} />)}
                 {placed.map((dot, index) => dot.label && <text key={index} className={styles.dotLabel} data-kind={dot.kind} x={dot.label.x} y={dot.label.y} textAnchor={dot.label.anchor}>{dot.label.text}</text>)}
-                {ends.map(end => <text key={end.id} className={styles.lineName} data-line={end.id} y={end.y - 3}><tspan x={W - pad.right + 8}>{end.name}</tspan><tspan x={W - pad.right + 8} dy={15}>{end.price > yMax ? "↑ " : end.price < yMin ? "↓ " : ""}{dollars(end.price)}</tspan></text>)}
+                {!phone && ends.map(end => <text key={end.id} className={styles.lineName} data-line={end.id} y={end.y - 3}><tspan x={W - pad.right + 8}>{end.name}</tspan><tspan x={W - pad.right + 8} dy={15}>{end.price > yMax ? "↑ " : end.price < yMin ? "↓ " : ""}{dollars(end.price)}</tspan></text>)}
                 {hover && <line className={styles.guide} x1={x(hover)} x2={x(hover)} y1={pad.top} y2={pad.top + plotH} />}
                 {dates.map((date, index) => <text key={date} className={styles.axis} x={x(date)} y={H - 6} textAnchor={dates.length === 1 ? "middle" : index === 0 ? "start" : index === dates.length - 1 ? "end" : "middle"}>{tickLabel(date)}</text>)}
             </svg>}
-            {hover && <div className={styles.tip} style={{ "--day": `${x(hover) / W * 100}%` } as React.CSSProperties} role={slider ? undefined : "status"} aria-hidden={slider ? true : undefined}
+            {hover && !phone && <div className={styles.tip} style={{ "--day": `${x(hover) / W * 100}%` } as React.CSSProperties} role={slider ? undefined : "status"} aria-hidden={slider ? true : undefined}
                 data-side={x(hover) > pad.left + plotW / 2 ? "left" : "right"}>
                 <strong>{dayLabel(hover)} · {what}</strong>
                 {comparing ? <>
@@ -660,15 +726,15 @@ function TrendGraph({ phone, value, settling, view, onView, mix, tcgplayer, firs
                     {auctionOn && <span><i className={styles.keyAuction} /><b>Auction {money(auctionOn.price)}</b><small>{behind(auctionOn)}</small></span>}
                     {dotsOn.map((dot, index) => <span key={index}><i className={styles.keyDot} data-kind={dot.kind} /><b>{KIND_NAMES[dot.kind]} {money(dot.sale.price)}</b><small>one sale</small></span>)}
                 </> : <>
-                    {oursOn && <span><i className={styles.keyPokescout} /><b>Pokescout {money(oursOn.price)}</b><small>{basisText(oursOn, dayLabel)}</small></span>}
+                    {oursOn && <span><i className={styles.keyPokescout} /><b>Pokescout {money(oursOn.price)}</b><small>{basisText(oursOn, dayLabel, "", graded)}</small></span>}
                     {ebayOn && <span><i className={styles.keyEbay} />eBay {money(ebayOn.price)} <small>{behind(ebayOn)}</small></span>}
                     {tcgOn && <span><i className={styles.keyLine} />{tcgName} {money(tcgOn.price)}</span>}
                     <span><i />{soldText}</span>
                 </>}
             </div>}
-            <p className={styles.tipHint} data-hidden={hover ? true : undefined}>Touch the chart to read a day.</p>
+            <p className={styles.tipHint} data-hidden={hover && !phone ? true : undefined}>{hover && phone ? soldText : "Touch the chart to read a day."}</p>
         </div>
-        {!comparing && histories === "failed" && <p className={styles.graphNote}>TCGplayer's price history couldn't load.</p>}
+        {!comparing && !graded && histories === "failed" && <p className={styles.graphNote}>TCGplayer's price history couldn't load.</p>}
         {foot}
     </figure>;
 }
@@ -743,23 +809,36 @@ function niceScale(min: number, max: number): [number, number, number[]] {
     return [low, high, ticks];
 }
 
+/** Every sale the eBay list can show: the ones behind the eBay price or our own, then the card's other real sales. */
+function salesListed(value: CardValue) {
+    const ours = new Set(salesBehind(value.target, salesToPrice(value.sales), value.checkedAt.slice(0, 10)).used);
+    const counted = value.sales.filter(sale => sale.counted || ours.has(sale)), listed = new Set(counted);
+    const also = new Set(value.otherSaleIds), others = value.sales.filter(sale => !listed.has(sale) && also.has(sale.id));
+    const every = [...counted, ...others];
+    return { counted, others, every, kinds: salesByType(every) };
+}
+type SalesByKind = Record<SaleKind, CheckedSale[]>;
+/** A kind this card has no sales of can't be shown alone, so every sale shows until one has some again. */
+const shownFilter = (filter: SaleFilter, kinds: SalesByKind): SaleFilter => filter !== "all" && kinds[filter].length ? filter : "all";
+function SaleSwitch({ label, shown, kinds, counts, chart, onFilter }: { label: string; shown: SaleFilter; kinds: SalesByKind; counts?: number; chart?: boolean; onFilter: (filter: SaleFilter) => void }) {
+    return <div className={styles.views} role="group" aria-label={label}>{SALE_FILTERS.map(([key, name]) => {
+        const count = key === "all" ? counts : kinds[key].length;
+        return <button key={key} type="button" data-view={chart ? key : undefined} aria-pressed={shown === key} disabled={count === 0} onClick={() => onFilter(key)}>
+            {name}{counts !== undefined && <> <span className={styles.filterCount}>{count!.toLocaleString("en-US")}</span></>}</button>;
+    })}</div>;
+}
+
 /** Sales shown at first in each part of the list, and added by each "Show more". */
 const FIRST_SALES = 20, MORE_SALES = 40;
 interface OlderSales { load: () => void; loading: boolean; failed: boolean }
 /** The two sources, eBay sales then TCGplayer, as two tabs. */
-function Sources({ value, tcgplayer: settled, tcgSales, filter, onFilter, onCompare, older }: {
-    value: CardValue; tcgplayer: Prices | null; tcgSales: ConditionSales[] | "loading" | null; filter: SaleFilter; onFilter: (filter: SaleFilter) => void; onCompare: () => void; older: OlderSales;
+function Sources({ activity, value, tcgplayer: settled, tcgSales, filter, onFilter, onChart, older }: {
+    activity: ReactNode; value: CardValue; tcgplayer: Prices | null; tcgSales: ConditionSales[] | "loading" | null; filter: SaleFilter; onFilter: (filter: SaleFilter) => void; onChart: () => void; older: OlderSales;
 }) {
     const id = useId();
     const graded = value.target.kind === "graded";
     const [tab, setTab] = useState<"tcgplayer" | "ebay">("ebay");
-    // What the eBay price or our own rests on.
-    const ours = new Set(salesBehind(value.target, salesToPrice(value.sales), value.checkedAt.slice(0, 10)).used);
-    const counted = value.sales.filter(sale => sale.counted || ours.has(sale)), countedKinds = salesByType(counted);
-    const also = new Set(value.otherSaleIds), others = value.sales.filter(sale => !counted.includes(sale) && also.has(sale.id));
-    const every = [...counted, ...others], kinds = salesByType(every);
-    // A kind this card has no sales of can't be shown alone, so its list is every sale until one has some again.
-    const shown: SaleFilter = filter !== "all" && kinds[filter].length ? filter : "all";
+    const { counted, others, kinds, every } = salesListed(value), countedKinds = salesByType(counted), shown = shownFilter(filter, kinds);
     const only = (sales: CheckedSale[]) => shown === "all" ? sales : salesByType(sales)[shown];
     const setting = only(counted), rest = only(others), listed = setting.length + rest.length;
     const oldest = [...setting, ...rest].map(sale => sale.soldOn).sort()[0];
@@ -782,7 +861,7 @@ function Sources({ value, tcgplayer: settled, tcgSales, filter, onFilter, onComp
         </div>
         <section id={`${id}-tcg-panel`} className={styles.source} data-source="tcgplayer" hidden={tab !== "tcgplayer"} role="tabpanel" aria-labelledby={`${id}-tcg-tab`}>
             <div className={styles.sourceHead}><h4>TCGplayer prices and sales</h4><p className={styles.sourceNote}>By condition{asOf ? ` · ${dayLabel(asOf.slice(0, 10))}` : ""} · via PKMNPrices{Array.isArray(tcgSales) && !graded ? " and JustTCG" : ""}</p></div>
-            <div className={styles.sourceBody}>{graded ? <p className={styles.sourceNote}>TCGplayer doesn't price graded cards.</p> : <>
+            <div className={styles.sourceBody}>{activity}{graded ? <p className={styles.sourceNote}>TCGplayer doesn't price graded cards.</p> : <>
                 {tcgplayer.length ? <>
                     <p className={styles.sourceNote} role="status">{tcgSales === "loading" ? "Loading sale totals…" : tcgSales ? "Market price, then sale totals. TCGplayer's individual sales aren't available." : "Sale totals aren't available for this card right now."}</p>
                     <ul className={styles.sales}>{tcgplayer.map(row => <li key={row.condition} className={`${styles.sale} ${styles.conditionRow}`} data-totals={tcgSales !== null || undefined} data-current={value.target.kind === "raw" && row.condition === value.target.condition || undefined}>
@@ -798,9 +877,8 @@ function Sources({ value, tcgplayer: settled, tcgSales, filter, onFilter, onComp
             <div className={styles.sourceHead}><h4>eBay sold listings</h4><p className={styles.sourceNote}>{listed.toLocaleString("en-US")} {shown === "all" ? "" : shown === "auction" ? "auction " : "Buy It Now "}{listed === 1 ? "sale" : "sales"} of this card{oldest && ` · back to ${dayLabel(oldest)}`}</p></div>
             <div className={styles.sourceBody}>
             {kinds.fixed.length + kinds.auction.length > 0 && <div className={styles.filterRow}>
-                <div className={styles.views} role="group" aria-label="Sales to show">{([["all", "All", every], ["fixed", KIND_NAMES.fixed, kinds.fixed], ["auction", KIND_NAMES.auction, kinds.auction]] as const).map(([key, name, sales]) =>
-                    <button key={key} type="button" aria-pressed={shown === key} disabled={!sales.length} onClick={() => onFilter(key)}>{name} <span className={styles.filterCount}>{sales.length.toLocaleString("en-US")}</span></button>)}</div>
-                {!any && countedKinds.fixed.length > 0 && countedKinds.auction.length > 0 && <button type="button" className={styles.more} data-compare onClick={onCompare}>Compare on the chart</button>}
+                <SaleSwitch label="Sales to show" shown={shown} kinds={kinds} counts={every.length} onFilter={onFilter} />
+                {!any && countedKinds.fixed.length > 0 && countedKinds.auction.length > 0 && <button type="button" className={styles.more} data-to-chart onClick={onChart}>See on the chart</button>}
             </div>}
             <p className={styles.sourceNote}>Newest first. Shipping isn't included.</p>
             {setting.length > 0 && <SaleList key={`${targetKey(value.target)}:${shown}:set`} title="Sales behind these prices" sales={setting} />}

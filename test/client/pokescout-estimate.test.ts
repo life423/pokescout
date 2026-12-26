@@ -62,3 +62,20 @@ test("line names never overlap or leave the plot", () => {
     assert.deepEqual(spreadLabels([{ y: 52 }, { y: 50 }, { y: 10 }], 16, 0, 200).map(label => label.y), [10, 50, 66]);
     assert.deepEqual(spreadLabels([{ y: 99 }, { y: 98 }, { y: 97 }], 16, 0, 100).map(label => label.y), [68, 84, 100]);
 });
+
+test("before our sales start the line makes half of TCGplayer's moves from our own level, with no jump and today's price unchanged", () => {
+    const at = (day: number) => new Date(Date.UTC(2026, 10, day)).toISOString().slice(0, 10), all = Array.from({ length: 60 }, (_, index) => at(index + 1));
+    const market = all.map((date, index) => ({ date, price: 50 + index })), from = all[40]!;
+    // Copies sell for 80% of TCGplayer's price.
+    const sales = all.slice(40).map((soldOn, index) => ({ id: index, price: (50 + 40 + index) * .8, saleType: "fixed_price", soldOn, counted: true, reason: null, condition: "LP", sellerCountry: "US" })) as CheckedSale[];
+    const today = pokescoutPrice(lp, sales, all.at(-1)!, null)!, line = pokescoutLine(lp, sales, today, market, all, from);
+    assert.deepEqual(line.map(day => day.date), all);
+    assert.equal(line.at(-1)!.price, today.price);
+    assert.deepEqual(line.slice(40), pokescoutLine(lp, sales, today, market, all.slice(40)), "the days with sales are priced as before");
+    assert.ok(line.slice(0, 40).every(day => day.basis === "followed" && day.salesUsed === 0));
+    assert.ok(Math.abs(line[39]!.price / line[40]!.price - 1) < .03, "no jump where the sales start");
+    assert.ok(Math.abs(line[0]!.price / line[45]!.price - Math.sqrt(50 / 95)) < .05, "half of TCGplayer's move, from our own level");
+    // No TCGplayer price, no line.
+    assert.equal(pokescoutLine(lp, sales, today, market.slice(20), all, from)[0]!.date, all[20]);
+    assert.equal(pokescoutLine(lp, sales, today, [], all, from)[0]!.date, from);
+});

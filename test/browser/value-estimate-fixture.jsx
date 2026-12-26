@@ -27,6 +27,8 @@ const TYPES = { types: ["fixed_price", "auction", "best_offer_accepted", "fixed_
 CASES.types = CASES["few-auctions"] = Array.from({ length: 45 }, (_, i) => i * 2);
 // A busy card: 19 sales in the condition asked for among several hundred others, and older ones still to load.
 CASES.busy = Array.from({ length: 19 }, (_, i) => Math.floor(i * 1.6));
+// A card that sells so often that the sales on hand go back only three weeks.
+CASES["busy-recent"] = Array.from({ length: 60 }, (_, i) => Math.floor(i * .37));
 const caseName = new URLSearchParams(location.search).get("case");
 const saleTypeOf = i => caseName === "few-auctions" && i < 3 ? "auction" : TYPES[caseName] ? TYPES[caseName][i % TYPES[caseName].length] : "fixed_price";
 /** These arrive the way the server streams them: the sales first, then the market price and our price with it. */
@@ -48,7 +50,7 @@ const tcgplayer = ["NM", "LP", "MP", "HP", "DMG"].map(condition => ({ condition,
 function value(target) {
     const factor = target.kind === "raw" ? FACTOR[target.condition] : 2.4;
     const sales = saleDays.map((back, i) => ({ id: i, counted: true, condition: target.condition === "any" ? "LP" : target.condition, conditionFrom: "title", title: caseName === "busy" ? `Sample Dragon 1/100 Synthetic Set Holo ${["Near Mint", "NM", "NM/M Condition"][i % 3]}` : "Synthetic sale " + (i + 1),
-        price: Math.round((trend(back) + (i * 7 % 11 - 5) * 3) * factor * (saleTypeOf(i) === "auction" ? .8 : 1) * 100) / 100, soldOn: dayAgo(back), saleType: saleTypeOf(i), url: null }));
+        price: Math.round((trend(back) + (i * 7 % 11 - 5) * 3) * factor * (saleTypeOf(i) === "auction" ? .8 : 1) * 100) / 100, soldOn: dayAgo(back), saleType: saleTypeOf(i), url: "https://example.invalid/" + i }));
     // As the server marks them: a busy condition's eBay price needs only its newest sales.
     const picked = pickSales(sales, TODAY), counting = new Set(picked.used);
     for (const sale of sales) if (!counting.has(sale)) Object.assign(sale, { counted: false, reason: "outside-window" });

@@ -197,6 +197,8 @@
     --space-7: 3rem;
 
     --radius-card: 14px;
+    /* A trading card's own corner, 3 mm of its 63 by 88, so a picture of one keeps all of it. */
+    --card-corner: 4.8% / 3.4%;
     --radius-control: 10px;
     --radius-pill: 999px;
 

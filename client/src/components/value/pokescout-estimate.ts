@@ -5,7 +5,7 @@ import { pokescoutPrice, salesBehind } from "../../../../shared/pokescout-price.
 // Pokescout's line on the Value graph and the words for what each day rests on. The price itself is shared with the
 // server (shared/pokescout-price.ts).
 
-export interface PokescoutDay extends DailyPrice { basis: PokescoutPrice["basis"]; salesUsed: number; lastSale: string | null }
+export interface PokescoutDay extends DailyPrice { /** "followed": before our sales start, from TCGplayer's price. */ basis: PokescoutPrice["basis"] | "followed"; salesUsed: number; lastSale: string | null }
 
 /** A market price more than this many times the day before's is a wrong listing or its correction, not a move in value. In
  * a year of daily prices for 46 cards it happened once. */
@@ -26,8 +26,9 @@ function marketMoves(daily: readonly DailyPrice[]): Map<string, number> {
 /** One price for every day from the first one that can be priced to today, so the line never breaks; it ends on the price
  * the server gave. The market price behind each earlier day is today's, moved the way TCGplayer's daily price moved; a price from
  * nearby conditions is what those conditions sold for by then.
- * A price moved to stay in order with the other conditions moves its earlier days as much, so the line has no jump at its end. */
-export function pokescoutLine(target: ValueTarget, sales: readonly CheckedSale[], today: PokescoutPrice, tcgplayer: readonly DailyPrice[], days: readonly string[]): PokescoutDay[] {
+ * A price moved to stay in order with the other conditions moves its earlier days as much, so the line has no jump at its end.
+ * `salesFrom`: the first day with enough saved sales to price. Days before it follow TCGplayer (followBack). */
+export function pokescoutLine(target: ValueTarget, sales: readonly CheckedSale[], today: PokescoutPrice, tcgplayer: readonly DailyPrice[], days: readonly string[], salesFrom?: string): PokescoutDay[] {
     const moves = marketMoves(tcgplayer), inOrder = today.price / (today.alone ?? today.price);
     const point = (date: string, { price, basis, salesUsed, lastSale }: PokescoutPrice) => ({ date, price, basis, salesUsed, lastSale });
     // A sale held out of today's price stays out of the earlier days too, which may have too few sales to tell.
@@ -35,6 +36,7 @@ export function pokescoutLine(target: ValueTarget, sales: readonly CheckedSale[]
     const nearby = new Map(today.nearby?.days?.map(({ date, price }) => [date, price]));
     const line: PokescoutDay[] = [];
     days.forEach((date, index) => {
+        if (salesFrom && date < salesFrom) return;
         if (index === days.length - 1) { line.push(point(date, today)); return; }
         const move = moves.get(date), known = move !== undefined;
         const beside = nearby.get(date), market = today.market === null ? null : today.market * (move ?? 1);
@@ -42,13 +44,30 @@ export function pokescoutLine(target: ValueTarget, sales: readonly CheckedSale[]
         // Nothing sold yet and no price on record for the day: today's says nothing about it.
         if (price && (price.salesUsed > 0 || price.nearby || known)) line.push(point(date, { ...price, price: Math.round(price.price * inOrder * 100) / 100 }));
     });
-    return line;
+    return salesFrom ? [...followBack(line, moves, days).map(day => ({ ...day, basis: "followed" as const, salesUsed: 0, lastSale: null })), ...line] : line;
 }
 
-const KINDS = { "buy-it-now": "Buy It Now ", "all-sales": "eBay ", market: "", nearby: "" } as const;
+/** How many of the line's first days say how our price compares with TCGplayer's, how many days before the line its first day's
+ * own difference takes to fade, and how much of TCGplayer's move ours makes: with older sales hidden, half of it came closer
+ * to them than all of it. */
+export const LEVEL_DAYS = 30, SETTLE_DAYS = 14, MOVE_SHARE = 0.5;
+/** The days before a line of ours starts: half of TCGplayer's move, from how our price compared with it over the line's
+ * first weeks. A slab follows its card's Near Mint price. The last of them meets the line's first day, so there's no jump. A day TCGplayer has no price for gets none. */
+export function followBack(line: readonly DailyPrice[], market: ReadonlyMap<string, number>, days: readonly string[]): DailyPrice[] {
+    const both = line.slice(0, LEVEL_DAYS).flatMap(day => { const price = market.get(day.date); return price ? [day.price / price ** MOVE_SHARE] : []; });
+    if (!both.length || !market.has(line[0]!.date)) return [];
+    const ordered = [...both].sort((a, b) => a - b), middle = ordered.length >> 1;
+    const level = ordered.length % 2 ? ordered[middle]! : (ordered[middle - 1]! + ordered[middle]!) / 2, start = Date.parse(line[0]!.date);
+    return days.flatMap(date => {
+        const price = market.get(date), before = (start - Date.parse(date)) / 86_400_000;
+        return price && before > 0 ? [{ date, price: Math.round(price ** MOVE_SHARE * level * (both[0]! / level) ** Math.exp(-before / SETTLE_DAYS) * 100) / 100 }] : [];
+    });
+}
+
+const KINDS = { "buy-it-now": "Buy It Now ", "all-sales": "eBay ", market: "", nearby: "", followed: "" } as const;
 /** "37 Buy It Now sales · newest Dec 22": what a price rests on, naming what counted beside the sales when asked. */
-export function basisText({ basis, salesUsed, lastSale }: Pick<PokescoutPrice, "basis" | "salesUsed" | "lastSale">, dayLabel: (date: string) => string, beside = ""): string {
-    return basis === "nearby" ? "Nearby conditions, no sales yet" : basis === "market" || !lastSale ? "TCGplayer market price, no sales yet"
+export function basisText({ basis, salesUsed, lastSale }: Pick<PokescoutDay, "basis" | "salesUsed" | "lastSale">, dayLabel: (date: string) => string, beside = "", slab = false): string {
+    return basis === "followed" ? `from ${slab ? "the ungraded card's" : "TCGplayer's"} price, before our eBay sales start` : basis === "nearby" ? "Nearby conditions, no sales yet" : basis === "market" || !lastSale ? "TCGplayer market price, no sales yet"
         : `${salesUsed.toLocaleString("en-US")} ${KINDS[basis]}${salesUsed === 1 ? "sale" : "sales"}${beside && ` and ${beside}`} · newest ${dayLabel(lastSale)}`;
 }
 
