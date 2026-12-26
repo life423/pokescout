@@ -272,6 +272,9 @@ test("guided capture: a hand-held phone takes the front and the blue back by its
     const before = await review.getByRole("button", { name: "Retake the back photo" }).locator("img").getAttribute("src");
     const cross = review.getByRole("button", { name: "Remove back" }), touch = await cross.boundingBox();
     assert.ok(touch.width >= 44 && touch.height >= 44);
+    const frontCross = await review.getByRole("button", { name: "Remove front" }).boundingBox();
+    const backPhoto = await review.getByRole("button", { name: "Retake the back photo" }).boundingBox();
+    assert.ok(frontCross.x + frontCross.width <= backPhoto.x + .5, "the front's × must not reach over the back photo");
     await audit(page, "5d-review-remove");
     await cross.click();
     await review.getByText("Back photo removed").waitFor();
