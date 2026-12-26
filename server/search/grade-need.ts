@@ -122,6 +122,10 @@ export function settled(copy: Prospect, graded: Iterable<Rival>, dry = 0, fill =
     return (!fill || fair >= PICKS_WANTED) && better >= copy.rivals;
 }
 
+/** Whether this copy could be the best deal: its title or its full check says it is lightly played or better, and every graded copy as good costs more. */
+export const couldLead = (copy: Prospect, graded: Iterable<Rival>) => !copy.lastResort && (copy.claimed || Boolean(copy.promising)) &&
+    [...graded].every(other => other.level === null || other.level < copy.best || other.cents > copy.cents);
+
 /** The copies most likely to matter come first: a fair price for the condition they probably have. */
 export function byProspect(a: Prospect, b: Prospect, criteria: Pick<CardSearchRequest, "condition">): number {
     const broad = !onlyOneCondition(criteria);
