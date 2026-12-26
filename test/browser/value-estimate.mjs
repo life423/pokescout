@@ -394,10 +394,16 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
             await page.getByRole("button", { name, exact: true }).click();
             await page.waitForFunction(length => document.querySelector('[role="slider"]')?.getAttribute("aria-valuemax") === String(length), length);
         }
-        // A slab's chart is only its own sales, so ranges past the first of them aren't offered.
+        // Before a slab's first sales, its line follows the Near Mint card's price, which isn't drawn as the slab's own.
         await page.getByRole("button", { name: "PSA", exact: true }).click();
         await page.locator("figcaption").getByText("PSA 9").waitFor();
-        assert.equal(await page.getByRole("group", { name: "Range" }).count(), 0);
+        await page.getByRole("button", { name: "1Y", exact: true }).click();
+        await page.waitForFunction(() => document.querySelector('[role="slider"]')?.getAttribute("aria-valuemax") === "365");
+        assert.equal(await points("pokescoutLine"), 366);
+        assert.equal(await page.locator("figure svg").getByText("TCGplayer").count(), 0);
+        const slab = page.locator("figure").getByRole("slider");
+        await slab.press("Home");
+        assert.match(await slab.getAttribute("aria-valuetext"), /PSA 9\. Pokescout \$[\d.,]+, from the ungraded card's price, before our eBay sales start\. The eBay line starts /);
     });
 
     await t.test("an unavailable volume feed cannot turn Any into zero sales", async () => {
