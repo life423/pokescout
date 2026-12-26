@@ -126,9 +126,11 @@ test("the menu fits small phones and large text, its tabs are easy to tap, and n
             const { small, spill } = await button.evaluate(tab => ({ small: Math.min(tab.offsetWidth, tab.offsetHeight), spill: tab.scrollWidth - tab.clientWidth }));
             assert.ok(small >= 44 && spill <= 0, `${at}${await button.innerText()} is ${small}px, and ${spill}px too narrow`);
         }
-        // The end of the page scrolls clear of the dock.
-        await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
-        const [end, bar] = await page.evaluate(() => [document.querySelector("main footer").getBoundingClientRect().bottom, document.querySelector("[data-dock-shell]").lastElementChild.getBoundingClientRect().top]);
+        // The end of the page scrolls clear of the dock. The page can still be growing to its new
+        // size, so this scrolls and measures together until it does.
+        const ends = () => page.evaluate(() => { scrollTo(0, document.documentElement.scrollHeight); return [document.querySelector("main footer").getBoundingClientRect().bottom, document.querySelector("[data-dock-shell]").lastElementChild.getBoundingClientRect().top]; });
+        let [end, bar] = await ends();
+        for (const until = Date.now() + 2000; end > bar && Date.now() < until; [end, bar] = await ends()) await page.waitForTimeout(50);
         assert.ok(end <= bar, `${at}the page ends behind the dock (${end} past ${bar})`);
         await show();
         const card = await dock.boundingBox();
