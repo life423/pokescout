@@ -20,6 +20,8 @@ export const US_SALES_ENOUGH = 20;
 const GRADERS = /\b(?:psa|spa|cgc|bgs|beckett|sgc|ace|tag|ags|gma|mnt|hga|pca|dcm)\s*(?:(?:gem\s*(?:mint|mt)|blue|mint\+?|nm(?:[\s/-]*(?:mt|mint|m))?\+?|ex[\s/-]*(?:mt|nm)\+?|vg[\s/-]*ex\+?|ex|vg|good|fair|poor|authentic|grade[d]?)\s*)?\d{1,2}(?:\.5)?\b/i;
 // PSA's own label wording with the grader left out ("BLASTOISE-HOLO #2 NM 7") or one we don't know ("GEM MINT MEW 10"): each grade word goes with one number. Not a fraction or a count.
 const PSA_LABEL = /\b(?:gem\s*(?:mt|mint)(?:\s+[a-z]+){0,2}\s*(?:9(?:\.5)?|10)|mint\s*9|(?:nm|near[\s-]?mint)\s*7|vg\s*3)\b(?!\.\d|\s*(?:[/%-]|of\b|x\b))/i;
+// "NM Grade 6": a number after "grade" is a grader's, unless the seller is only hoping ("could grade 10") or it's the card's number ("high grade 4/102").
+const NUMBERED_GRADE = /(?<!\b(?:could|would|should|might|may|can|will|to)\s+)\bgrade\s*(?:10|[1-9](?:\.5)?)\b(?!\s*(?:\/|contender|candidate|potential|ready|worthy|hopeful|possible|\?))/i;
 // One copy ("1x", "x1") is no lot, and the X of "LV.X 145/147" or "Mega Charizard X 13/94" belongs to the card's name.
 const LOT = /\b(?:lot|bundle|playset|binder|set of|(?!0*1\s?x)\d+\s?x|x\s?(?!0*1\b)\d+(?!\s*\/)|\d+\s?cards)\b/i;
 const ALTERED = /\b(?:proxy|replica|custom|fan[\s-]?art|orica|fake|altered|trimmed|signed|auto(?:graph(?:ed)?)?|sketch|remarque|reprint|metal|gold[\s-]?(?:plated|foil card)|jumbo|oversized?)\b/i;
@@ -84,7 +86,7 @@ export function identityProblem(sale: SoldSale, printing: CardPrinting, target: 
         // A numbered grading label such as "NM/MT 6" is not evidence that a
         // raw card is Near Mint, even when the company name is absent.
         if (/\b(?:nm\s*[/\-]\s*mt|ex\s*[/\-]\s*mt|vg\s*[/\-]\s*ex)\s*(?:10|[1-9](?:\.5)?)\b/i.test(title)) return "graded-as-raw";
-        if ((GRADERS.test(title) || /\b(?:graded|slab(?:bed)?|gem mint 10)\b/i.test(title)) && !/\bungraded\b/i.test(title)) return "graded-as-raw";
+        if ((GRADERS.test(title) || /\b(?:graded|slab(?:bed)?|gem mint 10)\b/i.test(title) || NUMBERED_GRADE.test(title)) && !/\bungraded\b/i.test(title)) return "graded-as-raw";
         // The number may be the card's own ("Blastoise NM 7" for a card numbered 7), so that one proves nothing.
         const label = title.match(PSA_LABEL)?.[0].match(/[\d.]+$/)?.[0];
         if (label && !/\bungraded\b/i.test(title) && label !== printing.number.split("/")[0]!.replace(/^0+/, "")) return "graded-as-raw";

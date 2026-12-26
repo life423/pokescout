@@ -407,6 +407,8 @@ test("words that only look like a lot, a slab or a special printing don't leave 
     assert.equal(problem("4 x Mega Charizard X ex 13/94", { name: "Mega Charizard X ex", number: "13/94", set: "ME02: Phantasmal Flames" }), "lot");
     assert.equal(problem("Garchomp C LV.X 145/147 AGS Mint+ 9.5", garchomp), "graded-as-raw");
     assert.equal(problem("Charizard 4/102 PSA 9 candidate for crossover"), "graded-as-raw");
+    assert.equal(problem("Dark Charizard 4/102 Holo NM Grade 6"), "graded-as-raw");
+    for (const title of ["Charizard High Grade 4/102 Near Mint", "Charizard 4/102 Near Mint could grade 10", "Charizard 4/102 NM grade 9 potential", "Charizard 4/102 NM ungraded grade 9"]) assert.equal(problem(title), null, title);
     assert.equal(problem("Charizard 4/102 PSA 10"), "graded-as-raw");
     assert.equal(problem("Charizard 4/102 Gold Metal Card"), "altered");
     assert.equal(problem("Charizard 4/102 1999-2000 UK"), "special-printing");
