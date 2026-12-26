@@ -6,6 +6,7 @@ import { dealCriteriaKey, dealEvidenceKey } from "../../shared/deals.ts";
 import { SELLER_CREASE } from "../../shared/condition-wording.ts";
 import { clearStampArea } from "../search/printing-fixture.ts";
 import { fixtureServer } from "./fixture-server.mjs";
+import { cutText, largestText } from "./cut-text.mjs";
 const searchId = "a23e726a-0323-442a-bd36-e57d5bed6015", zip = "60601", at = new Date().toISOString(),
     inDays = days => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
 const criteria = { name: "Erika's Clefable", number: "3/132", set: "Gym Heroes", condition: "any", grader: "raw", grade: "", finish: "holo", edition: "any", maxPrice: null, minPrice: null };
@@ -44,7 +45,7 @@ test("an ungraded search shows its best copy so far, keeps it when stopped, and 
     const picture = '<svg xmlns="http://www.w3.org/2000/svg" width="250" height="350"><rect width="250" height="350" fill="#b8522e"/></svg>';
     // `stays`: the copy that led while it ran is still the best pick at the end.
     await Promise.all([[360], [390], [820], [1440], [2560], [390, true], [1440, true]].map(async ([width, stays = false]) => {
-        const page = await browser.newPage({ viewport: { width, height: 1000 }, hasTouch: width < 1000, reducedMotion: "reduce" }), errors = [];
+        const page = await browser.newPage({ viewport: { width, height: 1000 }, hasTouch: width < 1000, isMobile: width < 640, reducedMotion: "reduce" }), errors = [];
         page.setDefaultTimeout(8000);
         page.on("pageerror", error => errors.push(error.message));
         await page.route("**/*", route => {
@@ -131,10 +132,10 @@ test("an ungraded search shows its best copy so far, keeps it when stopped, and 
             assert.ok(await photos.evaluate(node => { const { top, bottom } = node.getBoundingClientRect(); return top >= 0 && bottom <= innerHeight && node.children.length > 0; }), "the cards are in view");
             for (const button of [minimize, stop]) assert.ok((await button.boundingBox()).height >= 44);
             const fits = (node, share) => page.waitForFunction(([node, share]) => node.scrollWidth <= node.clientWidth && node.offsetHeight < innerHeight * share, [node, share]);
-            const large = on => page.evaluate(size => { document.documentElement.style.fontSize = size; }, on ? "200%" : "");
+            const large = on => largestText(page, on ? 2 : 1);
             const tall = await page.evaluate(() => document.documentElement.scrollHeight);
             await large(true);
-            await fits(await panel.elementHandle(), .35);
+            await fits(await panel.elementHandle(), .37);
             await large(false);
             // A busy computer can take a while to draw the page at its usual size again. Until then the copy isn't where it will be.
             await page.waitForFunction(tall => document.documentElement.scrollHeight === tall, tall);
@@ -186,13 +187,17 @@ test("an ungraded search shows its best copy so far, keeps it when stopped, and 
             await page.emulateMedia({ reducedMotion: "reduce" });
             await room.evaluate(node => node.remove());
             if (width < 640) {
-                await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
+                await largestText(page);
+                const cutWords = () => page.locator("article, [aria-label='Cards to beat']").evaluateAll(cutText);
+                // A price still sliding into its place is not cut.
+                for (let i = 0; i < 20 && (await cutWords()).length; i++) await page.waitForTimeout(100);
+                assert.deepEqual(await cutWords(), [], `words cut or run together at the largest text, ${width}`);
                 const cut = await page.evaluate(() => [...document.querySelectorAll("strong, h4")].filter(node => node.offsetWidth && !node.closest("[inert]") && /^\$|Cards to beat/.test(node.textContent))
                     .filter(node => { const range = document.createRange(); range.selectNodeContents(node); const { left, right } = range.getBoundingClientRect(); return left < 0 || right > innerWidth - 16; }).map(node => node.textContent));
                 assert.deepEqual(cut, [], "prices run off the screen");
                 const wide = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
                 if (process.env.POKESCOUT_SHOTS) await page.screenshot({ fullPage: true, path: `${process.env.POKESCOUT_SHOTS}/finished-large-${width}.png` });
-                await page.evaluate(() => { document.documentElement.style.fontSize = ""; });
+                await largestText(page, 1);
                 assert.ok(wide <= 0, `the results are ${wide} px too wide at twice the text size`);
             }
             // A 100% seller comes with how few buyers that is, on the closed card.

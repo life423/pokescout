@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { chromium } from "playwright-core";
 import { fixtureServer } from "./fixture-server.mjs";
-import { cutText } from "./cut-text.mjs";
+import { cutText, largestText } from "./cut-text.mjs";
 
 const cards = [["Charizard (Celebrations Metal Card)", "Miscellaneous Cards & Products"], ["Mega Kangaskhan ex", "EX Hidden Legends"], ["Espeon VMAX (Alternate Art Secret)", "Evolving Skies"], ["Pikachu", "Base Set"]];
 const movers = cards.map(([name, set], i) => ({ tcgplayerId: `${i}`, name, set, number: `00${i + 1}/025`, printing: "Holofoil", price: 1234.5 - i * 300, previousPrice: 1000, changePct: 140 - i, changeUsd: 234.5, sales7d: 9, sales30d: 30 }));
@@ -40,7 +40,7 @@ for (const width of [360, 390, 448]) test(`Phone lists show every card's whole n
         const card = page.locator(row).filter({ hasText: "Celebrations Metal Card" }).first();
         await card.getByText(last).first().waitFor();
         for (const size of ["100%", "200%"]) {
-            await page.evaluate(size => { document.documentElement.style.fontSize = size; }, size);
+            await largestText(page, size === "200%" ? 2 : 1);
             await page.waitForTimeout(100);
             if (process.env.POKESCOUT_SHOTS) await page.screenshot({ path: `${process.env.POKESCOUT_SHOTS}/${part}-${width}-${size.slice(0, -1)}.png`, fullPage: true });
             assert.deepEqual(await page.locator(row).evaluateAll(cutText), [], `${name} at ${size}`);

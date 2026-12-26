@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { chromium } from "playwright-core";
 import { fixtureServer } from "./fixture-server.mjs";
+import { cutText, largestText } from "./cut-text.mjs";
 
 const SIZES = [[320, 640], [360, 780], [390, 844], [430, 932], [600, 960], [820, 1180], [844, 390], [1024, 768], [1180, 820], [1440, 900], [1920, 1080], [2560, 1440]];
 
@@ -207,6 +208,41 @@ test("on a phone the ring turns to a new leader, to a tap and to a swipe", async
     assert.notEqual(await fill(/^Damaged/), await fill(/^Lightly played/));
     assert.match(await page.getByRole("button", { name: /^Lightly played/ }).innerText(), /✓/);
     assert.deepEqual(errors, []);
+});
+test("five piles on a phone hold four-figure prices, at normal and the largest text", async t => {
+    const server = await fixtureServer(t), browser = await chromium.launch({ channel: "chrome" });
+    t.after(() => browser.close());
+    const origin = server.resolvedUrls.local[0];
+    for (const width of [360, 390, 448]) {
+        const page = await browser.newPage({ viewport: { width, height: 700 }, isMobile: true, hasTouch: true, reducedMotion: "reduce" });
+        await page.route("**/*", route => new URL(route.request().url()).pathname === "/" ? route.fulfill({ contentType: "text/html",
+            body: '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><main id="root" style="padding:12px 32px"></main>' }) : route.continue());
+        await page.goto(origin);
+        await page.evaluate(async () => {
+            const { React, createRoot } = await import("/test/browser/raw-fixture.jsx");
+            const { CardsToBeat } = await import("/client/src/components/find/CardsToBeat.tsx"), { searchSpots } = await import("/client/src/components/find/cards-to-beat.ts");
+            const image = "/favorites/base1-4.png", root = createRoot(document.getElementById("root"));
+            const cards = [["near-mint", 1148.5], ["lightly-played", 1060.25], ["moderately-played", 1040], ["heavily-played", 1022.75], ["damaged", 1010.1]];
+            window.show = done => root.render(React.createElement(CardsToBeat, { spots: searchSpots("any"), listings: cards.map(([, price], i) => ({ id: "v" + i, image, price, delivered: i % 2 === 0 })),
+                photos: cards.map(([condition], i) => ({ id: "v" + i, image, look: "condition", verdict: "pass", condition })), onOpen() {}, ...done ? { bestId: "v0" } : { left: { count: 12, label: "to check" } } }));
+        });
+        for (const done of [false, true]) {
+            await page.evaluate(done => window.show(done), done);
+            await page.getByRole("button", { name: /^Damaged, \$1,010.10/ }).waitFor();
+            for (const large of [false, true]) {
+                await largestText(page, large ? 2 : 1);
+                await page.waitForTimeout(100);
+                if (process.env.POKESCOUT_SHOTS) await page.screenshot({ path: `${process.env.POKESCOUT_SHOTS}/piles-${width}-${done}-${large}.png` });
+                const where = `at ${width}, ${done ? "finished" : "running"}, ${large ? "largest" : "normal"} text`;
+                assert.deepEqual(await page.getByRole("region", { name: "Cards to beat" }).evaluateAll(cutText), [], where);
+                const boxes = await page.locator('[aria-label="Cards to beat"] li button').evaluateAll(nodes => nodes.map(node => [node.getBoundingClientRect(), node.scrollWidth - node.clientWidth]).map(([{ top, width }, over]) => ({ top, width, over })));
+                assert.equal(boxes.length, 5);
+                for (const { top, width, over } of boxes) assert.ok(top === boxes[0].top && Math.abs(width - boxes[0].width) < 1 && over <= 0, `five equal piles in one row ${where}`);
+                assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `sideways scroll ${where}`);
+            }
+        }
+        await page.close();
+    }
 });
 test("a stack on the phone ring stays small and always says how many copies it holds", async t => {
     const server = await fixtureServer(t);

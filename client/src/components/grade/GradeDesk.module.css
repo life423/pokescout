@@ -23,7 +23,7 @@
 .numbers strong { display: block; font-weight: 820; line-height: .82; letter-spacing: -.05em; font-variant-numeric: tabular-nums; }
 .verdict { container-type: inline-size; }
 .verdict span { display: block; margin-bottom: calc(var(--space-2) * var(--k)); color: var(--text-soft); font-size: calc(var(--text-sm) * var(--k)); font-weight: 750; }
-.verdict strong { display: block; font-size: min(calc(3.5rem * var(--k)), 17cqi); font-weight: 820; line-height: 1; letter-spacing: -.03em; color: var(--text); }
+.verdict strong { display: block; font-size: min(calc(3.5rem * var(--k)), 17cqi / var(--text-zoom, 1)); font-weight: 820; line-height: 1; letter-spacing: -.03em; color: var(--text); }
 .psa span { margin-bottom: calc(var(--space-3) * var(--k)); }
 .psa strong { font-size: calc(7rem * var(--k)); color: var(--text); }
 .cgc { display: flex; align-items: baseline; gap: var(--space-2); }

@@ -24,3 +24,14 @@ export function cutText(elements) {
     }
     return [...wrong];
 }
+
+/** Shows the page as a phone set to its largest text does, or to another `size`: every text grows, the space around it doesn't. Needs a page with isMobile. */
+export const largestText = (page, size = 2) => page.evaluate(async zoom => {
+    const root = document.documentElement, { readTextZoom } = await import("/client/src/text-zoom.ts");
+    root.style.setProperty("-webkit-text-size-adjust", `${zoom * 100}%`, "important");
+    // The new size can take a few frames to show.
+    for (let i = 0; i < 200 && root.style.getPropertyValue("--text-zoom") !== String(zoom); i++) {
+        await new Promise(requestAnimationFrame);
+        readTextZoom();
+    }
+}, size);
