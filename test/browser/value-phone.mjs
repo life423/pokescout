@@ -51,6 +51,25 @@ test("a phone puts the condition, our price and the chart first, one kind of cop
     await page.getByRole("img", { name: /prices since/ }).or(page.getByRole("slider")).waitFor();
     assert.ok(await top(parts(page).ebay) < await top(page.locator("figure")));
 
+    // One line above the chart names the lines with today's prices, and the touched day's while one is read. Nothing moves.
+    const busy = await open(390, "full"), chart = busy.getByRole("slider", { name: /prices/ }), line = busy.locator("[class*=readout]"), title = busy.locator("figcaption");
+    const prices = async () => (await line.innerText()).match(/\$[\d,.]+/g), place = () => top(busy.getByRole("heading", { name: "Sources" }));
+    const [today, before] = [await prices(), await place()];
+    assert.equal(today.length, 3);
+    assert.equal(await busy.locator("svg text[data-line]").count(), 0);
+    await chart.click({ position: { x: 120, y: 80 } });
+    assert.match(await title.innerText(), /^[A-Z][a-z]{2} \d+/);
+    assert.notDeepEqual(await prices(), today);
+    assert.equal(await place(), before);
+    assert.equal(await busy.locator("figure [data-side]").count(), 0, "no reading covers what follows the chart");
+    await chart.press("Escape");
+    assert.match(await title.innerText(), /^Price over time/);
+    assert.deepEqual(await prices(), today);
+    for (const width of [320, 360, 390]) {
+        await busy.setViewportSize({ width, height: 800 });
+        assert.ok(await line.evaluate(element => element.scrollWidth <= element.clientWidth), "the line fits at " + width);
+    }
+
     const wide = await open(1440);
     assert.equal(await wide.getByRole("group", { name: "Kind of copy" }).count(), 0);
     assert.equal(await wide.getByRole("group", { name: "Grading company" }).count(), 1);

@@ -34,8 +34,9 @@ import { usePhone } from "../../phone.ts";
 //   no confidence label. The eBay list shows the sales that set the price, then every other real sale of the card (Andrew,
 //   Dec 25: a much longer list), as every sale, or Buy It Now or auctions alone, with how many each has. Counts agree everywhere; "Estimated" shows when few sales were in the chosen condition.
 // - A phone puts them in the order people ask (Andrew, Dec 25): the right card, its price in my condition, which way the price is
-//   going, what copies sold for. So the condition comes before the price, the chart right after it, and the two source prices,
-//   already named at the ends of the chart's lines, under the chart.
+//   going, what copies sold for. So the condition comes before the price, the chart right after it, and the two source prices
+//   under it. One line above a phone's chart names its lines with their prices, today's or the touched day's, so the lines get the
+//   width their end labels take on a larger screen and no reading covers what follows. JustTCG's totals are in the TCGplayer tab.
 // - TCGplayer's prices show at once; the eBay side fills in when its sales are read.
 
 const money = (value: number) => value >= 1000 ? `$${Math.round(value).toLocaleString("en-US")}` : `$${value.toFixed(2)}`;
@@ -254,10 +255,9 @@ export function CardValuePanel({ catalogId, finish, expectedEdition, firstEditio
                 : current ? <>
                     <TrendGraph key={targetKey(current.target)} phone={phone} value={current} settling={quotePending} view={view} onView={next => { setCompared(null); setView(next); }} mix={rawAnswer?.mix ?? null} tcgplayer={tcgplayer} firstEdition={firstEdition} />
                     {!estimatesLead && estimates}
-                    {phone && activity}
                     {foldSales && <button type="button" className={styles.fold} aria-expanded={salesOpen} aria-controls={salesOpen ? salesId : undefined} onClick={() => setSalesOpen(open => !open)}>
                         {salesOpen ? "Hide" : "See"} {salesWords(current)}<span aria-hidden="true">{salesOpen ? "−" : "+"}</span></button>}
-                    {salesOpen && <div id={salesId}><Sources value={current} tcgplayer={tcgplayer} tcgSales={quotePending ? "loading" : quote?.conditions ?? null}
+                    {salesOpen && <div id={salesId}><Sources activity={phone && activity} value={current} tcgplayer={tcgplayer} tcgSales={quotePending ? "loading" : quote?.conditions ?? null}
                         filter={saleFilter} onFilter={setSaleFilter} onCompare={compare}
                         older={{ load: loadOlder, loading: olderFor !== null, failed: olderFailed }} /></div>}
                 </> : <>
@@ -430,7 +430,7 @@ function Choices({ phone, target, mint, onPick, onMint }: { phone: boolean; targ
 
 const RANGES = [30, 90, 180, 365] as const;
 /** The chart's height on a phone, short enough to end above the tab bar. CardValue.module.css waits with the same number. */
-const PHONE_CHART = 192;
+const PHONE_CHART = 168;
 /** The selection over time, in one of two views over the same days.
  * Market price: what it sold for on eBay, TCGplayer's daily price and, when given, Pokescout's estimate. A specific condition
  * or grade uses its own matching sales; Any condition uses PKMNPrices' daily medians of raw sales in every condition.
@@ -557,7 +557,7 @@ function TrendGraph({ phone, value, settling, view, onView, mix, tcgplayer, firs
     const ranges = <div className={styles.ranges} role="group" aria-label="Range">{RANGES.map(days => <button key={days} type="button" aria-pressed={range === days} onClick={() => { setRange(days); setHover(null); }}>{days === 365 ? "1Y" : `${days}D`}</button>)}</div>;
     const pace = <p className={styles.sentence}>{comparing && (["auction", "fixed"] as const).map(kind => dotsOf(kind) ? <i key={kind} className={styles.keyDot} data-kind={kind} /> : null)}{sentence}</p>;
     // A phone keeps one line above the chart, its title and range, so the chart sits as high as it can. The rest follows it.
-    const head = phone ? <div className={styles.graphHead} data-line><figcaption>{comparing ? "Sold on eBay" : "Price over time"}<span className={styles.srOnly}> · {what}</span></figcaption>{ranges}</div> : <>
+    const head = phone ? <div className={styles.graphHead} data-line><figcaption>{hover ? dayLabel(hover) : comparing ? "Sold on eBay" : "Price over time"}<span className={styles.srOnly}> · {what}</span></figcaption>{ranges}</div> : <>
         <div className={styles.graphHead}>
             <figcaption>{comparing ? "What it sold for on eBay" : "Price over time"} · {what}</figcaption>
             <div className={styles.graphControls}>{views}{ranges}</div>
@@ -569,6 +569,7 @@ function TrendGraph({ phone, value, settling, view, onView, mix, tcgplayer, firs
     if (comparing && !specific) return <figure className={styles.graph}>{head}
         <p className={styles.pickCondition}>Choose a condition or grade above to compare. With every condition mixed, a worn copy sold at auction would look like a bargain.</p>{foot}</figure>;
     if (waiting || !prices.length) return <figure className={styles.graph}>{head}
+        {waiting && phone && <p className={styles.readout} aria-hidden="true">&nbsp;</p>}
         {waiting ? <div className={styles.graphBox}><div className={styles.graphWait} data-chart aria-hidden="true" /><p className={styles.waitNote}>Loading the price history…</p>
             <p className={styles.tipHint} data-hidden aria-hidden="true">Touch the chart to read a day.</p></div> : null}
         {!comparing && !waiting && <p className={styles.graphNote}>{histories === "failed" || volume === "failed" ? "Price history couldn’t be loaded."
@@ -576,7 +577,7 @@ function TrendGraph({ phone, value, settling, view, onView, mix, tcgplayer, firs
             : `No ${graded ? what : "raw"} sales to chart in the last ${rangeName}.`}</p>}{foot}</figure>;
 
     // Wide screens get a tall chart: about a third as tall as it is wide.
-    const W = Math.max(280, width), H = Math.round(Math.min(400, Math.max(phone ? PHONE_CHART : 240, W * 0.32))), pad = { left: 56, right: 84, top: 16, bottom: 30 };
+    const W = Math.max(280, width), H = Math.round(Math.min(400, Math.max(phone ? PHONE_CHART : 240, W * 0.32))), pad = phone ? { left: 48, right: 10, top: 10, bottom: 26 } : { left: 56, right: 84, top: 16, bottom: 30 };
     const plotH = H - pad.top - pad.bottom, plotW = W - pad.left - pad.right;
     const x = (date: string) => pad.left + (spanDays ? (Date.parse(date) - Date.parse(start)) / (spanDays * DAY_MS) : 0.5) * plotW;
     const sorted = [...prices].sort((a, b) => a - b);
@@ -636,8 +637,18 @@ function TrendGraph({ phone, value, settling, view, onView, mix, tcgplayer, firs
     // Every line is named at its right end with its latest price, so no line needs a key or is told apart by color alone.
     const ends = spreadLabels(series.map(({ id, name, line }) => ({ id, name, price: line.at(-1)!.price, y: y(line.at(-1)!.price) })), 34, pad.top + 8, pad.top + plotH - 8);
 
+    // A phone's one line of names and prices. A kind of sale shown as dots has a price only on a day one sold.
+    const dotPrice = (id: string) => dotsOn.find(dot => (dot.kind === "fixed" ? "ebay" : "auction") === id)?.sale.price;
+    const named = comparing ? [{ id: "ebay", name: "Buy It Now", line: typeLines.fixed }, { id: "auction", name: "Auction", line: typeLines.auction }]
+        : [{ id: "pokescout", name: "Pokescout", line: oursLine }, { id: "ebay", name: "eBay", line: ebayLine }, { id: "tcgplayer", name: "TCGplayer", line: tcgLine }].filter(item => item.line.length);
+    const readout = phone && <p className={styles.readout} aria-hidden={slider ? true : undefined}>{named.map(({ id, name, line }) => {
+        const price = (hover ? on<DailyPrice>(line) : line.at(-1))?.price ?? dotPrice(id);
+        return <span key={id} className={styles.lineName} data-line={id}>{name} <b>{price === undefined ? hover ? "none" : "" : dollars(price)}</b></span>;
+    })}</p>;
+
     return <figure className={styles.graph}>
         {head}
+        {readout}
         <div ref={graphRef} className={styles.graphBox} style={{ minHeight: phone ? PHONE_CHART : 240 }}>
             {/* Drawn only once its width is known, so it never paints at a guessed size first. */}
             {width > 0 && <svg key={view} viewBox={`0 0 ${W} ${H}`} width="100%" role="img" tabIndex={0} aria-label={`${what} prices since ${dayLabel(start)}. Use the arrow keys to read each day.`} {...slider}
@@ -648,11 +659,11 @@ function TrendGraph({ phone, value, settling, view, onView, mix, tcgplayer, firs
                 {single && <circle className={styles.pokescoutPoint} cx={x(single.date)} cy={y(single.price)} r={4} />}
                 {placed.map((dot, index) => <circle key={index} className={styles.saleDot} data-kind={dot.kind} cx={dot.x} cy={dot.y} r={5.5} />)}
                 {placed.map((dot, index) => dot.label && <text key={index} className={styles.dotLabel} data-kind={dot.kind} x={dot.label.x} y={dot.label.y} textAnchor={dot.label.anchor}>{dot.label.text}</text>)}
-                {ends.map(end => <text key={end.id} className={styles.lineName} data-line={end.id} y={end.y - 3}><tspan x={W - pad.right + 8}>{end.name}</tspan><tspan x={W - pad.right + 8} dy={15}>{end.price > yMax ? "↑ " : end.price < yMin ? "↓ " : ""}{dollars(end.price)}</tspan></text>)}
+                {!phone && ends.map(end => <text key={end.id} className={styles.lineName} data-line={end.id} y={end.y - 3}><tspan x={W - pad.right + 8}>{end.name}</tspan><tspan x={W - pad.right + 8} dy={15}>{end.price > yMax ? "↑ " : end.price < yMin ? "↓ " : ""}{dollars(end.price)}</tspan></text>)}
                 {hover && <line className={styles.guide} x1={x(hover)} x2={x(hover)} y1={pad.top} y2={pad.top + plotH} />}
                 {dates.map((date, index) => <text key={date} className={styles.axis} x={x(date)} y={H - 6} textAnchor={dates.length === 1 ? "middle" : index === 0 ? "start" : index === dates.length - 1 ? "end" : "middle"}>{tickLabel(date)}</text>)}
             </svg>}
-            {hover && <div className={styles.tip} style={{ "--day": `${x(hover) / W * 100}%` } as React.CSSProperties} role={slider ? undefined : "status"} aria-hidden={slider ? true : undefined}
+            {hover && !phone && <div className={styles.tip} style={{ "--day": `${x(hover) / W * 100}%` } as React.CSSProperties} role={slider ? undefined : "status"} aria-hidden={slider ? true : undefined}
                 data-side={x(hover) > pad.left + plotW / 2 ? "left" : "right"}>
                 <strong>{dayLabel(hover)} · {what}</strong>
                 {comparing ? <>
@@ -666,7 +677,7 @@ function TrendGraph({ phone, value, settling, view, onView, mix, tcgplayer, firs
                     <span><i />{soldText}</span>
                 </>}
             </div>}
-            <p className={styles.tipHint} data-hidden={hover ? true : undefined}>Touch the chart to read a day.</p>
+            <p className={styles.tipHint} data-hidden={hover && !phone ? true : undefined}>{hover && phone ? soldText : "Touch the chart to read a day."}</p>
         </div>
         {!comparing && histories === "failed" && <p className={styles.graphNote}>TCGplayer's price history couldn't load.</p>}
         {foot}
@@ -747,8 +758,8 @@ function niceScale(min: number, max: number): [number, number, number[]] {
 const FIRST_SALES = 20, MORE_SALES = 40;
 interface OlderSales { load: () => void; loading: boolean; failed: boolean }
 /** The two sources, eBay sales then TCGplayer, as two tabs. */
-function Sources({ value, tcgplayer: settled, tcgSales, filter, onFilter, onCompare, older }: {
-    value: CardValue; tcgplayer: Prices | null; tcgSales: ConditionSales[] | "loading" | null; filter: SaleFilter; onFilter: (filter: SaleFilter) => void; onCompare: () => void; older: OlderSales;
+function Sources({ activity, value, tcgplayer: settled, tcgSales, filter, onFilter, onCompare, older }: {
+    activity: ReactNode; value: CardValue; tcgplayer: Prices | null; tcgSales: ConditionSales[] | "loading" | null; filter: SaleFilter; onFilter: (filter: SaleFilter) => void; onCompare: () => void; older: OlderSales;
 }) {
     const id = useId();
     const graded = value.target.kind === "graded";
@@ -782,7 +793,7 @@ function Sources({ value, tcgplayer: settled, tcgSales, filter, onFilter, onComp
         </div>
         <section id={`${id}-tcg-panel`} className={styles.source} data-source="tcgplayer" hidden={tab !== "tcgplayer"} role="tabpanel" aria-labelledby={`${id}-tcg-tab`}>
             <div className={styles.sourceHead}><h4>TCGplayer prices and sales</h4><p className={styles.sourceNote}>By condition{asOf ? ` · ${dayLabel(asOf.slice(0, 10))}` : ""} · via PKMNPrices{Array.isArray(tcgSales) && !graded ? " and JustTCG" : ""}</p></div>
-            <div className={styles.sourceBody}>{graded ? <p className={styles.sourceNote}>TCGplayer doesn't price graded cards.</p> : <>
+            <div className={styles.sourceBody}>{activity}{graded ? <p className={styles.sourceNote}>TCGplayer doesn't price graded cards.</p> : <>
                 {tcgplayer.length ? <>
                     <p className={styles.sourceNote} role="status">{tcgSales === "loading" ? "Loading sale totals…" : tcgSales ? "Market price, then sale totals. TCGplayer's individual sales aren't available." : "Sale totals aren't available for this card right now."}</p>
                     <ul className={styles.sales}>{tcgplayer.map(row => <li key={row.condition} className={`${styles.sale} ${styles.conditionRow}`} data-totals={tcgSales !== null || undefined} data-current={value.target.kind === "raw" && row.condition === value.target.condition || undefined}>

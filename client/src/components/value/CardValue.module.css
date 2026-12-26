@@ -294,8 +294,12 @@
     .graph { gap: var(--space-2); padding-block: var(--space-2) var(--space-3); }
     .graphHead[data-line] { display: flex; align-items: center; justify-content: space-between; }
     .graphHead[data-line] figcaption { font-size: var(--text-sm); white-space: nowrap; }
-    .graphWait[data-chart] { height: 192px; min-height: 0; aspect-ratio: auto; }
-    .pickCondition { min-height: 192px; }
+    .graphWait[data-chart] { height: 168px; min-height: 0; aspect-ratio: auto; }
+    .pickCondition { min-height: 168px; }
+    /* Each name in its line's color, with its price. */
+    .readout { display: flex; justify-content: space-between; gap: 0 var(--space-2); min-height: 1.5em; font-size: .8125rem; white-space: nowrap; }
+    .readout .lineName { color: var(--name); font-size: inherit; }
+    .readout b { color: var(--text); font-weight: 750; font-variant-numeric: tabular-nums; }
     .choices .chips[aria-label="Condition"] .chip { flex: 1; min-width: 0; padding: 0; }
     /* Any condition leads with the two source prices. The chips above already say the condition. */
     .estimates { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -312,5 +316,6 @@
     .auction { padding-left: var(--space-3); }
     .auctionPrice { font-size: 1.375rem; }
     .graphHead[data-line] .ranges button { padding: 0; }
+    .readout { font-size: .75rem; }
 }
-@media (max-width: 21rem) { .graphHead[data-line] { gap: var(--space-1); } .graphHead[data-line] figcaption { font-size: .8125rem; } .graphHead[data-line] .ranges button { min-width: 40px; } }
+@media (max-width: 21rem) { .graphHead[data-line] { gap: var(--space-1); } .graphHead[data-line] figcaption { font-size: .8125rem; } .graphHead[data-line] .ranges button { min-width: 40px; } .readout { gap: 0 var(--space-1); } }
