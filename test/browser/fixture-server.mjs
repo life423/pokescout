@@ -4,8 +4,8 @@ import path from "node:path";
 
 // Running the browser suite must not replace the development app's optimized
 // modules, or a tab still importing react-dom gets a 504 and goes blank.
-/** `sniper` turns on the hidden Sniper page and auction reminders (client/src/sniper/shown.ts). */
-export async function fixtureServer(t, { sniper = false } = {}) {
+/** `flip` turns on the hidden Flip page (client/src/components/flips/shown.ts). `sniper` turns on the hidden Sniper page and auction reminders (client/src/sniper/shown.ts). */
+export async function fixtureServer(t, { sniper = false, flip = false } = {}) {
     const cacheDir = await mkdtemp(path.resolve("node_modules/.pokescout-browser-"));
     let server;
     t.after(async () => {
@@ -13,7 +13,7 @@ export async function fixtureServer(t, { sniper = false } = {}) {
         await rm(cacheDir, { force: true, recursive: true, maxRetries: 3 });
     });
     server = await createServer({ configFile: false, cacheDir,
-        define: { "import.meta.env.VITE_SHOW_SNIPER": JSON.stringify(sniper ? "1" : "") },
+        define: { "import.meta.env.VITE_SHOW_SNIPER": JSON.stringify(sniper ? "1" : ""), "import.meta.env.VITE_SHOW_FLIP": JSON.stringify(flip ? "1" : "") },
         // The fixtures import JSX after navigation. Discovering a new React
         // entry then can invalidate URLs already being loaded by Chrome.
         optimizeDeps: {

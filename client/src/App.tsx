@@ -22,6 +22,7 @@ import { MoversPage } from "./components/movers/MoversPage.tsx";
 import { MoversPreview } from "./components/movers/MoversPreview.tsx";
 // Every page ships in the one script: a page fetched on demand is gone once an update replaces the files an open tab knows.
 import { FlipPage } from "./components/flips/FlipPage.tsx";
+import { FLIP_SHOWN } from "./components/flips/shown.ts";
 import { PageBoundary } from "./components/common/PageBoundary";
 import { valueQuery } from "./components/movers/format.ts";
 import type { HistoryEntry } from "../../shared/history.ts";
@@ -121,8 +122,8 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
     }, [refreshAccount]);
     const signedOut = account?.signInRequired === true && account.account === null;
     // A page this visitor can't open (a ?view= link while signed out, Admin for others) shows Find a card instead of a blank page.
-    // Real flip searches are switched on per account by the server; development shows the page on sample prices without it.
-    const canFlip = import.meta.env.DEV || Boolean(account?.flips);
+    // Hidden for now (flips/shown.ts). When shown, real flip searches are switched on per account by the server; development shows the page on sample prices without it.
+    const canFlip = FLIP_SHOWN && (import.meta.env.DEV || Boolean(account?.flips));
     const wide = useWide(), phone = usePhone(), recentInBar = useRecentInBar();
     const pages = PAGES.filter(item => item.view === "flip" ? canFlip : item.view === "auctions" ? SNIPER_SHOWN && wide : true);
     // A phone's bar has three pages and Menu. Flip is in the menu; Movers is too, and opens from Check value's start screen, so that tab stays lit on it.
@@ -217,7 +218,7 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
             {account && !signedOut && <>
                 {/* Signing in remounts the search so it loads the account's settings. */}
                 <div hidden={page !== "search"}><PageBoundary><CardSearch key={(signedOut ? "signed-out" : "signed-in") + (findSearch ? `-find-${findSearch.at}` : "")} onShippingSettings={() => setSettingsOpen(true)} gate={gate} startQuery={findSearch?.query} start={findSearch?.again}
-                    recent={phone ? favorites => <RecentPreview active={page === "search"} onOpen={openRecent} onSeeAll={() => openPage("history")}>{favorites}</RecentPreview> : undefined} /></PageBoundary></div>
+                    recent={phone ? favorites => <RecentPreview active={page === "search"} flips={canFlip} onOpen={openRecent} onSeeAll={() => openPage("history")}>{favorites}</RecentPreview> : undefined} /></PageBoundary></div>
                 {(page === "grade" || graderOpened) && <div hidden={page !== "grade"}><PageBoundary><PhotoGrader active={page === "grade"} /></PageBoundary></div>}
                 {/* Keyed by page, so leaving a broken page and coming back tries it again. */}
                 <PageBoundary key={page}>
