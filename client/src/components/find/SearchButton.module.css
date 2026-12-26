@@ -51,6 +51,8 @@
     .action[data-state="idle"] .more { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
     .action:not([data-state="idle"]) { flex: 1 1 100%; min-width: 0; }
     .action:not([data-state="idle"]) .button { width: 100%; }
+    /* As tall as a finger needs, inside the button. */
+    .stop { top: 1px; right: 4px; bottom: 1px; }
     .label { white-space: normal; overflow-wrap: anywhere; }
 }
 @media (prefers-reduced-motion: reduce) { .fill, .label, .check path, .label::after { animation: none !important; } }

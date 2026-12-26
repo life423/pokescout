@@ -106,9 +106,9 @@ function Value({ entry, value, actions }: { entry: HistoryEntry; value: Extract<
         <Checked at={entry.at} action="Check today's price" onAction={() => actions.value({ value: [printing.name, printing.set, printing.number].filter(Boolean).join(" "), target,
             printing: { ...printing, firstEdition: printing.edition === "first-edition" } })}>Prices may have moved since.</Checked>
         <Facts items={[["Pokescout price", pokescout && price(cents(pokescout.price))], ["eBay sales", estimate.price !== null && price(cents(estimate.price))], ["TCGplayer", market !== null && price(market)]]} />
-        {rows.length > 0 && <table className={styles.table}><caption>Each condition that day</caption>
+        {rows.length > 0 && <div className={styles.tableRoom}><table className={styles.table}><caption>Each condition that day</caption>
             <thead><tr><th scope="col">Condition</th><th scope="col">eBay sales</th><th scope="col">TCGplayer</th></tr></thead>
-            <tbody>{rows.map(row => <tr key={row.condition}><th scope="row">{CONDITION_NAMES[row.condition]}</th><td>{amount(row.sold)}</td><td>{amount(row.listed)}</td></tr>)}</tbody></table>}
+            <tbody>{rows.map(row => <tr key={row.condition}><th scope="row">{CONDITION_NAMES[row.condition]}</th><td>{amount(row.sold)}</td><td>{amount(row.listed)}</td></tr>)}</tbody></table></div>}
     </>;
 }
 

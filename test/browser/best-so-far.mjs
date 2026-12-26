@@ -159,9 +159,18 @@ test("an ungraded search shows its best copy so far, keeps it when stopped, and 
             assert.equal(await page.getByText(/have a current price check/).count(), 0, "its price wasn't checked again");
         } else {
             const reviews = Object.fromEntries([0, 1, 3].map(i => [listings[i].id, { ...entries[i], offerChecked: true }]));
+            // Someone who has scrolled down to the results keeps them where they are when the search ends.
+            const first = page.locator("li[data-key]").first(), room = await page.addStyleTag({ content: "#root { padding-bottom: 1500px !important; }" });
+            await first.evaluate(node => window.scrollBy({ top: node.getBoundingClientRect().top - innerHeight * .45, behavior: "instant" }));
+            await page.waitForTimeout(150);
+            const reading = (await first.boundingBox()).y;
             await send([reviewed(1, 3), { type: "outcome", outcome: { status: "complete", note: "", criteria, reviews, groups: [], evaluation: evaluation([1, 0, 3]) } }]);
             await results.getByRole("heading", { name: "Your best deals" }).waitFor();
             await card.getByText("$64.99", { exact: true }).first().waitFor();
+            await page.waitForTimeout(400);
+            const moved = (await first.boundingBox()).y - reading;
+            assert.ok(Math.abs(moved) <= 2, `the best pick stays put at ${width}, moved ${moved}`);
+            await room.evaluate(node => node.remove());
             // Feraligatr, December 25: a $656.85 1st Edition sat above cheaper, cleaner Unlimited copies with no word why.
             await card.getByText("1st Edition · More wear than your pick · $9.66 less").waitFor();
             // Two copies with one grade and different conditions: the row says whose word that is.
