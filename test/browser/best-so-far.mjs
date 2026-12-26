@@ -132,11 +132,13 @@ test("an ungraded search shows its best copy so far, keeps it when stopped, and 
             for (const button of [minimize, stop]) assert.ok((await button.boundingBox()).height >= 44);
             const fits = (node, share) => page.waitForFunction(([node, share]) => node.scrollWidth <= node.clientWidth && node.offsetHeight < innerHeight * share, [node, share]);
             const large = on => page.evaluate(size => { document.documentElement.style.fontSize = size; }, on ? "200%" : "");
+            const tall = await page.evaluate(() => document.documentElement.scrollHeight);
             await large(true);
             await fits(await panel.elementHandle(), .35);
             await large(false);
-            await page.evaluate(() => window.scrollBy(0, 100));
-            await page.waitForTimeout(150);
+            // A busy computer can take a while to draw the page at its usual size again. Until then the copy isn't where it will be.
+            await page.waitForFunction(tall => document.documentElement.scrollHeight === tall, tall);
+            await page.evaluate(() => new Promise(done => { window.scrollBy(0, 100); requestAnimationFrame(() => requestAnimationFrame(done)); }));
             const before = await card.boundingBox();
             await minimize.click();
             assert.ok(Math.abs((await card.boundingBox()).y - before.y) <= 1, "the copy stays where it was");
