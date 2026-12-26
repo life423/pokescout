@@ -213,7 +213,7 @@ test("Back closes a listing's details, unless its page is in the background", as
     });
     const card = page.locator("article"), back = () => page.evaluate(() => window.__pokescoutBack());
     const expanded = async value => { await page.locator(`article[data-expanded="${value}"]`).waitFor({ state: "attached" }); };
-    await card.getByRole("button", { name: /View listing details/ }).click();
+    await card.getByRole("button", { name: /Listing details/ }).click();
     await expanded(true);
     await page.evaluate(() => { document.getElementById("root").hidden = true; });
     assert.equal(await back(), false);

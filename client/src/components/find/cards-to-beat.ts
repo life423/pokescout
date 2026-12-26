@@ -22,6 +22,9 @@ const SPOTS: Record<RawConditionFilter, Spot[]> = {
     mint: [MINT], "near-mint": [NEAR_MINT], "lightly-played": [PLAYED[0]!], "moderately-played": [PLAYED[1]!],
     "heavily-played": [HEAVILY_PLAYED], damaged: [DAMAGED],
 };
+/** The condition whose color and mark a spot wears, or none for a graded search. */
+export const spotTone = ({ conditions }: Spot) => conditions?.at(-1);
+
 /** The spots a search fills, best condition first. A graded search has one, named after its slab. */
 export const searchSpots = (condition: string | undefined, slab?: string | null): Spot[] =>
     slab ? [{ name: slab, conditions: null }] : SPOTS[condition as RawConditionFilter] ?? SPOTS.any;
@@ -62,7 +65,7 @@ export function isBeaten(stacks: Copy[][], spot: number): boolean {
 export function compare(lead: Copy, winner: Copy): { price: string; condition: string } | null {
     if (!winner.delivered || !lead.delivered) return null;
     const gap = Math.round((lead.price - winner.price) * 100) / 100;
-    return { price: gap === 0 ? "Same price" : `${money(Math.abs(gap))} ${gap > 0 ? "more" : "less"}`, condition: lead.spot < winner.spot ? "better card" : "more worn" };
+    return { price: gap === 0 ? "Same price" : `${money(Math.abs(gap))} ${gap > 0 ? "more" : "less"}`, condition: lead.spot < winner.spot ? "better condition" : "more wear" };
 }
 
 /** What the search still has to look at: first looks at every listing, then condition checks of the copies that match.

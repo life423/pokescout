@@ -479,7 +479,7 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
             assert.match(await alert.innerText(), /Connection lost/);
             // The copies found before the connection dropped stay in view, and nothing is called a deal.
             await page.getByRole("button", { name: "Open the listing: Moderately played, $19.99" }).waitFor({ timeout: 3000 });
-            assert.equal(await page.getByText("✓ Best deal").count(), 0);
+            assert.equal(await page.getByText("✓ Best pick").count(), 0);
             assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
             assert.equal(await page.getByText(/No matching listing|No matching offers passed|Try search again/).count(), 0);
             const resume = alert.getByRole("button", { name: /^Resume .*search$/ });
@@ -507,7 +507,7 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
         }
         // A search that ended early still crowns its pick, and says how many listings it never reached.
         const beat = page.getByRole("region", { name: "Cards to beat" });
-        await beat.getByText("✓ Best deal").waitFor({ timeout: 3000 });
+        await beat.getByText("✓ Best pick").waitFor({ timeout: 3000 });
         await beat.getByText("547 not checked").waitFor({ timeout: 3000 });
         // The front card opens its own listing: over the page on a phone (by touch and the app's Back), in the list on larger screens (by keyboard).
         const front = beat.getByRole("button", { name: "Open the listing: Moderately played, $19.99" }), small = width <= 640;

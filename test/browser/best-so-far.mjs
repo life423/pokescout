@@ -115,7 +115,7 @@ test("an ungraded search shows its best copy so far, keeps it when stopped, and 
         await send([{ type: "skipped", looks: 3, checks: 0 }]);
         await results.getByText("Still checking 2 more copies, so a better one may take its place.").waitFor();
         assert.equal(await card.count(), 1, "one copy, not a list");
-        assert.equal(await page.getByText(/✓ Best deal|Your best deals/).count(), 0, "nothing is called a deal yet");
+        assert.equal(await page.getByText(/✓ Best pick|Your best deals/).count(), 0, "nothing is called a deal yet");
         const [top, spots] = await Promise.all([card.boundingBox(), page.getByRole("region", { name: "Cards to beat" }).boundingBox()]);
         assert.ok(top.y + top.height <= spots.y, "it comes before the other conditions");
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "the page scrolls sideways");
@@ -167,7 +167,7 @@ test("an ungraded search shows its best copy so far, keeps it when stopped, and 
             await page.getByText("Search stopped.").waitFor();
             await card.getByText("$55.33", { exact: true }).first().waitFor();
             assert.equal(await heading.count(), 0);
-            assert.equal(await page.getByText(/have a current price check/).count(), 0, "its price wasn't checked again");
+            assert.equal(await page.getByText(/rechecked these prices/).count(), 0, "its price wasn't checked again");
         } else {
             const reviews = Object.fromEntries([0, 1, 3].map(i => [listings[i].id, { ...entries[i], offerChecked: true }]));
             // Someone who has scrolled down to the results keeps them where they are when the search ends.
@@ -207,15 +207,19 @@ test("an ungraded search shows its best copy so far, keeps it when stopped, and 
             await results.getByRole("heading", { name: "Near Mint · $84.00 median" }).waitFor();
             await results.getByText("3 recorded sales").waitFor();
             // Feraligatr, December 25: a $656.85 1st Edition sat above cheaper, cleaner Unlimited copies with no word why.
-            await card.getByText("1st Edition · More wear than your pick · $9.66 less").waitFor();
-            // Two copies with one grade and different conditions: the row says whose word that is.
-            await card.getByText("Seller’s condition is “Heavily played (Poor)”.").waitFor();
+            await card.getByText("1st Edition · More wear than the best pick, for $9.66 less").waitFor();
+            // A condition that only repeats the seller's own word is said calmly, not as a warning.
+            await card.getByText("The seller calls it heavily played.").waitFor();
             await card.getByText("Seller mentions a crease.").first().waitFor();
             await page.getByRole("region", { name: "Cards to beat" }).getByText("5 weren’t worth opening").waitFor();
             assert.equal(await page.getByText("not checked").count(), 0);
             await results.getByText("What was checked").click();
             await results.getByText("We left 5 listings unopened. Going by the price, delivery and title, they couldn’t beat the copies here.").waitFor();
             assert.equal(await heading.count(), 0);
+            // The pick has one button. The two quieter ways to look closer share one line, each tall enough to tap.
+            const [details, question] = await Promise.all(["Listing details", "Ask a question"].map(name => card.first().getByRole("button", { name, exact: true }).boundingBox()));
+            assert.ok(Math.abs(details.y - question.y) <= 1 && details.x + details.width <= question.x, `they share a line at ${width}`);
+            assert.ok(Math.min(details.height, question.height) >= 44, `they can be tapped at ${width}`);
             await page.evaluate(() => window.scrollTo(0, 0));
             await shot("finished");
             process.env.POKESCOUT_SHOTS && await card.first().screenshot({ path: `${process.env.POKESCOUT_SHOTS}/pick-${width}.png` });

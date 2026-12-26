@@ -2,6 +2,7 @@ import type { SearchListing } from "../../../../shared/card-search.ts";
 import type { DealRecommendation } from "../../../../shared/deals.ts";
 import type { ListingReview } from "../../../../shared/listing-review.ts";
 import { PHOTO_GRADES_SHOWN } from "../../../../shared/photo-grades.ts";
+import { conditionGap } from "./runner-up.ts";
 
 export interface PickExplanation {
     /** "Best value of 412 copies checked": the card's headline. */
@@ -45,13 +46,17 @@ function pickReasons(pick: SearchListing, compared: SearchListing[], reviews: Re
     const grade = photoGrade(reviews[pick.id]?.result);
     if (grade === null || pick.total === null) return [];
     const total = pick.total;
-    const others = compared.filter(listing => listing.id !== pick.id)
-        .map(listing => ({ total: listing.total!, grade: photoGrade(reviews[listing.id]?.result) ?? 0 }));
+    const shown = (id: string) => reviews[id]?.result?.conditionAssessment?.condition;
+    const others = compared.filter(listing => listing.id !== pick.id).map(listing => ({ total: listing.total!, grade: photoGrade(reviews[listing.id]?.result) ?? 0,
+        worse: !shown(listing.id) || conditionGap(shown(pick.id), shown(listing.id)) < 0, better: conditionGap(shown(pick.id), shown(listing.id)) > 0 }));
     if (!others.length) return ["The only copy that passed every check"];
     const reasons: string[] = [];
-    if (others.every(other => total <= other.total)) reasons.push("Lowest total of the copies we compared");
-    else if (others.every(other => total <= other.total || other.grade < grade)) reasons.push("Lowest total in this condition or better");
-    if (others.every(other => other.grade < grade)) reasons.push("Best condition of the copies we compared");
+    if (others.every(other => total <= other.total)) reasons.push("Cheapest of these copies with shipping");
+    // Two copies can carry the same condition on screen and still differ in wear, so "condition" is only said when the words differ.
+    else if (others.every(other => total <= other.total || other.worse)) reasons.push("Cheapest in this condition or better");
+    else if (others.every(other => total <= other.total || other.grade < grade)) reasons.push("The copies that cost less have more wear");
+    // A seller's own words can lower what this card shows below a copy with more wear, and then neither is claimed.
+    if (others.every(other => other.grade < grade && !other.better)) reasons.push(others.every(other => other.worse) ? "Best condition of these copies" : "Least wear of these copies");
     return reasons;
 }
 

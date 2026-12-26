@@ -1,10 +1,11 @@
 import { useMemo, useRef, type CSSProperties } from "react";
-import { compare, copyLabel, isBeaten, keptCopies, stackCopies, type Copy, type Left, type Spot } from "./cards-to-beat.ts";
+import { compare, copyLabel, isBeaten, keptCopies, spotTone, stackCopies, type Copy, type Left, type Spot } from "./cards-to-beat.ts";
 import type { CheckedPhoto, PricedListing } from "./search-progress-view.ts";
 import { fallBack, largerPhoto } from "./listing-photo.ts";
 import { usePhone } from "../../phone.ts";
 import { Price, keyOf, takeoff, useLandings, type Fly } from "./card-landing.tsx";
 import { CardBack } from "../common/CardBack.tsx";
+import { ConditionMark } from "../common/ConditionMark.tsx";
 import { BeatStatus } from "./BeatStatus.tsx";
 import { CardRing } from "./CardRing.tsx";
 import { LeaderFacts, type LeaderAbout } from "./LeaderFacts.tsx";
@@ -33,7 +34,7 @@ const fly: Fly = (section, target, id) => {
 
 /** left: what is still unchecked while the search runs; leave it out once the search is over and bestId names its winner.
  * unchecked: listings a finished search never reached. notWorthOpening: those it left alone because they couldn't win. onOpen: shows the listing of the copy that was tapped. */
-export interface CardsToBeatProps { spots: Spot[]; listings: PricedListing[]; photos: CheckedPhoto[]; left?: Left; bestId?: string | null; unchecked?: number; notWorthOpening?: number; onOpen?: (id: string) => void;
+export interface CardsToBeatProps { spots: Spot[]; listings: PricedListing[]; photos: CheckedPhoto[]; left?: Left; bestId?: string | null; /** The copy ahead while the search still runs. */ leadingId?: string; unchecked?: number; notWorthOpening?: number; onOpen?: (id: string) => void;
     /** A search with one spot has room to say more about its leader. */ about?: LeaderAbout }
 
 /** Phones have no room for several stacks side by side, so there they turn on a ring. */
@@ -42,7 +43,7 @@ export function CardsToBeat(props: CardsToBeatProps) {
     return phone && props.spots.length > 1 ? <CardRing {...props} /> : <SpotRow {...props} />;
 }
 
-function SpotRow({ spots, listings, photos, left, bestId, unchecked = 0, notWorthOpening = 0, onOpen, about }: CardsToBeatProps) {
+function SpotRow({ spots, listings, photos, left, bestId, leadingId, unchecked = 0, notWorthOpening = 0, onOpen, about }: CardsToBeatProps) {
     const section = useRef<HTMLElement>(null);
     const copies = useMemo(() => keptCopies(photos, listings, spots), [photos, listings, spots]);
     const { placed, arriving } = useLandings(copies, spots.length, section, fly);
@@ -63,16 +64,17 @@ function SpotRow({ spots, listings, photos, left, bestId, unchecked = 0, notWort
                 <strong>{left.count.toLocaleString("en-US")}</strong><span>{left.label}</span>
             </div>}
             <ul className={styles.spots} data-count={spots.length} data-about={about && spots.length === 1 || undefined} style={{ "--spots": spots.length } as CSSProperties}>
-                {spots.map(({ name }, index) => {
+                {spots.map((place, index) => {
+                    const { name } = place, tone = spotTone(place);
                     const stack = stacks[index]!, lead = landed[index]![0], count = landed[index]!.length;
-                    const won = crowned !== undefined && lead === crowned, beaten = !won && isBeaten(landed, index);
+                    const won = crowned !== undefined && lead === crowned, ahead = Boolean(left && leadingId && lead?.id === leadingId), beaten = !won && isBeaten(landed, index);
                     const flying = stack.findIndex(copy => keyOf(copy) === arriving);
                     // The copy in flight is always drawn, even when it lands deeper than the stack shows.
                     const drawn = stack.filter((_, i) => i < BEHIND + 2 || i === flying);
                     return <li key={name} className={styles.place} data-arriving={flying >= 0 || undefined} data-won={won || undefined}>
-                        <article className={styles.spot} data-won={won || undefined} data-beaten={beaten || undefined}>
-                            {won && <span className={styles.crown}>✓ Best deal</span>}
-                            <h5>{name}</h5>
+                        <article className={styles.spot} data-tone={tone} data-won={won || undefined} data-ahead={ahead || undefined} data-beaten={beaten || undefined}>
+                            {won ? <span className={styles.crown}>✓ Best pick</span> : ahead && <span className={styles.ahead}>Leading</span>}
+                            <h5><span>{name}</span><ConditionMark condition={tone} /></h5>
                             <span className={styles.stack}>
                                 <span className={styles.empty} />
                                 {drawn.map((copy, i) => <img key={copy.id} data-copy={keyOf(copy)} data-lead={i === 0 || undefined} src={copy.image} srcSet={`${copy.image} 170w, ${largerPhoto(copy.image)} 375w`} sizes="(max-width: 40rem) 56px, 116px"
@@ -83,7 +85,7 @@ function SpotRow({ spots, listings, photos, left, bestId, unchecked = 0, notWort
                             <div className={styles.facts}>{lead ? <>
                                 <span className={styles.total}><Price className={styles.price} value={lead.price} />{!lead.delivered && <small>+ ship</small>}</span>
                                 <span className={styles.count}>{count === 1 ? "1 copy" : <><span className={styles.wide}>{won ? "Best" : "Cheapest"} of {count}</span><span className={styles.narrow}>{count} copies</span></>}</span>
-                                {beaten ? <span key="beaten" className={styles.note}>A better card costs less</span> : !won && <Note lead={lead} crowned={crowned} />}
+                                {beaten ? <span key="beaten" className={styles.note}>Better condition costs less</span> : !won && <Note lead={lead} crowned={crowned} />}
                             </> : <span className={styles.count}>None {left ? "yet" : "found"}</span>}</div>
                             {lead && about && spots.length === 1 && <LeaderFacts about={about} spot={spots[0]!} copies={landed[0]!} />}
                             {lead && onOpen && <button type="button" className={styles.open} aria-label={copyLabel(spots[index]!, lead)} onClick={() => onOpen(lead.id)} />}
