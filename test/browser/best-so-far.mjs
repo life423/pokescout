@@ -15,6 +15,8 @@ const COPIES = [[55.33, 8], [64.99, 9], [38.5, 6], [21, 4], [72, 8], [30, 5], [4
 const conditionFor = grade => grade >= 9 ? "mint" : grade >= 7 ? "near-mint" : grade >= 6 ? "lightly-played" : grade >= 4 ? "moderately-played" : "damaged";
 const listings = COPIES.map(([total, g], i) => ({ id: `v1|1200000000${10 + i}|0`, title: `Erika's Clefable 3/132 Gym Heroes Holo Rare Pokemon Card`, url: `https://www.ebay.com/itm/1`, image: art, images: [art, art], sourceFingerprint: String(i % 10).repeat(64), price: total - 5, shipping: 5, total,
   seller: { username: "sample", feedbackPercentage: 99.8, feedbackScore: 1200 }, condition: "Ungraded", checkedAt: at, detailStatus: "refreshed", match: "candidate", reasons: [], arrives: { from: inDays(4), to: inDays(8) }, returnDays: 30 }));
+// The best pick's seller is new.
+listings[1].seller = { username: "newer", feedbackPercentage: 100, feedbackScore: 5 };
 const review = i => { const row = listings[i], g = COPIES[i][1]; return { listingId: row.id, checkedAt: at, sourceFingerprint: row.sourceFingerprint, verdict: "likely-match", identityStatus: "confirmed", analysisOutcome: "assessed", mode: "deep", reviewStage: "condition", conditionStatus: "complete", reviewStatus: "complete", printingStatus: "not-required", summary: "Light wear on the back corners. The front is clean.", observations: [], warnings: [], remainingQuestions: [], unresolvedFields: [],
   photos: [{ url: art, index: 1 }, { url: art, index: 2 }], limitations: "", reviewedPhotoCount: 2, availablePhotoCount: 2, photoCoverage: { attempted: 2, failed: 0, omitted: 0, duplicates: 0 }, eligibleForComparison: true, printingAssessment: clearStampArea(), identityAnalysis: "full-photo-assessment",
   conditionAssessment: { condition: conditionFor(g), grade: g, cgcGrade: g + .5, summary: "Light wear on the back corners. The front is clean.", confidence: "high", coverage: { front: true, back: true, surface: true }, findings: ["front", "back", "corners", "edges", "surface"].map(area => ({ area, severity: area === "corners" ? "minor" : "none-visible", detail: area === "corners" ? "Slight whitening on two back corners." : "Clean.", photoIndices: [1] })) },
@@ -30,6 +32,11 @@ Object.assign(entries[3].result, { photoAssessment: entries[3].result.conditionA
 entries[0].result.conditionAssessment.summary += ` ${SELLER_CREASE}`;
 const evaluation = ids => ({ status: "complete", searchId, criteriaKey: dealCriteriaKey(criteria), shippingDestination: zip, checkedAt: at, basis: "current-offer-comparison", recommendations: ids.map((i, n) => ({ listingId: listings[i].id, label: n ? "good-deal" : "best-overall", reason: "Clean front and light corner wear.", sourceFingerprint: listings[i].sourceFingerprint, total: listings[i].total })),
   evaluatedListingIds: ids.map(i => listings[i].id), excludedListingIds: [], evidence: ids.map(i => ({ listingId: listings[i].id, key: dealEvidenceKey(entries[i].result) })), marketComparisons: [], notice: "" });
+// Recorded sales in several conditions. The best pick is a Near Mint Unlimited copy.
+const sale = (id, price, condition) => ({ id, price, condition, title: `Erika's Clefable 3/132 sale ${id}`, currency: "USD", soldAt: at, url: `https://www.ebay.com/itm/13000000000${id}`, saleType: "fixed_price" });
+const recorded = [{ source: "PKMNPrices", basis: "recorded-sales", identity: { name: criteria.name, number: criteria.number, set: criteria.set, finish: "holo", edition: "unlimited" }, attribution: "exact", applicability: "reference-only",
+    label: "Ungraded sales · condition unverified", grader: "raw", grade: null, condition: null, gradeQualifier: null, currency: "USD", median: 60, sampleSize: 6, periodDays: 90, checkedAt: at, note: "Mixed.",
+    sales: [sale(1, 80, "NM"), sale(2, 20, "DMG"), sale(3, 84, "NM"), sale(4, 40, null), sale(5, 90, "NM"), sale(6, 30, "HP")] }];
 test("an ungraded search shows its best copy so far, keeps it when stopped, and gives way to the finished picks", async t => {
     const server = await fixtureServer(t), root = server.resolvedUrls.local[0], origin = new URL(root).origin;
     const browser = await chromium.launch({ channel: "chrome" });
@@ -164,13 +171,19 @@ test("an ungraded search shows its best copy so far, keeps it when stopped, and 
             await first.evaluate(node => window.scrollBy({ top: node.getBoundingClientRect().top - innerHeight * .45, behavior: "instant" }));
             await page.waitForTimeout(150);
             const reading = (await first.boundingBox()).y;
-            await send([reviewed(1, 3), { type: "outcome", outcome: { status: "complete", note: "", criteria, reviews, groups: [], evaluation: evaluation([1, 0, 3]) } }]);
+            await send([reviewed(1, 3), { type: "outcome", outcome: { status: "complete", note: "", criteria, reviews, groups: [], evaluation: { ...evaluation([1, 0, 3]), marketComparisons: recorded } } }]);
             await results.getByRole("heading", { name: "Your best deals" }).waitFor();
             await card.getByText("$64.99", { exact: true }).first().waitFor();
             await page.waitForTimeout(400);
             const moved = (await first.boundingBox()).y - reading;
             assert.ok(Math.abs(moved) <= 2, `the best pick stays put at ${width}, moved ${moved}`);
             await room.evaluate(node => node.remove());
+            // A 100% seller comes with how few buyers that is, on the closed card.
+            await card.getByText("newer · 100% positive · 5 feedback").waitFor();
+            // Sales in other conditions don't set the price shown for a Near Mint pick.
+            await results.getByText("Recent Near Mint sales for this printing").click();
+            await results.getByRole("heading", { name: "Near Mint · $84.00 median" }).waitFor();
+            await results.getByText("3 recorded sales").waitFor();
             // Feraligatr, December 25: a $656.85 1st Edition sat above cheaper, cleaner Unlimited copies with no word why.
             await card.getByText("1st Edition · More wear than your pick · $9.66 less").waitFor();
             // Two copies with one grade and different conditions: the row says whose word that is.
@@ -183,6 +196,7 @@ test("an ungraded search shows its best copy so far, keeps it when stopped, and 
             assert.equal(await heading.count(), 0);
             await page.evaluate(() => window.scrollTo(0, 0));
             await shot("finished");
+            process.env.POKESCOUT_SHOTS && await card.first().screenshot({ path: `${process.env.POKESCOUT_SHOTS}/pick-${width}.png` });
         }
         assert.deepEqual(errors, []);
         await page.close();

@@ -523,7 +523,7 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
             : assessment.condition === null ? `Assessment unavailable. ${assessment.summary}`
             : assessment.summary?.split(/(?<=[.!?])\s+/)[0]}</p>}
         {showBest && pickReason && !explained && !expanded && <p className={styles.pickReason}><strong>Why this pick</strong>{pickReason}</p>}
-        {!explained && !expanded && sellerLine}
+        {!expanded && sellerLine}
         {slab && <div className={styles.sellerChecks}>
             {feedbackNote && <span className={styles.sellerWarning}><StatusIcon tone="warning" size={14} /> {feedbackNote}</span>}
             {!expanded && guarantee !== undefined && <span>{guarantee ? "eBay Authenticity Guarantee" : "No eBay authentication shown"}</span>}
