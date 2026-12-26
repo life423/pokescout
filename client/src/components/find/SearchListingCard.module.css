@@ -259,7 +259,7 @@ p.questions { padding-left: 0; }
 .askPanel .questionForm textarea { min-height: 48px; resize: none; field-sizing: content; max-height: 160px; }
 .askPanel .questionForm button { align-self: stretch; }
 .starters { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
-.starters button { min-height: 36px; padding: 0 12px; border-radius: var(--radius-pill); border: 1px solid var(--border-soft); background: var(--bg); color: var(--text-soft); font-size: var(--text-xs); cursor: pointer; }
+.starters button { min-height: var(--tap); padding: 0 12px; border-radius: var(--radius-pill); border: 1px solid var(--border-soft); background: var(--bg); color: var(--text-soft); font-size: var(--text-xs); cursor: pointer; }
 .starters button:hover:not(:disabled) { border-color: var(--focus); color: var(--text); }
 .askButton { min-height: var(--tap); padding: 0 14px; border-radius: var(--radius-pill); border: 1px solid var(--border-selected); background: var(--surface-selected); color: var(--link); font-size: var(--text-sm); font-weight: 600; cursor: pointer; }
 .askButton:hover { border-color: var(--focus); color: var(--text); }
