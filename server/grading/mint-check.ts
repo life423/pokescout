@@ -165,8 +165,8 @@ Before the condition, fill closeLooks with one entry for every new photo:
 - sees "clean": the spot is in the photo, sharp and lit, and has no physical flaw.
 - sees "flaw": the photo shows a physical flaw there, however small: a white nick, a chip, a scratch, a dent, a crease, a print line.
 - sees "unclear": the photo is blurred, dark or washed out there, or it doesn't show the spot it was taken for.
-- found: what it shows, in at most six plain words, such as "Sharp, no white" or "A small white nick". Never say how sure you are.
-- x and y: where the flaw is in that photo, from 0 to 1 of its width and height. Null when there is none.
+- found: what it shows, in at most eight plain words that read naturally aloud, small words included, such as "Sharp, no white" or "A small white nick on the curve". Never say how sure you are.
+- x and y: the point in that photo to look at, from 0 to 1 of its width and height: the flaw, or when it is clean, the spot the photo was taken for, such as the tip of the card's corner. Null only when the spot isn't in the photo or the photo shows the whole card.
 
 A new photo taken up close is better evidence for its spot than a whole-card photo. Go back over anything the whole-card photos only suggested: when a sharp close-up of that spot is clean, the mark was glare, shadow, printing or blur, so leave it out of the findings, the summary and the grade. When a close-up shows a flaw the first photos hid, count it. An answer of "no" to a question is the owner's own report that they looked and saw nothing; it never outweighs a photo. Base the grade on what all the photos show together. Do not raise it because the owner did the work, and do not assume it should change.`;
 
@@ -227,7 +227,7 @@ export function mintResult(first: Shown, output: unknown, photos: CardPhotos, se
         const [{ look, item }] = group as [typeof shown[number], ...typeof shown], wear = item!.sees === "flaw", spot = (each: MintLook) => each.frame === "card" ? undefined : each.at;
         const more = group.slice(1).flatMap(each => spot(each.look) ?? []);
         findings.push({ look: look.id, side: look.side, place, found: line(item!.found, FOUND) || (wear ? "A small flaw" : "Clean"), wear, ...(spot(look) && { at: spot(look) }), ...(more.length && { more }),
-            ...(wear && share(item!.x) && share(item!.y) ? { focus: `${percent(item!.x!)} ${percent(item!.y!)}` } : look.corner && { focus: `50% ${look.corner.startsWith("top") ? 22 : 78}%` }) });
+            ...(look.frame !== "card" && share(item!.x) && share(item!.y) ? { focus: `${percent(item!.x!)} ${percent(item!.y!)}`, close: true } : look.corner && { focus: `50% ${look.corner.startsWith("top") ? 22 : 78}%` }) });
     };
     const isBackCorner = (look: MintLook) => look.side === "back" && !!look.corner && !look.question && !look.ask;
     // Two photos of one spot show one flaw, so it is listed once.

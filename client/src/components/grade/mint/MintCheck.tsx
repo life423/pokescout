@@ -16,6 +16,7 @@ function useWide() {
 }
 const samePlace = (a: MintLook, b: MintLook) => a.side === b.side && a.at.x === b.at.x && a.at.y === b.at.y;
 const reason = (error: unknown) => error instanceof Error ? error.message : "Check your connection.";
+const CORNERS = 4;
 const ANSWERS: [LookAnswer, string][] = [["yes", "Yes"], ["no", "No"], ["not-sure", "Not sure"]];
 
 /**
@@ -142,7 +143,7 @@ export function MintCheck({ looks, failed, onRetry, photos, cards, grade, progre
 
     const skip = () => look && move(skipLook(progress, look));
     if (look && camera && shooting && !poor && !reading) return <>{camera({ look, onPhoto: photo => void added(photo), onSkip: skip, onBack: back })}</>;
-    // The rail counts the open question as a step of its own.
+    // The rail counts the open question as a step of its own. The corners keep their place: questions that arrive later only divide what comes after them.
     const total = plan.steps.length + 1, now = open ? plan.openAt : progress.at + (progress.at >= plan.openAt && progress.closed ? 1 : 0);
     const box = (label: string, placeholder: string) => <textarea ref={field} className={styles.note} aria-label={label} placeholder={placeholder} rows={3} maxLength={MAX_NOTES_LENGTH} value={written}
         onChange={event => onProgress(writeNote(progress, noteKey, event.target.value))}
@@ -156,8 +157,8 @@ export function MintCheck({ looks, failed, onRetry, photos, cards, grade, progre
     return <div className={styles.overlay} role="dialog" aria-modal="true" aria-label="Check if it's mint" ref={dialog}>
         <header className={styles.top}>
             {(look || open) && note !== "reading" ? <button type="button" className={styles.back} onClick={back} aria-label="Back"><BackIcon /></button> : <span className={styles.back} />}
-            <div className={styles.rail} role="img" aria-label={look || open ? `${now + 1} of ${total}` : looks ? "All answered" : "Back corners done"}>
-                {Array.from({ length: total }, (_, index) => <i key={index} data-state={index < now ? "done" : index === now ? "now" : undefined} />)}</div>
+            <div className={styles.rail} role="img" aria-label={look || open ? looks ? `${now + 1} of ${total}` : `Back corner ${now + 1} of ${CORNERS}` : looks ? "All answered" : "Back corners done"}>
+                {Array.from({ length: total }, (_, index) => <i key={index} style={{ flexGrow: index < CORNERS ? 1 : 3 / (total - CORNERS) }} data-state={index < now ? "done" : index === now ? "now" : undefined} />)}</div>
             {ending === "working" ? null : stop}
         </header>
         {note ? <div className={styles.wait} key={step}>
