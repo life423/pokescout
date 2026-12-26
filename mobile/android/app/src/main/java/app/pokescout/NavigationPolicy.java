@@ -13,7 +13,7 @@ final class NavigationPolicy {
     static String launcherAsset(String scheme, String host, String path, String localScheme, String localHost) {
         if (scheme == null || host == null || localScheme == null || localHost == null ||
             !scheme.equalsIgnoreCase(localScheme) || !host.equalsIgnoreCase(localHost)) return null;
-        if ("/launcher.css".equals(path) || "/launcher.js".equals(path) || "/config.js".equals(path) || "/pokeball.png".equals(path))
+        if ("/launcher.css".equals(path) || "/launcher.js".equals(path) || "/config.js".equals(path) || "/icon.png".equals(path))
             return path.substring(1);
         return null;
     }

@@ -14,12 +14,14 @@ test("Back closes what's open, then goes back a page, and photos taken for a gra
     const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, reducedMotion: "reduce" });
     page.setDefaultTimeout(5000);
     const errors = [];
+    let archived = false;
     page.on("pageerror", error => errors.push(error.message));
     await page.route("**/*", route => {
         const url = new URL(route.request().url());
         if (url.origin !== new URL(origin).origin) return route.abort();
         if (url.pathname === "/") return route.fulfill({ contentType: "text/html", body: '<meta name="viewport" content="width=device-width,initial-scale=1"><main id="root"></main>' });
-        if (url.pathname === "/api/my-grades") return route.fulfill({ json: [saved] });
+        if (url.pathname === "/api/my-grades") return route.fulfill({ json: [{ ...saved, ...(archived && { archived: true }) }] });
+        if (url.pathname === "/api/history" && route.request().method() === "PATCH") { archived = route.request().postDataJSON().put === "archived"; return route.fulfill({ json: { ok: true } }); }
         if (url.pathname === "/api/my-grades/one") return route.fulfill({ json: { ...saved, confidence: "medium", areas: [], summary: "Edge wear.", costUsd: null } });
         if (url.pathname.startsWith("/api/value") || url.pathname.startsWith("/api/movers")) return route.fulfill({ status: 503, json: { error: "Not in this test." } });
         if (url.pathname.startsWith("/api/")) return route.fulfill({ json: { mode: "off", zip: "12345", signInRequired: true, isAdmin: true, searches: null, available: true, costUsd: 0,
@@ -124,6 +126,22 @@ test("Back closes what's open, then goes back a page, and photos taken for a gra
     await page.getByText("Why this grade", { exact: true }).waitFor();
     await page.goBack();
     await page.getByRole("button", { name: /Poliwag/ }).first().waitFor();
+    // The archive is a step of its own between them.
+    const put = async name => { await more.click(); await page.getByRole("menuitem", { name }).click(); };
+    await put("Archive");
+    await page.getByRole("button", { name: "Archived, 1" }).click();
+    await page.getByRole("button", { name: /^Poliwag/ }).click();
+    await page.getByText("Why this grade", { exact: true }).waitFor();
+    await page.goBack();
+    await page.getByRole("heading", { name: "Archived" }).waitFor();
+    await page.getByRole("button", { name: /^Poliwag/ }).waitFor();
+    await page.goBack();
+    await page.getByRole("heading", { name: "My grades" }).waitFor();
+    await page.getByRole("button", { name: "Archived, 1" }).click();
+    await put("Put back");
+    await page.getByText("Nothing archived.").waitFor();
+    await page.goBack();
+    await page.getByRole("button", { name: /^Poliwag/ }).waitFor();
     await page.goBack();
     await taken.first().waitFor(); await on("Grade");
     assert.equal(await back(), true); await on("Value");
@@ -217,7 +235,7 @@ test("Back from a saved grade returns to the same place in My grades, and its fo
         createRoot(document.getElementById("root")).render(React.createElement(PhotoGrader, { active: true }));
     });
     await page.getByRole("button", { name: "My grades" }).click();
-    const search = page.getByRole("combobox", { name: "Search my grades" }), rows = page.getByRole("button", { name: /^(?!More).*Poliwag/ });
+    const search = page.getByRole("combobox", { name: "Search my grades" }), rows = page.getByRole("button", { name: /^(?!More|Archive|Delete).*Poliwag/ });
     await search.fill("poliwag"); await search.press("Enter");
     await page.getByRole("button", { name: /Growlithe/ }).first().waitFor({ state: "detached" });
     await rows.last().scrollIntoViewIfNeeded();

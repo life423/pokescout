@@ -31,7 +31,8 @@ const config = {
     // The app's own page (the "can't reach Pokescout" screen) lives at app.pokescout, apart from the server.
     server: { url, hostname: "app.pokescout", androidScheme: "https", errorPath: "index.html" },
     android: { allowMixedContent: false },
-    plugins: { GoogleSignIn: { serverClientId } },
+    // Every screen is dark, so the clock and battery stay light in either phone theme.
+    plugins: { GoogleSignIn: { serverClientId }, SystemBars: { style: "DARK" } },
 };
 fs.writeFileSync(path.join(mobile, "capacitor.config.json"), JSON.stringify(config, null, 2) + "\n");
 fs.writeFileSync(path.join(mobile, "www", "config.js"), `window.POKESCOUT_SERVER_URL = ${JSON.stringify(url)};\n`);

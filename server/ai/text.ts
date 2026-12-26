@@ -271,14 +271,16 @@ export async function saveBatchAnswer(item: ReservedAnalysis, result: any): Prom
 
 /** The in-person grader: a user's own photos of their own card (front, optional back and close-ups).
  * Private to the account, never sent through publicListingDispatch. */
-export function userPhotoGradeBody(request: VisualRequest): Record<string, unknown> {
-    if (!Array.isArray(request.images) || request.images.length < 2 || request.images.length > 12 || request.images.some(image => {
+export const userPhotoGradeBody = (request: VisualRequest) => ownPhotosBody(request, "Grade card photo", 12);
+export type OwnPhotoStep = "Grade card photo" | "Choose mint photos" | "Read mint note" | "Final mint look";
+function ownPhotosBody(request: VisualRequest, step: OwnPhotoStep, most: number): Record<string, unknown> {
+    if (!Array.isArray(request.images) || request.images.length < 2 || request.images.length > most || request.images.some(image => {
         const match = typeof image === "string" && /^data:image\/(jpeg|png|webp);base64,([a-z0-9+/]+={0,2})$/i.exec(image);
         return !match || match[2].length % 4 !== 0 || Buffer.byteLength(match[2], "base64") > 4 * 1024 * 1024;
-    })) throw new Error("A photo grade needs two to twelve bounded inline photos.");
-    return { model: GRADE_MODEL, service_tier: "default", ...promptCache("Grade card photo"), store: false, max_output_tokens: 6500,
+    })) throw new Error("A photo grade needs a front, a back and a bounded number of inline photos.");
+    return { model: GRADE_MODEL, service_tier: "default", ...promptCache(step), store: false, max_output_tokens: 6500,
         // Like the listing condition check, it thinks before answering so its grades follow its findings.
-        reasoning: { effort: GRADE_EFFORT }, metadata: { app_step: "Grade card photo" }, instructions: request.instructions,
+        reasoning: { effort: GRADE_EFFORT }, metadata: { app_step: step }, instructions: request.instructions,
         input: [{ role: "user", content: [{ type: "input_text", text: request.prompt },
             ...request.images.map(image => ({ type: "input_image", image_url: image, detail: "high" }))] }],
         text: { format: { type: "json_schema", name: request.schemaName, strict: true, schema: request.schema } } };
@@ -287,6 +289,12 @@ export function runUserPhotoGrade(request: VisualRequest, signal?: AbortSignal, 
     /** Whether a saved answer is worth reusing. An unreadable one would otherwise answer every retry of the same photos. */
     usable?: (output: unknown) => boolean, stage: "grade" | "verify" | "best-deal" = "grade"): Promise<unknown> {
     return runStructured(userPhotoGradeBody(request), "user-photo-grade:v1", "Grade card photo", "Photo grade", stage, signal, sqlAiDispatch, onSettled, usable);
+}
+
+/** The closer look at a card that could be mint (server/grading/mint-check.ts). The final look reads the first photos and every new one. */
+export const MAX_MINT_PHOTOS = 24;
+export function runMintCheck(request: VisualRequest, step: Exclude<OwnPhotoStep, "Grade card photo">, signal?: AbortSignal, usable?: (output: unknown) => boolean): Promise<unknown> {
+    return runStructured(ownPhotosBody(request, step, MAX_MINT_PHOTOS), "mint-check:v1", step, "Mint check", "mint", signal, sqlAiDispatch, undefined, usable);
 }
 
 /** One private photo of the user's own card, read by the cheap model without reasoning. */

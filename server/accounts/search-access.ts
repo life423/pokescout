@@ -7,6 +7,9 @@ import type { Account } from "./users.ts";
 import { cookieValue, DEVICE_COOKIE } from "./cookies.ts";
 import { isUnlimited } from "./unlimited.ts";
 
+/** Room a search needs in the day's budget: its costliest stage. The closer look belongs to a photo grade, never to a search. */
+const SEARCH_ROOM = Math.max(...Object.entries(STAGE_CEILINGS).map(([stage, usd]) => stage === "mint" ? 0 : usd));
+
 interface Refusal {
     status: number;
     body: Record<string, unknown>;
@@ -87,7 +90,7 @@ export function createSearchAccess({ required = () => true, balance = createBala
                     if (existing) return watch(existing);
                 } catch (error) { return refusal(error); }
             }
-            return admit(req, res, Math.max(...Object.values(STAGE_CEILINGS)), async (id, options) => {
+            return admit(req, res, SEARCH_ROOM, async (id, options) => {
                 const start = await balance.startSearch(id, searchId, criteria, { ...options, prepared }, streamingFind ? "find" : "single");
                 return start.existing ? watch(start.searchId) : start.searchId;
             });

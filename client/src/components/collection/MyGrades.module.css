@@ -3,6 +3,8 @@
 .head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-3); }
 .title { margin: 0; font-size: var(--text-xl); line-height: 1.1; font-weight: 800; }
 @container (min-width: 960px) { .title { font-size: var(--text-hero); } }
+.back { display: inline-flex; align-items: center; gap: var(--space-2); min-height: 44px; margin: -10px 0 0 -6px; padding: 0 var(--space-3) 0 0; border: 0; background: none; color: var(--link); font-weight: 650; cursor: pointer; }
+.back svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .lead { margin: var(--space-2) 0 0; color: var(--text-soft); font-size: var(--text-sm); }
 .pill { flex: none; min-height: 44px; padding: 0 var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-pill); background: var(--surface); font-weight: 700; font-size: var(--text-sm); cursor: pointer; }
 .pill:hover { background: var(--surface-hover); }
@@ -27,6 +29,8 @@
 .error { margin: 0 0 var(--space-3); color: var(--error-text); font-size: var(--text-sm); }
 
 .rows { display: grid; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
+/* The mouse's buttons sit beside the menu. */
+.slot { --put-right: 60px; min-width: 0; }
 .row { position: relative; display: grid; grid-template-columns: 44px minmax(0, 1fr) auto 44px; align-items: center; gap: var(--space-3); min-height: 72px;
     padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3); border: 1px solid var(--border-soft); border-radius: 12px; background: var(--surface-panel); }
 .row[data-checked] { border-color: var(--chosen); }
@@ -58,6 +62,7 @@
     .metaSmall, .company { display: none; }
     .metaWide, .cgc, .cell { display: block; }
     .cgc { display: grid; }
+    .slot .psa { visibility: visible !important; }
 }
 
 .rename { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-width: 0; grid-column: 2 / -2; }
@@ -75,11 +80,6 @@
 .menu button:hover, .menu button:focus-visible { background: var(--surface-hover); }
 .menu .menuDanger { color: var(--error-text); }
 
-.dialog { width: min(420px, calc(100vw - 32px)); padding: var(--space-5); border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--surface-raised); color: var(--text); }
-.dialog::backdrop { background: var(--scrim); }
-.dialog h2 { margin: 0; font-size: var(--text-lg); }
-.dialog p { margin: var(--space-2) 0 var(--space-4); color: var(--text-soft); }
-.dialogButtons { display: flex; justify-content: flex-end; gap: var(--space-2); }
 .visuallyHidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 :where(.page) :where(button, input, select) { font: inherit; color: inherit; }
 .page :is(button, input, select):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
