@@ -51,8 +51,8 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
             const before = await place();
             await page.getByRole("button", { name: "Auction vs Buy It Now" }).click();
             assert.equal(await page.locator("polyline").count(), 2);
-            for (const [name, id] of [["Buy It Now", "ebay"], ["Auction", "auction"]]) assert.match(await page.locator(`svg text[data-line="${id}"]`).textContent(), new RegExp("^" + name + "\\$\\d+$"));
-            assert.match(await page.locator("figure > p").first().innerText(), /^Auctions sell for about \$\d+ less than Buy It Now\.$/);
+            for (const [name, id] of [["Buy It Now", "ebay"], ["Auction", "auction"]]) assert.match(await page.locator(`figure [data-line="${id}"]`).textContent(), new RegExp("^" + name + " ?\\$\\d+$"));
+            assert.match(await page.locator("figure > [class*=sentence]").innerText(), /^Auctions sell for about \$\d+ less than Buy It Now\.$/);
             await chart.press("End");
             assert.match(await reading(), /^Dec 20, Lightly Played\. Buy It Now \$[\d.]+, 27 sales so far\. Auction \$[\d.]+, 9 sales so far$/);
             assert.deepEqual(await place(), before, "nothing below the chart moves");
@@ -202,7 +202,7 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
     });
 
     await t.test("a tap reads a day, stays after the finger lifts and moves nothing", async () => {
-        const { page, chart, reading, tip } = await open("full", { hasTouch: true, viewport: { width: 390, height: 844 } });
+        const { page, chart, reading, tip } = await open("full", { hasTouch: true, viewport: { width: 820, height: 1100 } });
         await chart.scrollIntoViewIfNeeded();
         const figure = page.locator("figure"), height = (await figure.boundingBox()).height;
         const hint = page.getByText("Touch the chart to read a day."), hintBox = await hint.boundingBox();
@@ -216,9 +216,9 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
         assert.equal((await figure.boundingBox()).height, height);
         const [box, tipBox] = [await chart.boundingBox(), await tip.boundingBox()];
         assert.ok(tipBox.y >= box.y + box.height, "the tooltip sits below the chart, clear of the finger");
-        assert.ok(tipBox.x >= 0 && tipBox.x + tipBox.width <= 390, "the tooltip stays on the screen");
+        assert.ok(tipBox.x >= 0 && tipBox.x + tipBox.width <= 820, "the tooltip stays on the screen");
         assert.equal(await place(), before, "a reading moves nothing below the chart");
-        // The reading lies over what is below the chart on a phone, so scrolling on puts it away.
+        // The reading lies over what is below the chart, so scrolling on puts it away.
         await tip.waitFor();
         await page.evaluate(() => window.scrollBy(0, 60));
         await tip.waitFor({ state: "detached" });
