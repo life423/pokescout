@@ -86,5 +86,6 @@ test("DM in a title means damaged, unless it asks for a message", () => {
         assert.doesNotMatch(withoutConditionWording(title), /\bDM\b/);
     }
     assert.equal(sellerCeiling("Jumpluff 7/111 HP/DM"), "heavily-played");
-    for (const title of ["Pichu 12/111 NM DM me with offers", "Pichu 12/111 DM for photos", "Pichu 12/111 dm"]) assert.equal(listedAsDamaged(title), false, title);
+    for (const title of ["Pichu 12/111 NM DM me with offers", "Pichu 12/111 DM for photos", "Pichu 12/111 dm", "PICHU 12/111 DM ME WITH OFFERS", "Pichu 12/111 please DM", "Pichu 12/111 DM’s open",
+        "Reshiram GX 11/70 Dragon Majesty | DM", "Reshiram GX DM 11/70"]) assert.equal(listedAsDamaged(title), false, title);
 });

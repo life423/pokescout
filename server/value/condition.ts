@@ -5,6 +5,7 @@ import { createLimiter } from "../lib/concurrency.ts";
 import { runSaleTitleRead } from "../ai/text.ts";
 import type { ConditionClass } from "../../shared/market-value.ts";
 import type { ConditionCode } from "../../shared/photo-grade.ts";
+import { spellOutDamaged } from "../../shared/condition-wording.ts";
 import { keepTitleRead, savedTitleReads } from "./sales-db.ts";
 
 // A raw sale's condition, from its title only (PKMNPrices gives no condition and no photos, and
@@ -35,7 +36,7 @@ const DAMAGED = new RegExp(String.raw`\b(?:${BROKEN}|poor)\b`, "i"), FLAWED = ne
 export function titleCondition(title: string): ConditionCode | null {
     // A card's hit points ("120 HP", "HP 120") aren't its condition: removed first, so they can't hide a real "HP" or "heavily played".
     // Remove collector fractions first so "4/102 HP" doesn't turn into "102 HP".
-    const t = title.replace(/\b[a-z]*\d+[a-z]*\s*\/\s*[a-z]*\d+[a-z]*\b/gi, " ")
+    const t = spellOutDamaged(title).replace(/\b[a-z]*\d+[a-z]*\s*\/\s*[a-z]*\d+[a-z]*\b/gi, " ")
         .replace(/[_/|]/g, " ").replace(/\b\d{2,3}\s?hp\b|\bhp\s?\d{2,3}\b/gi, " ").replace(NOT_THE_CARD, " ");
     const found = new Set<ConditionCode>();
     if (DAMAGED.test(t)) found.add("DMG");

@@ -48,6 +48,10 @@ test("titles state conditions plainly, and hedges count as the lower one", () =>
     assert.equal(titleCondition("Charizard Base Set Very Good"), "MP");
     assert.equal(titleCondition("Charizard Base Set Excellent"), "LP");
     assert.equal(titleCondition("Charizard Base Set poor condition"), "DMG");
+    // Card shops write DM for damaged. It can also ask for a message, or name Dragon Majesty.
+    for (const title of ["Kangaskhan (21) Unlimited [JU - 21/64] DM", "Moltres (12)-12/62-Fossil-DM-Holo Rare", "Jumpluff 7/111 HP/DM"]) assert.equal(titleCondition(title), "DMG", title);
+    for (const title of ["Pichu 12/111 DM for photos", "PICHU 12/111 DM ME", "Pichu 12/111 dm", "Reshiram GX 11/70 Dragon Majesty DM"]) assert.equal(titleCondition(title), null, title);
+    assert.equal(titleCondition("Pichu 12/111 NM DM me with offers"), "NM");
     // A named flaw outranks the grade word beside it.
     assert.equal(titleCondition("Base Set Chansey 3/102 Rare Unlimited 1999 NM (with bend)"), "DMG");
     for (const flaw of ["small crease", "creasing on back", "slight bend", "corner tear", "water damage"])

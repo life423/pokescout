@@ -26,13 +26,16 @@ export function withoutConditionSpecifics(aspects: Record<string, string>): Reco
 }
 
 type ConditionClass = "mint" | "near-mint" | "lightly-played" | "moderately-played" | "heavily-played" | "damaged";
-/** Card shops also write "DM" for damaged. In small letters, or in "DM me", it is a message. */
-const DM = /\bDM\b(?!\s+(?:me|us|for|to|with)\b)/g;
+/** Card shops also write "DM" for damaged. In small letters, or in "DM me" and "please DM", it is a message, and Dragon Majesty shortens to it too. */
+const DM = /\bDM\b(?!['’]|\s+(?:me|us|for|to|with|if|before|offers?|your|any)\b)/gi, ASKS = /\b(?:please|pls|just|or|can)\s+$/i, DRAGON_MAJESTY = /dragon majesty|\d\s*\/\s*70\b/i;
+/** The title with a "DM" that means damaged written as "DMG". */
+export const spellOutDamaged = (title: string) => DRAGON_MAJESTY.test(title) ? title
+    : title.replace(DM, (word, at: number) => word === "DM" && !ASKS.test(title.slice(0, at)) ? "DMG" : word);
 /** A seller's explicit condition label is a conflict check, never a grade.
  * Only inspect the listing title and condition field, not boilerplate guides. */
 export function listedAsDamaged(title: string, condition?: string | null): boolean {
-    return [title, condition ?? ""].some(text => text.split(/[.!?;|]|\b(?:but|however)\b/i).some(part => {
-        const clause = part.replace(DM, "DMG").replace(/\b(?:damaged|dmg)\s+(?:sleeve|case|holder|slab|toploader|packaging|box)\b/gi, "")
+    return [title, condition ?? ""].some(text => spellOutDamaged(text).split(/[.!?;|]|\b(?:but|however)\b/i).some(part => {
+        const clause = part.replace(/\b(?:damaged|dmg)\s+(?:sleeve|case|holder|slab|toploader|packaging|box)\b/gi, "")
             .replace(/\b(?:sleeve|case|holder|slab|toploader|packaging|box)\s+(?:is\s+)?damaged\b/gi, "");
         return /\b(?:damaged|dmg)\b/i.test(clause) &&
             !/\b(?:never|not|no|possibly|might be|may be|could be)\s+(?:badly\s+)?(?:damaged|dmg)\b/i.test(clause);
@@ -55,7 +58,7 @@ export function sellerWarningText(title: string, label?: string | null): string 
     const condition = label?.trim() ?? "";
     if (listedAsDamaged(condition)) return `Seller’s condition is “${condition}”.`;
     if (listedAsDamaged(title)) {
-        const short = /\bdmg\b/i.exec(title)?.[0].toUpperCase() ?? title.match(DM)?.[0];
+        const short = /\bdmg\b/i.exec(title)?.[0].toUpperCase() ?? (spellOutDamaged(title) === title ? null : "DM");
         return short ? `Seller’s title says “${short}” (damaged).` : "Seller’s title says “Damaged”.";
     }
     if (heavyPlayWord(condition)) return `Seller’s condition is “${condition}”.`;
