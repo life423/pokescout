@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import express from "express";
-import { DEEPER, OLDER, catalogQueries, findCardForValue, findListedCard, finishesOf, hasFirstEdition, printingFrom, printingOptions, valueCard, ValueInputError, variantFor } from "../../server/value/service.ts";
+import { DEEPER, deeperStep, OLDER, catalogQueries, findCardForValue, findListedCard, finishesOf, hasFirstEdition, printingFrom, printingOptions, valueCard, ValueInputError, variantFor } from "../../server/value/service.ts";
 import { resolvePkmnPricesCatalog } from "../../server/search/catalog/pkmnprices-catalog.ts";
 import { valueCatalog } from "../../server/value/dated-catalog.ts";
 import { resolveCatalog, type CatalogQuery } from "../../server/search/catalog/catalog.ts";
@@ -986,6 +986,48 @@ test("older sales load a step at a time, and older or unstated ones are listed w
     const set = last.sales.filter(sale => sale.counted), other = last.sales.filter(sale => last.otherSaleIds!.includes(sale.id));
     assert.equal(set.every(sale => sale.condition === "NM" && sale.soldOn >= "2026-11-18"), true);
     assert.equal(set.length + other.length, OLDER.most * 0.9);
+});
+
+test("a longer look back asks for as many sales as it needs, and reads their titles while the next page loads", async () => {
+    assert.equal(deeperStep(120, 12), 80);
+    assert.equal(deeperStep(120, 19), DEEPER.step);
+    assert.equal(deeperStep(120, 2), DEEPER.longest);
+    assert.equal(deeperStep(120, 0), 120);
+    const detail = fixture("charizard-base-detail.json"), source = fakeListings(10, "2026-12-18"), log: string[] = [];
+    let steps = 0;
+    const get = async (path: string) => {
+        if (!path.includes("/listings/ebay?")) return detail;
+        log.push("page");
+        const page = await source.get(path);
+        return { ...page, data: page.data.map((row: Json) => ({ ...row, title: "Charizard 4/102 Holo" })) };
+    };
+    const store = createSalesStore({ get, store: memory(), now: () => Date.parse("2026-12-18T12:00:00Z"), keep: async () => true });
+    const read = async (sales: readonly { id: number }[]) => { if (sales.length) log.push("titles");
+        return { reads: new Map(sales.map(sale => [sale.id, { condition: sale.id % 24 ? "LP" : "NM", confidence: 1, graded: false, lot: false, altered: false, edition: null }] as const)), failed: false }; };
+    const value = await valueCard({ catalogId: "pkmnprices-12927", target: { kind: "raw", condition: "NM" }, today: "2026-12-18", deeper: true }, undefined,
+        { get, sales: { load: (...args) => { steps++; return store.load(...args); } }, read: read as never, label: async () => null, log: async () => {}, creditsLeft: async () => 15_000 });
+    assert.ok(value.estimate.salesUsed >= DEEPER.enough || value.sales.length === DEEPER.most);
+    assert.ok(steps <= 4, `${steps} rounds`);
+    const older = log.slice(log.length - 6);
+    assert.ok(older.join().includes("page,titles,page"), "titles are read between the pages");
+});
+
+test("a wrong number or a series name still leads to the card, and says what was wrong", async () => {
+    const card = (name: string, set: string, number: string, catalogId: string) => ({ catalogId, name, number, set, finish: "holo", firstEdition: false, edition: null, image: null }) as never;
+    const look = async (input: string, criteria: object, cards: Record<string, never[]>, year: number | null = null) => {
+        const { options, notes } = await findCardForValue(input, undefined, { get: unexpectedLookup,
+            plan: (async () => ({ input, criteria, catalogStatus: "not-found", year, source: "ai", choices: [], notes: [] })) as never,
+            printings: async query => query.number ? [] : cards[query.set ?? ""] ?? [] });
+        return { found: options.map(option => `${option.set} ${option.number}`), notes };
+    };
+    const charizard = { "Base Set": [card("Charizard", "Base Set", "4/102", "pkmnprices-1")] };
+    assert.deepEqual(await look("charizard 5/102 base", { name: "Charizard", set: "Base Set", number: "5/102" }, charizard),
+        { found: ["Base Set 4/102"], notes: ["Base Set has no Charizard 5/102. It’s 4/102."] });
+    assert.deepEqual(await look("1999 charizard 5/102 base", { name: "Charizard", set: "Base Set", number: "5/102" }, charizard, 1999), { found: [], notes: [] });
+    assert.deepEqual(await look("1st edition charizard 5/102 base", { name: "Charizard", set: "Base Set", number: "5/102" }, charizard), { found: [], notes: [] }, "never another edition");
+    const umbreon = { "Neo Discovery": [card("Umbreon", "Neo Discovery", "13/75", "pkmnprices-2"), card("Umbreon", "Neo Discovery", "32/75", "pkmnprices-3")] };
+    for (const set of ["Neo", "Neo Genesis"]) assert.deepEqual(await look("umbreon neo", { name: "Umbreon", set }, umbreon), { found: ["Neo Discovery 13/75", "Neo Discovery 32/75"], notes: [] });
+    assert.deepEqual(await look("umbreon neo genesis", { name: "Umbreon", set: "Neo Genesis" }, umbreon), { found: [], notes: [] });
 });
 
 test("the last name tried keeps the card's form", () => {

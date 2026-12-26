@@ -180,7 +180,7 @@ export function createSalesStore({ get = pkmnPricesGet as Get, store = cacheStor
     }
     /** The card's sales, newest first: from the store when fresh, else topped up with only the new ones. A card is read
      * from scratch only the first time, or when it had no sales at all (that read costs nothing). `onSales` gets the sales
-     * of a read from scratch page by page, so work on them can start before the last page is in. `maxRows` past the usual
+     * of a read from scratch, and older ones, page by page, so work on them can start before the last page is in. `maxRows` past the usual
      * limit goes on into older sales, buying only the pages not held yet. */
     async function load(query: SalesQuery, onSales?: (sales: SoldSale[]) => void, maxRows = rowLimit(query)): Promise<StoredSales> {
         const key = storeKey(query);
@@ -203,26 +203,33 @@ export function createSalesStore({ get = pkmnPricesGet as Get, store = cacheStor
                 await store.write(key, next);
             }
             const stored = next;
-            // Resume short samples from the saved cursor. Persist every page.
-            while (!next.complete && next.backfill && next.backfill.rows < maxRows) {
-                const boundary = next.backfill;
-                let body: unknown;
-                // A cursor page already purchased is immutable for this
-                // backfill. Reuse it even after a crash or cache TTL expiry.
-                try { body = await get(pathFor(query, baseQuery(query), boundary.cursor), Infinity); }
-                catch (error) { if (error instanceof PriceResearchBudgetError && error.reason === "LIMIT") break; throw error; }
-                if (!object(body) || !Array.isArray(body.data)) break;
-                const following = body.pagination?.next_cursor;
-                const complete = !body.pagination?.has_more;
-                if (!complete && (typeof following !== "string" || !following || following === boundary.cursor)) break;
-                const added = parsed(body.data.filter(object), query.variant);
-                const pending = new Set(next.unmirrored ?? next.sales.map(sale => sale.id));
-                for (const sale of added) pending.add(sale.id);
-                next = { ...next, complete, sales: merge(next.sales, added), unmirrored: [...pending],
-                    backfill: complete ? null : { cursor: following, rows: boundary.rows + body.data.length } };
-                await store.write(key, next);
-                if (!body.data.length) break;
-            }
+            // Resume short samples from the saved cursor. Every page is kept,
+            // but the shared drive is slow, so the next page is asked for while the last one is written.
+            let writing: Promise<unknown> = Promise.resolve();
+            try {
+                while (!next.complete && next.backfill && next.backfill.rows < maxRows) {
+                    const boundary = next.backfill;
+                    let body: unknown;
+                    // A cursor page already purchased is immutable for this
+                    // backfill. Reuse it even after a crash or cache TTL expiry.
+                    try { body = await get(pathFor(query, baseQuery(query), boundary.cursor), Infinity); }
+                    catch (error) { if (error instanceof PriceResearchBudgetError && error.reason === "LIMIT") break; throw error; }
+                    if (!object(body) || !Array.isArray(body.data)) break;
+                    const following = body.pagination?.next_cursor;
+                    const complete = !body.pagination?.has_more;
+                    if (!complete && (typeof following !== "string" || !following || following === boundary.cursor)) break;
+                    const added = parsed(body.data.filter(object), query.variant);
+                    onSales?.(added);
+                    const pending = new Set(next.unmirrored ?? next.sales.map(sale => sale.id));
+                    for (const sale of added) pending.add(sale.id);
+                    next = { ...next, complete, sales: merge(next.sales, added), unmirrored: [...pending],
+                        backfill: complete ? null : { cursor: following, rows: boundary.rows + body.data.length } };
+                    const held = next;
+                    writing = writing.then(() => store.write(key, held));
+                    writing.catch(() => {});
+                    if (!body.data.length) break;
+                }
+            } finally { await writing; }
             if (next !== stored) {
                 const pending = new Set(saved ? saved.unmirrored ?? saved.sales.map(sale => sale.id) : []);
                 const held = new Set(saved?.sales.map(sale => sale.id));
