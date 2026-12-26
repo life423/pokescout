@@ -1,13 +1,15 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
 import type { SearchListing } from "../../../../shared/card-search.ts";
 import type { DealRecommendation } from "../../../../shared/deals.ts";
 import type { IdentityField, IdentityObservation, ListingReview, ListingReviewMode } from "../../../../shared/listing-review.ts";
 import type { ListingChatMessage, ListingChatResponse } from "../../../../shared/listing-chat.ts";
-import { SellerPhotoGallery, sellerPhotoIdentity, sellerPhotoUrls, type PhotoView } from "./SellerPhotoGallery.tsx";
+import { ConditionReport } from "./ConditionReport.tsx";
+import { conditionAreas, conditionSummary, copyPhotos, sellerCaution } from "../../../../shared/copy-evidence.ts";
+import { SellerPhotoGallery, type PhotoView } from "./SellerPhotoGallery.tsx";
 import styles from "./SearchListingCard.module.css";
 import { useBack } from "../../back.ts";
-import { agreesWithSeller, SELLER_CREASE, sellerWarningText } from "../../../../shared/condition-wording.ts";
-import { differsFromName, sellerFeedbackNote, SEVERITY_LABEL } from "./search-workflow.ts";
+import { agreesWithSeller } from "../../../../shared/condition-wording.ts";
+import { differsFromName, sellerFeedbackNote } from "./search-workflow.ts";
 import { excludedReview } from "../../../../shared/search-pipeline.ts";
 import { normalizeCardNumber } from "../../../../shared/card-number.ts";
 import { canonicalBaseSet2 } from "../../../../shared/sets.ts";
@@ -17,7 +19,6 @@ import { StatusIcon } from "../common/StatusIcon";
 import { SlabLabel } from "../common/SlabLabel";
 import foil from "../common/Foil.module.css";
 import { arrivalText } from "./leader-facts.ts";
-import { normalizedPhoto } from "../../../../shared/listing-evidence.ts";
 import type { PickExplanation } from "./pick-explanation.ts";
 
 /** Until the search is completely done, a copy that passed is only marked as passing: no deal, best or lowest wording. */
@@ -337,36 +338,14 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
                                     : null;
     const href = safeUrl(listing.url);
     const thumbnail = safeUrl(listing.image, true);
-    const checkedPhotos = report?.photos.flatMap(photo => {
-        const url = safeUrl(photo.url, true); return url ? [{ ...photo, url }] : [];
-    }) ?? [];
-    const aliases = report?.sourceFingerprint && report.sourceFingerprint === listing.sourceFingerprint ? report.duplicatePhotos ?? [] : [];
-    const photoIdentity = (url: string) => sellerPhotoIdentity(url, aliases);
-    const gallery = sellerPhotoUrls([...(listing.images ?? []), ...checkedPhotos.filter(photo => report?.sourceFingerprint === listing.sourceFingerprint).map(photo => photo.url), ...(thumbnail ? [thumbnail] : [])], aliases);
-    // The front leads and the back follows, whatever order the seller put them in.
-    const checkedUrl = (index?: number) => checkedPhotos.find(photo => photo.index === index)?.url;
-    const sidePhoto = (area: "front" | "back") => checkedUrl(area === "front" && slab ? slab.photoIndex ?? undefined : assessment?.findings.find(finding => finding.area === area)?.photoIndices[0]);
-    const sides = (["front", "back"] as const).flatMap(area => {
-        const wanted = sidePhoto(area), url = wanted && gallery.find(photo => photoIdentity(photo) === photoIdentity(wanted));
-        return url ? [{ url, caption: area === "front" ? "Front" : "Back" }] : [];
-    }).filter((side, index, all) => all.findIndex(other => other.url === side.url) === index);
-    const photos = [...sides.map(side => side.url), ...gallery.filter(photo => !sides.some(side => side.url === photo))];
-    const captions = sides.length < 2 ? {} : Object.fromEntries(sides.map(side => [normalizedPhoto(side.url), side.caption]));
+    const { urls: photos, captions, checked: checkedPhotos, identity: photoIdentity, places } = copyPhotos(listing, report, assessment, slab);
     const checkedIdentities = new Set(checkedPhotos.map(photo => photoIdentity(photo.url)));
     const inspectedCount = photos.filter(photo => checkedIdentities.has(photoIdentity(photo))).length;
     const openEvidencePhoto = (url: string, view = "all") => { setPhotoView(view); setPhotoRequest(previous => ({ url, requestId: (previous?.requestId ?? 0) + 1 })); };
     /** Seller photos behind a finding or an answer, in gallery order. */
     const photosFor = (indices: number[]) => {
-        const sources = new Map<string, { url: string; index: number }>();
-        let missing = false;
-        for (const photoIndex of indices) {
-            const source = checkedPhotos.find(photo => photo.index === photoIndex);
-            if (!source) { missing = true; continue; }
-            const index = photos.findIndex(photo => photoIdentity(photo) === photoIdentity(source.url));
-            if (index >= 0) sources.set(photoIdentity(source.url), { url: photos[index], index: index + 1 });
-            else missing = true;
-        }
-        return { found: [...sources.values()].sort((a, b) => a.index - b.index), missing };
+        const { found, missing } = places(indices);
+        return { found: found.map(place => ({ url: photos[place]!, index: place + 1 })), missing };
     };
     const evidencePhotos = (indices: number[], context: string, view = "all") => {
         const { found, missing } = photosFor(indices);
@@ -457,12 +436,7 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
     const explained = showBest && !provisional && explanation ? explanation : undefined;
     const headlineCount = explained && /^(.*) of ([\d,]+ cop(?:y|ies) checked)$/.exec(explained.headline);
     // Corners, edges, surface and centering as scorecard rows; front and back become photo views instead.
-    const scorecard = (["corners", "edges", "surface", "centering"] as const).flatMap(area => {
-        const rows = assessment?.findings.filter(finding => finding.area === area) ?? [];
-        const worst = rows.find(row => row.severity === "major") ?? rows.find(row => row.severity === "moderate") ?? rows.find(row => row.severity === "minor")
-            ?? rows.find(row => row.severity === "none-visible") ?? rows[0];
-        return worst ? [{ ...worst, photoIndices: [...new Set(rows.flatMap(row => row.photoIndices))] }] : [];
-    });
+    const scorecard = conditionAreas(assessment);
     const side = (area: "front" | "back") => photosFor([...new Set(assessment?.findings.filter(finding => finding.area === area).flatMap(finding => finding.photoIndices) ?? [])]).found.map(photo => photo.url);
     const photoViews: PhotoView[] = [{ key: "all", label: "All", urls: photos }, { key: "front", label: "Front", urls: side("front") }, { key: "back", label: "Back", urls: side("back") },
         ...scorecard.filter(finding => finding.area === photoView).map(finding => ({ key: finding.area, label: finding.area[0].toUpperCase() + finding.area.slice(1), urls: photosFor(finding.photoIndices).found.map(photo => photo.url) }))]
@@ -481,9 +455,7 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
         ...(guarantee ? [["Authenticity", "eBay Authenticity Guarantee"] as [string, ReactNode]] : []),
         ...(slab && certificate && certificateLink ? [[`${slab.grader} certificate`, link(certificateLink, certificate.number)] as [string, ReactNode]] : []),
     ] : [];
-    // It also explains a copy its seller's word lowered: "Heavily played" beside a PSA 4 looks like a mistake without it.
-    const sellerWarning = !slab && assessment?.condition ? (report?.photoAssessment || !["damaged", "heavily-played"].includes(assessment.condition)) &&
-        sellerWarningText(listing.title, listing.condition) || (assessment.summary.includes(SELLER_CREASE) ? SELLER_CREASE : null) : null;
+    const sellerWarning = slab ? null : sellerCaution(listing, report, assessment);
     const grades = hasCompanyGrades && !slab ? [
         assessment?.grade != null && `PSA ${assessment.grade}`,
         assessment?.cgcGrade != null && `CGC ${assessment.cgcGrade}`,
@@ -635,19 +607,8 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
                 <div className={styles.detailInfo}>
                     {facts.length > 0 && <dl className={styles.facts}>{facts.map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>}
                     {showBest && pickReason && !explained && <section className={styles.verdict}><h4>Why this pick</h4><p>{pickReason}</p></section>}
-                    {assessment && <section className={styles.conditionReport} aria-label="Condition findings">
-                        {/* Everything the closed card leaves out is told here, wear and warnings included. */}
-                        <h4>Condition</h4><p>{assessment.summary.split(/(?<=[.!?;])\s+/).filter(clause => !/glare|reflection/i.test(clause)).join(" ").replace(/;$/, ".") || assessment.summary}</p>
-                        {scorecard.length > 0 && <ul className={styles.scorecard}>{scorecard.map((finding, order) => <li key={finding.area} style={{ "--i": order } as CSSProperties}>
-                            <button type="button" className={styles.scoreRow} aria-pressed={photoView === finding.area} onClick={() => { const first = photosFor(finding.photoIndices).found[0]; if (first) openEvidencePhoto(first.url, finding.area); }}>
-                                <span className={styles.areaName}>{finding.area[0].toUpperCase() + finding.area.slice(1)}</span>
-                                <span className={styles.meter} data-severity={finding.severity} aria-label={SEVERITY_LABEL[finding.severity]}><i /><i /><i /><i /></span>
-                                <span className={styles.severityLabel}>{SEVERITY_LABEL[finding.severity]}</span>
-                                <span className={styles.findingNote}>{finding.severity === "unassessable" ? `The ${finding.area} could not be seen clearly in any photo.` : finding.detail.split(/(?<=[.!?])\s+/).filter(sentence => !/glare|reflection/i.test(sentence)).join(" ") || finding.detail}</span>
-                            </button>
-                            {evidencePhotos(finding.photoIndices, `${finding.area} finding`, finding.area)}
-                        </li>)}</ul>}
-                    </section>}
+                    {assessment && <ConditionReport summary={conditionSummary(assessment)} areas={scorecard} shown={photoView} onShow={({ area, photoIndices }) => { const first = photosFor(photoIndices).found[0]; if (first) openEvidencePhoto(first.url, area); }}
+                        photos={({ area, photoIndices }) => evidencePhotos(photoIndices, `${area} finding`, area)} />}
                     {onAsk && <CardQuestions graded={report?.conditionStatus === "not-required"} editions={isTwoEditionSet(identifiedSet ?? "")} onAsk={onAsk} disabled={!canAsk} disabledReason={review?.loading ? "This copy's photos are being checked." : chatDisabledReason}
                         resetKey={`${listing.id}:${listing.sourceFingerprint ?? report?.sourceFingerprint ?? ""}:${report?.checkedAt ?? ""}:${report?.mode ?? ""}`} renderPhotos={evidencePhotos} field={questionField} />}
                 </div>

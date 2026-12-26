@@ -51,11 +51,12 @@ async function open(t, { width, touch = false, height = width < 700 ? 844 : 1300
     const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: scale, reducedMotion: touch ? "no-preference" : "reduce", hasTouch: touch, isMobile: touch, timezoneId: "America/Chicago" });
     page.setDefaultTimeout(8000);
     await page.clock.setFixedTime(new Date(NOW));
-    const state = { calls: [], entries: [...entries], searches: { ...searches }, now: null, fail: false, bodies: {}, put: {}, flips: true }, errors = [];
+    const state = { calls: [], entries: [...entries], searches: { ...searches }, now: null, fail: false, bodies: {}, put: {}, flips: true, photos: [] }, errors = [];
     page.on("pageerror", error => errors.push(error.message));
     const font = art && await fs.readFile(`${art}/font.woff2`).catch(() => null);
     await page.route("**/*", async route => {
         const request = route.request(), url = new URL(request.url());
+        if (url.hostname === "i.ebayimg.com") { const body = art && await fs.readFile(`${art}/${/\/back/.test(url.pathname) ? "back" : "base-base1-4"}.webp`).catch(() => null); state.photos.push(url.pathname); return route.fulfill(body ? { contentType: "image/webp", body } : { contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="420"><rect width="300" height="420" fill="gray"/></svg>' }); }
         if (url.hostname === "art.example") { const body = art && await fs.readFile(`${art}${url.pathname}`).catch(() => null); return body ? route.fulfill({ contentType: "image/webp", body }) : route.abort(); }
         if (url.origin !== new URL(origin).origin) return route.abort();
         if (url.pathname === "/font.woff2") return font ? route.fulfill({ body: font }) : route.abort();
@@ -362,6 +363,51 @@ for (const width of [390, 2560]) test(`One card's deals and price are one page, 
     await page.waitForTimeout(100);
     assert.deepEqual(state.bodies["/api/history"], { ids: [uuid(12), uuid(1)], put: "archived" });
     await page.getByRole("button", { name: /^Archived\W*1\b/ }).waitFor();
+    assert.deepEqual(lookups(state), []);
+    assert.deepEqual(errors, []);
+});
+
+for (const width of [390, 2560]) test(`A deal still for sale keeps every photo and condition note its search showed, at ${width}`, async t => {
+    const { page, state, errors, shot, overflow, row, mount } = await open(t, { width, flip: false, ...shots && width < 700 && { scale: 2, height: 2000 } });
+    const seen = (n, ...names) => names.map(name => ({ url: `https://i.ebayimg.com/images/g/${name}${n}/s-l1600.jpg`, ...(name === "front" && { caption: "Front" }), ...(name === "back" && { caption: "Back" }) }));
+    const area = (name, severity, note, ...photos) => ({ area: name, severity, note, photos });
+    const notes = { summary: "Clean front with sharp corners. Light whitening on the back's lower edge.", warning: null, areas: [area("corners", "none-visible", "All four corners are sharp.", 0, 1), area("edges", "minor", "Light whitening on the back's lower edge.", 1), area("surface", "trace", "One faint line in the holo.", 0), area("centering", "none-visible", "Even borders.", 0)] };
+    const [first, second, third] = searches[1].copies;
+    state.searches[1] = { ...searches[1], copies: [{ ...first, photos: seen(1, "front", "back", "corner"), notes }, { ...second, photos: seen(2, "front", "back"), notes: { ...notes, warning: "Seller’s title says “HP” (heavily played)." } }, third] };
+    state.now = now(41_250, 42_800, 43_999);
+    await page.reload(); await mount();
+    await row("Charizard").click();
+    await page.getByText("All 3 are still for sale at the same price.").waitFor();
+    assert.deepEqual(state.photos, [], "photos wait until a deal is opened");
+    assert.equal(await page.getByText("Light whitening").count(), 0, "wear is told in the opened deal");
+    await page.getByText("Photos and condition", { exact: true }).click();
+    await page.getByText("Light whitening on the back's lower edge.", { exact: true }).waitFor();
+    await page.getByRole("img", { name: "Seller photo 1 of 3" }).waitFor();
+    for (const caption of ["Front", "Back"]) await page.locator("figcaption").getByText(caption, { exact: true }).waitFor();
+    assert.ok(await overflow() <= 0);
+    await page.waitForTimeout(150);
+    await shot("card-photos");
+    // An area brings up the photos behind it, and a photo opens large.
+    await page.getByRole("button", { name: /^Edges/ }).click();
+    await page.getByRole("img", { name: "Seller photo 1 of 1" }).waitFor();
+    await page.getByRole("button", { name: "Enlarge seller photo 1" }).click();
+    await page.getByRole("dialog").waitFor();
+    await page.keyboard.press("Escape");
+    await page.getByRole("dialog").waitFor({ state: "hidden" });
+    await page.getByText("$428", { exact: true }).click();
+    await page.getByText("Seller’s title says “HP” (heavily played).").waitFor();
+    assert.ok(await overflow() <= 0);
+    await page.waitForTimeout(150);
+    await shot("card-photos-row");
+    // A deal saved before photos were kept still opens.
+    await page.getByText("$439.99").click();
+    await page.getByRole("link", { name: "View on eBay: Near mint, $439.99" }).waitFor();
+    // One that is gone takes its photos and notes with it.
+    state.now = now("gone", 42_800, 43_999);
+    await page.reload(); await mount();
+    await page.getByText("2 of 3 deals are left").waitFor();
+    await page.getByText("$428", { exact: true }).filter({ visible: true }).first().waitFor();
+    assert.equal(await page.getByText("$412.50").filter({ visible: true }).count(), 0);
     assert.deepEqual(lookups(state), []);
     assert.deepEqual(errors, []);
 });
