@@ -1792,11 +1792,12 @@ test("raw Find winner records a missing paid page privately without changing pic
     assert.equal(requests, 1);
 });
 
-function labelledPicks(labels: string[], order: number[], deterministic = false) {
+function labelledPicks(labels: string[], order: number[], deterministic = false, search = criteria) {
     const rows = labels.map((_,i) => listing(i + 1, 1.49));
     const checked: string[] = [];
     const f = fixture(rows, rows.map(() => 6), {
         ...(deterministic && { rawBands: [] }),
+        context: async (_search: string, listingId: string) => ({ criteria: search, review: f.reviews.get(listingId)! }),
         select: async () => ({ picks: order.map(i => pick(id(i))) }),
         finalist: async key => {
             checked.push(key);
@@ -1814,8 +1815,8 @@ function labelledPicks(labels: string[], order: number[], deterministic = false)
     return { ...f, checked, run: () => f.evaluate(request(order.map(id))) };
 }
 
-test("the seller's condition words never change the order of the picks", async () => {
-    const hp = "Heavily played (Poor)", lp = "Lightly played (Excellent)";
+test("a seller's better condition words never change the order of the picks", async () => {
+    const mp = "Moderately played (Very good)", lp = "Lightly played (Excellent)";
     const run = async (labels: string[], prices: number[], deterministic: boolean, title = "") => {
         const f = labelledPicks(labels, labels.map((_, i) => i + 1), deterministic);
         for (const [i, row] of f.rows.entries()) {
@@ -1831,14 +1832,43 @@ test("the seller's condition words never change the order of the picks", async (
     for (const prices of [[1.49, 1.49, 1.49], [1.49, 2.49, 3.49]]) for (const deterministic of [false, true]) {
         const plain = (await run([lp, lp, lp], prices, deterministic)).map(p => p.listingId);
         assert.equal(plain.length, 3);
-        for (const labels of [[hp, lp, lp], [lp, hp, lp], [hp, hp, lp]]) {
+        for (const labels of [[mp, lp, lp], [lp, mp, lp], [mp, mp, lp]]) {
             const picks = await run(labels, prices, deterministic);
             assert.deepEqual(picks.map(p => p.listingId), plain);
             // The label itself still reaches the page, for reference.
             for (const pick of picks) assert.equal(pick.sellerCondition, labels[[1, 2, 3].findIndex(n => id(n) === pick.listingId)]);
         }
-        assert.deepEqual((await run([lp, lp, lp], prices, deterministic, " HP")).map(p => p.listingId), plain);
+        assert.deepEqual((await run([lp, lp, lp], prices, deterministic, " NM")).map(p => p.listingId), plain);
     }
+});
+
+test("a seller's Heavily played read only at the last price check still lowers the copy", async () => {
+    // Machamp 307321554816, December 25: the best pick said "Moderately played" beside its seller's "Heavily played (Poor)".
+    const shown = async (labels: string[], prices: number[], condition: typeof criteria.condition = "any") => {
+        const search = { ...criteria, condition }, f = labelledPicks(labels, labels.map((_, i) => i + 1), true, search);
+        for (const [i, row] of f.rows.entries()) {
+            row.price = prices[i]!;
+            const saved = f.reviews.get(row.id)!;
+            saved.refreshedTerms!.price = saved.refreshedTerms!.total = row.price;
+            saved.sourceFingerprint = listingSourceFingerprint(row);
+        }
+        const result = await f.evaluate({ ...request(labels.map((_, i) => id(i + 1))), criteria: search });
+        const reviews = result.verifiedReviews ?? [];
+        return { result, picks: result.recommendations.map(row => {
+            const review = reviews.findLast(item => item.listingId === row.listingId) ?? f.reviews.get(row.listingId)!;
+            assert.equal(result.evidence.find(item => item.listingId === row.listingId)!.key, dealEvidenceKey(review), "the page accepts the grade shown");
+            return [row.listingId, review.conditionAssessment!.condition, review.conditionAssessment!.grade, review.photoAssessment?.grade];
+        }), checked: f.checked };
+    };
+    const hp = "Heavily played (Poor)", lp = "Lightly played (Excellent)";
+    const tie = await shown([hp, lp, lp], [1.49, 1.49, 1.49]);
+    assert.deepEqual(tie.picks.map(row => row[0]), [id(2), id(3), id(1)], "it no longer leads at the same price");
+    assert.deepEqual(tie.picks[2]!.slice(1), ["heavily-played", 4, 6], "the photo grade is kept beside it");
+    assert.equal(new Set(tie.checked).size, tie.checked.length, "no copy is read twice");
+    // Every seller says it: no pick is lost.
+    assert.deepEqual((await shown([hp, hp, hp], [1.49, 2.49, 3.49])).picks.map(row => row[1]), ["heavily-played", "heavily-played", "heavily-played"]);
+    // It doesn't fit a search for lightly played or better.
+    assert.deepEqual((await shown([hp, lp, lp], [1.49, 1.49, 1.49], "lightly-played-or-better")).picks.map(row => row[0]), [id(2), id(3)]);
 });
 
 test("the best deal is graded from all its photos before it is shown, and the next one takes over when a crease turns up", async () => {
