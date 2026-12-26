@@ -173,7 +173,7 @@ export function cardSearchRoutes({ shutdownSignal, followMs = FOLLOW_MS, search 
     /** Send a run's events as NDJSON. Closing the connection stops watching, not the search. */
     async function streamRun(req: Request, res: Response, searchId: string, from?: RunPosition) {
         if (res.destroyed || res.writableEnded) return;
-        res.set({ "Content-Type": "application/x-ndjson", "X-Accel-Buffering": "no" });
+        res.set({ "Content-Type": "application/x-ndjson", "X-Accel-Buffering": "no", "X-Search-Id": searchId });
         res.flushHeaders();
         const send = (event: SearchRunEvent | StreamHandover) => { if (!res.destroyed && !res.writableEnded) res.write(JSON.stringify(event) + "\n"); };
         const watching = runs.watch(searchId, send, from);
@@ -226,11 +226,17 @@ export function cardSearchRoutes({ shutdownSignal, followMs = FOLLOW_MS, search 
     // Reattach after a refresh, choose a printing, or retry unfinished checks.
     router.post("/run/continue", async (req, res) => {
         res.set("Cache-Control", "no-store");
-        const { searchId, selected, from } = req.body ?? {};
+        const { searchId, selected, from, follow } = req.body ?? {};
         if (!validSearchId(searchId) || selected !== undefined && typeof selected !== "string" || from !== undefined && !validPosition(from)) { res.status(400).json({ error: "Choose a current search." }); return; }
         await runs.redactSellers(searchId);
         // A follower changing connections only reads on. Even a run that ended partial meanwhile must not start again.
         const following = from !== undefined && runs.holds(searchId, from);
+        // After a lost connection the page asks only to watch again. If the run is gone, the person decides whether to resume it.
+        if (follow === true && !following) {
+            if (!runs.position(searchId)) { res.status(409).json({ error: "This search is no longer running." }); return; }
+            await streamRun(req, res, searchId);
+            return;
+        }
         if (!following && (selected !== undefined || !runs.replayable(searchId))) await runs.start(searchId, { kind: "continue", ...(selected !== undefined && { selected }) });
         await streamRun(req, res, searchId, following ? from : undefined);
     });

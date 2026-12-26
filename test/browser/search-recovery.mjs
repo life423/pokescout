@@ -24,7 +24,7 @@ test("a search cut off mid-reply resumes the same search and never offers to rep
     const server = await fixtureServer(t), origin = server.resolvedUrls.local[0];
     const browser = await chromium.launch({ channel: "chrome" });
     t.after(() => browser.close());
-    for (const refresh of [false, true]) {
+    for (const [refresh, back] of [[false, false], [true, false], [false, true]]) {
         const page = await browser.newPage({ viewport: { width: refresh ? 390 : 1440, height: 1000 }, reducedMotion: "reduce", serviceWorkers: "block" });
         const calls = [], errors = [];
         page.setDefaultTimeout(6000);
@@ -42,7 +42,10 @@ test("a search cut off mid-reply resumes the same search and never offers to rep
                 return route.fulfill({ contentType: "application/x-ndjson", body: stream([batch, reviewEvent(id(1), assessed), { type: "started", listingId: id(2) }]) + '{"type":"review' });
             }
             if (url.pathname === "/api/card-search/run/continue") {
-                calls.push(route.request().postDataJSON().searchId);
+                const { searchId: wanted, follow } = route.request().postDataJSON();
+                calls.push(follow ? "watch" : wanted);
+                // The server restarted, so only a person's tap may start the checks again.
+                if (follow && !back) return route.fulfill({ status: 409, json: { error: "This search is no longer running." } });
                 return route.fulfill({ contentType: "application/x-ndjson", body: stream([batch, ...Object.entries(reviews).map(([id, entry]) => reviewEvent(id, entry)),
                     { type: "outcome", outcome: { criteria, reviews, status: "partial", canContinue: false, evaluation: null, note: "The completed photo checks yielded no qualifying deal.", groups: [] } }]) });
             }
@@ -61,15 +64,18 @@ test("a search cut off mid-reply resumes the same search and never offers to rep
         const box = page.locator("#card-name");
         await box.fill(typed);
         await box.press("Enter");
-        await page.getByRole("alert").filter({ hasText: "Connection lost" }).waitFor();
-        if (refresh) await mount();
-        await page.getByRole("button", { name: `Resume ${criteria.name} search`, exact: true }).click();
+        if (!back) {
+            await page.getByRole("alert").filter({ hasText: "Connection lost" }).waitFor();
+            if (refresh) await mount();
+            await page.getByRole("button", { name: `Resume ${criteria.name} search`, exact: true }).click();
+        }
         await page.getByText("The completed photo checks yielded no qualifying deal.").waitFor();
         assert.equal(await page.getByRole("button", { name: "Finish checking" }).count(), 0, "nothing is left to check safely");
         assert.equal(await page.getByRole("button", { name: /^Resume / }).count(), 0);
         assert.equal(await page.getByText(/search a shorter card name/).count(), 0, "an interrupted search isn't blamed on the card's name");
         assert.equal(await page.getByText(/unresolved|couldn.t verify/i).count(), 0, "unanswered checks stay internal");
-        assert.deepEqual(calls, ["new", searchId]);
+        assert.equal(await page.getByRole("alert").filter({ hasText: "Connection lost" }).count(), 0);
+        assert.deepEqual(calls, back ? ["new", "watch"] : ["new", "watch", searchId]);
         assert.deepEqual(errors, []);
         await page.close();
     }

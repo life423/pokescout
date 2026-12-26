@@ -395,7 +395,9 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
             }
             const original = window.fetch;
             window.searchRequests = [];
+            // The server lost the search, so the page can't pick it up again by itself.
             window.fetch = (url, options) => url !== "/api/card-search/run/continue" ? original(url, options) :
+                JSON.parse(options.body).follow ? Promise.resolve(new Response("{}", { status: 409 })) :
                 Promise.resolve(new Response(new ReadableStream({ start(controller) {
                     window.searchRequests.push(JSON.parse(options.body).searchId);
                     const send = event => controller.enqueue(new TextEncoder().encode(JSON.stringify(event) + "\n"));

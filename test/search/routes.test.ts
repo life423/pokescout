@@ -101,6 +101,50 @@ test("a search longer than one connection continues on the next one: nothing is 
     assert.equal(bad.status, 400);
 });
 
+test("a lost connection watches the same search again, and never starts more checks", async t => {
+    const id = "7c3a2c1d-0e9f-4a8b-8c7d-6e5f4a3b2c1d";
+    const criteria = { name: "Charizard", number: "4/102", set: "Base Set", year: 1999, grader: "PSA", grade: "9", minPrice: null, maxPrice: null };
+    const data = { searchId: id, query: "Charizard", checkedAt: "2026-11-27T16:00:00Z", shippingDestination: null, totalFound: 0, searched: 0,
+        detailChecks: 0, excluded: 0, verified: [], candidates: [], best: null, identityCandidateIds: [] };
+    let runs = 0;
+    const app = express().use(express.json()).use("/api/card-search", cardSearchRoutes({ run: {
+        inventory: (async () => ({ data, criteria })) as any,
+        graded: async (_search, emit) => {
+            runs++;
+            emit({ type: "started", id: "one" });
+            await new Promise(resolve => setTimeout(resolve, 150));
+            return { status: "partial", note: "Some listings could not be checked.", evaluation: null };
+        },
+    } }));
+    const server = app.listen(0, "127.0.0.1"); await once(server, "listening");
+    t.after(() => { server.closeAllConnections(); server.close(); });
+    const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`, real = globalThis.fetch;
+    // The page is in the background when the connection goes, and comes back after the search has ended partial.
+    const page = Object.assign(new EventTarget(), { hidden: false });
+    Object.assign(globalThis, { document: page });
+    t.after(() => { delete (globalThis as any).document; });
+    const bodies: any[] = [];
+    t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+        bodies.push(JSON.parse(String(init.body)));
+        const response = await real(origin + url, init);
+        if (bodies.length > 1) return response;
+        page.hidden = true;
+        setTimeout(() => { page.hidden = false; page.dispatchEvent(new Event("visibilitychange")); }, 400);
+        await response.body!.cancel();
+        return new Response(new ReadableStream({ start: controller => controller.error(new TypeError("network error")) }), { headers: response.headers });
+    });
+    const none = () => {};
+    const watch = () => streamSearchRun("run/continue", { searchId: id }, { batch: none, phase: none, started: none, reviewed: none, resolved: none, preview: none, sales: none }, AbortSignal.timeout(8000));
+    const result = await watch();
+    assert.equal(result.kind === "outcome" && result.outcome.status, "partial");
+    assert.deepEqual(bodies, [{ searchId: id }, { searchId: id, follow: true }]);
+    assert.equal(runs, 1);
+    // A server that no longer has the search says so instead of starting it.
+    const gone = await real(`${origin}/api/card-search/run/continue`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ searchId: "8c3a2c1d-0e9f-4a8b-8c7d-6e5f4a3b2c1d", follow: true }) });
+    assert.equal(gone.status, 409);
+    assert.equal(runs, 1);
+});
+
 test("a second tab replays progress and shares one job until the last subscriber leaves", async () => {
     const started = Promise.withResolvers<void>();
     const finish = Promise.withResolvers<void>();
