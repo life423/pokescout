@@ -32,7 +32,7 @@ import { listingSourceFingerprint } from "./listing-source.ts";
 import { citeOriginal, enlargedPrint } from "./print-strip.ts";
 import { CONDITION_SCHEMA, DUAL_GRADE_CONDITION_SCHEMA, DUAL_GRADE_CONDITION_INSTRUCTIONS, validateConditionAssessment, unknownCondition, validConditionShape, validDualGradeConditionShape } from "./listing-condition.ts";
 import { withoutConditionSpecifics, withoutConditionWording } from "../../shared/condition-wording.ts";
-import { FULL_PRINTING_SCHEMA, PRINTING_SCHEMA, validatePrintingAssessment, printingGateForSet, twinHoloGate, withoutReaderLogo, namedOriginal, unknownPrinting, observedBaseSetEdition, rawBaseSetEdition, shadowlessYearsOpen, copyrightPrint, anniversaryMarkState, editionStamps, isAnniversarySet } from "./listing-printing.ts";
+import { FULL_PRINTING_SCHEMA, PRINTING_SCHEMA, validatePrintingAssessment, printingGateForSet, twinHoloGate, withoutReaderLogo, namedOriginal, unknownPrinting, alwaysStamped, observedBaseSetEdition, rawBaseSetEdition, shadowlessYearsOpen, copyrightPrint, anniversaryMarkState, editionStamps, isAnniversarySet } from "./listing-printing.ts";
 import { normalizeSavedCondition, readReviewContext, repeatsWithheldReview, saveReviewContext, withheldFullReview, type ReviewPhotoEvidence } from "./review-context.ts";
 import { normalizedPhoto } from "../../shared/listing-evidence.ts";
 import { DELIVERY_UNKNOWN, STOCK_PHOTO, withDelivery } from "../../shared/deals.ts";
@@ -610,7 +610,7 @@ function catalogFrontViews(reading: Extraction, photos: ListingReview["photos"],
 }
 
 export function reconcileListingReading(reading: Extraction, details: ListingDetails, criteria: Required<CardSearchRequest>, photos: ListingReview["photos"], at: string, destination: string | null = null, catalogCard?: CatalogChoice, views: LabelView[] = [], finishCard: CatalogChoice | null | undefined = catalogCard): ListingReview {
-    const requiresBaseSet = normalizedValue("set", criteria.set) === "base set";
+    const requiresBaseSet = normalizedValue("set", criteria.set) === "base set", stamped = requiresBaseSet && alwaysStamped(criteria.name, criteria.number);
     reading = readerLogoRead(reading, criteria);
     // The Pokédex number ("LV. 28 #141") in place of the collector number. Jungle to Neo Destiny have no card that far past their
     // printed total, so it says nothing about which card this is.
@@ -650,7 +650,7 @@ export function reconcileListingReading(reading: Extraction, details: ListingDet
     let printing = stamp !== "absent" ? { supported: false, conflict: stamp === "present", reasons: [stamp === "present"
         ? "The seller photos show a special printing stamp." : "The photos do not clearly show the special stamp area."] }
         : printingGateForSet(reading.printingAssessment, normalizedValue("set", criteria.set), criteria.edition,
-        slab ? slab.gameLabel || slab.baseLabel ? "label" : "front" : false, catalogBaseFront, numberedFront, printedTotal);
+        slab ? slab.gameLabel || slab.baseLabel ? "label" : "front" : false, catalogBaseFront, numberedFront, printedTotal, stamped);
     if (criteria.grader === "raw" && (!printing || printing.supported)) printing = twinHoloGate(reading.printingAssessment, criteria.name, criteria.number, criteria.set) ?? printing;
     const requested: Partial<Record<IdentityField, string>> = { name: criteria.name, language: "English", ...(criteria.number && { number: criteria.number }),
         // A set and collector number fix the release, so the year is only a requirement without them.
@@ -661,7 +661,7 @@ export function reconcileListingReading(reading: Extraction, details: ListingDet
     const stated = [...reading.observations.filter(item => item.field !== "year" || item.source !== "title"), ...sellerReadings(details, criteria), ...titleReadings(details.title)]
         // "1999 POKEMON GAME" is PSA's name for original Base Set, never another set.
         // The printing gate still decides whether the photos support that release.
-        .map(item => requiresBaseSet && item.field === "set" && psaBaseSetLabel(item.value) ? { ...item, value: "Base Set" } : item);
+        .map(item => requiresBaseSet && item.field === "set" && (psaBaseSetLabel(item.value) || stamped && /^deck exclusives?$/i.test(item.value.trim())) ? { ...item, value: "Base Set" } : item);
     // “Black Star Promo” spans several eras. A photographed promo mark and
     // Wizards copyright on the same front identify the Wizards release.
     if (stated.some(item => item.field === "set" && /^black star promos?$/.test(norm(item.value)))) {
@@ -698,10 +698,10 @@ export function reconcileListingReading(reading: Extraction, details: ListingDet
         const label = views.find(view => view.photoIndex === slab?.index) ?? views[0];
         if (visual) stated.push({ field: "set", value: "Base Set", source: "photo", photoIndex: visual.photoIndices[0]!, evidence: visual.evidence });
         else if (label) stated.push({ field: "set", value: "Base Set", source: "photo", photoIndex: label.photoIndex, evidence: label.text.slice(0, 220) });
-        const observedEdition = observedBaseSetEdition(reading.printingAssessment);
+        const observedEdition = observedBaseSetEdition(reading.printingAssessment, stamped);
         if (observedEdition) {
             const print = copyrightPrint(reading.printingAssessment);
-            const edition = (print === "unlimited" ? visual : undefined) ?? reading.printingAssessment.observations.find(item => item.feature === "edition-stamp" && item.value !== "unreadable") ??
+            const edition = (print === "unlimited" && observedEdition !== "first-edition" ? visual : undefined) ?? reading.printingAssessment.observations.find(item => item.feature === "edition-stamp" && item.value !== "unreadable") ??
                 reading.printingAssessment.observations.find(item => item.feature === "copyright-line" && item.value === "present")!;
             stated.push({ field: "edition", value: observedEdition, source: "photo", photoIndex: edition.photoIndices[0]!, evidence: edition.evidence });
         }
@@ -1213,7 +1213,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                             (identifiedCard.finishes.length === 1 ? normalizeObservedFinish(identifiedCard.finishes[0]) : undefined) ?? "any",
                         edition: criteria.edition !== "any" ? criteria.edition : normalizeObservedEdition(edition) ?? normalizeObservedEdition(reading.printingAssessment?.edition) ?? normalizeObservedEdition(identifiedCard.edition) ?? "any" });
                 }
-                const actualPrinting = identifiedCard && printingGateForSet(reading.printingAssessment, identifiedCard.set, "any");
+                const actualPrinting = identifiedCard && printingGateForSet(reading.printingAssessment, identifiedCard.set, "any", false, false, false, null, alwaysStamped(identifiedCard.name, identifiedCard.number));
                 const photoConflict = FIELDS.some(field => {
                     const values = reading.observations.filter(item => item.field === field && item.source === "photo");
                     return values.some((item, index) => values.slice(index + 1).some(other => disagree(field, item.value, other.value)));

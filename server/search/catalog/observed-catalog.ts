@@ -4,7 +4,7 @@ import { compareCardNumbers, normalizeCardNumber } from "../../../shared/card-nu
 import { knownExpansionName, observedSetName, setKey } from "../../../shared/sets.ts";
 import { sameCatalogName } from "../../identity/catalog-name.ts";
 import { resolveCatalog, type CatalogResolution } from "./catalog.ts";
-import { observedBaseSetEdition, printingGateForSet } from "../listing-printing.ts";
+import { alwaysStamped, observedBaseSetEdition, printingGateForSet } from "../listing-printing.ts";
 
 export interface ObservedCardInput {
     /** These fields must come from agreeing, readable seller-photo observations. */
@@ -56,13 +56,13 @@ export async function resolveObservedIdentity(input: ObservedCardInput, options:
     const number = normalizeCardNumber(input.number);
     if (!input.name.trim() || !number || number.number === null || input.language && input.language.trim().toLowerCase() !== "english") return empty();
     const printing = input.printingAssessment;
-    const releaseSet = printing && releaseSets[printing.release];
-    const supportedRelease = releaseSet && printingGateForSet(printing, releaseSet, "any")?.supported ? releaseSet : undefined;
+    const stamped = alwaysStamped(input.name, input.number), releaseSet = printing && releaseSets[printing.release];
+    const supportedRelease = releaseSet && printingGateForSet(printing, releaseSet, "any", false, false, false, null, stamped)?.supported ? releaseSet : undefined;
     if (input.set && supportedRelease && !sameSet(observedSetName(input.set), supportedRelease)) return empty();
     const observedSet = input.set ? observedSetName(input.set) : supportedRelease;
     // A local ID shared by unrelated sets needs an independently observed set.
     if (number.total === null && !observedSet) return empty("ambiguous");
-    const edition = normalizeObservedEdition(supportedRelease === "Base Set" && printing ? observedBaseSetEdition(printing) ?? input.edition : input.edition);
+    const edition = normalizeObservedEdition(supportedRelease === "Base Set" && printing ? observedBaseSetEdition(printing, stamped) ?? input.edition : input.edition);
     const query = { name: input.name, number: input.number, ...(observedSet && { set: observedSet }),
         ...(input.finish && { finish: input.finish }), ...(edition && { edition }) };
     const catalog = options.catalog ?? resolveCatalog;
@@ -83,7 +83,7 @@ export async function resolveObservedIdentity(input: ObservedCardInput, options:
         if (number.total !== null && actual?.total === null && !observedSet) return false;
         if (input.finish && input.finish !== "any" && card.finishes.length && !card.finishes.includes(input.finish)) return false;
         if (edition && card.edition && edition !== card.edition) return false;
-        const gate = printingGateForSet(printing, card.set, edition ?? "any");
+        const gate = printingGateForSet(printing, card.set, edition ?? "any", false, false, false, null, stamped);
         if (gate?.conflict) return false;
         if (gate && !gate.supported) unresolvedPrinting = true;
         return true;

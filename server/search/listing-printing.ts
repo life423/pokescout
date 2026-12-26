@@ -74,8 +74,12 @@ export function copyrightPrint(value: PrintingAssessment): "early" | "unlimited"
     const late = quotes.some(quote => /\b96\s*,\s*98\s*,?\s*nintendo/i.test(quote) || /\b1999\s*[-–]\s*2000\s+wizards/i.test(quote));
     return early === late ? null : early ? "early" : "unlimited";
 }
-export function observedBaseSetEdition(value: PrintingAssessment): PrintingAssessment["edition"] {
+/** Every holo Machamp 8/102 came in a starter deck with the 1st Edition stamp, also those printed later with the Unlimited shadow and
+ * copyright years. For it alone the stamp settles the edition. On December 25 about 150 stamped copies were left open for their years. */
+export const alwaysStamped = (name: string, number: string) => plainText(name) === "machamp" && /^0*8\s*\/\s*102$/.test(number.trim());
+export function observedBaseSetEdition(value: PrintingAssessment, stamped = false): PrintingAssessment["edition"] {
     const stamp = featureState(value, "edition-stamp"), shadow = featureState(value, "artwork-shadow"), print = copyrightPrint(value);
+    if (stamped && stamp !== "absent") return "first-edition";
     if (stamp === "present") return print === "unlimited" ? null : "first-edition";
     // Without the 99 no 1st Edition or Shadowless card exists, so the year line alone proves Unlimited.
     if (print === "unlimited") return shadow === "absent" ? null : "unlimited";
@@ -154,7 +158,7 @@ export function namedOriginal(value: PrintingAssessment): PrintingAssessment {
  * ("1999 POKEMON GAME" or "Base Set") on the photographed copy, "front" when a
  * clear front corroborates a matching slab, false otherwise. */
 export type SlabPrintingEvidence = false | "front" | "label";
-export function baseSetPrintingGate(reading: PrintingAssessment | undefined, requestedEdition: string, slabEvidence: SlabPrintingEvidence = false, catalogFront = false, numberedFront = false): { supported: boolean; conflict: boolean; reasons: string[] } {
+export function baseSetPrintingGate(reading: PrintingAssessment | undefined, requestedEdition: string, slabEvidence: SlabPrintingEvidence = false, catalogFront = false, numberedFront = false, stamped = false): { supported: boolean; conflict: boolean; reasons: string[] } {
     const value = reading ? withoutUnnamedSymbol(withoutCardMarks(reading)) : unknownPrinting();
     const state = (feature: PrintingAssessment["observations"][number]["feature"]) => featureState(value, feature);
     const reprint = ["celebrations", "base-set-2", "evolutions", "other"].includes(value.release);
@@ -185,8 +189,8 @@ export function baseSetPrintingGate(reading: PrintingAssessment | undefined, req
         state("anniversary-mark") === "absent" && state("expansion-symbol") === "absent" &&
         (corroborated || nintendo || copyright.some(item => /\bwizards\b/i.test(item.evidence))) && !modernCopyright;
     if (!original) return { supported: false, conflict: false, reasons: ["The photos do not yet establish the original Base Set release."] };
-    const observedEdition = observedBaseSetEdition(value);
-    if (!observedEdition || value.edition && value.edition !== observedEdition)
+    const observedEdition = observedBaseSetEdition(value, stamped);
+    if (!observedEdition || !(stamped && observedEdition === "first-edition") && value.edition && value.edition !== observedEdition)
         return { supported: false, conflict: false, reasons: ["The photos do not yet establish which Base Set edition is offered."] };
     if (requestedEdition === "any") return { supported: true, conflict: false, reasons: [] };
     // A different edition rules the copy out only on a clear printed tell (the stamp or the
@@ -201,7 +205,7 @@ export function baseSetPrintingGate(reading: PrintingAssessment | undefined, req
 const RELEASE_TOTALS: Partial<Record<PrintingAssessment["release"], number>> = { "original-base-set": 102, "base-set-2": 130, evolutions: 108 };
 /** Known lookalike releases must be checked in both directions. Their shared
  * name/artwork/collector number cannot let an original pass a reprint request. */
-export function printingGateForSet(reading: PrintingAssessment | undefined, requestedSet: string, requestedEdition: string, slabEvidence: SlabPrintingEvidence = false, catalogFront = false, numberedFront = false, printedTotal: number | null = null): ReturnType<typeof baseSetPrintingGate> | null {
+export function printingGateForSet(reading: PrintingAssessment | undefined, requestedSet: string, requestedEdition: string, slabEvidence: SlabPrintingEvidence = false, catalogFront = false, numberedFront = false, printedTotal: number | null = null, stamped = false): ReturnType<typeof baseSetPrintingGate> | null {
     const normalized = plainText(requestedSet);
     if (!normalized) return null;
     // The 25th (Celebrations, 2021) and 30th (30th Celebration, 2026) Classic Collections
@@ -215,7 +219,7 @@ export function printingGateForSet(reading: PrintingAssessment | undefined, requ
     // ordinary imperfect photos still answer it.
     if (!anniversary && reading?.observations.some(item => item.feature === "anniversary-mark") && mark === "unreadable")
         return { supported: false, conflict: false, reasons: ["No seller photo shows the card front clearly enough to rule out an anniversary reprint."] };
-    if (["base", "base set"].includes(normalized)) return baseSetPrintingGate(reading, requestedEdition, slabEvidence, catalogFront, numberedFront);
+    if (["base", "base set"].includes(normalized)) return baseSetPrintingGate(reading, requestedEdition, slabEvidence, catalogFront, numberedFront, stamped);
     const expected = anniversary ? "celebrations"
         : /^(?:base set 2|base 2)$/.test(normalized) ? "base-set-2"
         : /^(?:xy )?evolutions$/.test(normalized) ? "evolutions" : null;
