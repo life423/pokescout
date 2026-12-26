@@ -14,7 +14,7 @@ import { withPriceResearchSignal } from "../pricing/research-budget.ts";
 import { CREDIT_CAPS, valueCard } from "../value/service.ts";
 import { aiSpendingFailure, SearchCostLimitError } from "../ai/spending.ts";
 import { recommendable } from "../search/listing-condition.ts";
-import { confirmedCard, createStrongGrader, sellerWordsAllow, withCautiousGrade } from "../search/strong-grade.ts";
+import { confirmedCard, createStrongGrader, gradeFromReserve, sellerWordsAllow, withCautiousGrade } from "../search/strong-grade.ts";
 import { mostRoomFirst } from "../../shared/auctions/room.ts";
 import { withDelivery } from "../../shared/deals.ts";
 import { CONDITION_NAMES, valueConditionForFilter, type ConditionCode } from "../../shared/photo-grade.ts";
@@ -38,7 +38,7 @@ import { AUCTION_PAGES, AUCTION_PAGE_SIZE, AUCTION_REVIEW_LIMIT, auctionParamete
 
 const REVIEW_WORKERS = 4;
 const NEXT_LOOKAHEAD_HOURS = 7 * 24;
-/** The leading auctions, by room, that get Buy now's stronger photo grade. The search's 20 cents of photo checks can end it sooner. */
+/** The leading auctions, by room, that get Buy now's stronger photo grade. The search's money can end it sooner. */
 const STRONG_GRADES = 6;
 const STRONG_WORKERS = 2;
 
@@ -77,7 +77,9 @@ const LIVE: AuctionDependencies = {
     refresh: (id, signal) => getListingDetails(id, { maxAgeHours: 0, signal }),
     review: (input, signal) => reviewListing(input, signal),
     // It works from this very check, which knows the delivery cost the full listing gave; the saved one doesn't.
-    strongGrade: (review, criteria, searchId, signal) => createStrongGrader({ async read() { return { criteria, review }; },
+    // Photo checks stop at 20 cents to leave room for Find's last steps. Auctions have none after this grade, so it may use that room:
+    // each one sets aside about 11 cents and costs about 2, and at 20 cents a Mewtwo search graded two of its six leaders (Dec 26 2026).
+    strongGrade: (review, criteria, searchId, signal) => createStrongGrader({ grade: gradeFromReserve, async read() { return { criteria, review }; },
         async save(_search, _criteria, graded) { return graded; } })(searchId, review.listingId, signal),
     passes: passesPhotoChecks,
     async value(request, criteria, signal) {
@@ -260,7 +262,7 @@ export async function findAuctions(request: AuctionRequest, searchId: string, em
     const deps = { ...LIVE, ...overrides };
     const criteria = parseCardSearch(request.criteria);
     // Every auction search, raw or graded, is held to the raw-search AI limits of 25 cents for the search and
-    // 20 cents for its photo checks. The scope only tightens (usage-context.ts), so the photo checks keep it.
+    // 20 cents for its photo checks (23.5 with the stronger grade). The scope only tightens (usage-context.ts), so the photo checks keep it.
     await withShippingDestination(() => withAiUsageContext({ searchId, rawSearch: true }, () => withProviderContext({ searchId, feature: "auctions", listingType: "auction", browseMode: "interactive-card-search" }, async () => {
         const started = deps.now();
         let stopped: AuctionStop | null = null;
