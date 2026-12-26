@@ -1,4 +1,4 @@
-import type { HistoryEntry, HistoryKind } from "../../../../shared/history.ts";
+import { listingsShown, type HistoryEntry, type HistoryKind } from "../../../../shared/history.ts";
 
 /** What the page is called everywhere: its title, the menu, the top bar and the way back from an opened one. */
 export const HISTORY_NAME = "Recent cards";
@@ -22,18 +22,30 @@ export function checkedText(iso: string, verb = "Checked", now = new Date()): st
     return `${verb} ${day === "Today" || day === "Yesterday" ? day.toLowerCase() : day} at ${timeText(iso)}`;
 }
 
-/** A row's number, what it is, and the line under the card's name. */
-export function rowText({ result, detail }: HistoryEntry): { figure: string; note: string; line: string } {
+/** What a recheck left of a search's deals. `bestCents` is the lowest price among them; `best` says it's the best pick's. */
+export interface Left { count: number; bestCents: number | null; best: boolean }
+/** A row's number, what it is, and the line under the card's name. A card with both lookups leads with deals while they may be shown, then with its price. */
+export function rowText({ result, detail, at, also }: HistoryEntry, left?: Left, now = Date.now()): { figure: string; note: string; line: string } {
     switch (result.kind) {
-        case "find": return result.bestCents === null ? { figure: "No match", note: "", line: detail }
-            : { figure: price(result.bestCents), note: result.copies === 1 ? "only match" : `best of ${result.copies}`, line: detail };
+        case "find": {
+            if (!result.copies) return also?.result.kind === "value" ? rowText(also) : { figure: "No match", note: "", line: detail };
+            if (listingsShown(at, now)) {
+                if (left) return left.bestCents === null ? { figure: "0 deals", note: "all gone", line: detail } : { figure: price(left.bestCents), note: left.best && left.count > 1 ? `best of ${left.count} left` : `${left.count} left`, line: detail };
+                if (result.bestCents !== null) return { figure: price(result.bestCents), note: result.copies === 1 ? "only match" : `best of ${result.copies}`, line: detail };
+            }
+            return also?.result.kind === "value" && figureOf(also.result) ? rowText(also) : { figure: count(result.copies, "deal"), note: "out of date", line: detail };
+        }
         case "auctions": return { figure: count(result.auctions, "auction"), note: `within ${count(result.windowHours, "hour")}`, line: detail };
         case "value": {
-            const [cents, note] = result.pokescoutCents != null ? [result.pokescoutCents, "Pokescout price"] : result.tcgplayerCents !== null ? [result.tcgplayerCents, "TCGplayer"] : [result.estimateCents, "eBay sales"];
-            return cents === null ? { figure: "No price", note: "", line: detail } : { figure: price(cents), note, line: detail };
+            const deals = also?.result.kind === "find" && also.result.copies > 0 && listingsShown(also.at, now), priced = figureOf(result);
+            if (deals) return rowText(also, left, now);
+            return priced ? { figure: price(priced[0]), note: priced[1], line: detail } : { figure: "No price", note: "", line: detail };
         }
         case "flip": return result.bestProfitCents === null || !result.flips ? { figure: "0 flips", note: "", line: detail || "Nothing met your goals" }
             : { figure: `+${price(result.bestProfitCents)}`, note: "best flip", line: [detail, `${count(result.flips, "flip")} found`].filter(Boolean).join(" · ") };
         case "grade": return { figure: `PSA ${result.psa ?? "–"}`, note: `CGC ${result.cgc ?? "–"}`, line: detail };
     }
 }
+/** The price a value check leads with, and whose it is. */
+const figureOf = (result: Extract<HistoryEntry["result"], { kind: "value" }>): [number, string] | null => result.pokescoutCents != null ? [result.pokescoutCents, "Pokescout price"]
+    : result.tcgplayerCents !== null ? [result.tcgplayerCents, "TCGplayer"] : result.estimateCents !== null ? [result.estimateCents, "eBay sales"] : null;

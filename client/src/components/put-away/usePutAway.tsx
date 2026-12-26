@@ -67,9 +67,9 @@ export function usePutAway(page: RefObject<HTMLElement | null>, { onView, onCoun
     }
 
     function act(items: readonly PutAwayItem[], to: State) {
-        const from = items.map(item => [item.id, stateOf(item)] as const), ids = items.map(item => item.id);
-        const archived = from.filter(([, state]) => state === "archived").length, change = (to === "archived" ? items.length : 0) - archived;
-        const card = to === "archived" && items.length === 1 ? page.current?.querySelector<HTMLElement>(`[data-put-row="${CSS.escape(ids[0]!)}"] > [data-put-front]`) : null;
+        const from = items.flatMap(item => (item.ids ?? [item.id]).map(id => [id, stateOf(item)] as const)), ids = from.map(([id]) => id);
+        const archived = items.filter(item => stateOf(item) === "archived").length, change = (to === "archived" ? items.length : 0) - archived;
+        const card = to === "archived" && items.length === 1 ? page.current?.querySelector<HTMLElement>(`[data-put-row="${CSS.escape(items[0]!.id)}"] > [data-put-front]`) : null;
         const start = card?.getBoundingClientRect(), ghost = card && start?.width && !calm() ? card.cloneNode(true) as HTMLElement : null;
         const what = items.length === 1 ? items[0]!.name : `${items.length} cards`;
         const undo = () => { place(from, -change); setLanding(null); setMessage(null); send(groups(from), () => place(ids.map(id => [id, to]), change), "That couldn't be undone. Try again."); };

@@ -26,6 +26,13 @@ export class EbayError extends Error {
     }
 }
 
+/** The listing is gone, as opposed to a read that failed and may work next time. */
+export function listingEnded(error: unknown): boolean {
+    for (let current = error, depth = 0; current instanceof Error && depth < 10; current = current.cause, depth++)
+        if (current instanceof EbayError) return current.status === 404 || current.status === 410;
+    return false;
+}
+
 export type BrowseStage = "quota" | "request" | "privacy";
 export async function ebayGet<T>(path: string, { signal, recoveryId, onStage }: {
     signal?: AbortSignal; keepReserve?: boolean; recoveryId?: string; onStage?: (stage: BrowseStage) => void;
