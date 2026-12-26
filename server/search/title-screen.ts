@@ -44,6 +44,10 @@ function pokedexNumber(row: SearchListing, criteria: CardSearchRequest): boolean
     return wanted?.total != null && named != null && Number(named[1]) !== wanted.number && !numberInTitle(row.title).length;
 }
 
+/** Some Unlimited Jungle holos were printed without the set symbol. Collectors count and price that error as its own card. Only
+ * Jungle has it: Base Set prints no symbol at all, and sellers say so of ordinary copies. */
+const NO_SYMBOL = /\b(?:no|missing|without)(?: the)?(?: jungle| set| expansion)? symbol\b/;
+
 /** Why the title names a card other than the one requested, or null when the photos should decide. */
 export function titleNamesOtherCard(row: SearchListing, criteria: CardSearchRequest): string | null {
     if (criteria.grader && criteria.grader !== "raw") return null;
@@ -55,6 +59,7 @@ export function titleNamesOtherCard(row: SearchListing, criteria: CardSearchRequ
     const product = criteria.set ? namedOtherProduct(row, criteria) : null;
     // Sellers mix up Base Set and Base Set 2, so the photos settle those.
     if (product && product !== "Base Set 2") return `The title names ${product}, a different product.`;
+    if (plainText(criteria.set ?? "") === "jungle" && NO_SYMBOL.test(title)) return "The title says this is the No Symbol error card, a different printing.";
     if (criteria.edition === "unlimited" && claimsFirstEdition(row.title) && !/\bunlimited\b/.test(title)) return "The title says 1st Edition. You asked for Unlimited.";
     return null;
 }

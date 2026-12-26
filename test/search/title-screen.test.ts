@@ -45,6 +45,16 @@ test("a title that is unclear, mistyped or only mentions another card still gets
     stay(want("Charizard", "4/102", "Base Set", { grader: "PSA", grade: "9" }), "Charizard Japanese PSA 9 1st Edition");
 });
 
+test("the Jungle error card without a set symbol is another printing", () => {
+    // Snorlax 11/64, December 26: the error card, $445, was shown as a pick for the ordinary Unlimited card at $180.
+    const snorlax = want("Snorlax", "11/64", "Jungle");
+    for (const title of ["Snorlax 11/64 Jungle Holo Rare NO SYMBOL Error 1999", "Snorlax No-Symbol 11/64", "Snorlax 11/64 Jungle missing set symbol"])
+        assert.match(titleNamesOtherCard(row(title), snorlax) ?? "", /No Symbol/, title);
+    for (const title of ["Snorlax 11/64 Holo Rare LP Jungle Symbol", "Snorlax 11/64 Jungle no 1st Edition symbol", "Snorlax No. 143 Jungle 11/64 set symbol"])
+        assert.equal(titleNamesOtherCard(row(title), snorlax), null, title);
+    assert.equal(titleNamesOtherCard(row("Chansey Base Set 3/102 (no symbol)"), want("Chansey", "3/102", "Base Set")), null, "no Base Set card has one");
+});
+
 test("words joined to the number by hyphens don't make it another card's number", () => {
     // Espeon H9/H32, December 25: this copy never got a photo check.
     const title = (text: string) => titleNamesOtherCard({ title: text } as Parameters<typeof titleNamesOtherCard>[0], { name: "Espeon", number: "H9/H32", set: "Aquapolis", finish: "holo" } as Parameters<typeof titleNamesOtherCard>[1]);
