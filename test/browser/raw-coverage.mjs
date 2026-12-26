@@ -641,7 +641,7 @@ test("Find only warns about a different seller set, retaining other corrections"
         const { React, createRoot, SearchListingCard } = await import("/test/browser/raw-fixture.jsx");
         const cases = [
             ["BS2", "Base Set 2"], ["", ""], ["", "Unknown"], ["Base Set", "Base Set 2"],
-            ["BS2", "Jungle"], ["BS2", "Base Set 2", true],
+            ["BS2", "Jungle"], ["BS2", "Base Set 2", true], ["", "2000 Pokemon Base Set 2 Unlimited"], ["", "1st Edition"],
         ];
         const cards = cases.map(([titleSet, specific, wrongFinish], index) => {
             const listing = { id: String(index), title: ["Alakazam", titleSet, "1/130", wrongFinish ? "Non-holo" : "Holo"].filter(Boolean).join(" "),
@@ -670,7 +670,7 @@ test("Find only warns about a different seller set, retaining other corrections"
         await page.setViewportSize({ width, height: 900 });
         const warnings = await rows.evaluateAll(nodes => nodes.map(row =>
             row.textContent.match(/Photo identification differs from the listing’s ([^.]+)/)?.[1] ?? ""));
-        assert.deepEqual(warnings, ["", "", "", "set", "set", "finish"]);
+        assert.deepEqual(warnings, ["", "", "", "set", "set", "finish", "", ""]);
         assert.equal(await rows.first().locator("h3").innerText(), "Alakazam BS2 1/130 Holo");
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     }

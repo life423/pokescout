@@ -1,6 +1,6 @@
 import { rankRaw, type RawOffer, type SaleBand } from "./raw-rank.ts";
 import { trackMarket } from "../value/market-calibration.ts";
-import { sellerDamageWarning, withinSeveralCopies } from "../../shared/condition-wording.ts";
+import { agreeingNotes, sellerDamageWarning, withinSellerCeiling, withinSeveralCopies } from "../../shared/condition-wording.ts";
 import { observe, type Observation } from "../db/observations.ts";
 import { finalistForecast, rememberPaidPage, type VerifiedPeer } from "../value/market-evidence.ts";
 import { droppedFinalists } from "../db/search-audit.ts";
@@ -171,10 +171,15 @@ function leftOutReason({ details, review }: Candidate, criteria: Required<CardSe
     const { excluded, reasons } = inspectDetailsForReview(details, criteria, now, review.resolvedIdentity, photosShowNoStamp(review.printingAssessment, review.photos));
     return excluded || reasons.length ? `listing details: ${reasons.join(" ")}`.slice(0, 300) : "quote";
 }
-/** The review with its photo grade held to what a listing of several copies can prove. */
-function forCopies(review: ListingReview, details: ListingDetails): ListingReview {
-    const seen = review.conditionAssessment, held = seen && withinSeveralCopies(seen, details.copies, details.title, details.cardCondition);
-    return held === seen ? review : { ...review, conditionAssessment: held };
+/** The review with its photo grade held to what the live listing allows: its seller's "Heavily played" or "Damaged", and several copies for sale.
+ * Search results give neither. Machamp 8/102, December 25: the best pick said "Moderately played" beside its seller's "Heavily played". */
+function forListing(review: ListingReview, details: ListingDetails): ListingReview {
+    const seen = review.conditionAssessment;
+    // Words that rule a copy out are judged against the grade its photos earned.
+    if (!seen || !sellerWordsAllow(details, review)) return review;
+    const sellers = withinSellerCeiling(seen, details.title, details.cardCondition), capped = sellers === seen ? seen : agreeingNotes(sellers);
+    const held = withinSeveralCopies(capped, details.copies, details.title, details.cardCondition);
+    return held === seen ? review : { ...review, conditionAssessment: held, ...(capped !== seen && { photoAssessment: review.photoAssessment ?? seen }) };
 }
 const dollars = (value: number) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(value);
 function qualityLabel(candidate: Candidate): string {
@@ -696,9 +701,9 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
             /** Each finalist is read live once, whatever is compared again afterwards. */
             const liveReads = new Map<string, { details: ListingDetails; receivedAt: Date } | null>();
             let finalReadsBlocked = false;
-            /** Copies whose price or shipping fell since they were compared, or whose listing turned out to hold several copies. They are compared again. */
+            /** Copies whose price or shipping fell since they were compared, or whose listing allows only a lower grade. They are compared again. */
             const cheaperNow = new Map<string, Candidate>();
-            const verifyPick = async (pick: DealRecommendation, backup = false) => {
+            const verifyPick = async (pick: DealRecommendation, place: "compared" | "backup" | "late" = "compared") => {
                 // A copy already read live needs no further call.
                 if (finalReadsBlocked && !liveReads.get(pick.listingId)) return null;
                 attemptedFinalists.add(pick.listingId);
@@ -713,15 +718,17 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                     const terms = currentTerms(details, receivedAt.toISOString(), destination);
                     // A price change needs a new comparison, not an old reason
                     // attached to new terms. Changed photos also need review.
-                    const review = criteria.grader === "raw" ? forCopies(prior.review, details) : prior.review;
+                    const review = criteria.grader === "raw" ? forListing(prior.review, details) : prior.review;
                     const moved = { ...prior, held: undefined, details, review: { ...review, refreshedTerms: terms } };
                     const before = prior.review.refreshedTerms, fell = (terms.total ?? Infinity) < (before?.total ?? 0);
                     const lowered = review !== prior.review && terms.price === before?.price && terms.shipping === before?.shipping;
-                    if (review !== prior.review) console.info("several-copies", { searchId, listingId: details.id, copies: details.copies, before: gradeOf(prior), after: gradeOf(moved) });
+                    if (review !== prior.review) console.info("listing-lowers-grade", { searchId, listingId: details.id, copies: details.copies, seller: details.cardCondition, before: gradeOf(prior), after: gradeOf(moved) });
                     if ((fell || lowered) && current(moved, criteria, destination, receivedAt.getTime())) {
-                        // A backup carries no comparison yet, so it takes the place at its new price.
-                        if (backup) {
-                            console.info("copy-cheaper", { searchId, listingId: details.id, total: terms.total, backup });
+                        // A backup carries no comparison yet, so it takes the place at its new price. A lower pick read after the last
+                        // comparison keeps its place at its lower grade.
+                        if (place === "backup" || place === "late" && lowered) {
+                            console.info("copy-cheaper", { searchId, listingId: details.id, total: terms.total, place });
+                            if (place === "late") Object.assign(pick, { label: "good-deal", reason: citedCondition(moved, null).text });
                             pool = pool.map(row => row === prior ? moved : row);
                             verifiedReviews.push(moved.review);
                             checkedOffers.set(pick.listingId, moved);
@@ -778,7 +785,7 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                 console.info("best-deal-photos", { searchId, listingId: row.details.id, best: row.details.id === selected!.picks[0]?.listingId,
                     before: gradeOf(row), after: graded?.conditionAssessment?.grade ?? null, photos: graded?.strongGradePhotos?.length });
                 // The saved check still holds the price from before the last live read.
-                const seen = graded && forCopies({ ...graded, refreshedTerms: row.review.refreshedTerms }, row.details);
+                const seen = graded && forListing({ ...graded, refreshedTerms: row.review.refreshedTerms }, row.details);
                 if (!seen || dealEvidenceKey(seen) === dealEvidenceKey(row.review)) return false;
                 verifiedReviews.push(seen);
                 pool = pool.map(other => other === row ? { ...row, review: seen } : other).filter(other => other.review !== seen ||
@@ -837,8 +844,10 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                 result.excludedListingIds = listingIds.filter(id => !pool.some(row => row.details.id === id));
                 result.evidence = pool.map(row => ({ listingId: row.details.id, key: dealEvidenceKey(row.review) }));
             };
-            if (verifiedReviews.length || lostLeaders.size) recordPool();
-            const checkedPicks = await Promise.all(selected.picks.map(pick => limitFinalists(() => verifyPick(pick))));
+            const compared = verifiedReviews.length;
+            if (compared || lostLeaders.size) recordPool();
+            const checkedPicks = await Promise.all(selected.picks.map((pick, index) => limitFinalists(() => verifyPick(pick, index ? "late" : "compared"))));
+            if (verifiedReviews.length > compared) recordPool();
             // Keep an expensive copy in the evidence, but don't promote it as a deal
             // when two live, comparable copies each cost less than half as much.
             // Apply only after verification, never to prune photo reviews.
@@ -889,7 +898,7 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                     signal?.throwIfAborted();
                     const total = row.review.refreshedTerms!.total!;
                     const verified = await verifyPick({ listingId: row.details.id, label: "good-deal",
-                        sourceFingerprint: row.review.sourceFingerprint!, total, reason: citedCondition(row, null).text }, true);
+                        sourceFingerprint: row.review.sourceFingerprint!, total, reason: citedCondition(row, null).text }, "backup");
                     if (!deterministic && verified && redundantOffer(verified)) redundant.add(verified.listingId);
                     else if (verified) { checkedPicks.push(verified); filled++; }
                 }

@@ -115,10 +115,13 @@ export function editionOf(review: ListingReview | null | undefined): string | nu
     return label && ["1st Edition", "Unlimited", "Shadowless"].includes(label) ? label : null;
 }
 
+const SET_EXTRAS = /\b(?:(?:19|20)\d\d|pok[eé]mon|tcg|wotc|wizards of the coast|(?:1st|first|unlimited) (?:edition|ed)|shadowless|unlimited|english)\b/g;
+
 // Presentation only. Keep the original observations and review intact for eligibility and ranking.
 function differsFromSet(value: string, identified: string) {
     const key = (name: string) => {
-        const text = plainText(name).replace(/^set /, "");
+        // "1999 Pokemon Base Set 1st Edition" and "1st Edition" alone name no other set.
+        const text = plainText(name).replace(/^set /, "").replace(SET_EXTRAS, " ").replace(/\s+/g, " ").trim().replace(/^base$/, "base set");
         return /^bs ?2$/.test(text) ? "base set 2" : canonicalBaseSet2(text);
     };
     const seller = key(value);
