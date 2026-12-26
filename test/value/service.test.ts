@@ -1023,6 +1023,10 @@ test("a wrong number or a series name still leads to the card, and says what was
     const charizard = { "Base Set": [card("Charizard", "Base Set", "4/102", "pkmnprices-1")] };
     assert.deepEqual(await look("charizard 5/102 base", { name: "Charizard", set: "Base Set", number: "5/102" }, charizard),
         { found: ["Base Set 4/102"], notes: ["Base Set has no Charizard 5/102. It’s 4/102."] });
+    for (const criteria of [{ name: "Charizard", set: "base" }, { name: "Charizard" }, { name: "Charizard base" }])
+        assert.deepEqual(await look("charizard 5/102 base", { ...criteria, number: "5/102" }, charizard), { found: ["Base Set 4/102"], notes: ["Base Set has no Charizard 5/102. It’s 4/102."] });
+    assert.deepEqual(await look("charizard 5/130 base set 2", { name: "Charizard", set: "Base Set 2", number: "5/130" }, charizard), { found: [], notes: [] }, "never another set");
+    assert.deepEqual(await look("charizard 5/102", { name: "Charizard", number: "5/102" }, charizard), { found: [], notes: [] });
     assert.deepEqual(await look("1999 charizard 5/102 base", { name: "Charizard", set: "Base Set", number: "5/102" }, charizard, 1999), { found: [], notes: [] });
     assert.deepEqual(await look("1st edition charizard 5/102 base", { name: "Charizard", set: "Base Set", number: "5/102" }, charizard), { found: [], notes: [] }, "never another edition");
     const umbreon = { "Neo Discovery": [card("Umbreon", "Neo Discovery", "13/75", "pkmnprices-2"), card("Umbreon", "Neo Discovery", "32/75", "pkmnprices-3")] };
