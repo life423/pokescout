@@ -210,13 +210,19 @@ export function cardSearchRoutes({ shutdownSignal, followMs = FOLLOW_MS, search 
             return;
         }
         const start = async () => {
+            // A second press while the same search works watches it instead of paying for it twice.
+            for (const searchId of runs.working(req.body)) {
+                if (access && !await access.allowed(res, searchId).catch(() => false)) continue;
+                await runs.redactSellers(searchId);
+                if (runs.working(req.body).includes(searchId)) return { searchId };
+            }
             const ticket = await admitSearch(req, res, true);
             if (ticket && !ticket.duplicate) await runs.start(ticket.searchId, {
                 kind: "new", criteria: req.body, prepared: !!access && validSearchId(permit),
             });
             return ticket;
         };
-        const ticket = access && validSearchId(permit) ? await register(permit, start) : await start();
+        const ticket = await register(res.locals.account?.id ?? "local", start);
         if (!ticket) return;
         if (ticket.duplicate) {
             try {

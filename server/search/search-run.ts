@@ -56,6 +56,8 @@ interface Run {
     done: boolean;
     /** Only an original, prepared Buy now run may have duplicate viewers. */
     preparedDestination?: string | null;
+    /** What a new search asked for and where it delivers, so the same request can join it while it works. */
+    asked?: string;
     data?: CardSearchResponse;
     criteria?: CardSearchRequest;
     reviews: Record<string, ReviewEntry>;
@@ -67,6 +69,11 @@ interface Run {
     retrieved?: { batches: CardSearchResponse[]; result?: CardSearchResponse };
     /** The recording this run replays (development replay only). */
     replaySource?: SearchRecording;
+}
+
+/** The same card, filters and delivery ZIP give the same text. Details that can't be read never match. */
+function askedFor(criteria: unknown): string | undefined {
+    try { return JSON.stringify([parseCardSearch(criteria), configuredShippingZip()]); } catch { return undefined; }
 }
 
 /** A new search retrieves listings; a continuation reuses the search's saved state. */
@@ -409,6 +416,7 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
             const run: Run = { searchId, key: randomUUID(), metrics: {}, events: [], listeners: new Set(), controller, finished: Promise.resolve(), done: false,
                 data: previous?.data, criteria: previous?.criteria, reviews: previous?.reviews ?? {}, groups: previous?.groups ?? [],
                 times: [], startedAt: performance.now(), revision: deps.replay!() === "off" ? beginAudit() : undefined, replaySource: previous?.replaySource };
+            if (job.kind === "new") run.asked = askedFor(job.criteria);
             const recording = deps.recordings && deps.record!() ? deps.recordings : null;
             if (recording && job.kind === "new") run.retrieved = { batches: [] };
             if (process.env.POKESCOUT_BENCHMARK_EVIDENCE === "1") {
@@ -454,6 +462,11 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
         async redactSellers(searchId: string) {
             const run = runs.get(searchId);
             if (run) await activeSellerPrivacy.redactLive([run.events, run.data, run.reviews, run.groups]);
+        },
+        /** Searches still working on exactly this request and delivery ZIP. */
+        working(criteria: unknown): string[] {
+            const asked = askedFor(criteria);
+            return asked === undefined ? [] : [...runs.values()].filter(run => run.asked === asked && !run.done && !run.controller.signal.aborted).map(run => run.searchId);
         },
         /** Check again at attachment, after the asynchronous privacy read.
          * A continuation can replace a finished run under the same ID. */
