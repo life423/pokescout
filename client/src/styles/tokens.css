@@ -146,13 +146,10 @@
     --section-flip: var(--verified);
     /* Movers: ember is the section's own color (its nav pill). The data colors are separate. */
     --section-movers: oklch(80% 0.13 50);
-    /* How dark the page gets as it scrolls under the phone's tabs, and just above them. */
+    /* How dark the page gets as it scrolls under the phone's tabs: behind the names, behind the icons, and at the bar's top edge. */
     --dock-fade-name: oklch(16.3% 0.019 279 / 0.9);
-    --dock-fade-icon: oklch(16.3% 0.019 279 / 0.74);
-    --dock-fade-top: oklch(16.3% 0.019 279 / 0.4);
-    /* The tabs: cool grays that lean toward the open one's blue, which is a step calmer than the primary. */
-    --dock-tab: oklch(76% 0.03 255);
-    --dock-lit: oklch(86.5% 0.1 212);
+    --dock-fade-icon: oklch(16.3% 0.019 279 / 0.82);
+    --dock-fade-top: oklch(16.3% 0.019 279 / 0.74);
     /* Movers data: market green up, coral down. Both below the deal in chroma and lightness; the coral
        is lighter and softer than --error so a falling price never reads as a failure. Both pass APCA Lc 60
        as text, which leaves no room for a lightness gap: deuteranopes see them alike, so every move

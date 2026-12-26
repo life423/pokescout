@@ -156,9 +156,8 @@ test("the phone's dock reads from its brightest corner down to the tabs", () => 
         const [, l, c, h, alpha] = resolve(name).match(/^oklch\(([\d.]+)%\s+([\d.]+)\s+([\d.]+)\s*\/\s*([\d.]+)\)$/)!.map(Number);
         return linear([l / 100, c, h]).map(v => decode(encode(v) * alpha + 1 - alpha)) as Rgb;
     };
-    for (const [color, shade, floor] of [["dock-tab", "dock-fade-name", 4.5], ["text", "dock-fade-name", 4.5], ["dock-tab", "dock-fade-icon", 3], ["dock-lit", "dock-fade-icon", 3]] as [string, string, number][])
+    for (const [color, shade, floor] of [["text-muted", "dock-fade-name", 4.5], ["text", "dock-fade-name", 4.5], ["text-muted", "dock-fade-top", 3], ["text", "dock-fade-top", 3]] as [string, string, number][])
         assert.ok(wcag(color, overWhite(shade)) >= floor, `--${color} over a white picture: WCAG ${wcag(color, overWhite(shade)).toFixed(2)}`);
-    assert.ok(wcag("dock-tab", "dock-bar") >= 4.5);
 });
 
 test("the verified deal is the most chromatic color in the interface", () => {

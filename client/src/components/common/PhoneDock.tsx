@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useBack } from "../../back.ts";
-import { PAGE_ICONS } from "../../page-icons.tsx";
+import { PAGE_ICONS, SOLID_ICONS } from "../../page-icons.tsx";
 import type { MenuItem } from "../account/AccountMenu";
 import { HISTORY_NAME } from "../history/words.ts";
 import { LINK_ICONS } from "./HeaderLinks";
@@ -26,16 +26,16 @@ export function PhoneDock({ tabs, tab, onTab, items, onSignOut }: {
     tabs: DockTab[]; tab: string; onTab: (view: DockTab["view"]) => void; items: MenuItem[]; onSignOut: (() => void) | null;
 }) {
     const [open, setOpen] = useState(false);
-    const shell = useRef<HTMLDivElement>(null), bar = useRef<HTMLDivElement>(null), menu = useRef<HTMLElement>(null), button = useRef<HTMLButtonElement>(null);
+    const shell = useRef<HTMLDivElement>(null), fade = useRef<HTMLDivElement>(null), bar = useRef<HTMLDivElement>(null), menu = useRef<HTMLElement>(null), button = useRef<HTMLButtonElement>(null);
     const byKeyboard = useRef(false), menuId = useId();
     const close = () => setOpen(false);
     // On a page from the menu, Menu is the lit one, so the bar always says where you are.
     const onMenuPage = !tabs.some(item => item.view === tab);
     useBack(open, close);
 
-    // Closed, only the bar shows, however tall the phone's text size makes it.
+    // Closed, only the bar and its shade show, however tall the phone's text size makes them.
     useLayoutEffect(() => {
-        const fit = () => shell.current?.style.setProperty("--bar", `${bar.current!.offsetHeight}px`);
+        const fit = () => { for (const part of [shell.current, fade.current]) part?.style.setProperty("--bar", `${bar.current!.offsetHeight}px`); };
         fit();
         const resized = new ResizeObserver(fit);
         // Its padding counts too: a phone can report its gesture area after the page is up.
@@ -72,7 +72,7 @@ export function PhoneDock({ tabs, tab, onTab, items, onSignOut }: {
     </button>;
 
     return <>
-        <div className={styles.fade} data-dock="" aria-hidden="true" />
+        <div ref={fade} className={styles.fade} data-dock="" aria-hidden="true" />
         <div className={styles.scrim} data-dock="" data-open={open || undefined} aria-hidden="true" onClick={close} />
         <div ref={shell} className={styles.shell} data-dock-shell="" data-open={open || undefined} onKeyDown={onKeyDown}>
             <nav ref={menu} id={menuId} className={styles.menu} aria-label="Menu" inert={!open} aria-hidden={!open}>
@@ -84,7 +84,7 @@ export function PhoneDock({ tabs, tab, onTab, items, onSignOut }: {
             <div ref={bar} className={styles.bar} style={{ gridTemplateColumns: `${tabs.length}fr${onSignOut ? " 1fr" : ""}` }}>
                 <nav className={styles.tabs} aria-label="Workspace" data-section={tabs.some(item => item.view === tab) ? tab : undefined}>
                     {tabs.map(item => <button key={item.view} type="button" className={styles.tab} aria-current={tab === item.view ? "page" : undefined} onClick={() => { close(); onTab(item.view); }}>
-                        <svg className={styles.icon} viewBox="0 0 24 24" aria-hidden="true">{PAGE_ICONS[item.view]}</svg><span>{item.short}</span>
+                        <svg className={styles.icon} viewBox="0 0 24 24" aria-hidden="true">{(tab === item.view && SOLID_ICONS[item.view]) || PAGE_ICONS[item.view]}</svg><span>{item.short}</span>
                     </button>)}
                 </nav>
                 {/* `detail` is 0 when a keyboard or a screen reader presses it; only they get the focus moved. */}
