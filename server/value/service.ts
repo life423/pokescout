@@ -320,7 +320,11 @@ function memoryStore() {
 
 export interface PrintingOption { catalogId: string; name: string; number: string; set: string; finish: Finish; firstEdition: boolean; edition: CardPrinting["edition"]; image: string | null }
 
-type CardQuery = { name: string; number?: string | null; set?: string | null; datedChoice?: CatalogChoice };
+type CardQuery = { name: string; number?: string | null; set?: string | null; datedChoice?: CatalogChoice; totalMissing?: boolean };
+/** Classic Collection reprints keep the original's name and number, so a list of only those may be missing the original.
+ * It's looked for when a full number was typed and the reprint wasn't asked for by name. */
+const onlyReprints = (cards: readonly { set: string }[], number: string | null | undefined, words: string) =>
+    cards.length > 0 && Boolean(number?.includes("/")) && !/\b(?:celebrations?|classic)\b/i.test(words) && cards.every(card => /\bclassic collection\b/i.test(card.set));
 /** "004/102" and "4" are the same card; "TG13/TG30" is "tg13". */
 const localNumber = (number: string) => number.split("/")[0]!.trim().toLowerCase().replace(/^0+(?=\w)/, "");
 
@@ -511,6 +515,10 @@ async function findTypedCard(input: string, signal: AbortSignal | undefined, dep
         const typedFinish = dated && /\b(?:holo|reverse|foil)/i.test(input);
         if (criteria.finish && criteria.finish !== "any" && (typedFinish || options.some(o => o.finish === criteria.finish)))
             options = options.filter(o => o.finish === criteria.finish);
+        if (!dated && onlyReprints(options, criteria.number, input)) {
+            const originals = await deps.printings({ name: criteria.name, number: criteria.number, totalMissing: true }, signal);
+            options = [...originals.filter(option => !explicit || optionEdition(option) === explicit), ...options];
+        }
         const band = valueConditionForFilter(criteria.condition);
         const target: ValueTarget | null = criteria.grader && criteria.grader !== "raw" && criteria.grade ? { kind: "graded", grader: criteria.grader, grade: criteria.grade, qualifier: null }
             : band ? { kind: "raw", condition: band } : null;
@@ -636,6 +644,10 @@ export async function printingOptions(card: CardQuery, signal?: AbortSignal, res
             const unique = found.filter((item, index) => found.findIndex(other => other.catalogId === item.catalogId && other.finish === item.finish && other.firstEdition === item.firstEdition) === index);
             return unique;
         }
+        // Records with no set total. A promo never has one, so it isn't the card of a full fraction.
+        const withoutTotal = async (query: CardQuery) => ((await resolve({ name: query.name, number: query.number!, totalMissing: true }, signal))?.candidates ?? [])
+            .filter(choice => !/\bpromos?\b/i.test(choice.set) && (!query.set || setNames(choice.set, query.set)));
+        if (card.totalMissing) return card.number?.includes("/") ? await options(await withoutTotal(card)) : [];
         const undated = numberedPromo(card) ? { ...card, name: card.name.replace(NOISE, " ").replace(/\s+/g, " ").trim() || card.name } : card;
         for (const query of catalogQueries(undated)) {
             const found = await resolve({ name: query.name, ...(query.number && { number: query.number }), ...(query.set && { set: query.set }),
@@ -643,8 +655,9 @@ export async function printingOptions(card: CardQuery, signal?: AbortSignal, res
                 ...(query.set && query.number?.includes("/") && { formOptional: true }) }, signal);
             // The catalog matches loosely: every word asked for ("charizard ex" in "151") must be in the card's name or set.
             const candidates = (found?.candidates ?? []).filter(choice => setNames(`${choice.name} ${choice.set}`, `${query.name.replace(NOISE, " ")} ${query.set ?? ""}`));
-            if (candidates.length) return await options(candidates);
+            if (candidates.length) return await options(onlyReprints(candidates, card.number, `${card.name} ${card.set ?? ""}`)
+                ? [...await withoutTotal({ ...query, set: query.set ?? card.set }), ...candidates] : candidates);
         }
-        return [];
+        return card.set && card.number?.includes("/") ? await options(await withoutTotal(card)) : [];
     });
 }
