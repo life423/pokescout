@@ -17,8 +17,13 @@ const DOUBT = new RegExp(["\\b(?:uncertain|unclear|inconclusive|ambiguous|possib
     "\\b(?:may|might|could)\\s+(?:also\\s+)?(?:be|have|affect|reflect|hide)\\b", "\\b(?:hard|difficult|cannot|can[’']t|unable|impossible)\\s+(?:to\\s+)?(?:be\\s+)?(?:fully\\s+)?(?:rule|distinguish|assess|see|confirm|judge|verify|tell|resolve)", "\\b(?:assessments?|inspection|details?|condition|estimates?)\\b[^.;]*\\b(?:is|are|be) (?:partly |somewhat )?limited\\b", "\\b(?:(?:do|does) not|doesn[’']t|don[’']t) (?:establish|confirm)\\b", "\\blimits? the check\\b", "\\b(?:may|might) (?:not be visible|show)\\b",
     "\\blimit(?:s|ed|ing)?\\b[^.;]*\\b(?:assessments?|inspection|details?|detection|visibility|view|certainty|precision|confidence|scrutiny)\\b", "\\b(?:obscur|prevent)\\w*"].join("|"), "i");
 /** A crease or other damage, seen or only suspected, is worth knowing before buying, whatever else its sentence says. */
-const DAMAGE = /\b(?:creas|dent|tear|torn|rip|fold|bend|bent|stain|peel|water|ink|writing)\w*/i, NONE = /\b(?:no|not|without|nor)\b/i;
-const unsettled = (clause: string) => (GLARE.test(clause) || DOUBT.test(clause)) && !(DAMAGE.test(clause) && !NONE.test(clause));
+const DAMAGE_WORDS = String.raw`(?:creas|dent|tear|torn|rip|fold|bend|bent|stain|peel|water|ink|writing)\w*`, DAMAGE = new RegExp(String.raw`\b${DAMAGE_WORDS}`, "i"), NONE = /\b(?:no|not|without|nor)\b/i;
+/** The damage a "no" belongs to: "no scratches, dents or creases", "a crease is not visible". It ends where the sentence says something new. */
+const DENIED = new RegExp(String.raw`\b(?:no|not|without|nor)\s+(?:(?:show|have|an?|any|the)\s+){0,2}(?:(?!(?:an?|the|this|that|which|where|while|is|are|was|were|has|have|shows?|cross\w*|runs?|on|in|at|from|with|through|under)\b)[a-z'’/-]+,?\s+){0,10}${DAMAGE_WORDS}` +
+    String.raw`|\b${DAMAGE_WORDS} (?:is|are|was|were) not (?:\w+ly )?(?:visible|seen|shown|present|evident|apparent|clear)\b`, "gi");
+/** "A crease is visible through glare and is not just a reflection" is a crease. In a clause that is itself in doubt, any "no" counts. */
+const seen = (clause: string) => DAMAGE.test(clause) && (!NONE.test(clause) || !DOUBT.test(clause) && DAMAGE.test(clause.replace(DENIED, "")));
+const unsettled = (clause: string) => (GLARE.test(clause) || DOUBT.test(clause)) && !seen(clause);
 /** The text without the clauses that only say what couldn't be seen, or "" when nothing else is left. */
 export function settledText(text: string): string {
     const kept = text.split(/(?<=[.!?;])\s+/).flatMap(sentence => {
