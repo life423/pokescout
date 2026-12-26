@@ -178,6 +178,16 @@ test("the words on Find's best deal read where its panel is greenest", () => {
     }
 });
 
+test("Find's best pick reads all over its blue card", () => {
+    const pairs: [string, string][] = ["text", "text-soft", "ocean-quiet", "deal", "link", "warning"].flatMap(text => [[text, "ocean-high"], [text, "ocean-low"]] as [string, string][]);
+    for (const [text, background] of [...pairs, ["deal", "ocean-badge"], ["ocean-grade", "ocean-chip"], ["ocean-grade", "ocean-ask"], ["on-primary", "ocean-action"], ["on-primary", "ocean-action-end"]]) {
+        assert.ok(wcag(text, background) >= 4.5, `--${text} on --${background}: WCAG ${wcag(text, background).toFixed(2)}`);
+        assert.ok(apca(text, background) >= 60, `--${text} on --${background}: APCA Lc ${apca(text, background).toFixed(1)}`);
+    }
+    for (const background of ["ocean-high", "ocean-low"]) for (const edge of ["ocean-edge", "ocean-ask-edge"]) assert.ok(wcag(edge, background) >= 3, `--${edge} on --${background}: ${wcag(edge, background).toFixed(2)}`);
+    for (const name of ["ocean-grade", "ocean-action", "ocean-action-end"]) assert.ok(lch(name)[1] < lch("deal")[1], `--${name} stays calmer than the deal`);
+});
+
 test("neutrals share one hue and step up in lightness", () => {
     const steps = ["surface-image", "bg", "surface-panel", "surface", "surface-raised", "surface-hover"].map(lch);
     for (let i = 1; i < steps.length; i++) assert.ok(steps[i][0] > steps[i - 1][0], "each surface is lighter than the one beneath it");
