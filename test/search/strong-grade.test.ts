@@ -266,6 +266,19 @@ test("an older set's own mark tells its reverse holo from the ordinary card and 
     assert.deepEqual(await run(false, { number: "124/165", set: "Expedition Base Set" }), ["strips", "non-holo"]);
 });
 
+test("the listing's first photo is asked for the mark too when the notes name only another front", async () => {
+    // Pikachu 74/112, December 26: the first photo showed the foil, but only the second one was asked about and hid it.
+    const asked: string[] = [], base = checked(reading("lightly-played", 6, "moderate", 2, 3)), listed = { ...base, photos: ["first.jpg", "second.jpg", "back.jpg"].map((url, index) => ({ index: index + 1, url })), reviewedPhotoCount: 3,
+        resolvedIdentity: base.resolvedIdentity?.filter(item => !["number", "set"].includes(item.field)),
+        observations: [{ field: "finish", value: "reverse-holo", source: "photo", photoIndex: 2, evidence: "Foil", relation: "supports" }] } as ListingReview;
+    const number = "74/112", set = "FireRed & LeafGreen";
+    const result = await createStrongGrader({ number: async () => number, read: async () => ({ criteria: { ...criteria(), number, set, finish: "reverse-holo" }, review: listed }), save: async (_id, _criteria, value) => value,
+        images: (async (urls: string[]) => urls.map(url => ({ url, dataUrl: url }))) as never, printing: async () => ({ set, finishes: ["reverse-holo", "non-holo"] }) as never,
+        mark: async url => { asked.push(url); return url === "first.jpg"; },
+        grade: (async () => ({ status: "graded", card: { name: "Pikachu", number, set: null }, assessment: reading("lightly-played", 6, "moderate") })) as never })(searchId, listed.listingId, signal);
+    assert.deepEqual([asked, result!.strongGrade], [["second.jpg", "first.jpg"], true]);
+});
+
 test("a copy whose printed number isn't the searched one is another card, whatever the seller and the first check say", async () => {
     // Jolteon 4/64, December 24: an ordinary 20/64 sold as the holo 4/64 became the best deal. The full check had repeated the title's number.
     const original = { ...checked(), photos: [...checked().photos, { index: 3, url: "corner.jpg" }], reviewedPhotoCount: 3,

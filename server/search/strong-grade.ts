@@ -297,7 +297,8 @@ export function createStrongGrader(overrides: Partial<typeof live> = {}, everyPh
                     const mark = reverseMark(saved.criteria.set || card?.set || "", normalizeCardNumber(wanted)?.number, card);
                     const fronts = frontUrls(saved.review, "finish", photos);
                     if (mark) {
-                        const reverse = await reverseInPhotos(fronts, url => charged(searchId, listingId, () => deps.mark(url, mark, signal)));
+                        // The listing's first photo is nearly always the front, and neither the grade nor the notes need to name it.
+                        const reverse = await reverseInPhotos([...new Set([...fronts.slice(0, 1), ...saved.review.photos.slice(0, 1).map(photo => photo.url), ...fronts])], url => charged(searchId, listingId, () => deps.mark(url, mark, signal)));
                         seen = reverse === null ? null : reverse ? "reverse-holo" : finish === "holo" || card?.finishes.includes("holo") ? "holo" : "non-holo";
                     } else if (plainOrReverse || soldInBothFoils(card)) for (const url of fronts.slice(0, FOIL_PHOTOS)) {
                         const plain = plainOrReverse ? await charged(searchId, listingId, () => deps.plain(url, signal)) : null;
