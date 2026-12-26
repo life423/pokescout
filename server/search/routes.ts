@@ -249,8 +249,8 @@ export function cardSearchRoutes({ shutdownSignal, followMs = FOLLOW_MS, pulseMs
         await runs.redactSellers(searchId);
         // A follower changing connections only reads on. Even a run that ended partial meanwhile must not start again.
         const following = from !== undefined && runs.holds(searchId, from);
-        // After a lost connection the page asks only to watch again. If the run is gone, the person decides whether to resume it.
-        if (follow === true && !following) {
+        // After a lost connection, or with a place this server doesn't hold, the page asks only to watch again. If the run is gone, the person decides whether to resume it.
+        if ((follow === true || from !== undefined) && !following) {
             if (!runs.position(searchId)) { res.status(409).json({ error: "This search is no longer running." }); return; }
             await streamRun(req, res, searchId);
             return;
