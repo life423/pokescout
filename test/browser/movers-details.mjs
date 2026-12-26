@@ -228,6 +228,6 @@ test("Find deals now is the one filled button, first and bigger, and its light c
         assert.deepEqual(spill, [], `${name}: every word fits its button`);
         await page.close();
     };
-    const sizes = [[360, 16], [390, 16], [390, 32], [820, 16], [1440, 16], [2560, 16], [1440, 32], [390, 16, "reduce"]];
+    const sizes = [[360, 16], [390, 16], [390, 32], [360, 32], [820, 16], [1440, 16], [2560, 16], [1440, 32], [390, 16, "reduce"]];
     for (let at = 0; at < sizes.length; at += 4) await Promise.all(sizes.slice(at, at + 4).map(check));
 });
