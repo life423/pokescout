@@ -24,13 +24,15 @@ import { createKeyedLock } from "../lib/keyed-lock.ts";
 
 /** How long one connection follows a search. Azure ends a request after about four minutes. */
 const FOLLOW_MS = 180_000;
+/** A working search can say nothing for a while. An empty line this often tells the page the connection still lives. */
+const PULSE_MS = 15_000;
 
-export function cardSearchRoutes({ shutdownSignal, followMs = FOLLOW_MS, search = searchCards, prepare = prepareCardSearch, details = getSearchListingDetails, chat = askListingQuestion, peek = cardPeek, sets = cardSets, pictures = setPictures, suggest = suggestWords, cardsOf = setCards, withFinish = withSearchFinish,
+export function cardSearchRoutes({ shutdownSignal, followMs = FOLLOW_MS, pulseMs = PULSE_MS, search = searchCards, prepare = prepareCardSearch, details = getSearchListingDetails, chat = askListingQuestion, peek = cardPeek, sets = cardSets, pictures = setPictures, suggest = suggestWords, cardsOf = setCards, withFinish = withSearchFinish,
     spending = id => aiSpending.summary(id), ebayCalls = id => withProviderContext({ searchId: id }, async () => (await browseSearchAllowance())?.used ?? 0), run, access, read }: {
     spending?: (searchId: string) => Promise<{ settledUsd: number; heldUsd: number }>;
     /** eBay Browse calls this search has used against the 5,000-a-day limit. */
     ebayCalls?: (searchId: string) => Promise<number>;
-    shutdownSignal?: AbortSignal; followMs?: number; search?: typeof searchCards; prepare?: typeof prepareCardSearch;
+    shutdownSignal?: AbortSignal; followMs?: number; pulseMs?: number; search?: typeof searchCards; prepare?: typeof prepareCardSearch;
     details?: typeof getSearchListingDetails; peek?: typeof cardPeek; sets?: typeof cardSets; pictures?: typeof setPictures; suggest?: typeof suggestWords; cardsOf?: typeof setCards; chat?: typeof askListingQuestion; withFinish?: typeof withSearchFinish;
     run?: Partial<SearchRunDependencies>; access?: SearchAccess;
     /** Told what became of the words someone searched: why they weren't read, or null when they were. */
@@ -181,14 +183,18 @@ export function cardSearchRoutes({ shutdownSignal, followMs = FOLLOW_MS, search 
         if (res.destroyed || res.writableEnded) return;
         res.set({ "Content-Type": "application/x-ndjson", "X-Accel-Buffering": "no", "X-Search-Id": searchId });
         res.flushHeaders();
+        const since = Date.now();
         const send = (event: SearchRunEvent | StreamHandover) => { if (!res.destroyed && !res.writableEnded) res.write(JSON.stringify(event) + "\n"); };
         const watching = runs.watch(searchId, send, from);
         if (!watching) { send({ type: "error", message: "This search has expired. Run it again." }); res.end(); return; }
         const closed = new Promise<void>(resolve => { req.once("close", resolve); res.once("close", resolve); });
         let timer: NodeJS.Timeout | undefined;
         const handover = new Promise<"handover">(resolve => { timer = setTimeout(resolve, followMs, "handover"); });
-        const ended = await Promise.race([watching.done, closed, handover]);
-        clearTimeout(timer);
+        const pulse = setInterval(() => { if (!res.destroyed && !res.writableEnded) res.write("\n"); }, pulseMs);
+        const ended = await Promise.race([watching.done.then(() => "finished" as const), closed.then(() => "left" as const), handover]);
+        // Tells a page that lost its search from a search that never finished.
+        console.info("search-watch", JSON.stringify({ searchId, ended, seconds: Math.round((Date.now() - since) / 1000) }));
+        clearTimeout(timer); clearInterval(pulse);
         watching.close();
         // Nothing can be added between closing the listener and reading the place.
         const next = ended === "handover" ? runs.position(searchId) : null;

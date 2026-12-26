@@ -145,6 +145,24 @@ test("a lost connection watches the same search again, and never starts more che
     assert.equal(runs, 1);
 });
 
+test("a search that has nothing to say still shows the page its connection is alive", async t => {
+    const id = "ad3a2c1d-0e9f-4a8b-8c7d-6e5f4a3b2c1d";
+    const criteria = { name: "Charizard", number: "4/102", set: "Base Set", year: 1999, grader: "PSA", grade: "9", minPrice: null, maxPrice: null };
+    const data = { searchId: id, query: "Charizard", checkedAt: "2026-11-27T16:00:00Z", shippingDestination: null, totalFound: 0, searched: 0,
+        detailChecks: 0, excluded: 0, verified: [], candidates: [], best: null, identityCandidateIds: [] };
+    const app = express().use(express.json()).use("/api/card-search", cardSearchRoutes({ pulseMs: 20, run: {
+        inventory: (async () => ({ data, criteria })) as any,
+        graded: async () => { await new Promise(resolve => setTimeout(resolve, 200)); return { status: "partial", note: "", evaluation: null }; },
+    } }));
+    const server = app.listen(0, "127.0.0.1"); await once(server, "listening");
+    t.after(() => { server.closeAllConnections(); server.close(); });
+    const response = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/card-search/run/continue`,
+        { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ searchId: id }) });
+    const lines = (await response.text()).split("\n");
+    assert.ok(lines.filter(line => !line).length > 3);
+    assert.equal(JSON.parse(lines.filter(Boolean).at(-1)!).type, "outcome");
+});
+
 test("a second tab replays progress and shares one job until the last subscriber leaves", async () => {
     const started = Promise.withResolvers<void>();
     const finish = Promise.withResolvers<void>();
