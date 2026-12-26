@@ -41,7 +41,7 @@ async function run(rows: ListingDetails[], overrides: Partial<AuctionDependencie
         async browse() { return { itemSummaries: rows.map(entry => ({ itemId: entry.id, title: entry.title, buyingOptions: ["AUCTION"], itemEndDate: entry.endTime! })) }; },
         async remember() {}, async summary(id) { return byId.get(id) ?? null; }, ...(fakeDetails && { async details(id: string) { return byId.get(id)!; } }), sharedGalleries: () => new Set(),
         async review(entry) { (entry.mode === "initial" ? checked : deep).push(entry.listingId); return review(entry.listingId); },
-        passes: () => true, async value() { return value(); }, async learned() { return null; }, now: () => NOW, ...overrides });
+        passes: () => true, async value() { return value(); }, async learned() { return null; }, async strongGrade() { return null; }, now: () => NOW, ...overrides });
     const done = events.find(event => event.type === "done") as Extract<AuctionEvent, { type: "done" }>;
     return { checked, deep, events, done, found: events.find(event => event.type === "started")!, shown: events.flatMap(event => event.type === "auction" ? [event.auction] : []) };
 }

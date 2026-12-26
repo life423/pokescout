@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AuctionBid, AuctionCard, AuctionEvent, AuctionMarket, AuctionRequest, AuctionStop } from "../../../../shared/auctions/types.ts";
+import { bySoonest } from "../../../../shared/auctions/room.ts";
 import { ApiRequestError } from "../../api.ts";
 import { streamAuctions } from "./api.ts";
 
@@ -38,7 +39,7 @@ function withBid(auction: AuctionCard, { id: _id, endTime, currentBid, bids, nex
         ...(auction.evidence && { evidence: { ...auction.evidence, ...read } }) };
 }
 
-const soonestFirst = (auctions: AuctionCard[]) => auctions.sort((a, b) => Date.parse(a.endTime) - Date.parse(b.endTime) || a.id.localeCompare(b.id));
+const soonestFirst = (auctions: AuctionCard[]) => auctions.sort(bySoonest);
 
 export function reduceAuctionEvent(state: AuctionRunState, event: AuctionEvent, receivedAt = Date.now()): AuctionRunState {
     switch (event.type) {
@@ -46,6 +47,7 @@ export function reduceAuctionEvent(state: AuctionRunState, event: AuctionEvent, 
         case "market": return { ...state, market: event.market ?? (state.earlier ? state.market : null) };
         case "checking": return { ...state, total: event.total, completedSlots: event.done };
         case "auction": return { ...state, auctions: soonestFirst([...state.auctions.filter(row => row.id !== event.auction.id), event.auction]) };
+        case "removed": return { ...state, auctions: state.auctions.filter(row => row.id !== event.id) };
         case "bids": {
             const newer = new Map(event.bids.map(bid => [bid.id, bid]));
             return { ...state, auctions: soonestFirst(state.auctions.map(row => newer.has(row.id) ? withBid(row, newer.get(row.id)!) : row)) };
