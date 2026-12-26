@@ -109,7 +109,7 @@ p.questions { padding-left: 0; }
 .pickNotes { grid-area: notes; min-width: 0; }
 .pickNotes h3 { margin: 0; }
 /* A quiet line to read, still a full-height target to tap. */
-.pickNotes .titleButton { position: relative; min-height: 0; padding: 0; color: var(--text-soft); font-size: var(--text-sm); font-weight: 500; }
+.pickNotes .titleButton { position: relative; min-height: 0; padding: 0; color: var(--text-soft); font-size: var(--text-sm); font-weight: 500; text-wrap: pretty; }
 .pickNotes .titleButton::after { content: ""; position: absolute; inset: -12px 0 0; }
 .pickNotes h3:last-child .titleButton::after { bottom: -12px; }
 .pickNotes .sellerChecks { font-size: var(--text-sm); }
