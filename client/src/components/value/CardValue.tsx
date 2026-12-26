@@ -529,7 +529,7 @@ function TrendGraph({ value, settling, view, onView, mix, tcgplayer, firstEditio
         : noVolume ? "Sales volume unavailable" : specific ? paceSentence(allDays, paceStart, today, dayLabel)
         : volume ? paceSentence(allDays, isoDay(Date.parse(today) - 30 * DAY_MS), today, dayLabel) : "";
     // Said so the eBay line's later start doesn't read as "no sales until then".
-    const lateSales = !comparing && apart && ebayLine.length > 0 ? ` Our eBay sales start ${dayLabel(sourceStart)}.` : "";
+    const lateSales = !comparing && apart && ebayLine.length > 0 ? ` The eBay line starts ${dayLabel(sourceStart)}.` : "";
     // A slab's graph is its own sales, so a range past the first of them would draw the same chart again.
     const ranges = graded ? RANGES.filter((_, index) => !index || isoDay(Date.parse(today) - RANGES[index - 1]! * DAY_MS) > (allDays[0]?.date ?? today)) : RANGES;
     const head = <>
@@ -600,7 +600,7 @@ function TrendGraph({ value, settling, view, onView, mix, tcgplayer, firstEditio
     const tcgOn = on(tcgLine), ebayOn = on(ebayLine), oursOn = on(oursLine), fixedOn = on(typeLines.fixed), auctionOn = on(typeLines.auction);
     const dotsOn = shownDots.filter(dot => dot.sale.soldOn === hover);
     const soldOn = allDays.find(day => day.date === hover)?.sales ?? 0;
-    const soldText = noVolume || (hover && hover < sourceStart) ? noVolume ? "Sales volume unavailable" : `Our eBay sales start ${dayLabel(sourceStart)}` : `${soldOn} sold ${specific ? `as ${what}` : "raw, every condition"}`;
+    const soldText = noVolume || (hover && hover < sourceStart) ? noVolume ? "Sales volume unavailable" : `The eBay line starts ${dayLabel(sourceStart)}` : `${soldOn} sold ${specific ? `as ${what}` : "raw, every condition"}`;
     const behind = (point: LinePoint) => point.latest ? `last ${point.count.toLocaleString("en-US")} sales` : `${point.count.toLocaleString("en-US")} ${point.count === 1 ? "sale" : "sales"}${point.window ? ` over ${point.window} days` : " so far"}`;
     const reading = hover && [`${dayLabel(hover)}, ${what}`, ...comparing
         ? [fixedOn && `Buy It Now ${money(fixedOn.price)}, ${behind(fixedOn)}`, auctionOn && `Auction ${money(auctionOn.price)}, ${behind(auctionOn)}`, ...dotsOn.map(dot => `${KIND_NAMES[dot.kind]} ${money(dot.sale.price)}, one sale`)]

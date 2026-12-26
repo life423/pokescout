@@ -372,7 +372,7 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
 
     await t.test("a short sample's pace is counted over the days it reaches back, not the whole price window", async () => {
         const { page } = await open("short-sample");
-        assert.equal(await page.locator("figure > p").first().innerText(), "Sells about 4 times a week. Last sold yesterday. Our eBay sales start Dec 10.");
+        assert.equal(await page.locator("figure > p").first().innerText(), "Sells about 4 times a week. Last sold yesterday. The eBay line starts Dec 10.");
         await page.close();
     });
 
@@ -382,9 +382,9 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
         assert.equal(await days(), 90);
         assert.equal(await points("line"), 91);
         assert.ok(await points("ebayLine") < 25 && await points("pokescoutLine") < 25);
-        assert.match(await page.locator("figure > p").first().innerText(), /Last sold today\. Our eBay sales start (?:Nov|Dec) \d+\.$/);
+        assert.match(await page.locator("figure > p").first().innerText(), /Last sold today\. The eBay line starts (?:Nov|Dec) \d+\.$/);
         await chart.press("Home");
-        assert.match(await reading(), /^Sep 21, Lightly Played\. TCGplayer Lightly Played \$[\d.]+\. Our eBay sales start /);
+        assert.match(await reading(), /^Sep 21, Lightly Played\. TCGplayer Lightly Played \$[\d.]+\. The eBay line starts /);
         // Every range draws a longer chart than the one before.
         for (const [name, length] of [["30D", 30], ["180D", 180], ["1Y", 365]]) {
             await page.getByRole("button", { name, exact: true }).click();
