@@ -28,3 +28,11 @@
 .ours i:nth-of-type(1) { width: 55%; height: 56px; margin: var(--space-2) 0; border-radius: 12px; }
 .note { color: var(--text-soft); font-size: var(--text-md); }
 @media (max-width: 37rem) { .steps li + li::after { display: none; } }
+/* A phone's result: a small card, the condition switch and chips, our price, then the chart (CardValue.module.css). */
+.choices { display: none; }
+@media (max-width: 40rem) {
+    .hero { gap: var(--space-3); }
+    .art { width: 3.5rem; }
+    .choices { display: block; height: 100px; border-radius: var(--radius-card); background: var(--surface-panel); opacity: .6; }
+    .ours { min-height: 10rem; padding: var(--space-4); }
+}

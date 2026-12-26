@@ -12,6 +12,7 @@ export function ValueLoading({ query }: { query: string }) {
         </ol>
         <div className={styles.hero} aria-hidden="true">
             <div className={styles.identity}><EmptyPhoto className={styles.art} waiting /><span className={styles.name}><i /><i /></span></div>
+            <span className={styles.choices} />
             <div className={styles.block}>
                 <span className={styles.ours}><b>Pokescout price</b><i /><i /></span>
                 <div className={styles.estimates}>
