@@ -182,6 +182,18 @@ test("printing layer: a dear Damaged Unlimited copy isn't taken for a 1st Editio
     assert.deepEqual([reason(6), reason(7)], [null, "unclear-printing"]);
 });
 
+test("printing layer: lots, slabs and repeats don't move the line between Unlimited and 1st Edition", () => {
+    const own = [dark(180, "Unlimited"), dark(190, "Unlimited"), dark(200, "Unlimited"), dark(500, "1st Edition"), dark(520, "1st Edition"), dark(540, "1st Edition"), dark(260, "Holo"), dark(480, "Holo")];
+    const reasons = (extra: SoldSale[]) => { const checked = checkSales([...own, ...extra], darkCharizard, raw("any")); return own.slice(6).map(sale => checked.find(row => row.id === sale.id)!.reason); };
+    assert.deepEqual(reasons([]), [null, "unclear-printing"]);
+    // Bulk lots and slabs at lot and slab prices.
+    assert.deepEqual(reasons([dark(20, "1st Edition lot of 4"), dark(22, "1st Edition lot of 4"), dark(25, "1st Edition bundle"), dark(24, "1st Edition bundle")]), [null, "unclear-printing"]);
+    assert.deepEqual(reasons([dark(3000, "Unlimited PSA 9"), dark(3100, "Unlimited PSA 9"), dark(3200, "Unlimited PSA 9"), dark(3300, "Unlimited PSA 9")]), [null, "unclear-printing"]);
+    // One dear sale repeated under the same item number.
+    const again = dark(900, "Unlimited");
+    assert.deepEqual(reasons([again, dark(900, "Unlimited", { itemId: again.itemId }), dark(900, "Unlimited", { itemId: again.itemId }), dark(900, "Unlimited", { itemId: again.itemId })]), [null, "unclear-printing"]);
+});
+
 test("printing layer: Shadowless takes an unlabeled sale only when its title says Shadowless", () => {
     const shadowless: CardPrinting = { ...printing, catalogId: "pkmnprices-19079", cardId: 19079, name: "Blastoise", number: "2/102", set: "Base Set (Shadowless)", edition: "shadowless", variant: "Unlimited Holofoil" };
     const unlabeled = (title: string) => sale(500, "2026-12-10", { title, variant: null, attribution: "unknown" });
