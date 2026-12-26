@@ -7,7 +7,7 @@ import { clearStampArea } from "../search/printing-fixture.ts";
 import { fixtureServer } from "./fixture-server.mjs";
 const searchId = "a23e726a-0323-442a-bd36-e57d5bed6015", zip = "60601", at = new Date().toISOString(),
     inDays = days => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
-const criteria = { name: "Erika's Clefable", number: "3/132", set: "Gym Heroes", condition: "any", grader: "raw", grade: "", finish: "holo", edition: "unlimited", maxPrice: null, minPrice: null };
+const criteria = { name: "Erika's Clefable", number: "3/132", set: "Gym Heroes", condition: "any", grader: "raw", grade: "", finish: "holo", edition: "any", maxPrice: null, minPrice: null };
 const art = "https://i.ebayimg.com/images/g/x/s-l1600.jpg";
 /** Total with shipping, and our grade. */
 const COPIES = [[55.33, 8], [64.99, 9], [38.5, 6], [21, 4], [72, 8], [30, 5], [44, 5], [48, 5]];
@@ -19,6 +19,9 @@ const review = i => { const row = listings[i], g = COPIES[i][1]; return { listin
   conditionAssessment: { condition: conditionFor(g), grade: g, cgcGrade: g + .5, summary: "Light wear on the back corners. The front is clean.", confidence: "high", coverage: { front: true, back: true, surface: true }, findings: ["front", "back", "corners", "edges", "surface"].map(area => ({ area, severity: area === "corners" ? "minor" : "none-visible", detail: area === "corners" ? "Slight whitening on two back corners." : "Clean.", photoIndices: [1] })) },
   refreshedTerms: { price: row.price, shipping: row.shipping, total: row.total, shippingDestination: zip, checkedAt: at, availability: "ACTIVE" } }; };
 const entries = listings.map((_, i) => ({ result: review(i) }));
+// The second of the two finished picks is a 1st Edition.
+for (const [i, value] of [[0, "first-edition"], [1, "unlimited"]]) entries[i].result.resolvedIdentity =
+    [...(entries[i].result.resolvedIdentity ?? []).filter(fact => fact.field !== "edition"), { field: "edition", value, source: "photo", photoIndices: [1], evidence: "The stamp area.", sellerCorrections: [] }];
 const evaluation = ids => ({ status: "complete", searchId, criteriaKey: dealCriteriaKey(criteria), shippingDestination: zip, checkedAt: at, basis: "current-offer-comparison", recommendations: ids.map((i, n) => ({ listingId: listings[i].id, label: n ? "good-deal" : "best-overall", reason: "Clean front and light corner wear.", sourceFingerprint: listings[i].sourceFingerprint, total: listings[i].total })),
   evaluatedListingIds: ids.map(i => listings[i].id), excludedListingIds: [], evidence: ids.map(i => ({ listingId: listings[i].id, key: dealEvidenceKey(entries[i].result) })), marketComparisons: [], notice: "" });
 test("an ungraded search shows its best copy so far, keeps it when stopped, and gives way to the finished picks", async t => {
@@ -83,6 +86,8 @@ test("an ungraded search shows its best copy so far, keeps it when stopped, and 
             await send([reviewed(1, 3), { type: "outcome", outcome: { status: "complete", note: "", criteria, reviews, groups: [], evaluation: evaluation([1, 0]) } }]);
             await results.getByRole("heading", { name: "Your best deals" }).waitFor();
             await card.getByText("$64.99", { exact: true }).first().waitFor();
+            // Feraligatr, December 25: a $656.85 1st Edition sat above cheaper, cleaner Unlimited copies with no word why.
+            await card.getByText("1st Edition · More wear than your pick · $9.66 less").waitFor();
             assert.equal(await heading.count(), 0);
         }
         assert.deepEqual(errors, []);
