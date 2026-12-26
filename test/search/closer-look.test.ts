@@ -324,3 +324,26 @@ test("a copy whose wear stays open after the closer look is marked for the stron
     const settled = await check([full(ROWS[0]!)]);
     assert.equal((await settled.run("deep")).gradeOpen, undefined);
 });
+
+test("a number read from print too blurred to read is taken from the seller, so a closer look has to find it", async () => {
+    // Terapagos ex 170/142, December 26: a gold copy with other artwork and a blurred foot passed as the 170/142 its title named.
+    const target = { ...criteria, name: "Terapagos ex", number: "170/142", set: "Stellar Crown" }, title = "Terapagos ex 170/142 Stellar Crown Hyper Rare Holo English";
+    const answer = (print: "present" | "unreadable", number = "170/142") => {
+        const value = full({ ...ROWS[0]!, edition: null, release: "other", shadow: "absent", number, copyright: print === "present" ? "©2024 Pokémon / Nintendo" : "Copyright strip is too blurred to read." });
+        value.identityReading.observations[0]!.value = "Terapagos ex";
+        value.identityReading.unreadableFields = ["grade"];
+        for (const item of value.identityReading.printingAssessment.observations) {
+            if (item.feature === "copyright-line") item.value = print;
+            if (item.feature === "expansion-symbol") Object.assign(item, { value: print, evidence: print === "present" ? "Stellar Crown symbol beside the number." : "Too blurred to identify." });
+        }
+        return value;
+    };
+    const details = { title, aspects: { "Card Name": "Terapagos ex", "Card Number": "170/142", Set: "Stellar Crown", Language: "English", Finish: "Holo" } };
+    const run = async (...answers: unknown[]) => { const checked = await check(answers, undefined, { details, target }); return { asked: checked.asked, result: await checked.run("deep") }; };
+    const clear = await run(answer("present"));
+    assert.deepEqual([clear.asked, clear.result.eligibleForComparison], [["full"], true]);
+    const blurred = await run(answer("unreadable"), answer("unreadable"));
+    assert.deepEqual([blurred.asked, blurred.result.eligibleForComparison, blurred.result.identityTriage], [["full", "printing"], false, "plausible"]);
+    assert.equal((await run(answer("unreadable"), answer("present"))).result.eligibleForComparison, true, "another photo shows it");
+    assert.equal((await run(answer("unreadable"), answer("present", "173/142"))).result.identityTriage, "rejected", "or shows another card");
+});

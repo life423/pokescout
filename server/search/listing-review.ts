@@ -521,6 +521,15 @@ function withEarlyPrintUnsettled(reading: Extraction, title: string): Extraction
             item.feature === "copyright-line" || item.feature === "artwork-shadow" ? { ...item, value: "unreadable" as const } : item) } };
 }
 
+/** The set symbol, the copyright line and the card number stand together at the foot of the card. A number "read" from photos where neither of the
+ * others can be was most likely taken from the seller's words: a gold Terapagos ex, blurred, passed as the 170/142 its title named. */
+function withBlurredNumberUnread(reading: Extraction): Extraction {
+    const read = reading.observations.filter(item => item.field === "number" && item.source === "photo"), print = reading.printingAssessment?.observations ?? [];
+    const blurred = (feature: string) => print.some(item => item.feature === feature && item.value === "unreadable") && !print.some(item => item.feature === feature && item.value === "present");
+    if (!read.length || !blurred("expansion-symbol") || !blurred("copyright-line")) return reading;
+    return { ...reading, observations: reading.observations.filter(item => !read.includes(item)), unreadableFields: [...new Set([...reading.unreadableFields ?? [], "number" as const])] };
+}
+
 /** An anniversary logo that the same first look places beside the requested set's own symbol is left to the full check: a Neo Genesis
  * Pichu 12/111 was removed for a logo that isn't on it. So is a logo on a card it doesn't call an anniversary reprint: a Mewtwo ex 101/109,
  * which was never reprinted, was removed for the foil in its border. */
@@ -1656,7 +1665,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 signal?.throwIfAborted();
                 const readIdentity = (output: unknown, count = images.length): Extraction => {
                     if (!object(output) || Object.keys(output).length !== 3 || !Object.hasOwn(output, "conditionAssessment") || !Object.hasOwn(output, "identityConcerns")) throw new ListingReviewError("The full identity response is invalid.");
-                    return { ...readerLogoRead(validateListingReading(withoutCardBehind(output, count), seller, count, true), criteria), conditionAssessment: undefined };
+                    return { ...withBlurredNumberUnread(readerLogoRead(validateListingReading(withoutCardBehind(output, count), seller, count, true), criteria)), conditionAssessment: undefined };
                 };
                 const readCondition = (output: unknown, reading: Extraction, count = images.length) => {
                     if (!object(output) || !validDualGradeConditionShape(output.conditionAssessment, count)) throw new ListingReviewError("The full condition response is invalid.");
