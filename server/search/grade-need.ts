@@ -41,6 +41,9 @@ export interface Prospect {
     /** Its title promises nothing, but its full check found it lightly played or better. Counting a first grade of 5 too cost
      * five cents more a search in replays, for no better best deals. */
     promising?: boolean;
+    /** In a search for clean copies, its own full check found it near mint. It gets the stronger look whatever its title says: 29 of
+     * the 38 graded both ways after a first grade of 7 stayed near mint. */
+    foundClean?: boolean;
     /** How many graded copies at least as good, for no more money, settle this one. */
     rivals: number;
 }
@@ -61,7 +64,8 @@ export function prospect(listing: Pick<SearchListing, "title" | "condition" | "i
     if (onlyOneCondition(criteria)) {
         // Every copy that fits a search for one condition is as good as the next. The others may still fit, whatever their titles say.
         const claimed = sellerSaysWithin(title, condition, criteria);
-        return { cents, best: 3, claimed, lastResort, longShot: !claimed, rivals: PICKS_WANTED };
+        const foundClean = ["mint", "near-mint", "mint-or-near-mint"].includes(criteria.condition!) && (review?.conditionAssessment?.grade ?? 0) >= 7;
+        return { cents, best: 3, claimed, lastResort: lastResort && !foundClean, longShot: !claimed && !foundClean, foundClean, rivals: PICKS_WANTED };
     }
     const ceiling = sellerCeiling(title, condition);
     if (ceiling) return { cents, best: ceiling === "damaged" ? 0 : 1, claimed: false, lastResort: lastResort || ceiling === "damaged", longShot: false, rivals: 1 };
@@ -121,7 +125,7 @@ export function settled(copy: Prospect, graded: Iterable<Rival>, dry = 0, fill =
         if (other.level >= miss && other.cents <= copy.cents) cheaper += other.weight;
     }
     // A long run of misses says this copy probably misses too. Where such misses can still be picks, it matters if it costs less than those found.
-    if (!copy.claimed && dry >= (copy.longShot || fair >= PICKS_WANTED ? DRY_STREAK : 2 * DRY_STREAK) && (copy.longShot || !usual || cheaper >= 1)) return true;
+    if (!copy.claimed && !copy.foundClean && dry >= (copy.longShot || fair >= PICKS_WANTED ? DRY_STREAK : 2 * DRY_STREAK) && (copy.longShot || !usual || cheaper >= 1)) return true;
     if (copy.lastResort) return !fill || shown >= PICKS_WANTED;
     return (!fill || fair >= PICKS_WANTED) && better >= copy.rivals;
 }
@@ -138,5 +142,5 @@ export const priceForGrade = (cents: number, grade: number) => cents / STEP_PREM
 export function byProspect(a: Prospect, b: Prospect, criteria: Pick<CardSearchRequest, "condition">): number {
     const broad = !onlyOneCondition(criteria);
     const worth = (copy: Prospect) => copy.cents / STEP_PREMIUM ** (broad ? copy.claimed ? copy.best : copy.best - 1 : 0);
-    return Number(a.lastResort) - Number(b.lastResort) || (broad ? 0 : Number(b.claimed) - Number(a.claimed)) || worth(a) - worth(b) || a.cents - b.cents;
+    return Number(a.lastResort) - Number(b.lastResort) || (broad ? 0 : Number(a.longShot) - Number(b.longShot)) || worth(a) - worth(b) || a.cents - b.cents;
 }

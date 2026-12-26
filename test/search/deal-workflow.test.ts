@@ -714,15 +714,20 @@ test("a Near Mint search grades the copies sold as near mint, then stops when th
     assert.deepEqual([...outcome.evaluation!.evaluatedListingIds].sort(), f.rows.slice(50, 55).map(row => row.id).sort());
 });
 
-test("copies sold as worse than the search asks for are graded only when too few others fit, and never one with named damage", async () => {
-    for (const enough of [true, false]) {
+test("copies sold as worse than the search asks for are graded only when their photos look near mint or too few others fit, and never one with named damage", async () => {
+    // Flareon 3/64, December 26: a $90 copy titled LP had a first grade of 8 and never got its strong one. The best pick cost $102.
+    for (const [enough, first] of [[true, 5], [false, 5], [true, 8]] as const) {
         const f = harness(Array.from({ length: 12 }, () => card())), criteria = { ...exact(card()), condition: "near-mint" as const };
         f.rows.forEach((row, i) => { row.price = row.total = 100 + i; if (i < 6) row.title += " MP"; });
         f.rows[0]!.title = "Card with tape on back";
-        const asked = regraded(f, f.rows.map((_, i) => enough || i < 6 ? ["near-mint", 8] : ["moderately-played", 4]), criteria);
+        const asked = regraded(f, f.rows.map((_, i) => enough || i < 6 ? ["near-mint", 8] : ["moderately-played", 4]), criteria), review = f.services.review;
+        f.services.review = async (...args) => {
+            const value = await review(...args), sold = f.rows.slice(1, 6).some(row => row.id === args[0].id);
+            return args[2] !== "deep" || !sold ? value : { ...value, conditionAssessment: { ...value.conditionAssessment!, grade: first, cgcGrade: first } };
+        };
         await runDealWorkflow(f.data, criteria, f.services, f.events, new AbortController().signal);
         assert.ok(!asked.includes(f.rows[0]!.id));
-        assert.equal(asked.some(id => f.rows.slice(1, 6).some(row => row.id === id)), !enough);
+        assert.equal(asked.some(id => f.rows.slice(1, 6).some(row => row.id === id)), !enough || first === 8, `enough ${enough}, first grade ${first}`);
     }
 });
 

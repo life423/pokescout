@@ -33,6 +33,18 @@ test("an unlabelled copy with a low first grade can only be a played pick or fil
     assert.equal(settled(first(4), cheapWorn), false, "a played copy matters while it is the cheapest");
 });
 
+test("a search for clean copies grades one its own full check found near mint, whatever its title says", () => {
+    const first = (grade: number, dollars: number, title = "LP", criteria: Parameters<typeof prospect>[2] = nearMint) => prospect({ title: `Pichu 12/111 Neo Genesis ${title}`, condition: "" }, dollars * 100, criteria,
+        { conditionAssessment: { grade } } as Parameters<typeof prospect>[3]);
+    const five = Array.from({ length: 5 }, (_, i) => graded(100 + i, 3));
+    assert.equal(settled(first(8, 90), five, DRY_STREAK), false, "it costs less than every pick");
+    assert.equal(settled(first(8, 110), five), true, "five picks that cost less settle it");
+    assert.equal(settled(first(6, 90), five, DRY_STREAK), true, "below near mint the title still counts");
+    assert.equal(settled(first(8, 90, "HP"), []), settled(first(3, 90, "HP"), []), "a seller's own limit stays");
+    assert.ok(byProspect(first(8, 90), first(5, 80, ""), nearMint) < 0, "it goes before a copy nothing speaks for");
+    assert.equal(first(8, 90, "LP", { condition: "lightly-played" }).foundClean, false, "only in a search for clean copies");
+});
+
 test("a copy that only might be cleaner stops mattering at the most a condition step is worth", () => {
     assert.equal(settled(copy("", 110), cheapWorn), false);
     assert.equal(settled(copy("", 125), cheapWorn), true);
