@@ -31,3 +31,10 @@
     .editions { display: grid; grid-template-columns: repeat(auto-fill, minmax(6.5rem, 1fr)); }
     .edition { min-width: 0; }
 }
+/* On a phone: the edition beside the card's name, opening the choices under it. */
+.editionMenu { display: inline-flex; align-items: center; gap: 4px; min-height: var(--tap); padding: 0 var(--space-2) 0 var(--space-3); border: 1px solid var(--border-control); border-radius: var(--radius-pill);
+    background: transparent; color: var(--text); font: inherit; font-size: var(--text-sm); font-weight: 650; white-space: nowrap; cursor: pointer; }
+.editionMenu svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transition: transform var(--dur-fast) var(--ease-out); }
+.editionMenu[aria-expanded="true"] svg { transform: rotate(180deg); }
+.editionMenu:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+@media (max-width: 40rem) { .scanValue { gap: var(--space-3); } .editionMenu + .editionPanel { grid-column: 1 / -1; } }

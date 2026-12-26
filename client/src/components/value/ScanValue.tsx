@@ -1,8 +1,9 @@
 import { saveScanChoice } from "../../api";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { fetchPrintingOptions, type PrintingOption, type PhotoGradeResult } from "../../api";
 import { CardValuePanel, FINISH_NAMES, type ValueSuggestion } from "./CardValue";
 import type { ValueTarget } from "../../../../shared/market-value.ts";
+import { usePhone } from "../../phone.ts";
 import styles from "./ScanValue.module.css";
 import { EmptyPhoto } from "../common/EmptyPhoto.tsx";
 import { StockPhoto } from "../common/StockPhoto.tsx";
@@ -51,6 +52,12 @@ export function CardValueLookup({ scanId, card, finish, suggestions = [], target
         if (scanId && preset) void saveScanChoice(scanId, preset.indexOf(option)).catch(() => {});
     }
     const [picking, setPicking] = useState(false);
+    // A phone folds the editions behind a button beside the card's name, unless a photo picked one: that pick is worth a look.
+    const phone = usePhone();
+    const [editionsOpen, setEditionsOpen] = useState(editionFromPhoto);
+    // Another edition is another price panel, so the focus is put back on the button there.
+    const menuButton = useRef<HTMLButtonElement>(null), picked = useRef(false);
+    useEffect(() => { if (picked.current) { picked.current = false; menuButton.current?.focus({ preventScroll: true }); } }, [chosenKey, editionsOpen]);
     const [error, setError] = useState<string | null>(null);
     const lookupKey = JSON.stringify([card.name, card.number, card.set, finish]);
     // Each card's printings in the order given (best guess first); the picker shows one entry per card.
@@ -60,7 +67,7 @@ export function CardValueLookup({ scanId, card, finish, suggestions = [], target
         return [...groups.values()];
     }, [options]);
     useEffect(() => {
-        setFound(null); setChosenKey(null); setPicking(false); setError(null);
+        setFound(null); setChosenKey(null); setPicking(false); setEditionsOpen(editionFromPhoto); setError(null);
         if (preset) return;
         const controller = new AbortController();
         // A known finish narrows the choices, unless no printing has it.
@@ -77,6 +84,23 @@ export function CardValueLookup({ scanId, card, finish, suggestions = [], target
     const editions = chosen ? cards.find(group => group.some(option => optionKey(option) === optionKey(chosen))) ?? [chosen] : [];
     const editionChoices = EDITIONS.filter(([edition]) => editions.some(option => editionOf(option) === edition));
     const guessed = editionFromPhoto && editions[0] && chosen && optionKey(editions[0]) === optionKey(chosen);
+    const several = editionChoices.length > 1;
+    const editionPanel = chosen && !picking && several && (!phone || editionsOpen) && <div className={styles.editionPanel}>
+        <p className={styles.editionTitle} id="value-edition">Edition</p>
+        <div className={styles.editions} role="group" aria-labelledby="value-edition">{editionChoices.map(([edition, label]) => {
+            const option = editions.find(item => editionOf(item) === edition)!;
+            return <button key={edition} type="button" className={styles.edition} aria-pressed={editionOf(chosen) === edition} onClick={() => { select(option); setEditionsOpen(false); picked.current = true; }}>{label}</button>;
+        })}</div>
+        <p className={styles.editionNote}>{guessed ? "Picked from your photo. " : ""}{editionChoices.some(([edition]) => edition === "shadowless")
+            ? "Shadowless cards have no drop shadow along the right side of the art box. 1st Edition has the round stamp below the art, on the left."
+            : "1st Edition has the round stamp below the art, on the left."}</p>
+    </div>;
+    const editionName = chosen && EDITIONS.find(([edition]) => edition === editionOf(chosen))![1];
+    const editionMenu = phone && several ? <>
+        <button ref={menuButton} type="button" className={styles.editionMenu} aria-expanded={editionsOpen} aria-label={`Edition: ${editionName}`} onClick={() => setEditionsOpen(open => !open)}>
+            {editionName}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg></button>
+        {editionPanel}
+    </> : undefined;
     return <div className={styles.scanValue}>
         {choosing && <div className={styles.pick}>
             <div className={styles.pickHead}>
@@ -96,18 +120,9 @@ export function CardValueLookup({ scanId, card, finish, suggestions = [], target
             })}</div>
             {more && <p className={styles.note}>More cards match. Add the set or the card number to narrow it down.</p>}
         </div>}
-        {chosen && !picking && editionChoices.length > 1 && <div className={styles.editionPanel}>
-            <p className={styles.editionTitle} id="value-edition">Edition</p>
-            <div className={styles.editions} role="group" aria-labelledby="value-edition">{editionChoices.map(([edition, label]) => {
-                const option = editions.find(item => editionOf(item) === edition)!;
-                return <button key={edition} type="button" className={styles.edition} aria-pressed={editionOf(chosen) === edition} onClick={() => select(option)}>{label}</button>;
-            })}</div>
-            <p className={styles.editionNote}>{guessed ? "Picked from your photo. " : ""}{editionChoices.some(([edition]) => edition === "shadowless")
-                ? "Shadowless cards have no drop shadow along the right side of the art box. 1st Edition has the round stamp below the art, on the left."
-                : "1st Edition has the round stamp below the art, on the left."}</p>
-        </div>}
+        {!phone && editionPanel}
         {chosen && !picking && <CardValuePanel key={optionKey(chosen)} catalogId={chosen.catalogId} finish={chosen.finish} firstEdition={chosen.firstEdition}
-            card={chosen} onChangePrinting={cards.length > 1 ? () => setPicking(true) : undefined}
+            card={chosen} editionMenu={editionMenu} onChangePrinting={cards.length > 1 ? () => setPicking(true) : undefined}
             initialTarget={target ?? suggestions[0]?.target} suggestions={suggestions} remember={remember} foldSales={foldSales} />}
     </div>;
 }
