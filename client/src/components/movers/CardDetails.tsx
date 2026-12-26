@@ -141,9 +141,9 @@ export function CardDetails({ row, listWindow, generatedAt, id, onClose, onCheck
             </div>
 
             <div className={styles.actions}>
+                {onBuy && <button type="button" className={styles.deals} onClick={() => onBuy(row)}><Icon path="M11 17.5a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13z m5-1.5 4.5 4.5" size={18} />Find deals now<Icon path="m9 6 6 6-6 6" size={16} /></button>}
                 <button type="button" onClick={() => onCheckValue(row)}><Icon path={VALUE_ICON} size={18} />Check value<Icon path="m9 6 6 6-6 6" size={14} /></button>
-                {onBuy && <button type="button" onClick={() => onBuy(row)}><Icon path="M11 17.5a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13z m5-1.5 4.5 4.5" size={16} />Buy on eBay<Icon path="m9 6 6 6-6 6" size={14} /></button>}
-                </div>
+            </div>
 
             {(history || available.length > 1) && <div className={styles.chartCol}>
                 {available.length > 1 && <div className={styles.segment} role="group" aria-label="Change over">
