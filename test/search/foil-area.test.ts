@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import sharp from "sharp";
-import { foilFinish, plainCard, reverseByMark, reverseMark, soldInBothFoils, soldPlainOrReverse } from "../../server/search/foil-area.ts";
+import { foilFinish, plainCard, reverseByMark, reverseInPhotos, reverseMark, soldInBothFoils, soldPlainOrReverse } from "../../server/search/foil-area.ts";
 import { reverseIsOnlyFoil } from "../../shared/sets.ts";
 
 test("only foil seen in one area and not the other names a finish", async () => {
@@ -50,4 +50,18 @@ test("an older set's own mark tells its reverse holos", async () => {
     assert.deepEqual([3, 17, 18, 32, 103, 104, null].map(number => reverseIsOnlyFoil("FireRed & LeafGreen", number)), [false, false, true, false, true, false, false]);
     assert.equal(reverseIsOnlyFoil("Emerald", 74), false);
     for (const set of ["Emerald", "Ruby & Sapphire", "FireRed & LeafGreen"]) assert.equal(soldInBothFoils({ set, finishes: ["holo", "reverse-holo"] }), false, "both foils are in the artwork");
+});
+
+test("one photo that shows the mark makes a copy the reverse holo, and only a copy that shows it nowhere is ordinary", async () => {
+    // Pikachu 74/112, December 26: six real reverse holos were thrown out for a first photo that hid their foil in glare or a flat scan.
+    const run = async (...answers: (boolean | null)[]) => {
+        const asked: string[] = [], reverse = await reverseInPhotos(answers.map((_, index) => String(index)), async url => { asked.push(url); return answers[Number(url)]!; });
+        return [reverse, asked.length];
+    };
+    assert.deepEqual(await run(false, null, true, false), [true, 3]);
+    assert.deepEqual(await run(true, false), [true, 1]);
+    assert.deepEqual(await run(false, null), [false, 2]);
+    assert.deepEqual(await run(null, null), [null, 2]);
+    assert.deepEqual(await run(), [null, 0]);
+    assert.deepEqual(await run(false, false, false, false, true), [false, 4], "four photos at most");
 });

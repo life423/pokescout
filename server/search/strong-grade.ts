@@ -14,7 +14,7 @@ import { withProviderContext } from "../lib/provider-context.ts";
 import { lookupFinishPrinting } from "./catalog/catalog.ts";
 import { cautiousAssessment, hiddenInHolder, showsNoSingleCard } from "./cautious-grade.ts";
 import { cornersHidden, withoutCorners } from "./cropped-photos.ts";
-import { type FoilFinish, foilFinish, isFoilFinish, plainCard, reverseByMark, reverseMark, soldInBothFoils, soldPlainOrReverse } from "./foil-area.ts";
+import { type FoilFinish, foilFinish, isFoilFinish, plainCard, reverseByMark, reverseInPhotos, reverseMark, soldInBothFoils, soldPlainOrReverse } from "./foil-area.ts";
 import { promoNumber } from "../../shared/sets.ts";
 import { observedCrease, recommendable } from "./listing-condition.ts";
 import { loadListingImages } from "./listing-images.ts";
@@ -295,13 +295,11 @@ export function createStrongGrader(overrides: Partial<typeof live> = {}, everyPh
                 try {
                     const card = await deps.printing(saved.criteria.name, wanted, signal), plainOrReverse = finish === "reverse-holo" && soldPlainOrReverse(card);
                     const mark = reverseMark(saved.criteria.set || card?.set || "", normalizeCardNumber(wanted)?.number, card);
-                    if (mark || plainOrReverse || soldInBothFoils(card)) for (const url of frontUrls(saved.review, "finish", photos).slice(0, FOIL_PHOTOS)) {
-                        if (mark) {
-                            const reverse = await charged(searchId, listingId, () => deps.mark(url, mark, signal));
-                            seen = reverse === null ? null : reverse ? "reverse-holo" : finish === "holo" || card?.finishes.includes("holo") ? "holo" : "non-holo";
-                            if (seen) break;
-                            continue;
-                        }
+                    const fronts = frontUrls(saved.review, "finish", photos);
+                    if (mark) {
+                        const reverse = await reverseInPhotos(fronts, url => charged(searchId, listingId, () => deps.mark(url, mark, signal)));
+                        seen = reverse === null ? null : reverse ? "reverse-holo" : finish === "holo" || card?.finishes.includes("holo") ? "holo" : "non-holo";
+                    } else if (plainOrReverse || soldInBothFoils(card)) for (const url of fronts.slice(0, FOIL_PHOTOS)) {
                         const plain = plainOrReverse ? await charged(searchId, listingId, () => deps.plain(url, signal)) : null;
                         seen = !plainOrReverse ? await charged(searchId, listingId, () => deps.foil(url, signal)) : plain === null ? null : plain ? "non-holo" : "reverse-holo";
                         if (seen) break;

@@ -10,7 +10,7 @@ import type { IdentityField, IdentityObservation, ListingReview, ResolvedListing
 import type { CardSearchRequest } from "../../shared/card-search.ts";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
 import { lookupFinishPrinting } from "./catalog/catalog.ts";
-import { foilFinish, isFoilFinish, reverseByMark, soldInBothFoils } from "./foil-area.ts";
+import { foilFinish, isFoilFinish, reverseByMark, reverseInPhotos, soldInBothFoils } from "./foil-area.ts";
 import { createHash } from "node:crypto";
 import { normalizeCardNumber, sameCardNumber } from "../../shared/card-number.ts";
 import { DETAILS_MAX_AGE_HOURS, getCurrentOfferDetails, getListingDetails, readSellerPage, searchSummaryDetails, type ListingDetails } from "../ebay/listings.ts";
@@ -1177,7 +1177,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 if (graded || receiptOnly || replaySavedAiOnly() || !isFoilFinish(wanted) || !isFoilFinish(read) || read === wanted || !criteria.number || (number ? !same("number", number, criteria.number) : !firstLook) ||
                     reading.printingAssessment?.observations.some(item => item.evidence.startsWith(OWN_STAMP)) ||
                     !(read === "holo" && foilsArtworkOfReverses(criteria.set)) && [...reading.observations, ...titleReadings(details.title)].some(item => item.field === "finish" && item.source !== "photo" && same("finish", item.value, read))) return reading;
-                const url = photos.find(photo => reading.observations.some(item => item.field === "finish" && item.source === "photo" && item.photoIndex === photo.index))?.url;
+                const urls = photos.filter(photo => reading.observations.some(item => item.field === "finish" && item.source === "photo" && item.photoIndex === photo.index)).map(photo => photo.url), url = urls[0];
                 let cataloged = false;
                 try {
                     const card = await completePrinting(criteria.name, criteria.number);
@@ -1187,7 +1187,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                     cataloged ||= Boolean(card && read === "holo" && foilsArtworkOfReverses(card.set) && same("set", criteria.set, card.set) && card.finishes.includes(wanted) && !card.finishes.includes(read));
                     const stamped = !cataloged && stampsItsReverses(criteria.set);
                     if (!cataloged && (!url || !stamped && !soldInBothFoils(card))) return reading;
-                    const mark = stamped ? await dependencies.mark(url!, "stamp", signal) : null;
+                    const mark = stamped ? await reverseInPhotos(urls, item => dependencies.mark(item, "stamp", signal)) : null;
                     const seen = cataloged ? wanted : !stamped ? await dependencies.foil(url!, signal) : mark === null ? null : mark ? "reverse-holo" : "holo";
                     if (seen === null && firstLook) {
                         console.info("foil-area-open", { searchId, listingId, read, wanted });

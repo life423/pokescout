@@ -38,7 +38,7 @@ const shared = createSharedWork();
 const publicListingDispatch = createSqlAiDispatch({ scope: () => "public-listing-analysis:v1" });
 
 interface TextRequest { prompt: string; instructions: string; schema: Record<string, unknown>; schemaName: string }
-interface VisualRequest extends TextRequest { images: string[] }
+interface VisualRequest extends TextRequest { images: string[]; effort?: "none" | "low" }
 /** Preserve mini's original request keys. For Luna, avoid cache writes on one-off seller photos. */
 const promptCache = (step: string) => TEXT_MODEL === PREVIOUS_MODEL
     ? { prompt_cache_key: `pokescout:${step}` } : { prompt_cache_options: { mode: "explicit" } };
@@ -123,7 +123,7 @@ export async function runVisualStructured(request: VisualRequest, signal?: Abort
     })) throw new Error("Photo review needs one to three bounded inline listing images.");
     const body = {
         model: TEXT_MODEL, service_tier: "default", ...promptCache(step),
-        store: false, max_output_tokens: 1600, reasoning: { effort: "none" },
+        store: false, max_output_tokens: 1600, reasoning: { effort: request.effort ?? "none" },
         metadata: { app_step: step }, instructions: request.instructions,
         input: [{ role: "user", content: [{ type: "input_text", text: request.prompt },
             ...request.images.map(image => ({ type: "input_image", image_url: image, detail: "high" }))] }],
