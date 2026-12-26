@@ -902,6 +902,26 @@ test("Check value reads older sales only while the chosen condition is short, wi
     assert.equal((await lookup({ credits: null })).rows, MAX_ROWS, "or unknown");
 });
 
+test("a lookup that reads further back sends what is in hand first, then the whole answer", async () => {
+    const detail = fixture("charizard-base-detail.json");
+    const run = async (nearMint: number) => {
+        const source = fakeListings(10, "2026-12-18"), sent: { sales: number; priced: boolean; pages: number }[] = [];
+        const get = async (path: string) => {
+            if (!path.includes("/listings/ebay?")) return detail;
+            const page = await source.get(path);
+            return { ...page, data: page.data.map((row: Json) => ({ ...row, title: `Charizard 4/102 ${row.id % nearMint === 0 ? "Near Mint" : "Lightly Played"}` })) };
+        };
+        const value = await valueCard({ catalogId: "pkmnprices-12927", target: { kind: "raw", condition: "NM" }, today: "2026-12-18", deeper: true,
+            onPrimary: part => { sent.push({ sales: part.sales.length, priced: part.pokescout != null, pages: source.paths.length }); } }, undefined,
+            { get, sales: createSalesStore({ get, store: memory(), now: () => Date.parse("2026-12-18T12:00:00Z"), keep: async () => true }),
+                read: async () => ({ reads: new Map(), failed: false }), label: async () => null, log: async () => {}, creditsLeft: async () => 15_000 });
+        return { sent, sales: value.sales.length };
+    };
+    const deep = await run(10);
+    assert.deepEqual(deep, { sent: [{ sales: MAX_ROWS, priced: true, pages: MAX_ROWS / 20 }, { sales: 200, priced: true, pages: 10 }], sales: 200 });
+    assert.deepEqual((await run(2)).sent, [], "nothing to wait for, so nothing is sent early");
+});
+
 test("when older sales can't be read, the ones in hand still price the card", async () => {
     const detail = fixture("charizard-base-detail.json"), source = fakeListings(10, "2026-12-18");
     let pages = 0;
