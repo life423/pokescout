@@ -450,7 +450,7 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
         .filter(option => option.key === "all" || option.urls.length > 0);
     const headlineId = useId();
     const shownBadge = explained ? null : dealBadge;
-    const sellerLine = seller && <p className={styles.seller}>{seller.username || "eBay seller"}{seller.feedbackPercentage !== null ? ` · ${seller.feedbackPercentage}% positive` : ""}{seller.feedbackScore !== null ? ` · ${seller.feedbackScore.toLocaleString()} feedback` : ""}</p>;
+    const sellerLine = seller && <p className={styles.seller}>{seller.username || "eBay seller"}{seller.feedbackPercentage !== null ? ` · ${seller.feedbackPercentage}% positive` : ""}{seller.feedbackScore !== null ? ` · ${seller.feedbackScore.toLocaleString()}\u00a0feedback` : ""}</p>;
     const feedbackUrl = seller?.username ? `https://www.ebay.com/fdbk/feedback_profile/${encodeURIComponent(seller.username)}` : null;
     const arrives = arrivalText(listing.arrives, new Date()), certificate = slab && report?.certificate, certificateLink = certificate && certificateUrl(slab.grader, certificate.number);
     const link = (href: string, text: string) => <a href={href} target="_blank" rel="noopener noreferrer">{text} <span aria-hidden="true">↗</span></a>;
