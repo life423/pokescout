@@ -28,7 +28,7 @@ export function InspectionLens({ photo, src, reviewing, onError }: { photo: Chec
         <p className={styles.head}><span className={styles.title}>{busy ? plan.title : "Last checked"}</span>{reviewing > 1 && <span>{reviewing} under review</span>}</p>
         <div className={styles.body}>
             <div className={styles.card}>
-                <img key={photo.id} src={src} alt="" referrerPolicy="no-referrer" decoding="async" onError={event => onError(event.currentTarget)} />
+                <img key={photo.id} src={src} alt="" style={{ backgroundImage: `url("${photo.image}")` }} referrerPolicy="no-referrer" decoding="async" onError={event => onError(event.currentTarget)} />
                 {busy && <><span className={styles.scan} />
                     {plan.areas.map((area, index) => area.spots.map(([x, y]) =>
                         <span key={`${area.key}${x}${y}`} className={styles.marker} data-on={index === step || undefined} style={{ left: `${x}%`, top: `${y}%` }} />))}</>}

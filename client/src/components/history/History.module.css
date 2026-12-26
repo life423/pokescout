@@ -10,7 +10,7 @@
 .search input { width: 100%; min-height: 48px; padding: 0 var(--space-4) 0 46px; border: 1px solid var(--border-control); border-radius: 12px; background: var(--surface-panel); color: var(--text); }
 .search input::placeholder { color: var(--text-muted); opacity: 1; }
 .search input:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
-.chips { display: flex; gap: var(--space-2); }
+.chips { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .chips button { flex: 1; min-height: var(--tap); padding: 0 var(--space-2); border: 1px solid var(--border-control); border-radius: var(--radius-pill); background: var(--surface-panel); color: var(--text); font-size: var(--text-sm); font-weight: 650; cursor: pointer; }
 .chips button[aria-pressed="true"] { border-color: var(--chosen); background: var(--chosen-fill); color: var(--chosen); }
 @media (hover: hover) { .chips button[aria-pressed="false"]:hover { background: var(--surface-hover); } }

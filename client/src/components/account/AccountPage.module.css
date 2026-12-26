@@ -1,0 +1,7 @@
+.page { display: grid; gap: var(--space-4); max-width: 40rem; }
+.page h2 { margin-bottom: var(--space-1); font-size: var(--text-xl); font-weight: 750; line-height: 1.15; letter-spacing: -.02em; }
+.card { display: grid; gap: var(--space-4); min-width: 0; margin: 0; padding: var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--surface-panel); }
+.card h3 { font-size: var(--text-md); font-weight: 700; }
+.card div + div:has(> dt) { padding-top: var(--space-4); border-top: 1px solid var(--border-soft); }
+.card dt { color: var(--text-muted); font-size: var(--text-sm); }
+.card dd { margin: 2px 0 0; font-weight: 600; overflow-wrap: anywhere; }
