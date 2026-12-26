@@ -100,7 +100,7 @@ p.questions { padding-left: 0; }
 .pickCondition .aiCondition dt { font-size: var(--text-sm); }
 .pickCost { grid-area: cost; align-self: start; min-width: 0; }
 .pickCost > :not(.visuallyHidden) { display: block; margin: 0; text-align: left; }
-.pickCost .total { font-size: var(--text-xl); font-weight: 800; line-height: 1.15; }
+.pickCost .total { font-size: min(var(--text-xl), 8.6vw); font-weight: 800; line-height: 1.15; }
 .pickCost .breakdown { margin-top: var(--space-1); }
 .pickCost :is(.breakdown, .tax) { font-size: var(--text-sm); line-height: 1.4; }
 .pickNotes { grid-area: notes; min-width: 0; }
