@@ -9,15 +9,16 @@ import { closePool, getPool } from "../server/db/pool.ts";
 import { privateFiles, type PrivateFiles } from "../server/storage/private-files.ts";
 
 // A SQL Server copy of the live database on this computer. It has the same tables, so the same
-// queries work. Rows stay here after they leave the live database. Only POKESCOUT_LOCAL_DELETIONS=true removes
-// deleted grades and sellers who closed their eBay account; without it those sellers' rows are only counted.
+// queries work. Rows stay here after they leave the live database, a person's deleted searches and grades included.
+// Only POKESCOUT_LOCAL_DELETIONS=true removes sellers who closed their eBay account; without it their rows are only counted.
 //   npm run local-db -- track                        once: turns on the live database's own list of changed rows
-//   npm run local-db -- sync                         copies only the rows on that list; safe to run every few minutes
+//   npm run local-db -- sync                         copies only the rows on that list; safe to run every few minutes.
+//                                                Then erases what people deleted over 30 days ago from the live database, if it is all here
 //   npm run local-db -- refresh                      copies what is new from the live database
 //   npm run local-db -- behind                       counts what the live database has that this copy doesn't, copying nothing
 //   npm run local-db -- check                        compares every copied table with the live one
 //   npm run local-db -- "SELECT TOP 5 * FROM dbo.search_runs"      or the name of a .sql file
-// Apart from track, nothing here changes the live database. Tables of your own belong in the `work` schema,
+// Apart from track and that erasing, nothing here changes the live database. Tables of your own belong in the `work` schema,
 // which a refresh never touches.
 
 // Large tables where a new or changed row always gets a new time, so only recent rows are read.
@@ -214,16 +215,14 @@ export async function sync(live: sql.ConnectionPool, local: sql.ConnectionPool, 
         rows += count;
     }
     if (changed.has("dbo.history_files")) await loadFiles(local, tables, files);
-    if (options.removeClosedSellers && (changed.has("dbo.seller_erasure") || changed.has("dbo.grade_erasure"))) await closedSellers(live, local, tables, true);
+    if (options.removeClosedSellers && changed.has("dbo.seller_erasure")) await closedSellers(live, local, tables, true);
     await finished(local, there!.version);
     return { rows, full: false };
 }
 
-/** Rows here of sellers who closed their eBay account: removed along with deleted grades when `remove` is set, else only counted. */
+/** Rows here of sellers who closed their eBay account: removed when `remove` is set, else only counted. */
 async function closedSellers(live: sql.ConnectionPool, local: sql.ConnectionPool, tables: Table[], remove: boolean) {
-    const gone = async (name: string, key: string) => JSON.stringify((await live.request().query<{ gone: string }>(`SELECT ${key} gone FROM ${name}`)).recordset.map(row => row.gone));
-    if (remove) await local.request().input("gone", sql.NVarChar(sql.MAX), await gone("dbo.grade_erasure", "grade_key")).query("DELETE dbo.grade_results WHERE row_key IN (SELECT value FROM OPENJSON(@gone))");
-    const closed = await gone("dbo.seller_erasure", "fingerprint"), counts: Record<string, number> = {};
+    const closed = JSON.stringify((await live.request().query<{ gone: string }>("SELECT fingerprint gone FROM dbo.seller_erasure")).recordset.map(row => row.gone)), counts: Record<string, number> = {};
     const named = tables.filter(({ name, columns }) => !MIRRORED.has(name) && columns.some(c => c.name === "seller_key")).map(table => table.name);
     for (const name of [...named, REPLACED_LISTINGS]) {
         const from = `FROM ${name} WHERE seller_key IN (SELECT CONVERT(char(64),value) FROM OPENJSON(@gone))`;
@@ -265,6 +264,56 @@ export async function refresh(live: sql.ConnectionPool, local: sql.ConnectionPoo
     const closedSellerRows = await closedSellers(live, local, tables, removeClosedSellers);
     await finished(local, changes);
     return { tables: tables.length, files: loaded, closedSellerRows, removed: removeClosedSellers };
+}
+
+const GRADE_KEY = "LOWER(CONVERT(char(64),HASHBYTES('SHA2_256',LOWER(CONVERT(varchar(36),@id))),2))";
+/** Every row of one past search or grade, with the note that its owner deleted it. */
+const ENTRY: Record<string, string> = {
+    "dbo.history_put_away": "owner_id=@owner AND entry_id=@id",
+    "dbo.saved_searches": "owner_id=@owner AND search_id=@id",
+    "dbo.saved_search_copies": "owner_id=@owner AND search_id=@id",
+    "dbo.saved_search_replaced_copies": "owner_id=@owner AND search_id=@id",
+    "dbo.photo_grades_saved": "owner_id=@owner AND grade_id=@id",
+    "dbo.grade_results": `row_key=${GRADE_KEY} AND JSON_VALUE(payload,'$.owner')=@owner`,
+};
+/** Each database hashes its own text and pictures, so a difference in capitals or the last byte counts. */
+const exact = (table: Table) => table.columns.map(({ name, type }) => /char|binary/.test(type) ? `CONVERT(char(64),HASHBYTES('SHA2_256',[${name}]),2) [${name}]`
+    : /^(date|time)/.test(type) ? `CONVERT(varchar(40),[${name}],126) [${name}]` : `CONVERT(varchar(50),[${name}]) [${name}]`).join(",");
+
+/** Erases what people deleted more than 30 days ago from the live database, one entry at a time and only when this
+    computer has every row of it exactly as it is there. Anything else stays, hidden, and is tried again next time.
+    The live rows stay locked from the comparison until they are gone, so none can change in between. */
+export async function eraseDeleted(live: sql.ConnectionPool, local: sql.ConnectionPool) {
+    const { recordset: due } = await live.request().query<{ owner: string; id: string }>(`IF OBJECT_ID('dbo.history_put_away') IS NOT NULL
+        SELECT owner_id owner, entry_id id FROM dbo.history_put_away WHERE state='deleted' AND put_at<DATEADD(day,-30,SYSUTCDATETIME()) ORDER BY put_at`);
+    const result = { erased: 0, waiting: 0 };
+    if (!due?.length) return result;
+    const tables = (await describe(live)).filter(table => table.name in ENTRY);
+    if (tables.length !== Object.keys(ENTRY).length) throw Error("A table of past searches or grades is missing.");
+    for (const { owner, id } of due) {
+        const work = new sql.Transaction(live);
+        const ask = (from: Pick<sql.ConnectionPool, "request">) => from.request().input("owner", sql.Char(64), owner).input("id", sql.UniqueIdentifier, id);
+        await work.begin(sql.ISOLATION_LEVEL.SERIALIZABLE);
+        try {
+            // The lock every save of a search or grade takes.
+            const { recordset: [still] } = await ask(work).query(`SET XACT_ABORT ON; DECLARE @got int;
+                EXEC @got=sys.sp_getapplock @Resource='observation_writes', @LockMode='Exclusive', @LockOwner='Transaction', @LockTimeout=5000;
+                IF @got<0 THROW 51001, 'Past searches are busy', 1;
+                SELECT 1 deleted FROM dbo.history_put_away WITH (UPDLOCK) WHERE ${ENTRY["dbo.history_put_away"]} AND state='deleted' AND put_at<DATEADD(day,-30,SYSUTCDATETIME())`);
+            let here = Boolean(still);
+            for (const table of here ? tables : []) {
+                const read = async (from: Pick<sql.ConnectionPool, "request">) => (await ask(from).query<Row>(`SELECT ${exact(table)} FROM ${table.name} WHERE ${ENTRY[table.name]}`)).recordset.map(row => JSON.stringify(row));
+                const known = new Set(await read(local));
+                if (!(here = (await read(work)).every(row => known.has(row)))) break;
+            }
+            if (here) await ask(work).query(`INSERT dbo.grade_erasure(grade_key) SELECT ${GRADE_KEY} FROM dbo.photo_grades_saved
+                    WHERE ${ENTRY["dbo.photo_grades_saved"]} AND NOT EXISTS (SELECT 1 FROM dbo.grade_erasure WHERE grade_key=${GRADE_KEY});
+                ${["dbo.saved_search_replaced_copies", "dbo.saved_search_copies", "dbo.saved_searches", "dbo.grade_results", "dbo.photo_grades_saved", "dbo.history_put_away"].map(name => `DELETE ${name} WHERE ${ENTRY[name]};`).join("\n                ")}`);
+            await work.commit();
+            if (here) result.erased++; else if (still) result.waiting++;
+        } catch (error) { await work.rollback().catch(() => {}); throw error; }
+    }
+    return result;
 }
 
 /** BINARY_CHECKSUM stops partway through long text, so that is hashed first. A picture is named by its hash already. */
@@ -332,7 +381,12 @@ async function main(words: string[]) {
             const live = await getPool(settings);
             const options = { log: console.log, removeClosedSellers: process.env.POKESCOUT_LOCAL_DELETIONS === "true" };
             if (command === "refresh") console.log("Up to date.", await refresh(live, local, privateFiles("history"), options));
-            else if (command === "sync") console.log("Up to date.", await sync(live, local, privateFiles("history"), options));
+            else if (command === "sync") {
+                console.log("Up to date.", await sync(live, local, privateFiles("history"), options));
+                // The copy itself is done, so trouble here only waits for the next run.
+                const { erased, waiting } = await eraseDeleted(live, local).catch(error => { console.log(`Deleted cards stay for now: ${error.message}`); return { erased: 0, waiting: 0 }; });
+                if (erased || waiting) console.log(`Deleted over 30 days ago: ${erased} erased from the live database, ${waiting} kept there because this copy differs.`);
+            }
             else if (command === "track") { await track(live, local); console.log("The live database now lists its changed rows."); }
             else if (command === "behind") {
                 const found = await behind(live, local);
