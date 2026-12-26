@@ -1,13 +1,13 @@
 /* One recent card: what is for sale, a new search, and what it's worth. */
-.ask { display: grid; gap: var(--space-4); padding: var(--space-4); border-radius: 14px; background: var(--bg); box-shadow: var(--elev-1); }
+.ask { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); padding: var(--space-4); border-radius: 14px; background: var(--bg); box-shadow: var(--elev-1); }
 .ask p:first-child { font-size: 1.0625rem; font-weight: 720; line-height: 1.3; }
 .ask p + p { margin-top: 4px; color: var(--text-soft); font-size: var(--text-sm); line-height: 1.45; }
-.ask button { display: inline-flex; align-items: center; justify-content: center; gap: 10px; min-height: 52px; padding: 0 26px; border: 1.5px solid var(--primary); border-radius: 12px; background: var(--primary); color: var(--on-primary); font-size: 1.0625rem; font-weight: 750; white-space: nowrap; cursor: pointer; }
+.ask button { display: inline-flex; align-items: center; justify-content: center; gap: 10px; min-height: 52px; padding: 6px min(26px, 4vw); border: 1.5px solid var(--primary); border-radius: 12px; background: var(--primary); color: var(--on-primary); font-size: 1.0625rem; font-weight: 750; cursor: pointer; }
 .ask svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
 .ask button[data-quiet] { border-color: var(--link); background: none; color: var(--link); }
 
-.section { display: grid; gap: var(--space-3); min-width: 0; }
-.section > header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); min-height: 32px; }
+.section { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); min-width: 0; }
+.section > header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); min-height: 32px; }
 .section h4 { font-size: 1.0625rem; font-weight: 720; }
 .section > header button { min-height: var(--tap); margin: -6px 0; padding: 0; border: 0; background: none; color: var(--link); font-size: var(--text-sm); font-weight: 650; cursor: pointer; }
 .section > header span, .none { color: var(--text-muted); font-size: var(--text-sm); }
@@ -46,8 +46,8 @@
 .section summary > svg { width: 18px; height: 18px; fill: none; stroke: var(--link); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; transition: transform var(--dur-fast) var(--ease-out); }
 .section details[open] > summary > svg { transform: rotate(180deg); }
 
-.facts { display: flex; gap: var(--space-2); margin: 0; }
-.facts div { flex: 1 1 0; display: flex; flex-direction: column-reverse; justify-content: flex-end; gap: 3px; min-width: 0; padding: var(--space-3); border-radius: 12px; background: var(--surface-panel); box-shadow: var(--elev-1); }
+.facts { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: 0; }
+.facts div { flex: 1 1 0; display: flex; flex-direction: column-reverse; justify-content: flex-end; gap: 3px; padding: var(--space-3); border-radius: 12px; background: var(--surface-panel); box-shadow: var(--elev-1); }
 .facts div:first-child { flex-grow: 1.35; }
 .facts dt { color: var(--text-soft); font-size: .8125rem; }
 .facts dd { margin: 0; font-size: 1.0625rem; font-weight: 740; font-variant-numeric: tabular-nums; }
@@ -62,6 +62,7 @@
     .section > header button:hover { color: var(--text); }
 }
 @media (min-width: 40.0625rem) {
+    .ask button { white-space: nowrap; }
     .ask { grid-template-columns: minmax(0, 1fr) auto; align-items: center; padding: 20px 20px 20px var(--space-5); }
     .best { grid-template-columns: 116px minmax(0, 1fr) auto; padding: 20px var(--space-5); column-gap: var(--space-5); }
     .best > :is(img, i) { width: 116px; height: 162px; }
