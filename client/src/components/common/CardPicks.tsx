@@ -2,6 +2,7 @@ import { useState, type CSSProperties } from "react";
 import type { CardPrinting } from "../../../../shared/card-sets.ts";
 import { plainText } from "../../../../shared/text.ts";
 import type { Suggestion } from "../../../../shared/suggestions.ts";
+import { SavedPhoto } from "./SavedPhoto.tsx";
 import { Picture } from "../find/SetPicks.tsx";
 import choiceStyles from "../find/SearchChoices.module.css";
 import styles from "../find/SetPicks.module.css";
@@ -34,7 +35,7 @@ export function Suggestions({ id, items, typed, active, onPick }: { id: string; 
     return <ul id={id} role="listbox" aria-label="Suggestions" className={styles.suggest}>{items.map((item, index) => {
         const at = item.name.toLowerCase().indexOf(typed.toLowerCase()), end = at + typed.length;
         return <li key={item.kind + item.value} id={`${id}-${index}`} role="option" aria-selected={index === active} onMouseDown={event => { event.preventDefault(); onPick(item); }}>
-            <span className={styles.stack} data-kind={item.kind} aria-hidden="true">{item.images.slice(0, item.kind === "set" ? 3 : 1).map(url => <img key={url} src={url} alt="" decoding="async" referrerPolicy="no-referrer" onError={event => { event.currentTarget.hidden = true; }} />)}</span>
+            <span className={styles.stack} data-kind={item.kind} aria-hidden="true">{item.images.slice(0, item.kind === "card" ? 1 : 3).map(url => <SavedPhoto key={url} src={url} />)}</span>
             <span><b>{at < 0 ? item.name : <>{item.name.slice(0, at)}<mark>{item.name.slice(at, end)}</mark>{item.name.slice(end)}</>}</b><small>{item.detail}</small></span></li>;
     })}</ul>;
 }

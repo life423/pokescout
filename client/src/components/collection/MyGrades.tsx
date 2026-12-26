@@ -1,11 +1,10 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { entryState, pushEntry, useBack } from "../../back.ts";
-import { cardLine, displayName, filterGrades, GRADE_SORTS, MAX_TITLE_LENGTH, renameTitle, SORT_LABELS, suggestGrades, type GradeSort, type SavedGrade } from "../../../../shared/collection/saved-grade.ts";
+import { cardLine, displayName, filterGrades, GRADE_SORTS, MAX_TITLE_LENGTH, renameTitle, savedGrade, SORT_LABELS, type GradeSort, type SavedGrade } from "../../../../shared/collection/saved-grade.ts";
 import { CONDITION_NAMES } from "../../../../shared/photo-grade.ts";
 import { SwipeRow } from "../put-away/SwipeRow.tsx";
 import { ArchivedTag, ArchiveTitle, usePutAway, type PutAwayActions } from "../put-away/usePutAway.tsx";
-import { SuggestionPanel } from "../common/CardPicks.tsx";
-import { useSuggesting } from "../common/smart-suggest.ts";
+import { SavedSearch } from "../common/SavedSearch.tsx";
 import { GradePhoto } from "./GradePhoto.tsx";
 import styles from "./MyGrades.module.css";
 
@@ -44,8 +43,8 @@ export function MyGrades({ grades, loading = false, error = null, onOpen, onRena
     // A search finds archived ones too, and says so. Otherwise each list has only its own.
     const mine = kept.filter(grade => archive ? away.stateOf(grade) === "archived" : Boolean(query.trim()) || away.stateOf(grade) !== "archived");
     const shown = filterGrades(mine, query, sort);
-    const finish = useSuggesting(), suggestions = useMemo(() => finish.typing ? suggestGrades(kept, query) : [], [finish.typing, grades, query]);
-    function find(value: string) { setQuery(value); finish.stop(); }
+    // What the box can finish and offer: every grade the search looks through.
+    const searched = archive ? mine : kept, cards = useMemo(() => searched.map(savedGrade), [searched.map(grade => grade.id).join(), grades]);
     const ids = useId();
     useEffect(() => { setSelected(previous => new Set([...previous].filter(id => grades.some(grade => grade.id === id)))); }, [grades]);
 
@@ -79,18 +78,7 @@ export function MyGrades({ grades, loading = false, error = null, onOpen, onRena
         </div>
         <section ref={list} className={styles.card} aria-busy={loading || undefined}>
             {(archive ? mine : kept).length > 0 && <div className={styles.tools}>
-                <label className={styles.visuallyHidden} htmlFor={`${ids}-q`}>Search my grades</label>
-                <div className={styles.finder}>
-                    <input id={`${ids}-q`} type="search" className={styles.search} value={query} placeholder="Search by card or set" autoComplete="off" enterKeyHint="search"
-                        role="combobox" aria-expanded={suggestions.length > 0} aria-autocomplete="list" aria-controls={finish.id} aria-activedescendant={finish.list.active}
-                        onChange={event => { setQuery(event.target.value); finish.start(); }} onBlur={finish.stop}
-                        onKeyDown={event => {
-                            if (finish.onKey(event, suggestions.length) || event.key !== "Enter" || event.nativeEvent.isComposing) return;
-                            event.preventDefault();
-                            find(suggestions[finish.active]?.value ?? query);
-                        }} />
-                    {suggestions.length > 0 && <SuggestionPanel id={finish.id} items={suggestions} typed={query.trim()} active={finish.active} onPick={item => find(item.value)} />}
-                </div>
+                <div className={styles.finder}><SavedSearch text={query} onText={setQuery} cards={cards} label="Search my grades" placeholder="Card, set or grade" state="Grade" noun={count => `${count} grade${count === 1 ? "" : "s"}`} /></div>
                 <label className={styles.visuallyHidden} htmlFor={`${ids}-s`}>Sort</label>
                 <select id={`${ids}-s`} className={styles.sort} value={sort} onChange={event => setSort(event.target.value as GradeSort)}>
                     {GRADE_SORTS.map(value => <option key={value} value={value}>{SORT_LABELS[value]}</option>)}

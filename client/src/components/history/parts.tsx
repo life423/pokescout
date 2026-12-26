@@ -1,12 +1,10 @@
-import { useState } from "react";
 import type { HistoryEntry, HistoryKind } from "../../../../shared/history.ts";
 import { PAGE_ICONS } from "../../page-icons.tsx";
 import { EmptyPhoto } from "../common/EmptyPhoto.tsx";
 import { useStockPhoto } from "../common/StockPhoto.tsx";
 import { GradePhoto } from "../collection/GradePhoto.tsx";
-import { useNearScreen } from "../common/useNearScreen.ts";
+import { usePicture } from "../common/SavedPhoto.tsx";
 import { ArchivedTag } from "../put-away/usePutAway.tsx";
-import { loadPicture } from "./load.ts";
 import { KINDS, rowText, timeText } from "./words.ts";
 import styles from "./History.module.css";
 
@@ -16,11 +14,8 @@ export function EntryPhoto({ entry, className }: { entry: HistoryEntry; classNam
 }
 /** A past Find search's picture is looked up by the server when it's about to be seen. */
 function SearchPhoto({ address, className }: { address: string | null; className: string | undefined }) {
-    const [found, setFound] = useState<{ address: string; url: string | null } | null>(null);
-    const frame = useNearScreen<HTMLSpanElement>(address, (address, signal) => {
-        loadPicture(address, signal).then(url => { if (!signal.aborted) setFound({ address, url }); }).catch(() => {});
-    });
-    return found && found.address === address && found.url ? <CardPhoto url={found.url} className={className} /> : <EmptyPhoto ref={frame} className={className} />;
+    const { url, frame } = usePicture(address);
+    return url ? <CardPhoto url={url} className={className} /> : <EmptyPhoto ref={frame} className={className} />;
 }
 function CardPhoto({ url, className }: { url: string | null; className: string | undefined }) {
     const { src, onError } = useStockPhoto(null, "check-value", [url]);

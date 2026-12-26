@@ -202,10 +202,16 @@ test("the list joins searches and grades by date, filters, and belongs only to i
         assert.deepEqual(await kinds("?kind=flip"), ["flip"]);
         assert.deepEqual(await kinds("?q=UMBREON%20evolving"), ["grade"]);
         assert.deepEqual(await kinds("?q=100%25"), []);
+        assert.deepEqual(await kinds("?q=gengar%20near%20mint"), ["value"]);
+        assert.deepEqual(await kinds("?q=psa%209"), ["grade"]);
+        assert.deepEqual(await kinds("?q=psa%209&kind=flip"), []);
+        const { cards } = (await app.call("/api/history/cards")).body;
+        assert.deepEqual(cards.map(({ kind, name, set, states }: any) => [kind, name, set, states]), [["value", "Gengar ex", "30th Celebration", ["Near mint"]], ["grade", "Umbreon VMAX", "Evolving Skies", ["PSA 9", "CGC 9.5"]], ["flip", "Delta Reign", "Delta Reign", []]]);
         assert.equal((await app.call("/api/history/" + uuid(1))).body.search.market.cards[0].listings.length, 2);
         assert.equal((await app.call("/api/history/nope")).status, 404);
         app.as("someone-else");
         assert.deepEqual(await kinds(), []);
+        assert.deepEqual((await app.call("/api/history/cards")).body, { cards: [] });
         assert.equal((await app.call("/api/history/" + uuid(1))).status, 404);
         await app.call("/api/history", "PATCH", { ids: [uuid(1)], put: "deleted" });
         app.as();
@@ -239,6 +245,7 @@ test("archived ones leave the list for the archive, a search still finds them, a
         assert.deepEqual(await list("?q=eevee%20umbreon"), [[], 2]);
         assert.deepEqual(await list("?q=umbreon"), [["grade*"], 2]);
         await put([uuid(901)], "deleted");
+        assert.deepEqual((await app.call("/api/history/cards")).body.cards.map((card: any) => [card.kind, card.archived]), [["value", undefined], ["flip", true]]);
         assert.deepEqual(await list("?archived=1"), [["flip*"], 1]);
         assert.deepEqual(await list("?q=umbreon"), [[], 1]);
         // Undo puts a deleted one back where it was: the archive.

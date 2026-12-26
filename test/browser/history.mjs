@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import test from "node:test";
 import { chromium } from "playwright-core";
+import { fitsSaved, readSaved, savedEntry } from "../../shared/saved-words.ts";
 import { fixtureServer } from "./fixture-server.mjs";
 
 // Set POKESCOUT_SHOTS to a folder to keep a picture of each state, and POKESCOUT_ART to one with card pictures for them.
@@ -65,13 +66,14 @@ async function open(t, { width, touch = false, height = width < 700 ? 844 : 1300
         if (url.pathname === "/api/account") return route.fulfill({ json: { signInRequired: true, isAdmin: true, flips: state.flips, available: true, searches: { unlimited: true, freeToday: false, paid: 0, nextFreeAt: "" }, account: { email: "tester@example.com", name: "Tester", picture: null } } });
         if (url.pathname === "/api/shipping-destination") return route.fulfill({ json: { zip: "12345" } });
         if (url.pathname === "/api/my-grades/" + uuid(9)) return route.fulfill({ json: grade });
+        if (url.pathname === "/api/history/cards") return route.fulfill({ json: { cards: [...state.entries, older].filter(item => state.put[item.id] !== "deleted").map(item => ({ ...savedEntry(served(item)), kind: item.kind, ...(state.put[item.id] === "archived" && { archived: true }) })) } });
         if (url.pathname === "/api/history") {
             if (state.fail) return route.fulfill({ status: 503, json: { error: "Down." } });
             if (request.method() === "PATCH") { const { ids, put } = request.postDataJSON(); for (const id of ids) state.put[id] = put; return route.fulfill({ json: { ok: true } }); }
             if (url.searchParams.has("before")) return route.fulfill({ json: { entries: [served(older)], archived: 0, next: null } });
             const kind = url.searchParams.get("kind"), q = url.searchParams.get("q")?.toLowerCase();
             const archive = url.searchParams.has("archived"), is = (item, put) => state.put[item.id] === put;
-            const found = state.entries.filter(item => !is(item, "deleted") && (archive ? is(item, "archived") : q || !is(item, "archived")) && (!kind || item.kind === kind) && (!q || `${item.name} ${item.detail}`.toLowerCase().includes(q)));
+            const found = state.entries.filter(item => !is(item, "deleted") && (archive ? is(item, "archived") : q || !is(item, "archived")) && (!kind || item.kind === kind) && (!q || fitsSaved(savedEntry(item), readSaved(q, state.entries.map(savedEntry)))));
             return route.fulfill({ json: { entries: found.map(item => ({ ...served(item), ...(is(item, "archived") && { archived: true }) })), archived: state.entries.filter(item => is(item, "archived")).length, next: archive || kind || q || !found.length ? null : found.at(-1).at } });
         }
         const pictured = [...entries, older].find(({ id }) => url.pathname === `/api/history/${id}/picture`);
@@ -166,7 +168,7 @@ test("On a phone, choosing Recent cards in the menu closes the open card, and Ba
     await page.getByRole("button", { name: "Recent cards", exact: true }).waitFor();
     await page.getByRole("button", { name: /^(open |close )?menu$/i }).click();
     await page.locator("header").getByRole("button", { name: "Recent cards", exact: true }).click();
-    await page.getByRole("searchbox").filter({ visible: true }).waitFor();
+    await page.getByRole("textbox", { name: "Search your recent cards" }).filter({ visible: true }).waitFor();
     assert.equal(await page.locator("[data-entry]:visible").count() > 1, true, "the list is back");
     await page.goBack();
     await page.locator("[data-entry]:visible").first().waitFor({ state: "hidden" });
@@ -210,6 +212,39 @@ test("Search, filters, older entries and deleting one", async t => {
     state.fail = false;
     await page.getByRole("button", { name: "Try again" }).click();
     await row("151").waitFor();
+    assert.deepEqual(errors, []);
+});
+
+for (const width of [360, 1440]) test(`The search box finishes and lights up what is saved, at ${width}`, async t => {
+    const { page, state, errors, row, overflow } = await open(t, { width });
+    await row("Charizard").waitFor();
+    assert.equal(state.calls.includes("GET /api/history/cards"), false, "only a box in use needs it");
+    const field = page.getByLabel("Search your recent cards"), list = page.getByRole("listbox", { name: "Suggestions" }), panel = page.locator("#search-option-panel").filter({ visible: true }), shown = count => page.waitForFunction(count => document.querySelectorAll("[data-entry]").length === count, count);
+    await field.pressSequentially("char");
+    await list.getByRole("option", { name: /^Charizard ex/ }).waitFor();
+    assert.ok(await overflow() <= 0);
+    await list.getByRole("option", { name: /^Charizard\s*1 saved/ }).click();
+    assert.equal(await field.inputValue(), "Charizard");
+    await shown(2);
+    // Both sets with a Charizard, and no other.
+    await page.getByRole("button", { name: "any set" }).click();
+    assert.deepEqual(await panel.locator("b").allTextContents(), ["Any set", "151", "Base Set"]);
+    assert.ok(await overflow() <= 0);
+    await panel.getByRole("button", { name: /^151/ }).click();
+    assert.equal(await field.inputValue(), "Charizard 151");
+    await shown(1);
+    await field.fill("");
+    await field.press("Enter");
+    await page.getByRole("button", { name: "any condition" }).click();
+    await panel.getByRole("button", { name: "Near mint", exact: true }).click();
+    await shown(2);
+    // A filter leaves only what it holds to choose from.
+    await page.getByRole("group", { name: "Show" }).getByRole("button", { name: "Value", exact: true }).click();
+    await shown(1);
+    await field.fill("gengar");
+    await shown(1);
+    assert.equal(await page.getByRole("button", { name: "any set" }).count(), 0);
+    assert.deepEqual(lookups(state), []);
     assert.deepEqual(errors, []);
 });
 
