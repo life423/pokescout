@@ -1895,6 +1895,26 @@ test("a title that says Non-1st Edition makes no 1st Edition claim", async () =>
     assert.deepEqual(report.observations.filter(item => item.field === "edition" && item.source === "title"), []);
 });
 
+test("a starter deck Machamp is a 1st Edition by its stamp, whatever its copyright years say", async () => {
+    // "1st ed machamp", December 25: about 150 of 188 checked copies stayed open, and the search ended with two picks.
+    const run = async ({ card = { name: "Machamp", number: "8/102" }, stamp = "present", years = "\u00a91995, 96, 98 Nintendo, Creatures, GAMEFREAK. \u00a91999 Wizards", title = "Machamp 8/102 1st Edition", set = undefined as string | undefined, read = undefined as string | undefined } = {}) => {
+        const mark = (feature: string, value: string, evidence: string) => ({ feature, value, photoIndices: [1], evidence });
+        const target = parseCardSearch({ ...card, set: "Base Set", finish: "holo", edition: "first-edition", condition: "any" });
+        const reader = createListingReviewer({ ...base, ...receiptStore(), details: async () => ({ ...details, title, aspects: set ? { Set: set } : {} }), read: async () => ({
+            observations: Object.entries({ ...card, language: "English", finish: "holo" }).map(([field, value]) => ({ field, value, source: "photo", photoIndex: 1, evidence: "Photo shows " + value })).concat(read ? [{ field: "set", value: read, source: "title", photoIndex: null, evidence: read } as any] : []),
+            issues: [], unreadableFields: ["year", "set", "edition", "grader", "grade"],
+            printingAssessment: { release: "original-base-set", edition: null, confidence: "high", observations: [mark("anniversary-mark", "absent", "No Pikachu logo"), mark("expansion-symbol", "absent", "Blank"),
+                mark("copyright-line", "present", years), mark("edition-stamp", stamp, "The stamp area below the artwork"), mark("artwork-shadow", "present", "Shadow at the right and lower edges"),
+                mark("front-layout", "present", "Base Set layout"), mark("variant-stamp", "absent", "No other stamp")] } }) as any });
+        const report = await reader({ ...input, criteria: target, mode: "initial" });
+        return report.identityTriage === "rejected" ? "ruled out" : report.printingStatus;
+    };
+    for (const change of [{}, { stamp: "unreadable" }, { years: "\u00a91995, 96, 98, 99 Nintendo. \u00a91999 Wizards" }, { years: "\u00a91995, 96, 98 Nintendo. \u00a91999-2000 Wizards" }, { title: "Machamp Deck Exclusives 8/102 1st Edition", set: "Deck Exclusives", read: "Deck Exclusives" }])
+        assert.equal(await run(change), "supported", JSON.stringify(change));
+    // Any other card with a stamp and Unlimited years contradicts itself.
+    assert.equal(await run({ card: { name: "Magneton", number: "9/102" }, title: "Magneton 9/102 1st Edition" }), "unresolved");
+});
+
 test("a 1st Edition stamp missed in the small first photo is settled by the full photos when the title says 1st Edition", async () => {
     const target = parseCardSearch({ name: "Dark Raichu", number: "83/82", set: "Team Rocket", finish: "holo", edition: "first-edition", condition: "any" });
     const seen = (stamp: "present" | "absent") => {
