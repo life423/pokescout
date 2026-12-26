@@ -368,7 +368,7 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
             },
         };
         const outcome: WorkflowOutcome = await runDealWorkflow(run.data!, run.criteria!, services(run.searchId, restored), events, signal,
-            { seed: run.reviews, restored, selected, incoming, decideBroadening, workers: deps.workers, reviewTimeMs: deps.reviewTimeMs, audit(slots, skipped, timedOut, limited, lookedUp) {
+            { seed: run.reviews, restored, selected, incoming, decideBroadening, workers: deps.workers, reviewTimeMs: deps.reviewTimeMs, gradeSteps: run.metrics.gradeSteps, audit(slots, skipped, timedOut, limited, lookedUp) {
                 Object.assign(run.metrics, { slots, skipped, timedOut, limited, lookedUp });
                 run.benchmark?.record("review-limits", () => ({ slots, skipped, timedOut, limited }));
             } }).finally(() => decideBroadening?.(false));
@@ -413,7 +413,7 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
             const controller = new AbortController();
             const stop = () => controller.abort();
             shutdownSignal?.addEventListener("abort", stop, { once: true });
-            const run: Run = { searchId, key: randomUUID(), metrics: {}, events: [], listeners: new Set(), controller, finished: Promise.resolve(), done: false,
+            const run: Run = { searchId, key: randomUUID(), metrics: { gradeSteps: new Map(previous?.metrics.gradeSteps) }, events: [], listeners: new Set(), controller, finished: Promise.resolve(), done: false,
                 data: previous?.data, criteria: previous?.criteria, reviews: previous?.reviews ?? {}, groups: previous?.groups ?? [],
                 times: [], startedAt: performance.now(), revision: deps.replay!() === "off" ? beginAudit() : undefined, replaySource: previous?.replaySource };
             if (job.kind === "new") run.asked = askedFor(job.criteria);
