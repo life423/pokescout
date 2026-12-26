@@ -536,8 +536,8 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
                 };
                 const nextCheck = () => {
                     if (assessing >= conditionWorkers) return undefined;
-                    // Copies without a delivery cost take their turn, but no more of them than the lookups can choose from.
-                    if (checkedForDelivery.size >= DELIVERY_CHOICE) for (let i = conditions.length; i--;) if (needsDelivery(conditions[i]!)) conditions.splice(i, 1);
+                    // Copies without a delivery cost take their turn, but no more of them than the lookups can choose from. Each lookup makes room for the next.
+                    if (checkedForDelivery.size >= DELIVERY_CHOICE + metrics.attempted) for (let i = conditions.length; i--;) if (needsDelivery(conditions[i]!)) conditions.splice(i, 1);
                     const row = take(conditions, []);
                     if (row && needsDelivery(row)) checkedForDelivery.add(row.id);
                     return row;

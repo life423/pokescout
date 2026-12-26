@@ -1986,3 +1986,21 @@ test("a copy without a delivery cost that may be clean gets one while there is s
     assert.deepEqual(lookups, [best.id]);
     assert.equal(outcome.evaluation!.recommendations[0]!.listingId, best.id);
 });
+
+test("each delivery lookup makes room to check another copy that may be clean, while there is money", async () => {
+    const f = harness(Array.from({ length: 60 }, () => card())), criteria = { ...exact(card()), condition: "near-mint" as const };
+    f.rows.forEach((row, i) => { row.price = row.total = 100 + i; });
+    // The clean one is the 20th cheapest of 30 without a delivery cost, past the first sixteen.
+    const best = f.rows[19]!, lookups = undelivered(f, 5, f.rows.slice(0, 30)), review = f.services.review;
+    f.services.review = async (...args) => {
+        const value = await review(...args), i = f.rows.findIndex(row => row.id === args[0].id);
+        return args[2] === "deep" && value.conditionAssessment ? { ...value, conditionAssessment: { ...value.conditionAssessment, condition: "moderately-played", grade: i < 30 && i % 3 !== 1 ? 4 : 6, cgcGrade: 5 } } : value;
+    };
+    regraded(f, f.rows.map(row => row === best ? ["near-mint", 9] : ["moderately-played", 4]), criteria);
+    const grade = f.services.regrade!;
+    let left = 12;
+    f.services.regrade = async (...args) => { if (left-- <= 0) throw new SearchRequestFailure("The photo review budget has been reached.", "limit"); return grade(...args); };
+    const outcome = await runDealWorkflow(f.data, criteria, f.services, f.events, new AbortController().signal, { workers: 1 });
+    assert.ok(lookups.includes(best.id));
+    assert.equal(outcome.evaluation?.recommendations[0]?.listingId, best.id);
+});
