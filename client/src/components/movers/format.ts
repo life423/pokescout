@@ -82,6 +82,12 @@ export function valueQuery(row: MoverRow): string {
     return [printing, name, set, row.number].filter(Boolean).join(" ");
 }
 
+/** What Find searches for a row: the same words plus the edition and finish the price is for, so a card sold in two finishes starts at once instead of asking which. */
+export function findQuery(row: MoverRow): string {
+    const { printing } = row, finish = /reverse/i.test(printing) ? "" : /holo/i.test(printing) ? "holo" : /^(?:(?:1st edition|unlimited) )?normal$/i.test(printing) ? "non-holo" : "";
+    return [valueQuery(row), /unlimited/i.test(printing) && "unlimited", finish].filter(Boolean).join(" ");
+}
+
 /** SVG polyline points for a 100×30 sparkline box. */
 export function sparkPoints(values: number[] | undefined): string | null {
     if (!values || values.length < 2) return null;

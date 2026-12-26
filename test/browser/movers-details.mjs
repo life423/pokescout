@@ -135,18 +135,18 @@ test("Movers card details open in place: one at a time, close by row, button, Es
     assert.match(await phone.innerText(), /9 sales this week · 30 in 30 days/);
     assert.equal(await phone.locator("dl").isVisible(), false, "phones show the sales line, not the figures grid");
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "no sideways scroll");
-    for (const name of ["Check value", "Buy on eBay", "Close details"]) {
+    for (const name of ["Check value", "Find deals now", "Close details"]) {
         const box = await phone.getByRole("button", { name }).boundingBox();
         assert.ok(box.height >= 44, `${name} is a 44px target (${box.height})`);
     }
     await phone.getByRole("button", { name: "Check value" }).click();
     assert.equal(await regions.count(), 1, "the card stays open behind the page it opens, for Back");
     await rows.nth(3).click();
-    await page.getByRole("region", { name: "Card 4 details" }).getByRole("button", { name: "Buy on eBay" }).click();
+    await page.getByRole("region", { name: "Card 4 details" }).getByRole("button", { name: "Find deals now" }).click();
     assert.deepEqual(await page.evaluate(() => [window.opened, window.found]), [["1002"], ["1004"]]);
 
     // A link with a card opens the list with that card open and in view, even past No. 50.
-    // An older snapshot without the new fields: no chart, no switch, and no Buy on eBay without a Find search.
+    // An older snapshot without the new fields: no chart, no switch, and no Find deals now without a Find search.
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.evaluate(() => history.replaceState(null, "", "/?view=movers&card=1055-holofoil"));
     await page.reload();
@@ -156,7 +156,7 @@ test("Movers card details open in place: one at a time, close by row, button, Es
     await page.waitForFunction(() => { const r = document.querySelector("[role=region]").getBoundingClientRect(); return r.top >= 0 && r.top < innerHeight; });
     assert.equal(await linked.getByRole("img").count(), 0);
     assert.equal(await linked.getByRole("group", { name: "Change over" }).count(), 0);
-    assert.equal(await linked.getByRole("button", { name: "Buy on eBay" }).count(), 0);
+    assert.equal(await linked.getByRole("button", { name: "Find deals now" }).count(), 0);
     assert.deepEqual(await statsFilled(), { count: 2, filled: true }, "only the two sales tiles, side by side");
     await rows.nth(6).click();
     assert.match(await page.getByRole("region", { name: "Card 7 details" }).innerText(), /24-hour change\s*\+3\.5%/);
@@ -165,4 +165,69 @@ test("Movers card details open in place: one at a time, close by row, button, Es
     assert.deepEqual(apiCalls, [], "opening details makes no data or provider requests");
     assert.ok(gapBatches.some(batch => batch.length > 1 && batch.every(gap => gap.where === "movers" && gap.reason === "no-source")));
     assert.deepEqual(errors, []);
+});
+
+test("Find deals now is the one filled button, first and bigger, and its light crosses once per opening", async t => {
+    const server = await fixtureServer(t), browser = await chromium.launch({ channel: "chrome" });
+    t.after(() => browser.close());
+    const origin = server.resolvedUrls.local[0];
+    const check = async ([width, text, reducedMotion]) => {
+        const name = `${width} wide, ${text}px text${reducedMotion ? ", reduced motion" : ""}`;
+        const page = await browser.newPage({ viewport: { width, height: 1000 }, reducedMotion: reducedMotion ?? "no-preference" });
+        page.setDefaultTimeout(7000);
+        await page.route("**/*", route => {
+            const url = new URL(route.request().url());
+            if (url.origin !== new URL(origin).origin || url.pathname.startsWith("/api/")) return route.abort();
+            if (url.pathname === "/") return route.fulfill({ contentType: "text/html", body: '<meta name="viewport" content="width=device-width,initial-scale=1"><main style="max-width:2200px;margin:auto;padding:16px"></main>' });
+            return route.continue();
+        });
+        await page.goto(origin + "?view=movers");
+        await page.evaluate(async text => {
+            const { React, createRoot } = await import("/test/browser/raw-fixture.jsx");
+            const { MoversPage } = await import("/client/src/components/movers/MoversPage.tsx");
+            document.documentElement.style.fontSize = `${text}px`;
+            window.shines = 0;
+            document.addEventListener("animationstart", event => { if (/shine/.test(event.animationName)) window.shines++; });
+            const row = n => ({ tcgplayerId: String(n), name: `Card ${n}`, set: "Fixture Set", number: `${n}/100`, printing: "Holofoil", price: 70, previousPrice: 50, changePct: 40, changeUsd: 20,
+                sales7d: 9, sales30d: 30, moves: { "24h": 2.5, "7d": 40, "30d": -12 } });
+            const load = async query => ({ status: "ready", generatedAt: "2026-12-21T13:03:00Z", window: query.window, direction: query.direction, minPrice: 20, rows: [row(1), row(2)] });
+            createRoot(document.querySelector("main")).render(React.createElement(MoversPage, { load, onCheckValue() {}, onSearch() {}, onFindCard() {} }));
+        }, text);
+        const rows = page.locator("button[data-card]"), shines = () => page.evaluate(() => window.shines), once = reducedMotion ? 0 : 1;
+        await rows.first().click();
+        const region = page.getByRole("region", { name: "Card 1 details" }), deals = region.getByRole("button", { name: "Find deals now" }), value = region.getByRole("button", { name: "Check value" });
+        await deals.waitFor();
+        await page.waitForTimeout(1500);
+        assert.equal(await shines(), once, name);
+        for (const period of ["24 hours", "30 days", "7 days"]) await region.getByRole("button", { name: period }).click();
+        await page.waitForTimeout(600);
+        assert.equal(await shines(), once, `${name}: changing the period doesn't play it again`);
+        await rows.nth(1).click();
+        await page.getByRole("region", { name: "Card 2 details" }).getByRole("button", { name: "Find deals now" }).waitFor();
+        await page.waitForTimeout(600);
+        assert.equal(await shines(), once * 2, `${name}: another card plays its own`);
+        await rows.first().click();
+        await deals.waitFor();
+        const filled = await page.evaluate(() => {
+            const probe = document.body.appendChild(document.createElement("i"));
+            probe.style.background = "var(--primary)";
+            const color = getComputedStyle(probe).backgroundColor;
+            probe.remove();
+            return [...document.querySelectorAll("main button")].filter(button => button.getClientRects().length && [null, "::after"].some(part => getComputedStyle(button, part).backgroundColor === color)).map(button => button.textContent);
+        });
+        assert.deepEqual(filled, ["Find deals now"], name);
+        const first = await deals.boundingBox(), second = await value.boundingBox();
+        assert.ok(first.y < second.y || first.x < second.x, `${name}: it comes first`);
+        assert.ok(first.height > second.height && second.height >= 44, `${name}: it is bigger, and both fit a finger`);
+        for (const box of [first, second]) assert.ok(box.x >= 0 && box.x + box.width <= width, `${name}: no button is cut off`);
+        const inside = await region.evaluate(el => { const box = el.getBoundingClientRect(); return [...el.querySelectorAll("button")].every(button => { const b = button.getBoundingClientRect(); return b.left >= box.left - 1 && b.right <= box.right + 1; }); });
+        assert.ok(inside, `${name}: both stay inside the card`);
+        // At 360 the stand-in font here is too wide for one row; the app's own font fits.
+        if (text === 16 && width > 360) assert.ok(first.y + first.height > second.y, `${name}: they share a row`);
+        const spill = await region.evaluate(el => [...el.querySelectorAll("button")].filter(button => button.scrollWidth > button.clientWidth + 1).map(button => button.textContent));
+        assert.deepEqual(spill, [], `${name}: every word fits its button`);
+        await page.close();
+    };
+    const sizes = [[360, 16], [390, 16], [390, 32], [360, 32], [820, 16], [1440, 16], [2560, 16], [1440, 32], [390, 16, "reduce"]];
+    for (let at = 0; at < sizes.length; at += 4) await Promise.all(sizes.slice(at, at + 4).map(check));
 });
