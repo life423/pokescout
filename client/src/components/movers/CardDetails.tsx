@@ -2,6 +2,7 @@ import { useState, type KeyboardEvent, type PointerEvent } from "react";
 import type { MoverRow, MoverWindow } from "../../../../shared/movers/types.ts";
 import { centralDay } from "../../central-day.ts";
 import { cardName, dollars, money, percent, WINDOW_LABELS } from "./format.ts";
+import { VALUE_ICON } from "../../page-icons.tsx";
 import { Thumb } from "./Thumb.tsx";
 import styles from "./CardDetails.module.css";
 
@@ -140,7 +141,7 @@ export function CardDetails({ row, listWindow, generatedAt, id, onClose, onCheck
             </div>
 
             <div className={styles.actions}>
-                <button type="button" onClick={() => onCheckValue(row)}><Icon path="M3.5 12.5V4.5a1 1 0 0 1 1-1h8l8 8-9 9z M8.5 8.5h.01" size={16} />Check value<Icon path="m9 6 6 6-6 6" size={14} /></button>
+                <button type="button" onClick={() => onCheckValue(row)}><Icon path={VALUE_ICON} size={18} />Check value<Icon path="m9 6 6 6-6 6" size={14} /></button>
                 {onBuy && <button type="button" onClick={() => onBuy(row)}><Icon path="M11 17.5a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13z m5-1.5 4.5 4.5" size={16} />Buy on eBay<Icon path="m9 6 6 6-6 6" size={14} /></button>}
                 </div>
 
