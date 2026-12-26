@@ -16,6 +16,7 @@ import { EbayError, EbayAuthenticationError } from "../../server/ebay/api.ts";
 import { StorageUnavailableError } from "../../server/storage/config.ts";
 import { SpendingLeaseError } from "../../server/lib/spending-lease.ts";
 import { sellerDisclosesCardInk } from "../../server/ebay/card-damage.ts";
+import { DELIVERY_UNKNOWN } from "../../shared/deals.ts";
 import type { ListingDetails } from "../../server/ebay/listings.ts";
 import type { ListingReview } from "../../shared/listing-review.ts";
 import type { CardValue } from "../../shared/market-value.ts";
@@ -335,6 +336,34 @@ test("minimum uses predicted ending cost including shipping only when known", as
     assert.equal(shown(await run(checkedAuction().deps, minimum(294))).length, 0);
     assert.equal(shown(await run(checkedAuction(details(1, { shipping: null })).deps, minimum(294))).length, 1);
     assert.equal(shown(await run({ ...checkedAuction().deps, async value() { return null; } }, minimum(294))).length, 1);
+});
+
+test("the seller's Heavily played holds a copy's grade, its price and a near mint search, as in Buy now", async () => {
+    const row = details(1, { cardCondition: "Heavily played (Poor)" });
+    const priced = async () => ({ ...value(), conditions: [{ condition: "NM", price: 318, estimated: false, salesUsed: 41 }, { condition: "HP", price: 90, estimated: false, salesUsed: 9 }] }) as unknown as CardValue;
+    const [card] = shown(await run({ ...checkedAuction(row).deps, value: priced }));
+    assert.deepEqual([card?.grade, card?.predicted], ["HP", 82]);
+    assert.equal(shown(await run({ ...checkedAuction(row).deps, value: priced }, filtered({ condition: "near-mint" }))).length, 0);
+});
+
+test("a cheap bid now is not under the minimum: the photo check never compares the two", async () => {
+    const { deps } = checkedAuction(details(1, { price: 20, auctionBids: { currentBid: 20, minimumBid: 21 } as never }));
+    const base = deps.review, minimums: unknown[] = [];
+    deps.review = (input, signal) => { minimums.push(input.criteria.minPrice); return base(input, signal); };
+    assert.equal(shown(await run(deps, filtered({ minPrice: 200 }))).length, 1);
+    assert.deepEqual(minimums, [null, null]);
+});
+
+test("an auction whose search result had no shipping is shown once its photos pass", async () => {
+    for (const shipping of [4.99, null]) {
+        const { deps } = checkedAuction(details(1, { shipping: null }), details(1, { shipping }));
+        const base = deps.review;
+        // What the real photo check answers without a delivery cost.
+        deps.review = async (input, signal) => ({ ...await base(input, signal), eligibleForComparison: false, awaitingDelivery: true, warnings: [DELIVERY_UNKNOWN], remainingQuestions: [DELIVERY_UNKNOWN] });
+        const [card] = shown(await run(deps));
+        assert.ok(card, String(shipping));
+        assert.equal(card.shipping, shipping);
+    }
 });
 
 test("null catalog edition requires Unlimited photo evidence on Team Rocket but not a single-edition set", async () => {

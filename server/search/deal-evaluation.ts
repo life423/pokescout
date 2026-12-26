@@ -173,7 +173,7 @@ function leftOutReason({ details, review }: Candidate, criteria: Required<CardSe
 }
 /** The review with its photo grade held to what the live listing allows: its seller's "Heavily played" or "Damaged", and several copies for sale.
  * Search results give neither. Machamp 8/102, December 25: the best pick said "Moderately played" beside its seller's "Heavily played". */
-function forListing(review: ListingReview, details: ListingDetails): ListingReview {
+export function forListing(review: ListingReview, details: ListingDetails): ListingReview {
     const seen = review.conditionAssessment;
     // Words that rule a copy out are judged against the grade its photos earned.
     if (!seen || !sellerWordsAllow(details, review)) return review;

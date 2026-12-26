@@ -59,7 +59,7 @@ test("an admitted search streams its events as NDJSON under the admitted search 
     const access = { begin: async () => "11111111-2222-4333-8444-555555555555" } as unknown as SearchAccess;
     const find = async (request: AuctionRequest, searchId: string, emit: (event: AuctionEvent) => void) => {
         seen = { request, searchId };
-        emit({ type: "started", searchId, found: 0 });
+        emit({ type: "started", searchId, found: 0, at: new Date().toISOString() });
         emit({ type: "done", shown: 0, checked: 0, nextEndTime: null, stopped: null });
     };
     const { post, close } = await serve({ access, find });

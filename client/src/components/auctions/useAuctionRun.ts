@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { AuctionCard, AuctionEvent, AuctionMarket, AuctionRequest, AuctionStop } from "../../../../shared/auctions/types.ts";
+import type { AuctionBid, AuctionCard, AuctionEvent, AuctionMarket, AuctionRequest, AuctionStop } from "../../../../shared/auctions/types.ts";
 import { ApiRequestError } from "../../api.ts";
 import { streamAuctions } from "./api.ts";
 
@@ -23,21 +23,32 @@ export interface AuctionRunState {
     seen?: string[];
     /** Auctions found in the same hours that no search has checked yet. */
     left?: number;
+    /** The server's clock minus this device's, in milliseconds, so a wrong phone clock can't hide a live auction. */
+    clockOffset?: number;
     /** Set while and after checking more: the counts from before, which the new search adds to. */
     earlier?: { found: number; checked: number };
 }
 
 const IDLE: AuctionRunState = { status: "idle", request: null, total: 0, checked: 0, market: undefined, auctions: [], nextEndTime: null, stopped: null, error: null };
 
-export function reduceAuctionEvent(state: AuctionRunState, event: AuctionEvent): AuctionRunState {
+/** The auction with its newer bid, unless the page already has a later read. */
+function withBid(auction: AuctionCard, { id: _id, endTime, currentBid, bids, nextBid, ...read }: AuctionBid): AuctionCard {
+    if (Date.parse(auction.evidence?.quoteAt ?? "") >= Date.parse(read.quoteAt ?? "")) return auction;
+    return { ...auction, endTime, currentBid, bids, nextBid, aboveUsual: auction.predicted !== null && nextBid > auction.predicted,
+        ...(auction.evidence && { evidence: { ...auction.evidence, ...read } }) };
+}
+
+const soonestFirst = (auctions: AuctionCard[]) => auctions.sort((a, b) => Date.parse(a.endTime) - Date.parse(b.endTime) || a.id.localeCompare(b.id));
+
+export function reduceAuctionEvent(state: AuctionRunState, event: AuctionEvent, receivedAt = Date.now()): AuctionRunState {
     switch (event.type) {
-        case "started": return { ...state, found: (state.earlier?.found ?? 0) + event.found, total: event.found, status: event.found ? "checking" : state.status };
+        case "started": return { ...state, clockOffset: Date.parse(event.at) - receivedAt || 0, found: (state.earlier?.found ?? 0) + event.found, total: event.found, status: event.found ? "checking" : state.status };
         case "market": return { ...state, market: event.market ?? (state.earlier ? state.market : null) };
         case "checking": return { ...state, total: event.total, completedSlots: event.done };
-        case "auction": {
-            const auctions = [...state.auctions.filter(row => row.id !== event.auction.id), event.auction]
-                .sort((a, b) => Date.parse(a.endTime) - Date.parse(b.endTime) || a.id.localeCompare(b.id));
-            return { ...state, auctions };
+        case "auction": return { ...state, auctions: soonestFirst([...state.auctions.filter(row => row.id !== event.auction.id), event.auction]) };
+        case "bids": {
+            const newer = new Map(event.bids.map(bid => [bid.id, bid]));
+            return { ...state, auctions: soonestFirst(state.auctions.map(row => newer.has(row.id) ? withBid(row, newer.get(row.id)!) : row)) };
         }
         case "coverage": return { ...state, seen: [...state.seen ?? [], ...event.checked], left: event.left };
         case "done": return { ...state, status: "done", checked: (state.earlier?.checked ?? 0) + event.checked, nextEndTime: event.nextEndTime, stopped: event.stopped };
@@ -62,7 +73,10 @@ export function useAuctionRun() {
         stop();
         const own = new AbortController(); controller.current = own;
         setState(initial);
-        try { await streamAuctions(request, event => { if (!own.signal.aborted) setState(previous => reduceAuctionEvent(previous, event)); }, own.signal); }
+        try { await streamAuctions(request, event => {
+            const receivedAt = Date.now();
+            if (!own.signal.aborted) setState(previous => reduceAuctionEvent(previous, event, receivedAt));
+        }, own.signal); }
         catch (error) {
             if (own.signal.aborted) return;
             setState(previous => ({ ...previous, status: "error", error: { message: error instanceof Error ? error.message : "The auction check couldn't finish. Try again.",
