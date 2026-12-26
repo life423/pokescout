@@ -74,7 +74,7 @@ export const CREDIT_CAPS = { value: 121, prices: 2, find: 100 } as const;
  * older ones until the condition has `enough` sales or `most` rows are held: each time as many rows as the ones in hand say it
  * takes, from `step` to `longest`, because every extra round is seconds of waiting. Each row costs a credit once, so it stops
  * while today's credits are still above `reserve`. */
-export const DEEPER = { enough: 20, step: 40, longest: 200, most: 500, reserve: 5_000 } as const;
+export const DEEPER = { enough: 10, step: 40, longest: 200, most: 240, reserve: 5_000 } as const;
 /** How many more rows to read when `used` of the newest `rows` count. With none yet, as many again. */
 export function deeperStep(rows: number, used: number): number {
     const wanted = used ? (DEEPER.enough - used) * rows / used : rows;

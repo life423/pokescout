@@ -876,8 +876,8 @@ test("a set's own EX is not taken for the card's, and a real ex is never looked 
 
 test("Check value reads older sales only while the chosen condition is short, within its cap and the day's credits", async () => {
     const detail = fixture("charizard-base-detail.json"), now = () => Date.parse("2026-12-18T12:00:00Z");
-    // Ten sales a day, one in ten of them Near Mint: the newest 120 rows hold 12.
-    const lookup = async ({ nearMint = 10, credits = 15_000 as number | null, deeper = true, condition = "NM" as "NM" | "any" } = {}) => {
+    // Ten sales a day, one of them Near Mint every other day: the newest 120 rows hold 6.
+    const lookup = async ({ nearMint = 2000, credits = 15_000 as number | null, deeper = true, condition = "NM" as "NM" | "any" } = {}) => {
         const source = fakeListings(10, "2026-12-18"), saved = memory();
         const get = async (path: string) => {
             if (!path.includes("/listings/ebay?")) return detail;
@@ -893,7 +893,7 @@ test("Check value reads older sales only while the chosen condition is short, wi
         assert.equal(new Set(source.paths).size, first, "no page is bought twice");
         return { rows: value.sales.length, used: value.estimate.salesUsed };
     };
-    assert.deepEqual(await lookup({ deeper: false }), { rows: MAX_ROWS, used: 12 });
+    assert.deepEqual(await lookup({ deeper: false }), { rows: MAX_ROWS, used: 6 });
     assert.deepEqual(await lookup(), { rows: 200, used: DEEPER.enough });
     assert.deepEqual(await lookup({ nearMint: 2 }), { rows: MAX_ROWS, used: 60 }, "enough already");
     assert.equal((await lookup({ nearMint: 7000 })).rows, DEEPER.most, "a condition that hardly sells stops at the cap");
@@ -917,7 +917,7 @@ test("a lookup that reads further back sends what is in hand first, then the who
                 read: async () => ({ reads: new Map(), failed: false }), label: async () => null, log: async () => {}, creditsLeft: async () => 15_000 });
         return { sent, sales: value.sales.length };
     };
-    const deep = await run(10);
+    const deep = await run(2000);
     assert.deepEqual(deep, { sent: [{ sales: MAX_ROWS, priced: true, pages: MAX_ROWS / 20 }, { sales: 200, priced: true, pages: 10 }], sales: 200 });
     assert.deepEqual((await run(2)).sent, [], "nothing to wait for, so nothing is sent early");
 });
@@ -956,7 +956,7 @@ test("reading further back stops when title reads fail, and never pays again for
     const key = storeKey({ cardId: 12927, variant: "Holofoil", target: { kind: "raw", condition: "NM" } }), list = (await full.read(key))!;
     await full.write(key, { ...list, backfill: { cursor: "120", rows: 120 } });
     assert.equal((await run(full, "work")).pages, 0);
-    await full.write(key, { ...list, sales: list.sales.slice(0, 300), backfill: { cursor: "120", rows: 120 } });
+    await full.write(key, { ...list, sales: list.sales.slice(0, 180), backfill: { cursor: "120", rows: 120 } });
     assert.equal((await run(full, "work")).pages, DEEPER.step / 20, "one step finds nothing new and ends it");
 });
 
@@ -989,9 +989,9 @@ test("older sales load a step at a time, and older or unstated ones are listed w
 });
 
 test("a longer look back asks for as many sales as it needs, and reads their titles while the next page loads", async () => {
-    assert.equal(deeperStep(120, 12), 80);
-    assert.equal(deeperStep(120, 19), DEEPER.step);
-    assert.equal(deeperStep(120, 2), DEEPER.longest);
+    assert.equal(deeperStep(120, 6), 80);
+    assert.equal(deeperStep(120, 9), DEEPER.step);
+    assert.equal(deeperStep(120, 1), DEEPER.longest);
     assert.equal(deeperStep(120, 0), 120);
     const detail = fixture("charizard-base-detail.json"), source = fakeListings(10, "2026-12-18"), log: string[] = [];
     let steps = 0;
