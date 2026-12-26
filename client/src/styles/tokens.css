@@ -55,6 +55,22 @@
     --deal-glow: oklch(83% 0.175 168 / 0.36);
     --deal-fill: oklch(29.5% 0.045 172);
     --on-deal: oklch(26% 0.055 168);
+    /* Find's best pick is a deep blue card: its light and dark ends, edge, quiet words, dividers, chips and
+       second button in the same blue-to-teal family, and an eBay button that runs from cyan to mint. */
+    --ocean-high: oklch(25% 0.05 252);
+    --ocean-low: oklch(19.5% 0.042 262);
+    --ocean-edge: oklch(60% 0.1 185);
+    --ocean-glow: oklch(60% 0.1 190 / 0.55);
+    --ocean-line: oklch(33% 0.05 250);
+    --ocean-quiet: oklch(80% 0.04 250);
+    --ocean-badge: oklch(33% 0.055 190);
+    --ocean-chip: oklch(33% 0.055 205);
+    --ocean-chip-edge: oklch(43% 0.065 200);
+    --ocean-grade: oklch(86% 0.11 188);
+    --ocean-ask: oklch(28% 0.05 225);
+    --ocean-ask-edge: oklch(55% 0.075 208);
+    --ocean-action: oklch(77% 0.13 208);
+    --ocean-action-end: oklch(88% 0.1 182);
     --warning: oklch(80% 0.16 90);
     --error: oklch(66% 0.17 22);
     --error-text: oklch(84% 0.09 18);
