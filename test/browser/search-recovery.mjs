@@ -75,10 +75,93 @@ test("a search cut off mid-reply resumes the same search and never offers to rep
         assert.equal(await page.getByText(/search a shorter card name/).count(), 0, "an interrupted search isn't blamed on the card's name");
         assert.equal(await page.getByText(/unresolved|couldn.t verify/i).count(), 0, "unanswered checks stay internal");
         assert.equal(await page.getByRole("alert").filter({ hasText: "Connection lost" }).count(), 0);
-        assert.deepEqual(calls, back ? ["new", "watch"] : ["new", "watch", searchId]);
+        // The page opened again looks for the search by itself first, which starts nothing.
+        assert.deepEqual(calls, back ? ["new", "watch"] : ["new", "watch", ...refresh ? ["watch"] : [], searchId]);
         assert.deepEqual(errors, []);
         await page.close();
     }
+});
+
+test("a page opened again brings its search back by itself, running or finished, without starting checks", async t => {
+    const server = await fixtureServer(t), origin = server.resolvedUrls.local[0];
+    const browser = await chromium.launch({ channel: "chrome" });
+    t.after(() => browser.close());
+    const outcome = { type: "outcome", outcome: { criteria, reviews, status: "complete", canContinue: false, evaluation: null, note: "The completed photo checks yielded no qualifying deal.", groups: [] } };
+    const finished = page => page.getByText(outcome.outcome.note).waitFor();
+    for (const cut of ["running", "finished", "signed out"]) await t.test(cut, async () => {
+        const page = await browser.newPage({ viewport: { width: cut === "running" ? 390 : 1440, height: 1000 }, reducedMotion: "reduce", serviceWorkers: "block" });
+        page.setDefaultTimeout(6000);
+        const calls = [], errors = [];
+        let held = true, signedIn = true;
+        page.on("pageerror", error => errors.push(error.message));
+        await page.route("**/*", route => {
+            const url = new URL(route.request().url());
+            if (url.origin !== new URL(origin).origin) return route.abort();
+            if (url.pathname === "/") return route.fulfill({ contentType: "text/html", body: '<meta name="viewport" content="width=device-width,initial-scale=1"><main id="root"></main>' });
+            if (url.pathname === "/api/card-search/interpret") {
+                const card = { catalogId: "pkmnprices-1", name: criteria.name, number: criteria.number, set: criteria.set, year: 1999, finishes: ["non-holo"] };
+                return route.fulfill({ json: { input: typed, criteria, year: 1999, source: "ai", notes: [], choices: [card], requiresReview: false, catalogStatus: "matched" } });
+            }
+            if (url.pathname === "/api/card-search/run/continue") {
+                calls.push(route.request().postDataJSON());
+                return held ? route.fulfill({ contentType: "application/x-ndjson", headers: { "X-Search-Id": searchId }, body: stream([batch, reviewEvent(id(1), assessed), outcome]) })
+                    : route.fulfill({ status: 409, json: { error: "This search is no longer running." } });
+            }
+            if (url.pathname === "/api/account") return route.fulfill({ json: { signInRequired: true, available: true, searches: null, account: signedIn ? { email: "collector@example.com" } : null } });
+            if (url.pathname.startsWith("/api/")) return route.fulfill({ json: { mode: "off", zip: "12345", available: true, costUsd: 0, entries: [] } });
+            return route.continue();
+        });
+        const mount = async () => {
+            await page.goto(origin);
+            await page.evaluate(async chunk => {
+                const realFetch = window.fetch.bind(window);
+                window.fetch = (input, init) => {
+                    if (!String(input).endsWith("/api/card-search/run")) return realFetch(input, init);
+                    window.started = (window.started ?? 0) + 1;
+                    return Promise.resolve(new Response(new ReadableStream({ start(controller) {
+                        controller.enqueue(new TextEncoder().encode(chunk));
+                        init.signal.addEventListener("abort", () => { try { controller.error(new Error("aborted")); } catch {} });
+                    } }), { headers: { "Content-Type": "application/x-ndjson", "X-Search-Id": "b4851e76-7515-4132-9ec5-a66f19853121" } }));
+                };
+                const { React, createRoot } = await import("/test/browser/raw-fixture.jsx");
+                const { App } = await import("/client/src/App.tsx");
+                createRoot(document.getElementById("root")).render(React.createElement(App));
+            }, stream(cut === "running" ? [batch, reviewEvent(id(1), assessed)] : [batch, reviewEvent(id(1), assessed), outcome]));
+        };
+        await mount();
+        const box = page.locator("#card-name");
+        await box.fill(typed); await box.press("Enter");
+        if (cut === "running") await page.waitForFunction(() => sessionStorage.getItem("pokescout.pendingSearch"));
+        else await finished(page);
+        if (cut === "signed out") {
+            signedIn = false; await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+            await page.getByRole("heading", { name: "Sign in to Pokescout" }).waitFor();
+            signedIn = true; await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+        } else await mount();
+        await finished(page);
+        assert.match(await box.inputValue(), /Squirtle/, "the card's name is back in the box");
+        assert.equal(await page.getByRole("button", { name: /^Resume / }).count(), 0);
+        assert.deepEqual(calls, [{ searchId, follow: true }]);
+        // It comes back every time, until the person starts over.
+        await mount(); await finished(page);
+        await page.getByRole("button", { name: "New search" }).first().click();
+        await mount();
+        await page.getByRole("heading", { name: "Sign in to Pokescout" }).waitFor({ state: "detached" });
+        await box.waitFor(); await page.waitForTimeout(400);
+        assert.equal(await box.inputValue(), "");
+        assert.equal(calls.length, 2);
+        // A server that restarted no longer has it: the start screen shows as usual, with nothing gone wrong.
+        await box.fill(typed); await box.press("Enter");
+        if (cut !== "running") {
+            await finished(page); held = false; await mount(); await box.waitFor(); await page.waitForTimeout(400);
+            assert.equal(calls.length, 3);
+            assert.equal(await page.getByRole("alert").count(), 0);
+            assert.equal(await page.getByRole("button", { name: /^Resume / }).count(), 0);
+            assert.ok(await box.isEditable());
+        }
+        assert.deepEqual(errors, []);
+        await page.close();
+    });
 });
 
 test("stopping a raw search early after keeping copies does not claim no offer was verified", async t => {

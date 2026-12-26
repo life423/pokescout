@@ -145,6 +145,52 @@ test("a lost connection watches the same search again, and never starts more che
     assert.equal(runs, 1);
 });
 
+test("a connection that goes silent without closing is given up, and the finished search is picked up again", async t => {
+    const id = "9d3a2c1d-0e9f-4a8b-8c7d-6e5f4a3b2c1d", none = () => {}, bodies: any[] = [];
+    t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+    Object.assign(globalThis, { document: { hidden: false } });
+    t.after(() => { delete (globalThis as any).document; });
+    const hangs = (init: RequestInit, start?: string) => new ReadableStream<Uint8Array>({ start(controller) {
+        if (start) controller.enqueue(new TextEncoder().encode(start));
+        init.signal!.addEventListener("abort", () => controller.error(new Error("aborted")));
+    } });
+    t.mock.method(globalThis, "fetch", (_url: string, init: RequestInit) => {
+        bodies.push(JSON.parse(String(init.body)));
+        const headers = { "X-Search-Id": id };
+        // The first line opens and goes quiet. The next request is never answered. Then a restarting server says to wait.
+        if (bodies.length === 1) return Promise.resolve(new Response(hangs(init, "\n"), { headers }));
+        if (bodies.length === 2) return new Promise((_, reject) => init.signal!.addEventListener("abort", () => reject(new Error("aborted"))));
+        if (bodies.length === 3) return Promise.resolve(new Response("{}", { status: 503 }));
+        return Promise.resolve(new Response(JSON.stringify({ type: "outcome", outcome: { status: "complete" } }) + "\n", { headers }));
+    });
+    const search = streamSearchRun("run", {}, { batch: none, phase: none, started: none, reviewed: none, resolved: none, preview: none, sales: none, skipped: none }, new AbortController().signal);
+    const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve)); };
+    await settle(); t.mock.timers.tick(44_000); await settle();
+    assert.equal(bodies.length, 1, "a short silence is normal");
+    for (let i = 0; i < 6; i++) { t.mock.timers.tick(25_000); await settle(); }
+    const result = await search;
+    assert.equal(result.kind === "outcome" && result.outcome.status, "complete");
+    assert.deepEqual(bodies, [{}, ...Array(3).fill({ searchId: id, follow: true })], "watching again never starts more checks");
+});
+
+test("a search that has nothing to say still shows the page its connection is alive", async t => {
+    const id = "ad3a2c1d-0e9f-4a8b-8c7d-6e5f4a3b2c1d";
+    const criteria = { name: "Charizard", number: "4/102", set: "Base Set", year: 1999, grader: "PSA", grade: "9", minPrice: null, maxPrice: null };
+    const data = { searchId: id, query: "Charizard", checkedAt: "2026-11-27T16:00:00Z", shippingDestination: null, totalFound: 0, searched: 0,
+        detailChecks: 0, excluded: 0, verified: [], candidates: [], best: null, identityCandidateIds: [] };
+    const app = express().use(express.json()).use("/api/card-search", cardSearchRoutes({ pulseMs: 20, run: {
+        inventory: (async () => ({ data, criteria })) as any,
+        graded: async () => { await new Promise(resolve => setTimeout(resolve, 200)); return { status: "partial", note: "", evaluation: null }; },
+    } }));
+    const server = app.listen(0, "127.0.0.1"); await once(server, "listening");
+    t.after(() => { server.closeAllConnections(); server.close(); });
+    const response = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/card-search/run/continue`,
+        { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ searchId: id }) });
+    const lines = (await response.text()).split("\n");
+    assert.ok(lines.filter(line => !line).length > 3);
+    assert.equal(JSON.parse(lines.filter(Boolean).at(-1)!).type, "outcome");
+});
+
 test("a second tab replays progress and shares one job until the last subscriber leaves", async () => {
     const started = Promise.withResolvers<void>();
     const finish = Promise.withResolvers<void>();

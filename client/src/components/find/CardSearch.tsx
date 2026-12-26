@@ -52,7 +52,7 @@ import { listingChatReady, selectedReference, interpretationText, photoCheckNote
 import { applyListingSnapshot, excludedReview, rankOffers, type PrintingGroup, type RecentSales, type ReviewEntry, type WorkflowStatus } from "../../../../shared/search-pipeline.ts";
 import { PHOTO_GRADES_SHOWN } from "../../../../shared/photo-grades.ts";
 import { usesGradedQueue } from "../../../../shared/graded-queue.ts";
-import { pendingSearch, rememberSearch, resumeLabel, SearchInterrupted, stopSearchRun, streamSearchRun, type SearchRunHandlers } from "./search-run.ts";
+import { finishedSearch, pendingSearch, rememberSearch, resumeLabel, SearchInterrupted, stopSearchRun, streamSearchRun, type SearchRunHandlers } from "./search-run.ts";
 import { type CardSearchRequest, type CardSearchResponse, type SearchListing } from "../../../../shared/card-search.ts";
 import type { SearchPlan, CatalogChoice } from "../../../../shared/search-plan.ts";
 import { DEFAULT_SHIPPING_PLACE, validShippingZip, type ShippingZip } from "../../../../shared/shipping-zip.ts";
@@ -697,15 +697,18 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
         setResultCriteria({ ...fields, year: outcome.criteria.year ?? 0 });
         return result;
     }
-    /** Reattach to a search after a refresh. A finished run replays; a running one continues. */
-    async function resumeSearch() {
-        if (!resumeId || busy) return;
+    /** Reattach to a search after a refresh. A finished run replays; a running one continues.
+     * `watchOnly` never starts new checks: when the server no longer has the run, the button to resume it stays.
+     * One that had already `finished` here comes back or, if it can't, leaves the start screen as it is. */
+    async function resumeSearch(watchOnly = false, finished: string | null = null) {
+        const searchId = resumeId ?? finished;
+        if (!searchId || busy) return;
         const current = ++seq.current, request = new AbortController();
         controller.current = request;
         startClock(null);
         setBusy(true); setError(""); setPhase("searching");
         try {
-            await executeRun("run/continue", { searchId: resumeId }, { ...initial, year: 0 } as unknown as CardSearchRequest, request, current, (data, criteria) => {
+            await executeRun("run/continue", { searchId, ...(watchOnly && { follow: true }) }, { ...initial, year: 0 } as unknown as CardSearchRequest, request, current, (data, criteria) => {
                 if (data.shippingDestination !== knownZip.current) { stopSearchRun(data.searchId); request.abort(); setError("The delivery ZIP changed. Run a new search for current prices."); return; }
                 const fields = fieldsFor(criteria);
                 setResumeId(null); setForm(fields); setSubmitted(JSON.stringify(fields));
@@ -715,10 +718,17 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
         } catch (cause) {
             if (current === seq.current && !request.signal.aborted) {
                 setResumeId(pendingSearch());
-                setError(cause instanceof Error ? cause.message : "This search could not resume.");
+                if (!finished && !(watchOnly && cause instanceof SearchInterrupted && cause.ended)) setError(cause instanceof Error ? cause.message : "This search could not resume.");
             }
         } finally { if (current === seq.current) setBusy(false); }
     }
+    // A page opened again during a search, or soon after it finished, picks it up by itself, unless it was opened to run another.
+    const pickedUp = useRef(false);
+    useEffect(() => {
+        if (pickedUp.current || zip === undefined || gate?.signedOut) return;
+        pickedUp.current = true;
+        if (!form.name && !busy && !result && !start && !startQuery && !gate?.resumeQuery) void resumeSearch(true, resumeId ? null : finishedSearch());
+    }, [zip, gate?.signedOut]);
     async function continueWorkflow(selected?: PrintingGroup) {
         const saved = workflow.current;
         if (!saved || busy || destinationChanged) return;
