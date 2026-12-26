@@ -32,7 +32,7 @@ import { orbitHandlers, useSearchOrbit } from "./orbit.ts";
 import { foilTilt } from "../../foil.ts";
 import { SearchProgress } from "./SearchProgress";
 import { startCheck, type CheckedPhoto, type PricedListing } from "./search-progress-view";
-import { keptCopies, leftToCheck, searchSpots } from "./cards-to-beat";
+import { filledSpots, keptCopies, leftToCheck, searchSpots } from "./cards-to-beat";
 import { CardsToBeat } from "./CardsToBeat";
 import { copyTerms } from "./leader-facts";
 import { SearchButton } from "./SearchButton";
@@ -797,6 +797,8 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
     const graded = slab !== null;
     const spotCondition = resultCriteria?.condition ?? shown.condition, spotSlab = slab && `${slab.grader} ${slab.grade}`;
     const spots = useMemo(() => searchSpots(spotCondition, spotSlab), [spotCondition, spotSlab]);
+    // While it runs, every spot waits for its copy so nothing jumps. Once it is over, only the spots that hold one are shown.
+    const endedSpots = busy ? spots : filledSpots(checkedPhotos, pricedListings, spots), endedKey = endedSpots.map(spot => spot.name).join();
     // The box holds verified copies, so a leader's delivery and seller are the ones its offer was checked with.
     // Only slabs have recent sales here; an ungraded search with one spot shows the listing's terms alone.
     const leaderAbout = { sales: !graded ? null : busy ? recentSales : recentSales ?? null, terms: (id: string) => {
@@ -1024,7 +1026,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
             leader here from the first verified copy on, under the pinned progress, so nothing jumps when it finishes.
             One that ends early keeps the box, without a crown. */}
         {freshResults && (showingProgressPicks || displayedCompletion && (graded || !pickProvisional)) && recommendations[0] && checkedPhotos.length > 0 && pricedListings.length > 1 &&
-            <div className={styles.finishedSpots} data-spots><CardsToBeat spots={spots} listings={pricedListings} photos={checkedPhotos} onOpen={openCopy} about={leaderAbout}
+            <div className={styles.finishedSpots} data-spots><CardsToBeat key={endedKey} spots={endedSpots} listings={pricedListings} photos={checkedPhotos} onOpen={openCopy} about={leaderAbout}
                 {...(busy ? { left: stillToCheck }
                     : { bestId: pickProvisional ? null : recommendations[0].listing.id, unchecked: neverOpened - notWorthOpening, notWorthOpening })} /></div>}
         {!busy && freshResults && (completion === "partial" && canContinue && (graded || !dealEvaluation?.recommendations.length) || searchStopped) && workflow.current && <button type="button" className={`${styles.textButton} ${styles.nextStep}`} onClick={() => void continueWorkflow()}>Finish checking</button>}
@@ -1036,7 +1038,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
         </div>}
         {/* A search that was cut off or stopped keeps what it had, without calling a deal. */}
         {showingStoppedSpots &&
-            <div className={styles.finishedSpots} data-spots><CardsToBeat spots={spots} listings={pricedListings} photos={checkedPhotos} onOpen={openCopy}
+            <div className={styles.finishedSpots} data-spots><CardsToBeat key={endedKey} spots={endedSpots} listings={pricedListings} photos={checkedPhotos} onOpen={openCopy}
                 left={leftToCheck({ ...work, graded, choosing: true })} /></div>}
         {/* A copy that isn't in the list below opens here, right under the cards it was picked from. */}
         {!phone && openCard && !openInPlace && <div className={styles.openCopy}>

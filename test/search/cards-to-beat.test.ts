@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { matchesRawCondition, rawConditionFilters } from "../../shared/card-search.ts";
-import { isBeaten, keptCopies, leftToCheck, searchSpots, stackCopies, type Copy } from "../../client/src/components/find/cards-to-beat.ts";
+import { filledSpots, isBeaten, keptCopies, leftToCheck, searchSpots, stackCopies, type Copy } from "../../client/src/components/find/cards-to-beat.ts";
 import type { CheckedPhoto } from "../../client/src/components/find/search-progress-view.ts";
 
 const copy = (id: string, spot: number, price: number, delivered = true): Copy => ({ id, image: "", price, delivered, spot });
@@ -9,7 +9,7 @@ const ids = (stacks: Copy[][]) => stacks.map(stack => stack.map(item => item.id)
 
 test("each condition filter opens only the spots it can fill", () => {
     const names = (filter: string) => searchSpots(filter).map(spot => spot.name);
-    assert.deepEqual(names("any"), ["Near mint or better", "Lightly played", "Moderately played", "Heavy wear"]);
+    assert.deepEqual(names("any"), ["Near mint or better", "Lightly played", "Moderately played", "Heavily played", "Damaged"]);
     assert.deepEqual(names("near-mint"), ["Near mint or better"]);
     assert.deepEqual(names("mint-or-near-mint"), ["Mint", "Near mint"]);
     assert.ok(!searchSpots("exclude-damaged").some(spot => spot.conditions!.includes("damaged")));
@@ -29,6 +29,15 @@ test("only kept copies with a known condition take a spot, oldest check first", 
     const listings = photos.filter(item => item.id !== "unpriced").map(({ id }) => ({ id, image: null, price: 10, delivered: true }));
     assert.deepEqual(keptCopies(photos, listings, searchSpots("any")).map(item => [item.id, item.spot]), [["mint", 0], ["rechecking", 1]]);
     assert.deepEqual(keptCopies(photos, listings, searchSpots("any", "PSA 9")).map(item => item.id), ["mint", "first look", "rechecking"]);
+});
+
+test("a search that is over shows only the spots that hold a copy", () => {
+    const photo = (id: string, condition: string, verdict: CheckedPhoto["verdict"] = "pass"): CheckedPhoto => ({ id, image: "", verdict, look: "condition", condition });
+    const photos = [photo("a", "damaged"), photo("b", "lightly-played"), photo("out", "heavily-played", "fail")], listings = photos.map(({ id }) => ({ id, image: null, price: 10, delivered: true }));
+    const filled = filledSpots(photos, listings, searchSpots("any"));
+    assert.deepEqual(filled.map(spot => spot.name), ["Lightly played", "Damaged"]);
+    assert.deepEqual(keptCopies(photos, listings, filled).map(item => [item.id, item.spot]), [["b", 0], ["a", 1]]);
+    assert.equal(filledSpots([], listings, searchSpots("any")).length, 5, "with no copy at all every spot stays");
 });
 
 test("the cheapest delivered copy leads, and unknown shipping never beats it", () => {

@@ -12,15 +12,15 @@ export interface Copy { id: string; image: string; price: number; delivered: boo
 const NEAR_MINT: Spot = { name: "Near mint or better", conditions: ["mint", "near-mint"] };
 const PLAYED: Spot[] = [{ name: "Lightly played", conditions: ["lightly-played"] }, { name: "Moderately played", conditions: ["moderately-played"] }];
 const HEAVILY_PLAYED: Spot = { name: "Heavily played", conditions: ["heavily-played"] };
+const DAMAGED: Spot = { name: "Damaged", conditions: ["damaged"] };
 const MINT: Spot = { name: "Mint", conditions: ["mint"] }, ONLY_NEAR_MINT: Spot = { name: "Near mint", conditions: ["near-mint"] };
 const SPOTS: Record<RawConditionFilter, Spot[]> = {
-    // Damaged copies share the last spot, so its name covers both.
-    any: [NEAR_MINT, ...PLAYED, { name: "Heavy wear", conditions: ["heavily-played", "damaged"] }],
+    any: [NEAR_MINT, ...PLAYED, HEAVILY_PLAYED, DAMAGED],
     "exclude-damaged": [NEAR_MINT, ...PLAYED, HEAVILY_PLAYED],
     "lightly-played-or-better": [NEAR_MINT, PLAYED[0]!], "moderately-played-or-better": [NEAR_MINT, ...PLAYED],
     "mint-or-near-mint": [MINT, ONLY_NEAR_MINT],
     mint: [MINT], "near-mint": [NEAR_MINT], "lightly-played": [PLAYED[0]!], "moderately-played": [PLAYED[1]!],
-    "heavily-played": [HEAVILY_PLAYED], damaged: [{ name: "Damaged", conditions: ["damaged"] }],
+    "heavily-played": [HEAVILY_PLAYED], damaged: [DAMAGED],
 };
 /** The spots a search fills, best condition first. A graded search has one, named after its slab. */
 export const searchSpots = (condition: string | undefined, slab?: string | null): Spot[] =>
@@ -37,6 +37,12 @@ export function keptCopies(photos: CheckedPhoto[], listings: PricedListing[], sp
         const spot = spots.findIndex(({ conditions }) => !conditions || photo.condition !== undefined && conditions.includes(photo.condition));
         return isKept(photo) && listing && spot >= 0 ? [{ id: photo.id, image: photo.image, price: listing.price, delivered: listing.delivered, spot }] : [];
     }).reverse();
+}
+
+/** The spots that hold a copy, for a search that is over: a spot nobody won says nothing. With no copies at all, every spot. */
+export function filledSpots(photos: CheckedPhoto[], listings: PricedListing[], spots: Spot[]): Spot[] {
+    const held = new Set(keptCopies(photos, listings, spots).map(copy => copy.spot));
+    return held.size ? spots.filter((_, index) => held.has(index)) : spots;
 }
 
 /** Each spot's copies, leader first: the search's own winner, then the cheapest. An unknown shipping cost never beats a delivered price. */
