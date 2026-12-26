@@ -42,7 +42,8 @@ test("an ungraded search shows its best copy so far, keeps it when stopped, and 
     const browser = await chromium.launch({ channel: "chrome" });
     t.after(() => browser.close());
     const picture = '<svg xmlns="http://www.w3.org/2000/svg" width="250" height="350"><rect width="250" height="350" fill="#b8522e"/></svg>';
-    await Promise.all([360, 390, 820, 1440, 2560].map(async width => {
+    // `stays`: the copy that led while it ran is still the best pick at the end.
+    await Promise.all([[360], [390], [820], [1440], [2560], [390, true], [1440, true]].map(async ([width, stays = false]) => {
         const page = await browser.newPage({ viewport: { width, height: 1000 }, hasTouch: width < 1000, reducedMotion: "reduce" }), errors = [];
         page.setDefaultTimeout(8000);
         page.on("pageerror", error => errors.push(error.message));
@@ -171,12 +172,16 @@ test("an ungraded search shows its best copy so far, keeps it when stopped, and 
             await first.evaluate(node => window.scrollBy({ top: node.getBoundingClientRect().top - innerHeight * .45, behavior: "instant" }));
             await page.waitForTimeout(150);
             const reading = (await first.boundingBox()).y;
-            await send([reviewed(1, 3), { type: "outcome", outcome: { status: "complete", note: "", criteria, reviews, groups: [], evaluation: { ...evaluation([1, 0, 3]), marketComparisons: recorded } } }]);
+            // With motion on, as on most phones: a card sliding to its new place must not hide how far it moved.
+            await page.emulateMedia({ reducedMotion: "no-preference" });
+            await send([reviewed(1, 3), { type: "outcome", outcome: { status: "complete", note: "", criteria, reviews, groups: [], evaluation: { ...evaluation(stays ? [0, 1, 3] : [1, 0, 3]), marketComparisons: recorded } } }]);
             await results.getByRole("heading", { name: "Your best deals" }).waitFor();
-            await card.getByText("$64.99", { exact: true }).first().waitFor();
-            await page.waitForTimeout(400);
+            await card.getByText(stays ? "$55.33" : "$64.99", { exact: true }).first().waitFor();
+            await page.waitForTimeout(1200);
             const moved = (await first.boundingBox()).y - reading;
             assert.ok(Math.abs(moved) <= 2, `the best pick stays put at ${width}, moved ${moved}`);
+            if (stays) { assert.deepEqual(errors, []); return; }
+            await page.emulateMedia({ reducedMotion: "reduce" });
             await room.evaluate(node => node.remove());
             if (width < 640) {
                 await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
