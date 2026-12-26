@@ -65,7 +65,7 @@ export function prospect(listing: Pick<SearchListing, "title" | "condition" | "i
         const claimed = sellerSaysWithin(title, condition, criteria);
         return { cents, best: 3, claimed, lastResort, longShot: !claimed, rivals: PICKS_WANTED };
     }
-    const ceiling = sellerCeiling(title, condition);
+    const word = sellerCeiling(title, condition), ceiling = word === "near-mint" ? null : word;
     if (ceiling && ceiling !== "lightly-played") return { cents, best: ceiling === "damaged" ? 0 : 1, claimed: false, lastResort: lastResort || ceiling === "damaged", longShot: false, rivals: 1 };
     const claimed = sellerSaysWithin(title, condition, { condition: "near-mint" });
     // A first grade that counted the printed e-Reader logo as damage says nothing, so the copy waits for the stronger one like any other.
