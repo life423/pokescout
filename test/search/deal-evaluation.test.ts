@@ -1858,6 +1858,29 @@ test("two copies level on their sellers' words: a lower price alone doesn't put 
     }
 });
 
+test("the five hold the best clean copy and the best worn one, and the first pick stays first", async () => {
+    const run = async (grades: number[], prices: number[], order: number[]) => {
+        const rows = prices.map((price, i) => listing(i + 1, price)), search = { ...criteria, condition: "any" as const };
+        const f = fixture(rows, grades, { select: async () => ({ picks: order.map(n => pick(id(n), "quality-for-price", null, null)) }),
+            context: async (_search: string, listingId: string) => ({ criteria: search, review: f.reviews.get(listingId)! }) });
+        for (const saved of f.reviews.values()) {
+            const a = saved.conditionAssessment!;
+            saved.strongGrade = true;
+            a.condition = a.grade! >= 7 ? "near-mint" : a.grade! >= 6 ? "lightly-played" : a.grade! >= 4 ? "moderately-played" : "heavily-played";
+        }
+        return (await f.evaluate({ ...request(rows.map(row => row.id)), criteria: search })).recommendations.map(row => row.listingId);
+    };
+    // Kangaskhan 21/64: five worn copies, and the near mint one at $4.39 left out.
+    const kangaskhan = await run([5, 4, 4, 4, 4, 7], [3.10, 1.99, 2.54, 2.69, 2.78, 4.39], [1, 2, 3, 4, 5]);
+    assert.equal(kangaskhan[0], id(1));
+    assert.ok(kangaskhan.includes(id(6)), "the clean copy");
+    assert.ok(kangaskhan.includes(id(2)), "the best worn copy keeps its place");
+    // Kingdra 8/111: clean copies only, and a worn one that costs less than all of them left out.
+    const clean = [7, 7, 6, 6, 6], prices = [12.11, 33.98, 15.50, 18.99, 19];
+    assert.ok((await run([...clean, 5], [...prices, 11.99], [1, 2, 3, 4, 5])).includes(id(6)), "the worn copy");
+    assert.ok(!(await run([...clean, 5], [...prices, 12.50], [1, 2, 3, 4, 5])).includes(id(6)), "a worn copy that costs more than a clean one");
+});
+
 test("level on their sellers' words, the better looking copy can't ask any price", async () => {
     // Photos of 8 against 6, both called LP: 1.8 times the price is the most it may ask, as between any lightly played and near mint copy.
     for (const [price, first] of [[45, 1], [60, 2]] as const) {
