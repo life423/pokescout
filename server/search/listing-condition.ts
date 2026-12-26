@@ -1,3 +1,4 @@
+import { NEAR_MINT_FROM } from "../../shared/photo-grade.ts";
 import { separateDamageClaims, structuralDamage } from "./structural-damage.ts";
 import type { ConditionAssessment, ListingReview } from "../../shared/listing-review.ts";
 
@@ -302,11 +303,11 @@ function withinFindings(reading: ConditionAssessment, usage: "grade" | "search")
     // Find uses estimated PSA bands only after applying wear ceilings. A
     // contradictory serious finding must never become a premium search result.
     if (usage === "search" && grade !== null) {
-        if (grade >= 7 && !["mint", "near-mint", "lightly-played"].includes(condition)) {
+        if (grade >= NEAR_MINT_FROM && !["mint", "near-mint", "lightly-played"].includes(condition)) {
             return { ...reading, condition: null, grade: null, confidence: "low",
                 ...(Object.hasOwn(reading, "cgcGrade") && { cgcGrade: null }) };
         }
-        if (grade >= 7) condition = grade >= 9 ? "mint" : "near-mint";
+        if (grade >= NEAR_MINT_FROM) condition = grade >= 9 ? "mint" : "near-mint";
         else if (condition === "near-mint" || condition === "mint") condition = "lightly-played";
     }
     if (condition === "mint" && (!reading.coverage.front || !reading.coverage.back || !reading.coverage.surface ||

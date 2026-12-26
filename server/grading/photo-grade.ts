@@ -3,7 +3,7 @@ import { parseCaptureHints, type CaptureHint } from "../../shared/scanner/captur
 import { CONDITION_LIMITS, FINE_SEVERITIES, DUAL_GRADE_CONDITION_INSTRUCTIONS, DUAL_GRADE_CONDITION_SCHEMA, validateConditionAssessment, validDualGradeConditionShape, observedCrease, possibleFolds, unresolvedPhotoFold } from "../search/listing-condition.ts";
 import { gradeStore as defaultGradeStore, sha256, type GradeReceipt, type GradeRequest, type GradeStore } from "../ai/grade-store.ts";
 import { runUserPhotoGrade, GRADE_MODEL } from "../ai/text.ts";
-import { MAX_CLOSE_UPS, PHOTO_PROBLEMS, areaNotes, conditionCode, wearSummary, HOLDER_KINDS, WHOLE_PHOTO, type CardBox, type HolderKind, type PhotoGradeResult, type PhotoProblem, type PhotoRole } from "../../shared/photo-grade.ts";
+import { MAX_CLOSE_UPS, PHOTO_PROBLEMS, areaNotes, conditionCode, conditionForGrade, wearSummary, HOLDER_KINDS, WHOLE_PHOTO, type CardBox, type HolderKind, type PhotoGradeResult, type PhotoProblem, type PhotoRole } from "../../shared/photo-grade.ts";
 
 // The in-person grader. A user photographs their own card, as many shots as they
 // like (front, back, close-ups of corners, edges and surface), and the same
@@ -312,7 +312,7 @@ export function photoGradeResult(id: string, output: unknown, roles: PhotoRole[]
     const areas = areaNotes(assessment.findings);
     return {
         id, status: "graded", retake: null,
-        card, condition: conditionCode(assessment.condition), psa: assessment.grade, cgc: assessment.cgcGrade ?? null,
+        card, condition: conditionForGrade(conditionCode(assessment.condition), assessment.grade), psa: assessment.grade, cgc: assessment.cgcGrade ?? null,
         confidence: assessment.confidence, summary: wearSummary(areas, assessment.findings.some(observedCrease)), areas,
     };
 }

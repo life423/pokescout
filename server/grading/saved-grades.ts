@@ -4,7 +4,7 @@ import { Router, type NextFunction, type Request, type Response } from "express"
 import sql from "mssql";
 import sharp from "sharp";
 import { renameTitle, type SavedGrade } from "../../shared/collection/saved-grade.ts";
-import { conditionName, type PhotoGradeResult } from "../../shared/photo-grade.ts";
+import { conditionForGrade, conditionName, type PhotoGradeResult } from "../../shared/photo-grade.ts";
 import { dbSettings } from "../db/config.ts";
 import { startDatabase } from "../db/index.ts";
 import { getPool } from "../db/pool.ts";
@@ -15,6 +15,8 @@ import { ownerKey, putAway, type PutAwayStore } from "../history/put-away.ts";
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 type Row = { id: string; gradedAt: string; title: string | null; notes: string | null; result: PhotoGradeResult; thumbnail?: string };
+/** Grades saved before the condition followed the number read the same as new ones. What was saved stays as it is. */
+const matched = (row: Row): Row => ({ ...row, result: { ...row.result, condition: conditionForGrade(row.result.condition, row.result.psa) } });
 const summary = ({ id, gradedAt, title, notes, result, thumbnail }: Row): SavedGrade => ({
     id, gradedAt, title, notes, card: result.card, psa: result.psa, cgc: result.cgc,
     condition: result.condition, conditionName: conditionName(result) || null, answers: result.noteAnswers ?? [],
@@ -64,8 +66,8 @@ export function savedGrades(directory = path.join(DATA_DIR, "my-grades"), settin
             await (await query(owner)).input("id", sql.UniqueIdentifier, id).input("result", sql.NVarChar(sql.MAX), JSON.stringify(kept))
                 .query("UPDATE dbo.photo_grades_saved SET result_json=@result WHERE owner_id=@owner AND grade_id=@id");
         },
-        list: async (owner: string) => (await read(owner)).map(summary),
-        get: async (owner: string, id: string) => (await read(owner, id))[0],
+        list: async (owner: string) => (await read(owner)).map(row => summary(matched(row))),
+        get: async (owner: string, id: string) => (await read(owner, id)).map(matched)[0],
         async rename(owner: string, id: string, title: string | null) {
             if (!settings) return update(ownerKey(owner), rows => rows.map(row => row.id === id ? { ...row, title } : row));
             await (await query(owner)).input("id", sql.UniqueIdentifier, id).input("title", sql.NVarChar(80), title)
