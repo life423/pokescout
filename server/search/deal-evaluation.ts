@@ -10,6 +10,7 @@ import type { CardSearchRequest } from "../../shared/card-search.ts";
 import { photosShowNoStamp, type ListingReview } from "../../shared/listing-review.ts";
 import { conditionOrder, dealCriteriaKey, dealEvidenceKey, supportedReview, unresolvedRefreshReasons,
     type DealEvaluation, type DealRecommendation, type MarketComparison, type MarketSale } from "../../shared/deals.ts";
+import { settledText } from "../../shared/copy-evidence.ts";
 import { compareCardNumbers, normalizeCardNumber } from "../../shared/card-number.ts";
 import { MIN_SELLER_FEEDBACK, SEARCH_POOL_SIZE } from "../../shared/search-candidates.ts";
 import { setKey } from "../../shared/sets.ts";
@@ -405,7 +406,7 @@ function citedCondition(candidate: Candidate, index: unknown): { text: string; i
     // Prefer a valid requested citation. Otherwise use the best-supported finding
     // (most cited photos, stable source order), never the most flattering severity.
     const selected = usable.find(row => row.index === index) ?? usable.sort((a, b) => b.finding.photoIndices.length - a.finding.photoIndices.length)[0];
-    return { text: selected?.text ?? usableConditionText(assessment.summary) ?? `Assessed condition: ${assessment.condition!.replace(/-/g, " ")}`,
+    return { text: settledText(selected?.text ?? "") || settledText(usableConditionText(assessment.summary) ?? "") || `Assessed condition: ${assessment.condition!.replace(/-/g, " ")}`,
         index: selected?.index ?? null };
 }
 function recommendations(value: unknown, candidates: Candidate[], criteria: Required<CardSearchRequest>): { picks: DealRecommendation[]; omittedAlternatives: number; comparisons: Record<string, string> } {

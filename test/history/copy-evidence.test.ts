@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { SearchListing } from "../../shared/card-search.ts";
-import { conditionAreas } from "../../shared/copy-evidence.ts";
+import { conditionAreas, conditionSummary, settledText } from "../../shared/copy-evidence.ts";
 import type { ConditionAssessment, ListingReview } from "../../shared/listing-review.ts";
 import { evidence } from "../../server/history/record.ts";
 
@@ -39,4 +39,30 @@ test("a slab keeps its photos and its holder's warning, and a seller's own warni
 test("photos that aren't the seller's own on eBay, or are from an earlier version of the listing, are left out", () => {
     const { photos } = evidence(listing({ images: [photo("front"), "https://example.com/x.jpg"], image: null }), review({ sourceFingerprint: "older" }));
     assert.deepEqual(photos, [{ url: photo("front") }]);
+});
+
+test("the page says what the photos show, and leaves out what our check couldn't settle", () => {
+    // Koga's Beedrill 9/132, December 26: the best pick's notes ended with a line that "is not confirmed as damage".
+    for (const [said, shown] of [
+        ["Sharp corners and a clean-looking holo, with light whitening along the back right edge. The fine line on the front bottom border is clear in only one view and is not confirmed as damage.", "Sharp corners and a clean-looking holo, with light whitening along the back right edge."],
+        ["No holo scratches are confirmed; a fine curved line on the lower yellow border is clear only in photo 4.", "A fine curved line on the lower yellow border is clear only in photo 4."],
+        ["Corners look sharp overall, though fine wear is difficult to rule out; the front appears slightly off-center.", "Corners look sharp overall; the front appears slightly off-center."],
+        ["No crease is visible; the holder limits fine inspection. Front centering appears slightly uneven.", "No crease is visible. Front centering appears slightly uneven."],
+        // What a buyer needs to know stays: found wear, a possible crease, and several copies for sale.
+        ["Back edge whitening limits both grades.", "Back edge whitening limits both grades."],
+        ["A possible crease crosses the lower corner.", "A possible crease crosses the lower corner."],
+        ["The seller has several of these, so the one you get may not be the one in the photos.", "The seller has several of these, so the one you get may not be the one in the photos."],
+    ] as const) assert.equal(settledText(said), shown);
+});
+
+test("a note with nothing settled left falls back to the wear we graded, and an ungraded copy keeps its reason", () => {
+    const note = (area: "edges" | "centering", severity: Finding["severity"], detail: string) => conditionAreas(assessment([finding(area, severity, detail, 1)]))[0]!.note;
+    assert.equal(note("edges", "minor", "Slight edge wear is possible near the lower border."), "Light wear.");
+    assert.equal(note("edges", "none-visible", "No confirmed whitening."), "No wear shows in the photos.");
+    assert.equal(note("centering", "minor", "The angle limits precision."), "Slightly off center.");
+    const doubtful = { ...assessment([]), summary: "The holder limits inspection." };
+    assert.equal(conditionSummary({ ...doubtful, condition: "near-mint" }), "Graded from the seller's photos.");
+    assert.equal(conditionSummary({ ...doubtful, condition: null }), "The holder limits inspection.");
+    const { summary: _, ...older } = doubtful;
+    assert.equal(conditionSummary({ ...older, condition: "near-mint" } as ConditionAssessment), "", "an older saved check may have none");
 });
