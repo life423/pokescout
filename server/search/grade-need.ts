@@ -38,6 +38,8 @@ export interface Prospect {
     ruledOut?: boolean;
     /** Nothing but its photos could make it fit a search for one condition. */
     longShot: boolean;
+    /** Its title calls it lightly played: a seller's word for a copy better than played, whatever the photo checks say so far. */
+    sold?: boolean;
     /** Its title promises nothing, but its full check found it lightly played or better. Counting a first grade of 5 too cost
      * five cents more a search in replays, for no better best deals. */
     promising?: boolean;
@@ -75,18 +77,31 @@ export function prospect(listing: Pick<SearchListing, "title" | "condition" | "i
         const worn = first <= WORN_GRADE;
         return { cents, best: worn ? 0 : 1, claimed, lastResort: lastResort || worn, longShot: false, rivals: 1 };
     }
-    return { cents, best: claimed || (first ?? 0) >= 7 ? 3 : 2, claimed, lastResort, longShot: false, promising: !claimed && gradeLevel(first ?? 0) >= 2, rivals: 1 };
+    return { cents, best: claimed || (first ?? 0) >= 7 ? 3 : 2, claimed, lastResort, longShot: false, sold: !claimed && sellerSaysWithin(title, condition, { condition: "lightly-played" }),
+        promising: !claimed && gradeLevel(first ?? 0) >= 2, rivals: 1 };
 }
+
+/** Whether the photos could still show this copy lightly played or better. */
+export const mayBeClean = (copy: Prospect) => copy.best >= 2 && !copy.lastResort;
 
 /** Whether a graded copy counts toward the dry streak: true for a miss, false for a find, null when its title already said what to expect. */
 export function missed(copy: Prospect, graded: Rival): boolean | null {
     return copy.claimed || copy.lastResort || copy.best < 2 ? null : (graded.level ?? -1) < copy.best;
 }
 
-/** A strongly graded copy as the others have to beat it. */
-export function rival(review: ListingReview, cents: number, criteria: Pick<CardSearchRequest, "condition">): Rival {
+/** The best a seller's own words allow. A title that says nothing counts against no copy. */
+function sellerLevel({ title, condition }: Pick<SearchListing, "title" | "condition">): Level {
+    const ceiling = sellerCeiling(title, condition);
+    if (ceiling) return ceiling === "moderately-played" ? 1 : 0;
+    const says = (wanted: "lightly-played" | "moderately-played") => sellerSaysWithin(title, condition, { condition: wanted });
+    return says("lightly-played") ? 2 : says("moderately-played") ? 1 : 3;
+}
+
+/** A strongly graded copy as the others have to beat it. One graded better than its own seller calls it doesn't end the look at
+ * the others: Kangaskhan 21/64, December 26, a $3.10 copy sold as moderately played got a 7, and a clean one at $4 was never graded. */
+export function rival(review: ListingReview, cents: number, criteria: Pick<CardSearchRequest, "condition">, listing: Pick<SearchListing, "title" | "condition">): Rival {
     const assessment = review.conditionAssessment, fits = Boolean(assessment?.grade) && matchesRawCondition(criteria.condition, assessment);
-    const level = !fits ? null : onlyOneCondition(criteria) ? 3 : gradeLevel(assessment!.grade!);
+    const level = !fits ? null : onlyOneCondition(criteria) ? 3 : Math.min(gradeLevel(assessment!.grade!), sellerLevel(listing)) as Level;
     return { cents, level, weight: 1 };
 }
 
@@ -114,8 +129,8 @@ export function settled(copy: Prospect, graded: Iterable<Rival>, dry = 0, fill =
         if (other.level === null) continue;
         shown += other.weight;
         if (other.level > 0 && other.cents <= copy.cents * POOR_VALUE * STEP_PREMIUM ** (other.level - likely)) fair += other.weight;
-        // A copy sold as clean is worth finding at any price until clean ones that cost less are known.
-        const premium = other.level >= copy.best ? 1 : copy.claimed ? Infinity : STEP_PREMIUM ** (copy.best - other.level);
+        // A copy sold as clean, or as lightly played, is worth finding at any price until one as good that costs less is known.
+        const premium = other.level >= copy.best ? 1 : copy.claimed || copy.sold && copy.best === 2 ? Infinity : STEP_PREMIUM ** (copy.best - other.level);
         if (other.cents * premium <= copy.cents) better += other.weight;
         if (other.level >= miss && other.level < copy.best) usual += other.weight;
         if (other.level >= miss && other.cents <= copy.cents) cheaper += other.weight;

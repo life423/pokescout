@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { byProspect, DRY_STREAK, missed, prospect, settled, type Rival } from "../../server/search/grade-need.ts";
+import { byProspect, DRY_STREAK, missed, prospect, rival, settled, type Rival } from "../../server/search/grade-need.ts";
 
 const any = { condition: "any" as const }, nearMint = { condition: "near-mint" as const };
 const copy = (title: string, dollars: number, criteria: Parameters<typeof prospect>[2] = any, condition = "Near mint or better") =>
@@ -108,4 +108,23 @@ test("a first grade that counted the printed e-Reader logo as damage doesn't wri
     assert.equal(seen("Neo Destiny", logo), true, "a set without the logo");
     assert.equal(seen("Expedition Base Set", "Heavy whitening at the lower-left corner; curved crease at the top"), true);
     assert.equal(seen("Expedition Base Set", logo, "minor"), true, "the logo didn't lower this grade");
+});
+
+test("a copy whose own seller calls it played doesn't end the look at better ones, whatever grade it got", () => {
+    // Kangaskhan 21/64, December 26: a $3.10 copy sold as moderately played was graded 7, and a clean one at $4 was never graded.
+    const review = { conditionAssessment: { grade: 7, condition: "near-mint" } } as Parameters<typeof rival>[0];
+    const sold = (title: string, criteria: Parameters<typeof rival>[2] = any, condition = "") => rival(review, 310, criteria, { title: `Kangaskhan 21/64 Jungle ${title}`, condition });
+    assert.deepEqual(["MP", "LP", "Heavily Played", "", "NM"].map(title => sold(title).level), [1, 2, 0, 3, 3], "saying nothing counts against no copy");
+    assert.equal(sold("MP", any, "Near mint or better").level, 1, "whatever eBay's condition field says");
+    assert.equal(sold("MP", nearMint).level, 3, "a search for one condition goes by the photos alone");
+    const better = prospect({ title: "Kangaskhan 21/64 Jungle", condition: "" }, 400, any, { conditionAssessment: { grade: 7 } } as Parameters<typeof prospect>[3]);
+    assert.equal(settled(better, [sold("MP")], 0, false), false);
+    assert.equal(settled(better, [sold("")], 0, false), true, "a clean one at $3.10 does settle it");
+});
+
+test("a copy sold as lightly played matters at any price until one as good costs less", () => {
+    const played = Array.from({ length: 6 }, (_, i) => graded(70 + i, 1));
+    assert.equal(settled(copy("LP", 200), played), false);
+    assert.equal(settled(copy("LP", 200), [...played, graded(150, 2)]), true);
+    assert.equal(settled(copy("", 200), played), true, "one whose title says nothing stops at the most a step is worth");
 });
