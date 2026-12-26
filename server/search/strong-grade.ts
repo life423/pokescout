@@ -1,6 +1,6 @@
 import { compareCardNumbers, normalizeCardNumber } from "../../shared/card-number.ts";
 import { type CardSearchRequest, matchesRawCondition } from "../../shared/card-search.ts";
-import { heavyPlayWord, listedAsDamaged, sellerConditionClass } from "../../shared/condition-wording.ts";
+import { heavyPlayWord, listedAsDamaged, sellerCeiling, sellerConditionClass } from "../../shared/condition-wording.ts";
 import { anyCondition, supportedReview } from "../../shared/deals.ts";
 import type { ConditionAssessment, ListingReview } from "../../shared/listing-review.ts";
 import { MAX_CLOSE_UPS } from "../../shared/photo-grade.ts";
@@ -67,6 +67,17 @@ export function sellerSaysOutside(title: string, label: string | null | undefine
     const claimed = listedAsDamaged(title, label) ? "damaged" : heavyPlayWord(title) || heavyPlayWord(label ?? "") || field === "heavily-played" ? "heavily-played"
         : field === "moderately-played" || /\b(?:MP|moderately[ -]played)\b/i.test(says) && !/\b(?:no|not|or|to|NM|LP|lightly played)\b|\//i.test(says) ? "moderately-played" : null;
     return claimed !== null && !fits(claimed, 4);
+}
+
+/** No photo grade could put this copy among the picks: its seller names damage that keeps it out, or calls it worse than the
+ * search allows, and a grade never goes above the seller's own word for heavy play or damage. Feraligatr 5/111, December 25:
+ * a Near Mint search paid for strong grades of copies titled "DMG" and "HP Damaged". */
+export function sellerRulesOut(title: string, label: string | null | undefined, criteria: Pick<CardSearchRequest, "condition">): boolean {
+    if (sellerNamesDamage([title])) return true;
+    // The photos show the crease and it counts as damage, or they don't and the copy is only kept at a grade of 4 or less.
+    if (sellerDisclosesCardCrease([title]) && ["mint", "near-mint", "mint-or-near-mint"].includes(criteria.condition ?? "any")) return true;
+    const ceiling = sellerCeiling(title, label), worse = ["moderately-played", "heavily-played", "damaged"];
+    return ceiling !== null && !worse.slice(worse.indexOf(ceiling)).some(condition => matchesRawCondition(criteria.condition, { condition, grade: 4 }));
 }
 
 /** The seller's title says this copy fits the one condition searched for. The app's grade still decides whether it does.

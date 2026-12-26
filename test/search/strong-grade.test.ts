@@ -3,7 +3,7 @@ import test from "node:test";
 import sharp from "sharp";
 import { SearchCostLimitError } from "../../server/ai/spending.ts";
 import { parseCardSearch } from "../../server/search/card-search.ts";
-import { confirmedCard, createStrongGrader, otherPhotos, sellerSaysOutside, sellerSaysWithin, sellerWordsAllow, withStrongGrade } from "../../server/search/strong-grade.ts";
+import { confirmedCard, createStrongGrader, otherPhotos, sellerRulesOut, sellerSaysOutside, sellerSaysWithin, sellerWordsAllow, withStrongGrade } from "../../server/search/strong-grade.ts";
 import { normalizeSavedCondition } from "../../server/search/review-context.ts";
 import type { ConditionAssessment, ListingReview } from "../../shared/listing-review.ts";
 import { clearStampArea } from "./printing-fixture.ts";
@@ -73,6 +73,16 @@ test("only plain words from the seller put a copy outside the searched condition
     for (const [title, label, condition, outside] of [["Pikachu 58/102 MP", null, "near-mint", true], ["Pikachu 58/102 Holo", "Heavily played (Poor)", "near-mint", true], ["Pikachu Damaged", null, "exclude-damaged", true],
         ["Pikachu HP", null, "heavily-played", false], ["Pikachu 60 HP", null, "near-mint", false], ["Pikachu LP/MP", null, "near-mint", false], ["Pikachu 58/102", null, "near-mint", false], ["Pikachu Damaged", null, "any", false]] as const)
         assert.equal(sellerSaysOutside(title, label, { condition }), outside, `${title} ${label} ${condition}`);
+});
+
+test("only a word that no photo grade can outweigh keeps a copy from being checked at all", () => {
+    for (const [title, label, condition, out] of [["Feraligatr 5/111 DMG", null, "near-mint", true], ["Feraligatr 5/111 HP", null, "lightly-played-or-better", true], ["Feraligatr 5/111", "Heavily played (Poor)", "near-mint", true],
+        ["Feraligatr **MP to HP**", null, "near-mint", true], ["Feraligatr Damaged", null, "exclude-damaged", true], ["Feraligatr creased", null, "near-mint", true], ["Feraligatr ink on back", null, "any", true],
+        // The photos decide these.
+        ["Feraligatr 5/111 MP", null, "near-mint", false], ["Feraligatr 5/111 HP 120", null, "near-mint", false], ["Feraligatr LP/HP", null, "near-mint", false], ["Feraligatr DMG", null, "any", false],
+        ["Feraligatr HP", null, "exclude-damaged", false], ["Feraligatr MP/HP", null, "heavily-played", false], ["Feraligatr HP", null, "damaged", false], ["Feraligatr creased", null, "lightly-played-or-better", false],
+        ["Feraligatr no creases", null, "near-mint", false], ["Feraligatr 5/111", null, "near-mint", false]] as const)
+        assert.equal(sellerRulesOut(title, label, { condition }), out, `${title} ${label} ${condition}`);
 });
 
 test("the seller's title only says which copies are graded first in a search for one condition", () => {

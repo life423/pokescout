@@ -649,6 +649,22 @@ test("an ungraded search shows its best graded copy while it runs, and the page 
     assert.deepEqual(seen, g.rows.map(row => row.id));
 });
 
+test("a copy whose seller's words keep it out of the search costs no photo check, even when few picks are found", async () => {
+    // Feraligatr 5/111, December 25: a Near Mint search paid for strong grades of "DMG" and "HP Damaged" copies while it was short of picks.
+    const f = harness(Array.from({ length: 4 }, () => card())), criteria: CardSearchRequest = { ...exact(card()), condition: "near-mint" };
+    f.rows.forEach((row, i) => { row.price = row.total = 20 + 10 * i; row.title += ["", " DMG", " HP", " MP"][i]!; });
+    const asked = regraded(f, f.rows.map(() => ["near-mint", 8]), criteria);
+    const outcome = await runDealWorkflow(f.data, criteria, f.services, f.events, new AbortController().signal, { workers: 1 });
+    assert.equal(outcome.status, "complete");
+    assert.deepEqual(asked, [f.rows[0]!.id, f.rows[3]!.id], "a copy called played is still graded, last");
+    assert.deepEqual(f.calls.filter(call => call.id === f.rows[1]!.id || call.id === f.rows[2]!.id), []);
+    const all = harness(Array.from({ length: 2 }, () => card())), any = exact(card());
+    all.rows.forEach((row, i) => { row.price = row.total = 20 + 10 * i; }); all.rows[1]!.title += " DMG";
+    assert.equal(regraded(all, [["near-mint", 8], ["damaged", 2]], any).length, 0);
+    await runDealWorkflow(all.data, any, all.services, all.events, new AbortController().signal, { workers: 1 });
+    assert.ok(all.calls.some(call => call.id === all.rows[1]!.id && call.stage === "deep"), "any condition takes damaged copies too");
+});
+
 test("grading stops once cheaper graded copies already match the best a dearer one could be", async () => {
     const f = harness(Array.from({ length: 60 }, () => card())), criteria = exact(card());
     f.rows.forEach((row, i) => { row.price = row.total = 100 + 3 * i; });
