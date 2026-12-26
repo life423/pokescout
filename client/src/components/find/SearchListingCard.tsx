@@ -457,7 +457,7 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
         ...(guarantee ? [["Authenticity", "eBay Authenticity Guarantee"] as [string, ReactNode]] : []),
         ...(slab && certificate && certificateLink ? [[`${slab.grader} certificate`, link(certificateLink, certificate.number)] as [string, ReactNode]] : []),
     ] : [];
-    const sellerWarning = slab ? null : sellerCaution(listing, report, assessment);
+    const sellerWarning = slab ? null : sellerCaution(listing, report, assessment), rowWarning = slab?.holderWarning ?? sellerWarning;
     const grades = PHOTO_GRADES_SHOWN && hasCompanyGrades && !slab ? [
         assessment?.grade != null && `PSA ${assessment.grade}`,
         assessment?.cgcGrade != null && `CGC ${assessment.cgcGrade}`,
@@ -474,10 +474,10 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
         const own = editionOf(report), edition = own && pickEdition && own !== pickEdition ? own : null;
         const price = gap === null ? null : gap === 0 ? "Same price" : `${money(Math.abs(gap))} ${gap > 0 ? "more" : "less"}`;
         return <article ref={cardElement} id={listingDomId(listing.id)} tabIndex={-1} className={styles.row}>
-            <button type="button" ref={rowToggle} className={styles.rowButton} aria-expanded={false} onClick={toggle} aria-label={`Copy ${rank ?? ""}: ${condition}${edition ? `, ${edition}` : ""}${grades.length ? `, our photo grade ${grades.join(", ")}` : ""}${sellerWarning ? `, ${sellerWarning}` : ""}, ${listing.total === null ? "total unknown" : money(listing.total)}. Show details`}>
+            <button type="button" ref={rowToggle} className={styles.rowButton} aria-expanded={false} onClick={toggle} aria-label={`Copy ${rank ?? ""}: ${condition}${edition ? `, ${edition}` : ""}${grades.length ? `, our photo grade ${grades.join(", ")}` : ""}${rowWarning ? `, ${rowWarning}` : ""}, ${listing.total === null ? "total unknown" : money(listing.total)}. Show details`}>
                 {rank !== undefined && <span className={styles.rank} aria-hidden="true">{rank}</span>}
                 <span className={styles.rowThumb}><Photo url={thumbnail} alt="" /></span>
-                <span className={styles.rowText}>{slab ? <span><SlabLabel grader={slab.grader} grade={slab.grade} size="sm" /></span> : <strong>{condition}</strong>}{gradeLine}{sellerWarning && <span className={styles.rowWarning}>{sellerWarning}</span>}{(edition || wear || price) && <span>{[edition, wear, price].filter(Boolean).join(" · ")}</span>}</span>
+                <span className={styles.rowText}>{slab ? <span><SlabLabel grader={slab.grader} grade={slab.grade} size="sm" /></span> : <strong>{condition}</strong>}{gradeLine}{rowWarning && <span className={styles.rowWarning}>{rowWarning}</span>}{(edition || wear || price) && <span>{[edition, wear, price].filter(Boolean).join(" · ")}</span>}</span>
                 <span className={styles.rowPrice}><strong>{listing.total === null ? "—" : money(listing.total)}</strong><span>with shipping</span></span>
                 <svg className={styles.rowChevron} aria-hidden="true" width="18" height="18" viewBox="0 0 20 20"><path d="m5 8 5 5 5-5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" fill="none" /></svg>
             </button>

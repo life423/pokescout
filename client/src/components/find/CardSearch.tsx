@@ -801,7 +801,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
     // Only slabs have recent sales here; an ungraded search with one spot shows the listing's terms alone.
     const leaderAbout = { sales: !graded ? null : busy ? recentSales : recentSales ?? null, terms: (id: string) => {
         const row = ranked?.rows.find(item => item.id === id);
-        return row && copyTerms(row);
+        return row && copyTerms(row, reviewStates[id]?.result?.slabLabel?.holderWarning);
     } };
     const incompleteRaw = !graded && (completion === "partial" || completion === "limited" || searchStopped || Boolean(error));
     const showingStoppedSpots = !busy && freshResults && !displayedCompletion && (canReattach || searchStopped) && checkedPhotos.length > 0 && pricedListings.length > 1;
