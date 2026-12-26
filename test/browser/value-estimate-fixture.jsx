@@ -27,6 +27,8 @@ const TYPES = { types: ["fixed_price", "auction", "best_offer_accepted", "fixed_
 CASES.types = CASES["few-auctions"] = Array.from({ length: 45 }, (_, i) => i * 2);
 // A busy card: 19 sales in the condition asked for among several hundred others, and older ones still to load.
 CASES.busy = Array.from({ length: 19 }, (_, i) => Math.floor(i * 1.6));
+// A card that sells so often that the sales on hand go back only three weeks.
+CASES["busy-recent"] = Array.from({ length: 60 }, (_, i) => Math.floor(i * .37));
 const caseName = new URLSearchParams(location.search).get("case");
 const saleTypeOf = i => caseName === "few-auctions" && i < 3 ? "auction" : TYPES[caseName] ? TYPES[caseName][i % TYPES[caseName].length] : "fixed_price";
 /** These arrive the way the server streams them: the sales first, then the market price and our price with it. */
