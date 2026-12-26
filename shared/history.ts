@@ -22,6 +22,8 @@ export interface HistoryEntry {
     /** Set, number, and the condition or grade asked for. */
     detail: string;
     imageUrl: string | null;
+    /** Set on an archived one, which the list shows only in the archive or in a search. */
+    archived?: true;
     result:
         | { kind: "find"; bestCents: number | null; copies: number }
         | { kind: "auctions"; auctions: number; windowHours: number }
@@ -60,8 +62,12 @@ export interface PastSearchDetails {
     listingsExpired: boolean;
 }
 
+/** Archived ones wait in the archive. Deleted ones are hidden, and leave the live site 30 days later. */
+export type PutAway = "archived" | "deleted";
 export interface HistoryPage {
     entries: HistoryEntry[];
+    /** How many are in the archive. */
+    archived: number;
     /** Pass as `before` for older entries; null at the end. */
     next: string | null;
 }

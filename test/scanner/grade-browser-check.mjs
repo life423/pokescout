@@ -174,16 +174,33 @@ test("my grades: search, sort, rename, delete with a confirm, select several, an
     await page.getByRole("button", { name: "Save" }).click();
     await page.getByRole("button", { name: /^Shop Blastoise/ }).waitFor();
 
-    // Delete one: asks first, Keep keeps it.
+    // Delete one: it goes at once, and Undo brings it back.
     await page.getByRole("button", { name: "More for Ninetales" }).click();
     await page.getByRole("menuitem", { name: "Delete" }).click();
-    await page.getByRole("heading", { name: "Delete Ninetales?" }).waitFor();
-    await audit(page, "7-confirm", { full: false });
-    await page.getByRole("button", { name: "Keep" }).click();
-    assert.equal(await rows.count(), 5);
+    await page.getByText("Ninetales deleted").waitFor();
+    assert.equal(await rows.count(), 4);
+    await audit(page, "7-deleted", { full: false });
+    await page.getByRole("button", { name: "Undo" }).click();
+    await page.getByText("5 saved grades").waitFor();
+
+    // Archive one: it waits behind the Archived button, a search finds it, and it can be put back.
+    await page.getByRole("button", { name: "More for Ninetales" }).click();
+    await page.getByRole("menuitem", { name: "Archive" }).click();
+    await page.getByText("4 saved grades").waitFor();
+    await page.getByLabel("Search my grades").fill("ninetales");
+    await page.getByRole("list").getByText("Archived", { exact: true }).waitFor();
+    await page.getByLabel("Search my grades").fill("");
+    await page.getByRole("button", { name: "Archived, 1" }).click();
+    await page.getByText("1 archived grade").waitFor();
+    await audit(page, "7-archive", { full: false });
+    await page.getByRole("button", { name: "More for Ninetales" }).click();
+    await page.getByRole("menuitem", { name: "Put back" }).click();
+    await page.getByText("Nothing archived.").waitFor();
+    await page.getByRole("button", { name: "My grades", exact: true }).click();
+    await page.getByText("5 saved grades").waitFor();
+    assert.equal(await page.getByRole("button", { name: /^Archived/ }).count(), 0);
     await page.getByRole("button", { name: "More for Ninetales" }).click();
     await page.getByRole("menuitem", { name: "Delete" }).click();
-    await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
     await page.getByText("4 saved grades").waitFor();
 
     // Select several.
@@ -193,13 +210,11 @@ test("my grades: search, sort, rename, delete with a confirm, select several, an
     await page.getByText("2 selected").waitFor();
     await audit(page, "8-select");
     await page.getByRole("toolbar").getByRole("button", { name: "Delete" }).click();
-    await page.getByRole("heading", { name: "Delete 2 grades?" }).waitFor();
-    await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
+    await page.getByText("2 cards deleted").waitFor();
     await page.getByText("2 saved grades").waitFor();
     await page.getByRole("button", { name: "Select", exact: true }).click();
     await page.getByRole("button", { name: "Select all" }).click();
     await page.getByRole("toolbar").getByRole("button", { name: "Delete" }).click();
-    await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
     await page.getByText("No grades yet").waitFor();
     await audit(page, "9-empty-list");
     await page.getByRole("button", { name: "Grade a card" }).first().click();

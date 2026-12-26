@@ -18,6 +18,7 @@ import { sellerKey } from "../../server/db/observations.ts";
 import { flipsRouter } from "../../server/flips/router.ts";
 import { createFlipSearches } from "../../server/flips/saved.ts";
 import { findRecord, flipRecord, flipSettings, valueRecord, type SavedSearch } from "../../server/history/record.ts";
+import { eraseExpired, KEPT_DELETED_MS, ownerKey, putAway } from "../../server/history/put-away.ts";
 import { historyRoutes } from "../../server/history/routes.ts";
 import { PAGE, pastSearches, remember } from "../../server/history/store.ts";
 import { localApi } from "../../server/lib/local-api.ts";
@@ -92,7 +93,7 @@ test("no saved eBay copy is ever deleted for its age, only by its owner or the s
     }
 });
 
-test("saving a search again keeps the copies it replaces, which only a seller's deletion or Remove clears", async () => {
+test("saving a search again keeps the copies it replaces, which only a seller's deletion or erasing clears", async () => {
     const directory = await temp(), store = pastSearches(directory, undefined, undefined, soon), first = flip(1);
     const [stays, goes] = first.copies as [SavedSearch["copies"][number], SavedSearch["copies"][number]];
     await store.save("me", first);
@@ -106,7 +107,7 @@ test("saving a search again keeps the copies it replaces, which only a seller's 
     assert.equal(search.kind === "flip" && search.market.cards[0]!.listings.length, 1, "only the newest version is shown");
     await store.purgeSellers([goes.seller]);
     assert.deepEqual((await saved()).replaced, [stays]);
-    await store.remove("me", [uuid(1)]);
+    await store.erase(ownerKey("me"), [uuid(1)]);
     assert.equal(await saved(), undefined);
 });
 
@@ -173,11 +174,12 @@ test("a Find search is kept once it settles, not while it waits for a choice", (
     assert.equal(search.kind === "find" && search.complete, false);
 });
 
-async function server(store: ReturnType<typeof pastSearches>, grades: SavedGrade[] = [], extra?: (app: express.Express) => void) {
+async function server(store: ReturnType<typeof pastSearches>, grades: SavedGrade[] = [], extra?: (app: express.Express) => void, given?: ReturnType<typeof putAway>) {
+    const marks = given ?? putAway(await temp());
     const app = express().use(express.json());
     let account: { id: string } | undefined = { id: "me" };
     app.use((_req, res, next) => { res.locals.account = account; next(); });
-    app.use("/api/history", historyRoutes({ searches: store, grades: { list: async owner => owner === "me" ? grades : [] } }));
+    app.use("/api/history", historyRoutes({ searches: store, marks, grades: { list: async owner => owner === "me" ? grades : [] } }));
     extra?.(app);
     const listener = app.listen(0, "127.0.0.1");
     await once(listener, "listening");
@@ -205,15 +207,67 @@ test("the list joins searches and grades by date, filters, and belongs only to i
         app.as("someone-else");
         assert.deepEqual(await kinds(), []);
         assert.equal((await app.call("/api/history/" + uuid(1))).status, 404);
-        await app.call("/api/history", "DELETE", { ids: [uuid(1)] });
+        await app.call("/api/history", "PATCH", { ids: [uuid(1)], put: "deleted" });
         app.as();
         assert.equal((await app.call("/api/history")).status, 401);
         app.as("me");
-        assert.deepEqual(await kinds(), ["value", "grade", "flip"], "another account can't remove it");
-        assert.equal((await app.call("/api/history", "DELETE", { ids: ["x"] })).status, 400);
-        assert.equal((await app.call("/api/history", "DELETE", { ids: [uuid(1)] })).status, 200);
+        assert.deepEqual(await kinds(), ["value", "grade", "flip"], "another account can't delete it");
+        const put = (ids: string[], put: unknown) => app.call("/api/history", "PATCH", { ids, put });
+        assert.equal((await put(["x"], "deleted")).status, 400);
+        assert.equal((await put([uuid(1)], "gone")).status, 400);
+        assert.equal((await put([uuid(1)], "deleted")).status, 200);
         assert.deepEqual(await kinds(), ["value", "grade"]);
+        assert.equal((await app.call("/api/history/" + uuid(1))).status, 404);
+        assert.ok(await store.get("me", uuid(1)), "a deleted search is only hidden");
+        await put([uuid(1)], null);
+        assert.deepEqual(await kinds(), ["value", "grade", "flip"], "Undo brings it back");
     } finally { app.close(); }
+});
+
+test("archived ones leave the list for the archive, a search still finds them, and looking one up again brings it back", async () => {
+    const marks = putAway(await temp()), store = pastSearches(await temp(), undefined, undefined, soon, marks);
+    await store.save("me", flip(1));
+    await store.save("me", valueRecord(value(), new Date("2026-12-23T20:00:00Z")));
+    const app = await server(store, [grade(1, "2026-12-23T19:00:00.000Z")], undefined, marks);
+    try {
+        const list = async (query = "") => { const { entries, archived } = (await app.call("/api/history" + query)).body; return [entries.map((entry: any) => entry.kind + (entry.archived ? "*" : "")), archived]; };
+        const put = (ids: string[], put: unknown) => app.call("/api/history", "PATCH", { ids, put });
+        await put([uuid(1), uuid(901)], "archived");
+        assert.deepEqual(await list(), [["value"], 2]);
+        assert.deepEqual(await list("?archived=1"), [["grade*", "flip*"], 2]);
+        assert.deepEqual(await list("?archived=1&kind=flip"), [["flip*"], 2]);
+        assert.deepEqual(await list("?q=eevee%20umbreon"), [[], 2]);
+        assert.deepEqual(await list("?q=umbreon"), [["grade*"], 2]);
+        await put([uuid(901)], "deleted");
+        assert.deepEqual(await list("?archived=1"), [["flip*"], 1]);
+        assert.deepEqual(await list("?q=umbreon"), [[], 1]);
+        // Undo puts a deleted one back where it was: the archive.
+        await put([uuid(901)], "archived");
+        assert.deepEqual(await list("?archived=1"), [["grade*", "flip*"], 2]);
+        await store.save("me", flip(1));
+        assert.deepEqual(await list(), [["value", "flip"], 1]);
+    } finally { app.close(); }
+});
+
+test("a deleted one stays for 30 days, then leaves the live site; archived ones never do", async () => {
+    let time = Date.parse("2026-12-23T18:00:00Z");
+    const marks = putAway(await temp(), undefined, undefined, () => time), store = pastSearches(await temp(), undefined, undefined, soon, marks);
+    for (const n of [1, 2, 3]) await store.save("me", flip(n));
+    await marks.put("me", [uuid(1)], "deleted");
+    await marks.put("me", [uuid(2)], "archived");
+    const ids = async () => (await store.list("me")).map(({ id }) => id).sort();
+    time += KEPT_DELETED_MS - 1000;
+    await eraseExpired(marks, [store]);
+    assert.deepEqual(await ids(), [uuid(1), uuid(2), uuid(3)]);
+    time += 2000;
+    await eraseExpired(marks, [store]);
+    assert.deepEqual(await ids(), [uuid(2), uuid(3)]);
+    assert.deepEqual([...await marks.of("me")], [[uuid(2), "archived"]]);
+    // A store that can't be reached keeps it for the next day.
+    await marks.put("me", [uuid(3)], "deleted");
+    time += KEPT_DELETED_MS + 1000;
+    await assert.rejects(eraseExpired(marks, [{ erase: async () => { throw new Error("offline"); } }]));
+    assert.equal((await marks.of("me")).get(uuid(3)), "deleted");
 });
 
 test("older entries come a page at a time with none missed or repeated", async () => {
@@ -313,7 +367,7 @@ test("a Find search that named its card up front still gets its picture, by the 
     const app = express();
     app.use("/api", localApi);
     app.use((req, res, next) => { res.locals.account = { id: String(req.headers["x-me"] ?? "me") }; next(); });
-    app.use("/api/history", historyRoutes({ searches: store, grades: { list: async () => [] }, picture: (criteria, signal) => searchPicture(criteria, signal, peek) }));
+    app.use("/api/history", historyRoutes({ searches: store, marks: putAway(await temp()), grades: { list: async () => [] }, picture: (criteria, signal) => searchPicture(criteria, signal, peek) }));
     const listener = app.listen(0, "127.0.0.1");
     await once(listener, "listening");
     try {
