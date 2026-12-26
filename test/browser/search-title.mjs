@@ -153,11 +153,11 @@ test("the search box keeps an identified card's full title without changing the 
         await page.waitForTimeout(100);
         assert.deepEqual([asked.length, runs.length], sentSoFar, "no search was sent at " + width);
         assert.ok(await box.evaluate(el => document.activeElement === el), "key repeat and composing leave the box alone");
-        // The best pick's photo stands beside its condition and price, above the eBay button on a phone and beside it with more room.
+        // The best pick's photo stands beside its condition and price, above the eBay button. With more room the button moves beside the photo.
         const pick = page.locator("article[data-why]"), boxOf = locator => locator.boundingBox();
         const [photo, condition, total, ebay, whole] = await Promise.all([pick.getByRole("button", { name: /^View photos and details/ }), pick.getByText("Moderately played", { exact: true }), pick.getByText("$19.99", { exact: true }), pick.getByRole("link", { name: /View on eBay/ }), pick].map(boxOf));
         for (const fact of [condition, total]) assert.ok(fact.x >= photo.x + photo.width && fact.y >= photo.y - 24 && fact.y + fact.height <= photo.y + photo.height + 48, `beside the photo at ${width}`);
-        assert.ok(width <= 640 ? ebay.y >= photo.y + photo.height && ebay.width > whole.width * .85 : ebay.x >= condition.x + condition.width && ebay.y >= total.y + total.height, `the eBay button at ${width}`);
+        assert.ok(width <= 640 ? ebay.y >= photo.y + photo.height && ebay.width > whole.width * .85 : ebay.x >= photo.x + photo.width && ebay.y >= total.y + total.height, `the eBay button at ${width}`);
         assert.deepEqual(await pick.evaluate(el => [...el.querySelectorAll("p, strong, span, a, button")].filter(each => each.clientWidth > 1 && each.scrollWidth > each.clientWidth + 1 && getComputedStyle(each).display !== "inline").map(each => each.textContent)), [], `every word fits at ${width}`);
         // Closed, it gives only the reasons to buy; its wear is told once it opens.
         assert.equal(await pick.getByRole("region", { name: "Why this pick" }).getByRole("listitem").innerText(), "The only copy that passed every check");
