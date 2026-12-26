@@ -1,6 +1,6 @@
 /* The in-person grader. Mobile first: one column, large targets, the photo always in view.
    Grades use the neutral silver grade tokens; color is kept for outcomes and warnings. */
-.grader { max-width: 40rem; margin-inline: auto; display: grid; gap: var(--space-5); }
+.grader { max-width: 40rem; margin-inline: auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-5); }
 .title { font-size: var(--text-xl); font-weight: 750; letter-spacing: -.02em; line-height: 1.15; outline: none; }
 .lede { color: var(--text-soft); font-size: var(--text-md); max-width: 34rem; }
 @keyframes settle { from { opacity: 0; transform: scale(.96); } }
@@ -75,9 +75,9 @@
 .realGrade { border-radius: var(--radius-card); background: var(--surface-panel); padding: var(--space-4); font-size: var(--text-sm); color: var(--text-soft); }
 .realGrade summary { cursor: pointer; min-height: var(--tap); display: flex; align-items: center; }
 .realGrade summary strong { color: var(--link); font-weight: 650; }
-.correction { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--space-3); margin-top: var(--space-3); }
-.correction label { display: grid; gap: var(--space-1); font-size: var(--text-xs); color: var(--text-muted); font-weight: 600; }
-.correction select, .correction input { min-height: var(--tap); padding: 0 var(--space-3); border: 1px solid var(--border-control); border-radius: var(--radius-control);
+.correction { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(5.5rem, 100%), 1fr)); gap: var(--space-3); margin-top: var(--space-3); }
+.correction label { display: grid; min-width: 0; gap: var(--space-1); font-size: var(--text-xs); color: var(--text-muted); font-weight: 600; }
+.correction select, .correction input { width: 100%; min-width: 0; min-height: var(--tap); padding: 0 var(--space-3); border: 1px solid var(--border-control); border-radius: var(--radius-control);
     background: var(--surface); color: var(--text); }
 .noteField { grid-column: 1 / -1; }
 .realGradeActions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); }

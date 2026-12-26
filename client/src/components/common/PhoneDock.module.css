@@ -38,13 +38,10 @@
 .icon, .menuIcon { width: 24px; height: 24px; }
 .icon { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .tab[aria-current] { color: var(--primary); font-weight: 700; }
-.menuIcon mask { mask-type: alpha; }
-.menuIcon path { fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; transform-origin: 12px 12px; transition: transform 240ms var(--ease-out), opacity 120ms; }
+.menuIcon path { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; transform-origin: 12px 12px; transition: transform 240ms var(--ease-out), opacity 120ms; }
 .menuIcon path:nth-child(1) { transform: translateY(-6px); }
 .menuIcon path:nth-child(3) { transform: translateY(6px); }
-.lit { fill: var(--primary); opacity: 0; transition: opacity 240ms; }
 .toggle[aria-expanded="true"] { background: color-mix(in oklch, var(--primary) 14%, transparent); color: var(--primary); }
-.toggle[aria-expanded="true"] .lit { opacity: 1; }
 .toggle[aria-expanded="true"] path:nth-child(1) { transform: rotate(45deg); }
 .toggle[aria-expanded="true"] path:nth-child(2) { opacity: 0; }
 .toggle[aria-expanded="true"] path:nth-child(3) { transform: rotate(-45deg); }
