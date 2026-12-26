@@ -3,7 +3,7 @@ import test from "node:test";
 import sharp from "sharp";
 import { SearchCostLimitError } from "../../server/ai/spending.ts";
 import { parseCardSearch } from "../../server/search/card-search.ts";
-import { confirmedCard, createStrongGrader, otherPhotos, sellerRulesOut, sellerSaysOutside, sellerSaysWithin, sellerWordsAllow, withStrongGrade } from "../../server/search/strong-grade.ts";
+import { confirmedCard, createStrongGrader, otherPhotos, sellerRulesOut, sellerSaysOutside, sellerSaysWithin, sellerWordsAllow, wholePair, withStrongGrade } from "../../server/search/strong-grade.ts";
 import { normalizeSavedCondition } from "../../server/search/review-context.ts";
 import type { ConditionAssessment, ListingReview } from "../../shared/listing-review.ts";
 import { clearStampArea } from "./printing-fixture.ts";
@@ -24,7 +24,7 @@ const checked = (assessment = reading("near-mint", 7, "minor", 2, 1)): ListingRe
 const says = (title: string, cardCondition: string | null = null, conditionNotes: string[] = []) => ({ title: "Pikachu 58/102 Base Set " + title, cardCondition, conditionNotes });
 
 /** A strong grader for copies that show the searched number. */
-const gradeWith = (deps: Parameters<typeof createStrongGrader>[0]) => createStrongGrader({ number: async () => "58/102", ...deps });
+const gradeWith = (deps: Parameters<typeof createStrongGrader>[0]) => createStrongGrader({ number: async () => "58/102", whole: async () => ({ front: [], back: [] }), ...deps });
 
 test("the strong grade replaces the first one, up or down, and settles the searched condition again", () => {
     const outside = normalizeSavedCondition(criteria("near-mint"), checked(reading("lightly-played", 6, "moderate", 2, 1)));
@@ -135,6 +135,46 @@ test("photos the strong grader can't use are replaced by the listing's others on
     assert.equal((await grader(more, { status: "retake", retake: asks("back", "blurry"), assessment: null }))!.cautiousGrade, true);
     assert.deepEqual(sent, [["front.jpg", "back.jpg"], ["front.jpg", "back-2.jpg"], ["front.jpg", "back-2.jpg", "back.jpg", "corner.jpg"], ["front.jpg", "back.jpg"], ["front.jpg", "back-2.jpg"]],
         "only a near mint grade gets a third look");
+});
+
+test("a close-up sent as the back is replaced by the whole back, and never becomes a grade", async () => {
+    // Abra 43/102, December 26: photo 6 was the whole back. The full check took it for a front, so the grader was sent the close-ups
+    // 7 and 8, called both cropped, and the copy ended as a 4. From photos 1 and 6 it is an 8.
+    const listed = checked(reading("near-mint", 6, "minor", 1, 7)), findings = listed.conditionAssessment!.findings;
+    findings[0]!.photoIndices = [1, 2, 3, 4, 5, 6]; findings[1]!.photoIndices = [7, 8, 9, 10];
+    const abra = { ...listed, photos: Array.from({ length: 10 }, (_, at) => ({ index: at + 1, url: `${at + 1}.jpg` })), reviewedPhotoCount: 10 };
+    const cropped = { status: "retake", retake: { role: "back", problems: ["cropped"], photo: 2, advice: "" }, assessment: null };
+    const run = async (whole: () => Promise<{ front: number[]; back: number[] }>, review: ListingReview = abra) => {
+        const sent: string[] = []; let looks = 0;
+        const result = await gradeWith({ whole: () => { looks++; return whole(); }, read: async () => ({ criteria: criteria(), review }), save: async (_id, _criteria, value) => value,
+            images: (async (urls: string[]) => urls.map(url => ({ url, dataUrl: url }))) as never,
+            grade: (async (images: string[]) => { sent.push(images.map(url => url.replace(".jpg", "")).join(" ")); return images[1] === "6.jpg" ? { status: "graded", assessment: reading("near-mint", 8, "minor") } : cropped; }) as never })(searchId, review.listingId, signal);
+        return { sent, looks, result };
+    };
+    const right = await run(async () => ({ front: [1], back: [6] }));
+    assert.deepEqual(right.sent.slice(0, 2), ["1 7", "1 6"], "the whole back is tried next");
+    assert.deepEqual([right.sent.length, right.sent[2]!.slice(0, 4), right.sent[2]!.split(" ").length], [3, "1 6 ", 10], "then all the photos, with those two first");
+    assert.deepEqual([right.looks, right.result!.conditionAssessment!.grade, right.result!.cautiousGrade], [1, 8, undefined]);
+    // The look failed and the grader still has no whole back: that says nothing about the card, so it gets no grade from it.
+    const lost = await run(async () => { throw new Error("offline"); });
+    assert.deepEqual([lost.sent, lost.result], [["1 7", "1 8"], null]);
+    // No photo shows the whole back: the copy stays, as the best its photos prove.
+    assert.equal((await run(async () => ({ front: [1], back: [] }))).result!.cautiousGrade, true);
+    // A pair that is graded, or a listing with nothing else to show, pays for no such look.
+    const settled = { ...abra, strongGradePhotos: [1, 6] };
+    assert.equal((await run(assert.fail as never, settled)).looks, 0);
+    assert.equal((await run(assert.fail as never)).looks, 1);
+    assert.equal((await run(assert.fail as never, checked())).looks, 0);
+});
+
+test("the whole front and back replace only what was wrong with the pair", () => {
+    const asks = (role: string) => ({ role });
+    assert.deepEqual(wholePair({ front: [1], back: [6] }, [1, 7], asks("back")), [1, 6]);
+    assert.deepEqual(wholePair({ front: [2], back: [1] }, [1, 2], asks("front")), [2, 1], "swapped sides");
+    assert.deepEqual(wholePair({ front: [1, 4], back: [2] }, [1, 2], asks("front")), [4, 2], "a blurry whole front gives way to another whole one");
+    assert.deepEqual(wholePair({ front: [1, 4], back: [6] }, [1, 7], asks("back")), [1, 6], "the good front stays");
+    assert.equal(wholePair({ front: [1], back: [2] }, [1, 2], asks("back")), null, "nothing better");
+    assert.equal(wholePair({ front: [1], back: [] }, [1, 2], asks("back")), null);
 });
 
 test("a seller's Heavily played lowers the first and the strong grade, and the app's own grade is kept", () => {

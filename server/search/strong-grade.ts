@@ -20,6 +20,7 @@ import { observedCrease, recommendable } from "./listing-condition.ts";
 import { loadListingImages } from "./listing-images.ts";
 import { printedNumber } from "./printed-number.ts";
 import { normalizeSavedCondition, readReviewContext, saveReviewContext } from "./review-context.ts";
+import { type WholePhotos, wholePhotos } from "./whole-photos.ts";
 
 // The cheap full check settles which card a copy is, but its grade hardly tells a clean copy from a worn one. The Grade
 // page's stronger AI then grades the copies that could still change the picks (grade-need.ts), and its grade decides.
@@ -132,6 +133,19 @@ export function otherPhotos(review: ListingReview, [front, back]: [number, numbe
     return rest.length ? [front, back, ...rest.slice(0, MAX_CLOSE_UPS)] : null;
 }
 
+/** The whole front and back to send in place of a pair the grader turned down. A side that was already whole stays, unless it is
+ * the one the grader asked for again and another photo shows it whole. Null when no better pair is known. */
+export function wholePair(whole: WholePhotos, [front, back]: [number, number], retake: { role: string } | null): [number, number] | null {
+    const pick = (side: "front" | "back", sent: number) => {
+        const others = whole[side].filter(index => index !== sent);
+        return whole[side].includes(sent) && (retake?.role !== side || !others.length) ? sent : others[0];
+    };
+    const pair = [pick("front", front), pick("back", back)] as const;
+    return pair[0] === undefined || pair[1] === undefined || pair[0] === front && pair[1] === back ? null : [pair[0], pair[1]];
+}
+/** The grader was sent a part of the card, or the other side, where the whole front or back belongs. */
+const wrongPhoto = (problems: readonly string[] = []) => problems.some(problem => problem === "cropped" || problem === "wrong-side");
+
 /** A copy graded this high is near mint, so all its photos are looked at before it is called one. */
 const NEAR_MINT_GRADE = 7;
 
@@ -151,9 +165,11 @@ const usable = (result: Awaited<ReturnType<typeof gradeListingPhotos>> | null) =
 /** The photos in which a check saw wear. */
 const wornPhotos = (assessment: ConditionAssessment | null | undefined) => [...new Set((assessment?.findings ?? [])
     .filter(item => !["none-visible", "unassessable"].includes(item.severity)).flatMap(item => item.photoIndices))];
-const look = { images: loadListingImages, grade: gradeListingPhotos };
+/** The grader never saw the whole card, because its photos couldn't be told apart. The copy keeps its first grade. */
+const MIXED_PHOTOS = "mixed-photos";
+const look = { images: loadListingImages, grade: gradeListingPhotos, whole: wholePhotos };
 /** What the strong grader makes of a checked copy's full-size front and back, and the photos it was sent. When those can't be
- * graded, the copy's other photos get one try. All the photos are looked at when the two sides look near
+ * graded, a small look at all the photos finds the whole front and back, or else its other photos get one try. All the photos are looked at when the two sides look near
  * mint, or better than the first check found with photos the grader wasn't sent: a crease or a scratch often shows only in a
  * close-up, and a mark seen in a single photo passes for a reflection. A better grade that never saw them doesn't count. `assessment` is missing when no grade came back. `numbers` are the collector
  * numbers it read, each from the photos alone. `everyPhoto` looks at all the photos whatever
@@ -177,9 +193,18 @@ export async function strongLook(review: ListingReview, searchId: string, signal
     // Another photo may show the corners that a cropped front and back leave out.
     const wider = images && await cornersHidden(images) ? otherPhotos(review, pair, null) : null;
     if (wider) { photos = wider; wider.forEach(index => sent.add(index)); images = await load(photos); }
-    let result = await ask(images);
+    let result = await ask(images), unsorted = false;
     if (!wider && (result?.status === "retake" || result?.status === "ungradable")) {
-        const more = otherPhotos(review, pair, result.retake);
+        let whole: WholePhotos | null = null;
+        if (review.photos.length > 2) try { whole = await charged(searchId, listingId, () => deps.whole(review.photos, signal)); } catch (error) {
+            // Without this look the other photos still get their try. Only broken accounting stops the work.
+            signal.throwIfAborted();
+            if (aiSpendingFailure(error)?.code === "AI_ACCOUNTING") throw error;
+            unsorted = true;
+            console.warn("strong-grade-whole-photos-failed", { searchId, listingId, error: error instanceof Error ? error.name : "unknown" });
+        }
+        const more = whole && wholePair(whole, pair, result.retake) || otherPhotos(review, pair, result.retake);
+        console.info("strong-grade-retake", { searchId, listingId, problems: result.retake?.problems, role: result.retake?.role, sent: pair, whole, next: more });
         if (more) { photos = more; more.forEach(index => sent.add(index)); images = await load(photos); result = await ask(images); }
     }
     const before = review.photoAssessment ?? review.conditionAssessment, worn = wornPhotos(before);
@@ -203,6 +228,8 @@ export async function strongLook(review: ListingReview, searchId: string, signal
             console.warn("strong-grade-close-ups-failed", { searchId, listingId, error: error instanceof Error ? `${error.name}: ${error.message}`.slice(0, 200) : "unknown" });
         }
     }
+    // Nobody could say which photos show the whole card, and the grader was sent the wrong ones: that tells nothing about the card.
+    if (unsorted && result?.status !== "graded" && wrongPhoto(result?.retake?.problems)) return { photos, status: MIXED_PHOTOS, problems: result?.retake?.problems };
     if (unseen()) return { photos, status: "unseen-wear" };
     if (result?.status !== "graded" || !result.assessment) return { photos, status: result?.status ?? "no-photo", problems: result?.retake?.problems };
     return { photos, status: "graded", numbers, assessment: images && await cornersHidden(images) ? withoutCorners(result.assessment) : result.assessment };
@@ -266,7 +293,7 @@ export function createStrongGrader(overrides: Partial<typeof live> = {}, everyPh
         try {
             const { assessment, photos, status, problems, numbers = [] } = await strongLook(saved.review, searchId, signal, deps, everyPhoto);
             // A listing with one photo has no second side to send, which settles its condition. Other photos that didn't load may load next time.
-            if (!assessment && (before || status === "no-photo" && saved.review.photos.length > 1 || showsNoSingleCard(problems))) return ungraded(status, problems);
+            if (!assessment && (before || status === MIXED_PHOTOS || status === "no-photo" && saved.review.photos.length > 1 || showsNoSingleCard(problems))) return ungraded(status, problems);
             // An extra photo that only made the grader less sure takes nothing away from the grade it gave before.
             if (before && assessment && assessment.confidence === "low" && (assessment.grade ?? 0) >= (before.grade ?? 0)) return null;
             const wanted = saved.criteria.number ?? saved.review.resolvedCriteria?.number;
