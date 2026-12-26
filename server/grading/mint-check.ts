@@ -207,6 +207,9 @@ export async function takeFinalLook(run: MintRun, first: CardPhotos, sent: MintS
 const percent = (value: number) => `${Math.round(value * 100)}%`;
 const lower = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
 
+/** Close enough on the same side to be the same place, as shares of the photo. */
+const sameSpot = (a: MintLook, b: MintLook) => a.side === b.side && a.frame !== "card" && b.frame !== "card" && Math.hypot(a.at.x - b.at.x, a.at.y - b.at.y) < .1;
+
 type Shown = Omit<PhotoGradeResult, "reused" | "savedForTraining" | "costUsd" | "allowance">;
 /**
  * The grade after the final look, and what each new photo showed. A 9 or 10 needs every spot clean; the rest of the rule is mintTop.
@@ -227,9 +230,13 @@ export function mintResult(first: Shown, output: unknown, photos: CardPhotos, se
             ...(wear && share(item!.x) && share(item!.y) ? { focus: `${percent(item!.x!)} ${percent(item!.y!)}` } : look.corner && { focus: `50% ${look.corner.startsWith("top") ? 22 : 78}%` }) });
     };
     const isBackCorner = (look: MintLook) => look.side === "back" && !!look.corner && !look.question && !look.ask;
-    for (const each of shown.filter(({ item }) => item!.sees === "flaw")) add([each], each.look.place);
+    // Two photos of one spot show one flaw, so it is listed once.
+    const flaws = shown.filter(({ item }) => item!.sees === "flaw");
+    for (const [index, each] of flaws.entries()) if (!flaws.slice(0, index).some(earlier => sameSpot(earlier.look, each.look))) add([each], each.look.place);
     const clean = shown.filter(({ item }) => item!.sees === "clean"), corners = clean.filter(({ look }) => isBackCorner(look));
-    if (corners.length > 1) add(corners, corners.length === 4 ? "Back corners" : "The other back corners");
+    // "The other" corners only when every corner's photo could be read.
+    const unread = 4 - shown.filter(({ look }) => isBackCorner(look)).length;
+    if (corners.length > 1) add(corners, corners.length === 4 ? "Back corners" : unread ? `${corners.length === 2 ? "Two" : "Three"} back corners` : "The other back corners");
     for (const each of clean) if (corners.length < 2 || !corners.includes(each)) add([each], each.look.ask && !each.look.place ? each.look.ask : each.look.place);
 
     const wear = findings.find(item => item.wear);
