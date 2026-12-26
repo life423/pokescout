@@ -9,7 +9,7 @@ import { CONDITION_OUTSIDE_SEARCH, PRICE_OUTSIDE_SEARCH, isAddedStamp, photosSho
 import type { IdentityField, IdentityObservation, ListingReview, ResolvedListingQuestion, ResolvedListingIdentity, ConditionAssessment, ListingReviewMode, ListingOfferRefresh, PrintingAssessment } from "../../shared/listing-review.ts";
 import type { CardSearchRequest } from "../../shared/card-search.ts";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
-import { lookupFinishPrinting } from "./catalog/catalog.ts";
+import { lookupFinishPrinting, lookupNamesakes } from "./catalog/catalog.ts";
 import { foilFinish, isFoilFinish, reverseByMark, reverseInPhotos, soldInBothFoils } from "./foil-area.ts";
 import { createHash } from "node:crypto";
 import { normalizeCardNumber, sameCardNumber } from "../../shared/card-number.ts";
@@ -40,7 +40,7 @@ import { cents, money } from "../../shared/money.ts";
 import { resolveObservedIdentity, normalizeObservedEdition } from "./catalog/observed-catalog.ts";
 import { labelEdition, psaBaseSetLabel, SLAB_LABEL_INSTRUCTIONS, SLAB_STATUSES, type SlabStatus } from "./graded/label-read.ts";
 import { plainText as norm } from "../../shared/text.ts";
-import { foilsArtworkOfReverses, namesAnotherExpansion, namesReverseStamp, promoNumber, reverseIsOnlyFoil, stampsItsReverses, titleNamesPromo } from "../../shared/sets.ts";
+import { foilsArtworkOfReverses, namesAnotherExpansion, namesExpansion, namesReverseStamp, promoNumber, reverseIsOnlyFoil, stampsItsReverses, titleNamesPromo } from "../../shared/sets.ts";
 import { claimsFirstEdition, numberInTitle } from "./listing-title.ts";
 import { conflicts, disagree, explicitBaseSetEdition, normalizedValue, normalizeObservedFinish, same, TITLE_FINISH } from "./identity-values.ts";
 import { baseSlabEvidence, prepareSlabReading, slabAsLabelled, tidySlabAnswer, twoPrintings } from "./graded/slab-evidence.ts";
@@ -52,7 +52,9 @@ const FIELDS: IdentityField[] = ["name", "number", "set", "language", "finish", 
 const SOURCES = ["photo", "title", "item-specifics"] as const;
 const ISSUES = ["multiple-cards", "unclear-photos", "special-printing", "stock-photo"] as const;
 export type Reading = Omit<IdentityObservation, "relation">;
-export interface Extraction { observations: Reading[]; issues: typeof ISSUES[number][]; unreadableFields?: IdentityField[]; conditionAssessment?: ConditionAssessment; printingAssessment?: PrintingAssessment }
+export interface Extraction { observations: Reading[]; issues: typeof ISSUES[number][]; unreadableFields?: IdentityField[]; conditionAssessment?: ConditionAssessment; printingAssessment?: PrintingAssessment;
+    /** Something covers the printed number, and the photos leave only the searched card (see numberCovered). */
+    numberProven?: boolean }
 export class ListingReviewError extends Error {}
 const LIMITATIONS = "Condition and grade are estimates from the inspected seller photos. They cannot authenticate the card or establish unseen details.";
 export const LISTING_REVIEW_SCHEMA = {
@@ -890,7 +892,8 @@ export function reconcileListingReading(reading: Extraction, details: ListingDet
     const missing = Object.keys(requested).filter(field => !effectiveObservations.some(item => item.field === field && item.relation === "supports") &&
         !resolvedIdentity.some(item => item.field === field && same(item.field, item.value, requested[item.field]!)));
     if (missing.length) warnings.push(`Still unclear: ${missing.join(", ")}.`);
-    const photoIdentity = ["name", "number"].every(field => observations.some(item => item.field === field && item.source === "photo" && item.relation === "supports"));
+    const photoIdentity = ["name", "number"].every(field => observations.some(item => item.field === field && item.relation === "supports" &&
+        (item.source === "photo" || field === "number" && reading.numberProven)));
     const blocked = printing && !printing.supported || effectiveIssues.some(issue => issue !== "stock-photo" && !(issue === "unclear-photos" && photoIdentity && !missing.length)) || inspected.reasons.some(reason => /special printing|disagree|below 95|qualifier|premium grading|availability/i.test(reason));
     const verdict = conflict ? "conflicting-evidence" : !blocked && criteria.set && criteria.number && !missing.length && photoIdentity ? "likely-match" : "unclear";
     const refreshedTerms = currentTerms(details, at, destination);
@@ -913,6 +916,18 @@ export function reconcileListingReading(reading: Extraction, details: ListingDet
         observations, warnings: remainingQuestions, remainingQuestions, resolvedQuestions, resolvedIdentity, unresolvedFields: [...new Set([...missing as IdentityField[], ...fieldConflicts])],
         eligibleForComparison, ...(awaitingDelivery && { awaitingDelivery }), refreshedTerms, photos, limitations: LIMITATIONS, printingAssessment: reading.printingAssessment,
         printingStatus: printing ? printing.conflict ? "conflicting" : printing.supported ? "supported" : "unresolved" : "not-required" };
+}
+
+/** Whether something in front of the card hides its number, as eBay's "Authenticity Guarantee" print does, while the photos show the name, this
+ * set's own symbol and the copyright line, and the seller names the searched number. Blastoise 4/165, December 26: a $483.79 copy was left out
+ * for this, and the best deal cost $856.05. The name and set alone may still leave several cards, so numberProven asks for more. */
+function numberCovered(reading: Extraction, result: ListingReview, set: string): boolean {
+    const mark = (feature: string, value: string) => reading.printingAssessment?.observations.some(item => item.feature === feature && item.value === value &&
+        (feature !== "expansion-symbol" || namesExpansion(item.evidence, set) && !namesAnotherExpansion(item.evidence, set)));
+    const supports = (field: IdentityField, photo: boolean) => result.observations.some(item => item.field === field && item.relation === "supports" && (item.source === "photo") === photo);
+    return result.verdict === "unclear" && !reading.issues.length && !result.unresolvedFields?.length && supports("name", true) && supports("number", false) &&
+        !result.observations.some(item => item.field === "number" && item.source === "photo" && /\d/.test(item.value)) &&
+        Boolean(mark("expansion-symbol", "present") && mark("copyright-line", "present") && mark("anniversary-mark", "absent"));
 }
 
 // A full reading can correct the finish. If it is silent, carry one cited
@@ -961,6 +976,7 @@ interface Dependencies {
     saveReceipt: typeof saveIdentityReceipt;
     catalog: typeof resolveObservedIdentity;
     finishPrinting: typeof lookupFinishPrinting;
+    namesakes: typeof lookupNamesakes;
     /** Where the foil in a photo is, asked only when the reading and the search disagree about it. */
     foil: typeof foilFinish;
     mark: typeof reverseByMark;
@@ -1077,6 +1093,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
         saveReceipt: overrides.read && !overrides.saveReceipt ? async () => {} : saveIdentityReceipt,
         catalog: overrides.read && !overrides.catalog ? async () => ({ status: "not-found", candidates: [], truncated: false }) : resolveObservedIdentity,
         finishPrinting: overrides.read ? async () => undefined : lookupFinishPrinting,
+        namesakes: overrides.read ? async () => null : lookupNamesakes,
         foil: overrides.read ? async () => null : foilFinish,
         mark: overrides.read ? async () => null : reverseByMark,
         readSaved: overrides.read && !overrides.readSaved ? async () => null : readReviewContext,
@@ -1203,6 +1220,24 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 console.info("foil-area-corrected", { searchId, listingId, read, wanted, ...(cataloged && { cataloged }) });
                 const evidence = cataloged ? `The catalog lists this card as ${wanted} and not as ${read}` : stampsItsReverses(criteria.set) ? wanted === "holo" ? "Holo: no set name is printed in the picture" : "Reverse holo: the set's name is printed in the picture" : wanted === "holo" ? "Holo: the foil is in the artwork, not around it" : "Reverse holo: the foil is around the artwork, not in it";
                 return { ...reading, observations: reading.observations.map(item => item.field === "finish" && item.source === "photo" ? { ...item, value: wanted, evidence } : item) };
+            };
+            /** Whether the searched card is the only one these photos can show: the only one of its name in the set, or the only holo of
+             * that name when the foil is seen to lie in the artwork alone. When two cards are possible the copy stays open. */
+            const numberProven = async (reading: Extraction, photos: ListingReview["photos"]): Promise<boolean> => {
+                try {
+                    const cards = await dependencies.namesakes(criteria.name, criteria.set, signal);
+                    if (!cards?.some(card => same("number", card.number, criteria.number))) return false;
+                    if (cards.length === 1) return true;
+                    const holos = cards.filter(card => card.finishes.includes("holo"));
+                    if (criteria.finish !== "holo" || holos.length !== 1 || !same("number", holos[0]!.number, criteria.number) || cards.some(card => !card.finishes.length) || foilsArtworkOfReverses(criteria.set)) return false;
+                    const front = reading.observations.find(item => item.field === "name" && item.source === "photo")?.photoIndex, url = photos.find(photo => photo.index === front)?.url;
+                    return Boolean(url) && await dependencies.foil(url!, signal) === "holo";
+                } catch (error) {
+                    signal?.throwIfAborted();
+                    const spending = aiSpendingFailure(error);
+                    if (spending && !(spending instanceof SearchCostLimitError) || error instanceof StorageUnavailableError || error instanceof SpendingLeaseError) throw error;
+                    return false;
+                }
             };
             /** The listing as read. A closer look adds the item specifics from the seller's full page. */
             let seller = details;
@@ -1834,6 +1869,10 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                         identifiedCard = card; identifiedCopy = copy; resolvedCriteria = resolved; seller = details;
                         result = await reconcile({ ...reading, conditionAssessment: condition.assessment }, photos);
                     }
+                }
+                if (criteria.grader === "raw" && tried.closerLook && !condition.concerns.length && numberCovered(reading, result, criteria.set) && await numberProven(reading, photos)) {
+                    console.info("covered-number-proven", { searchId, listingId });
+                    result = await reconcile({ ...reading, numberProven: true, conditionAssessment: condition.assessment }, photos);
                 }
                 if (yearsOpen && result.verdict === "conflicting-evidence" && shadowlessYearsOpen(reading.printingAssessment)) {
                     result.verdict = "unclear"; result.printingStatus = "unresolved";

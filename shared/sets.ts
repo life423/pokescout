@@ -272,6 +272,12 @@ const EXPANSION_NAMES = new Map(EXPANSIONS.map(name => [plainText(name), name]))
 export const isSetName = (value: string): boolean => isExpansionName(value) || EXPANSION_NAMES.has(plainText(value));
 const EXPANSION_NAME = new RegExp(`\\b(?:${[...EXPANSION_NAMES.keys()].sort((a, b) => b.length - a.length).join("|")})\\b`, "g");
 
+/** Whether a note about a photographed symbol names this set, by its catalog name or a shorter one such as "Expedition". */
+export function namesExpansion(note: string, set: string): boolean {
+    const own = plainText(set), parts = note.split(/[.,;]/).filter(part => !/\b(?:no|not|without)\b/i.test(part));
+    return parts.some(part => (plainText(part).match(EXPANSION_NAME) ?? []).some(name => name === own || plainText(catalogSetName(name)) === own));
+}
+
 /** Whether a note about a photographed symbol names an expansion other than this one.
  * "A flower symbol" names none, and "not the Jungle symbol" doesn't count. */
 export function namesAnotherExpansion(note: string, set: string): boolean {
