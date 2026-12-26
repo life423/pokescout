@@ -96,7 +96,6 @@ test("a search longer than one connection continues on the next one: nothing is 
     assert.equal(runs, 1);
     assert.ok(bodies.length >= 3);
     assert.ok(bodies.slice(1).every(body => body.searchId === id && body.from.run === bodies[1].from.run && body.from.after > 0));
-    // A place in a run this server doesn't hold, such as after an update, starts from the beginning instead.
     const bad = await real(`${origin}/api/card-search/run/continue`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ searchId: id, from: { run: 1, after: -1 } }) });
     assert.equal(bad.status, 400);
 });
@@ -142,6 +141,41 @@ test("a lost connection watches the same search again, and never starts more che
     // A server that no longer has the search says so instead of starting it.
     const gone = await real(`${origin}/api/card-search/run/continue`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ searchId: "8c3a2c1d-0e9f-4a8b-8c7d-6e5f4a3b2c1d", follow: true }) });
     assert.equal(gone.status, 409);
+    assert.equal(runs, 1);
+});
+
+test("a handover whose place is gone asks the person, and never starts the search again", async t => {
+    const id = "bd3a2c1d-0e9f-4a8b-8c7d-6e5f4a3b2c1d";
+    const criteria = { name: "Charizard", number: "4/102", set: "Base Set", year: 1999, grader: "PSA", grade: "9", minPrice: null, maxPrice: null };
+    const data = { searchId: id, query: "Charizard", checkedAt: "2026-11-27T16:00:00Z", shippingDestination: null, totalFound: 0, searched: 0,
+        detailChecks: 0, excluded: 0, verified: [], candidates: [], best: null, identityCandidateIds: [] };
+    let runs = 0;
+    const routes = () => cardSearchRoutes({ followMs: 60, run: {
+        inventory: (async () => ({ data, criteria })) as any,
+        graded: async (_search, emit) => { runs++; emit({ type: "started", id: "one" }); await new Promise(resolve => setTimeout(resolve, 300)); return { status: "partial", note: "", evaluation: null }; },
+    } });
+    let current = routes();
+    const app = express().use(express.json()).use("/api/card-search", (req, res, next) => current(req, res, next));
+    const server = app.listen(0, "127.0.0.1"); await once(server, "listening");
+    t.after(() => { server.closeAllConnections(); server.close(); });
+    const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`, real = globalThis.fetch, bodies: any[] = [];
+    Object.assign(globalThis, { document: Object.assign(new EventTarget(), { hidden: false }) });
+    t.after(() => { delete (globalThis as any).document; });
+    t.mock.method(globalThis, "fetch", (url: string, init: RequestInit) => {
+        bodies.push(JSON.parse(String(init.body)));
+        // The app is updated between the two connections, so the new server holds no runs.
+        if (bodies.length === 2) current = routes();
+        return real(origin + url, init);
+    });
+    const none = () => {};
+    await assert.rejects(streamSearchRun("run/continue", { searchId: id }, { batch: none, phase: none, started: none, reviewed: none, resolved: none, preview: none, sales: none, skipped: none },
+        AbortSignal.timeout(8000)), { ended: true });
+    assert.equal(bodies.length, 2);
+    assert.equal(bodies[1].follow, true);
+    assert.equal(runs, 1, "no checks start without a press");
+    // A page from before this change sends its place without saying it only follows.
+    const old = await real(`${origin}/api/card-search/run/continue`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ searchId: id, from: { run: "gone", after: 3 } }) });
+    assert.equal(old.status, 409);
     assert.equal(runs, 1);
 });
 
