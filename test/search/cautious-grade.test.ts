@@ -33,7 +33,7 @@ const review = (assessment: ConditionAssessment, change: Partial<ListingReview> 
 const refused = (...problems: string[]) => ({ status: "retake", assessment: null, retake: { problems, role: "front", advice: "" } });
 const graded = (assessment: ConditionAssessment) => ({ status: "graded", assessment, card: { name: "Pikachu", number: "58/102", set: null } });
 const ask = async (listed: ListingReview, answer: unknown, everyPhoto = false) => createStrongGrader({ read: async () => ({ criteria, review: listed }), save: async (_id, _criteria, value) => value,
-    images: (async (urls: string[]) => urls.map(url => ({ url, dataUrl: url }))) as never, number: async () => "58/102", grade: (async () => answer) as never }, everyPhoto)(searchId, listed.listingId, signal);
+    images: (async (urls: string[]) => urls.map(url => ({ url, dataUrl: url }))) as never, marks: async () => ({ number: "58/102", hp: null }), grade: (async () => answer) as never }, everyPhoto)(searchId, listed.listingId, signal);
 const outcome = (result: ListingReview | null) => result && [result.conditionAssessment!.grade, result.conditionAssessment!.condition, Boolean(result.cautiousGrade), supportedReview(result, criteria, true) && recommendable(result)];
 
 test("a right card the full check couldn't grade goes to the stronger AI, but is no pick without its answer", () => {
@@ -71,7 +71,7 @@ test("a copy with one photo counts as heavily played at best, and costs no stron
     const one = (assessment: ConditionAssessment) => review(assessment, { photos: [{ index: 1, url: "photo1.jpg" }], reviewedPhotoCount: 1 });
     for (const first of [front(seen(null)), front(seen(7)), { ...front(seen(null)), findings: [] }])
         assert.deepEqual(outcome(await createStrongGrader({ read: async () => ({ criteria, review: one(first) }), save: async (_id, _criteria, value) => value,
-            number: async () => "58/102", grade: assert.fail })(searchId, one(first).listingId, signal)), [3, "heavily-played", true, true]);
+            marks: async () => ({ number: "58/102", hp: null }), grade: assert.fail })(searchId, one(first).listingId, signal)), [3, "heavily-played", true, true]);
     const creased = front(seen(null, { front: ["major", "A crease crosses the front."] }));
     assert.equal((await ask(one(creased), refused()))!.conditionAssessment!.condition, "damaged");
     assert.equal(await createStrongGrader({ read: async () => ({ criteria, review: review(seen(7)) }), images: async () => [], save: assert.fail, number: assert.fail, grade: assert.fail })(searchId, "x", signal), null,

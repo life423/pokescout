@@ -400,7 +400,7 @@ test("the stronger grade reads the printed number too: a different Dark Charizar
     const look = (number: string) => {
         const { deps } = checkedAuction();
         deps.strongGrade = (review, criteria, searchId, signal) => createStrongGrader({ read: async () => ({ criteria, review }), save: async (_search, _criteria, value) => value,
-            images: (async (urls: string[]) => urls.map(url => ({ url, dataUrl: url }))) as never, number: async () => number, printing: async () => null, foil: async () => null,
+            images: (async (urls: string[]) => urls.map(url => ({ url, dataUrl: url }))) as never, marks: async () => ({ number: number, hp: null }), printing: async () => null, foil: async () => null,
             grade: (async () => ({ status: "graded", assessment: { ...review.conditionAssessment!, grade: 6, condition: "lightly-played" }, card: { name: "Dark Charizard", number, set: null } })) as never,
         })(searchId, review.listingId, signal);
         return run(deps, filtered({}));

@@ -653,7 +653,7 @@ test("an exact raw Buy It Now copy with one photo is checked like any other and 
     assert.deepEqual([full.gradeOpen, full.conditionAssessment?.grade, full.eligibleForComparison], [true, null, false]);
     assert.equal(cache.calls.length, 2, "no closer look: there is no other photo");
     const kept = await createStrongGrader({ read: async () => ({ criteria, review: full }), save: async (_id, _criteria, value) => value,
-        number: async () => criteria.number!, grade: async () => assert.fail("a second side is needed") })(input.searchId, input.listingId, new AbortController().signal);
+        marks: async () => ({ number: criteria.number!, hp: null }), grade: async () => assert.fail("a second side is needed") })(input.searchId, input.listingId, new AbortController().signal);
     assert.deepEqual([kept?.conditionAssessment?.grade, kept?.conditionAssessment?.condition, kept?.cautiousGrade, kept?.eligibleForComparison], [3, "heavily-played", true, true]);
 });
 
