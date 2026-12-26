@@ -12,7 +12,9 @@ const EASE_OUT = "cubic-bezier(.22, 1, .36, 1)", EASE_IN_OUT = "cubic-bezier(.65
 const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 type State = PutAway | null;
-interface Message { key: number; text: string; undo?: () => void; view?: boolean }
+interface Message { key: number; text: string; undo?: () => void; view?: boolean; /** The same Undo once its page is gone: it only saves. */ undoAway?: () => Promise<unknown> }
+/** Shows an Undo whose page was left while it was still on offer. Set while PutAwayLeftover is on the page. */
+let showLeftover: ((message: Message | null) => void) | null = null;
 export interface PutAwayActions {
     /** What the person last chose for one on this page, else what the server said. */
     stateOf: (item: Pick<PutAwayItem, "id" | "archived">) => State;
@@ -32,7 +34,9 @@ export function usePutAway(page: RefObject<HTMLElement | null>, { onView, onCoun
     const [message, setMessage] = useState<Message | null>(null), [swiped, setSwiped] = useState<string | null>(null);
     const [landing, setLanding] = useState<"flying" | "lit" | null>(null);
     const saving = useRef<Promise<unknown>>(Promise.resolve()), latest = useRef(chosen), flight = useRef<Animation | null>(null), mounted = useRef(true);
-    useEffect(() => { mounted.current = true; return () => { mounted.current = false; flight.current?.cancel(); }; }, []);
+    const offered = useRef<Message | null>(null);
+    offered.current = message;
+    useEffect(() => { mounted.current = true; return () => { mounted.current = false; flight.current?.cancel(); if (offered.current?.undoAway) showLeftover?.(offered.current); }; }, []);
     const stateOf: PutAwayActions["stateOf"] = ({ id, archived }) => { const own = latest.current.get(id); return own !== undefined ? own : archived ? "archived" : null; };
 
     useBack(swiped !== null, () => setSwiped(null));
@@ -69,10 +73,12 @@ export function usePutAway(page: RefObject<HTMLElement | null>, { onView, onCoun
         const start = card?.getBoundingClientRect(), ghost = card && start?.width && !calm() ? card.cloneNode(true) as HTMLElement : null;
         const what = items.length === 1 ? items[0]!.name : `${items.length} cards`;
         const undo = () => { place(from, -change); setLanding(null); setMessage(null); send(groups(from), () => place(ids.map(id => [id, to]), change), "That couldn't be undone. Try again."); };
+        showLeftover?.(null);
         onLeft?.(ids);
         place(ids.map(id => [id, to]), change);
         setLanding(to === "archived" ? ghost ? "flying" : "lit" : null);
-        flushSync(() => setMessage({ key: Date.now(), text: `${what} ${to === "archived" ? "archived" : to === "deleted" ? "deleted" : "put back"}`, undo, view: to === "archived" }));
+        flushSync(() => setMessage({ key: Date.now(), text: `${what} ${to === "archived" ? "archived" : to === "deleted" ? "deleted" : "put back"}`, undo, view: to === "archived",
+            undoAway: () => saving.current.then(async () => { for (const [ids, put] of groups(from)) await save(ids, put); }) }));
         if (ghost) fly(ghost, start!);
         send([[ids, to]], () => { place(from, -change); setLanding(null); }, `${what} couldn't be ${to === "archived" ? "archived" : to === "deleted" ? "deleted" : "put back"}. Try again.`);
     }
@@ -113,6 +119,17 @@ const groups = (from: readonly (readonly [string, State])[]) => {
     for (const [id, state] of from) found.set(state, [...found.get(state) ?? [], id]);
     return [...found].map(([state, ids]) => [ids, state] as const);
 };
+
+/** Keeps the last Undo in reach after its page was left. `onUndone` hears when the lists have changed. */
+export function PutAwayLeftover({ onUndone }: { onUndone: () => void }) {
+    const [message, setMessage] = useState<Message | null>(null), nowhere = useRef<HTMLElement>(null);
+    useEffect(() => { showLeftover = setMessage; return () => { showLeftover = null; }; }, []);
+    const undo = () => {
+        setMessage(null);
+        message!.undoAway!().then(onUndone, () => setMessage({ key: Date.now(), text: "That couldn't be undone. Try again.", undoAway: message!.undoAway! }));
+    };
+    return message && <MessageBar message={{ key: message.key, text: message.text, undo }} page={nowhere} onClose={() => setMessage(null)} />;
+}
 
 /** What just happened, with a way to take it back. It leaves by itself, but never while it's being used. */
 function MessageBar({ message, page, onClose, onView }: { message: Message | null; page: RefObject<HTMLElement | null>; onClose: () => void; onView?: (() => void) | undefined }) {

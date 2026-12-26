@@ -421,6 +421,22 @@ test("On a phone, a swipe shows Archive and Delete, and an archived card can be 
     await row("Gengar").waitFor();
     assert.equal(await page.locator("[data-archive-button]").count(), 0);
 
+    // Undo stays in reach on the next page, and works there or back on this one.
+    const tab = name => page.getByRole("navigation", { name: "Workspace" }).getByRole("button", { name }).tap();
+    for (const back of [false, true]) {
+        await drag(page, await box("Gengar"), 300, 90);
+        await page.waitForTimeout(300);
+        await page.getByRole("button", { name: "Delete Gengar" }).tap();
+        await tab("Find");
+        await page.waitForFunction(() => document.title.endsWith("Find a card"));
+        await page.getByText("Gengar deleted").waitFor();
+        if (back) { await page.goBack(); await row("Charizard").waitFor(); assert.equal(await row("Gengar").count(), 0); }
+        await page.getByRole("button", { name: "Undo" }).tap();
+        if (!back) { await page.getByText("Gengar deleted").waitFor({ state: "detached" }); await page.goBack(); }
+        await row("Gengar").waitFor();
+        await page.waitForTimeout(300);
+    }
+
     // One that can't be saved comes back and says so.
     await page.route("**/api/history", route => route.request().method() === "PATCH" ? route.fulfill({ status: 503, json: { error: "Down." } }) : route.fallback());
     await drag(page, await box("Gengar"), 300, 90);
