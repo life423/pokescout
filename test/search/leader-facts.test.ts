@@ -34,7 +34,9 @@ test("delivery dates read as days, whatever the time zone, and past ones are dro
 
 test("only a plain eBay listing address becomes a link", () => {
     const listing = { url: "https://www.ebay.com/itm/120000000001", shipping: 5, seller: null } as Parameters<typeof copyTerms>[0];
-    assert.deepEqual(copyTerms(listing), { url: listing.url, shipping: 5, feedback: null, arrives: undefined, returnDays: undefined });
+    assert.deepEqual(copyTerms(listing), { url: listing.url, shipping: 5, feedback: null, feedbackScore: null, arrives: undefined, returnDays: undefined });
+    const few = copyTerms({ ...listing, seller: { username: "new", feedbackPercentage: 100, feedbackScore: 1 } } as typeof listing);
+    assert.deepEqual([few?.feedback, few?.feedbackScore], [100, 1], "a perfect score comes with how few sales are behind it");
     assert.equal(copyTerms({ ...listing, url: "javascript:alert(1)" }), undefined);
     assert.equal(copyTerms({ ...listing, url: "https://www.ebay.com.example.com/itm/1" }), undefined);
 });

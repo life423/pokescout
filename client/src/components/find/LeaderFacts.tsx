@@ -42,7 +42,7 @@ function Terms({ terms, label, alone }: { terms: CopyTerms; label: string; alone
     const rows = [
         terms.shipping !== null && ["Shipping", terms.shipping === 0 ? "Free" : money(terms.shipping)],
         arrives && ["Arrives", arrives],
-        terms.feedback !== null && ["Seller", `${terms.feedback}% positive`],
+        terms.feedback !== null && ["Seller", `${terms.feedback}% positive${terms.feedbackScore === null ? "" : ` · ${terms.feedbackScore.toLocaleString("en-US")} feedback`}`],
         terms.returnDays !== undefined && ["Returns", terms.returnDays ? `${terms.returnDays} days` : "Not accepted"],
     ].filter(row => Array.isArray(row));
     return <div className={styles.terms} data-alone={alone || undefined}>
