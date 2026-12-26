@@ -1838,6 +1838,15 @@ test("a copy its seller calls LP no longer pulls ahead of a clean one the compar
     }
 });
 
+test("Koga's Beedrill 9/132: the $35 near mint copy leads, over the dearer 9 the comparison put first and the cheap one called LP", async () => {
+    // The live search that was right, December 26, at its prices and photo grades.
+    const rows = [[42.99, "NM"], [35, "NM"], [22, "LP"], [19.99, "MP"]].map(([price, word], i) => ({ ...listing(i + 1, Number(price)), title: `${listing(i + 1, 1).title} ${word}` }));
+    const f = fixture(rows, [9, 8, 7, 4], { select: async () => ({ picks: [1, 2, 3, 4].map(n => pick(id(n), "quality-for-price", null, null)) }) });
+    for (const [key, value] of f.reviews) f.reviews.set(key, { ...value, strongGrade: true });
+    const result = await f.evaluate(request(rows.map(row => row.id)));
+    assert.deepEqual(result.recommendations.map(row => row.listingId), [2, 1, 3, 4].map(id));
+});
+
 test("two copies level on their sellers' words: a lower price alone doesn't put the more worn one first", async () => {
     // Moltres 12/62, December 26: a bent corner at $29.51 replaced a sound copy at $35.99, both called moderately played.
     for (const [grades, first] of [[[6, 5], 1], [[6, 6], 2]] as const) {
