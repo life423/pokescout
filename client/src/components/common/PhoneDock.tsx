@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useBack } from "../../back.ts";
-import { PAGE_ICONS } from "../../page-icons.tsx";
+import { PAGE_ICONS, SOLID_ICONS } from "../../page-icons.tsx";
 import type { MenuItem } from "../account/AccountMenu";
 import { HISTORY_NAME } from "../history/words.ts";
 import { LINK_ICONS } from "./HeaderLinks";
@@ -11,6 +11,7 @@ export interface DockTab { view: keyof typeof PAGE_ICONS; short: string }
 const ICONS: Record<string, ReactNode> = {
     ...LINK_ICONS,
     [HISTORY_NAME]: <><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" /></>,
+    Flip: PAGE_ICONS.flip,
     Movers: PAGE_ICONS.movers,
     Account: <><circle cx="12" cy="8.5" r="4" /><path d="M4.5 20c.8-3.8 3.7-5.5 7.5-5.5s6.7 1.7 7.5 5.5" /></>,
 };
@@ -19,7 +20,7 @@ function MenuIcon() {
     return <svg className={styles.menuIcon} viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16" /><path d="M4 12h16" /><path d="M4 12h16" /></svg>;
 }
 
-/** The phone's bottom bar: the everyday pages, and Menu. Menu makes the bar itself grow upward into one card with the less-used pages
+/** The phone's bottom bar: the everyday pages, and Menu. Menu makes the bar itself grow upward into one sheet with the less-used pages
  * above the tabs, which never move and stay in use. It is always fully open or fully closed. Without an account to sign out of there is no menu. */
 export function PhoneDock({ tabs, tab, onTab, items, onSignOut }: {
     tabs: DockTab[]; tab: string; onTab: (view: DockTab["view"]) => void; items: MenuItem[]; onSignOut: (() => void) | null;
@@ -28,6 +29,8 @@ export function PhoneDock({ tabs, tab, onTab, items, onSignOut }: {
     const shell = useRef<HTMLDivElement>(null), bar = useRef<HTMLDivElement>(null), menu = useRef<HTMLElement>(null), button = useRef<HTMLButtonElement>(null);
     const byKeyboard = useRef(false), menuId = useId();
     const close = () => setOpen(false);
+    // On a page from the menu, Menu is the lit one, so the bar always says where you are.
+    const onMenuPage = !tabs.some(item => item.view === tab);
     useBack(open, close);
 
     // Closed, only the bar shows, however tall the phone's text size makes it.
@@ -35,7 +38,8 @@ export function PhoneDock({ tabs, tab, onTab, items, onSignOut }: {
         const fit = () => shell.current?.style.setProperty("--bar", `${bar.current!.offsetHeight}px`);
         fit();
         const resized = new ResizeObserver(fit);
-        resized.observe(bar.current!);
+        // Its padding counts too: a phone can report its gesture area after the page is up.
+        resized.observe(bar.current!, { box: "border-box" });
         return () => resized.disconnect();
     }, []);
 
@@ -80,11 +84,11 @@ export function PhoneDock({ tabs, tab, onTab, items, onSignOut }: {
             <div ref={bar} className={styles.bar} style={{ gridTemplateColumns: `${tabs.length}fr${onSignOut ? " 1fr" : ""}` }}>
                 <nav className={styles.tabs} aria-label="Workspace" data-section={tabs.some(item => item.view === tab) ? tab : undefined}>
                     {tabs.map(item => <button key={item.view} type="button" className={styles.tab} aria-current={tab === item.view ? "page" : undefined} onClick={() => { close(); onTab(item.view); }}>
-                        <svg className={styles.icon} viewBox="0 0 24 24" aria-hidden="true">{PAGE_ICONS[item.view]}</svg><span>{item.short}</span>
+                        <svg className={styles.icon} viewBox="0 0 24 24" aria-hidden="true">{(tab === item.view && SOLID_ICONS[item.view]) || PAGE_ICONS[item.view]}</svg><span>{item.short}</span>
                     </button>)}
                 </nav>
                 {/* `detail` is 0 when a keyboard or a screen reader presses it; only they get the focus moved. */}
-                {onSignOut && <button ref={button} type="button" className={`${styles.tab} ${styles.toggle}`} aria-label={open ? "Close menu" : "Open menu"} aria-expanded={open} aria-controls={menuId}
+                {onSignOut && <button ref={button} type="button" className={`${styles.tab} ${styles.toggle}`} data-here={onMenuPage || undefined} aria-label={open ? "Close menu" : "Open menu"} aria-expanded={open} aria-controls={menuId}
                     onClick={event => { byKeyboard.current = event.detail === 0; setOpen(value => !value); }}><MenuIcon /><span>{open ? "Close" : "Menu"}</span></button>}
             </div>
         </div>

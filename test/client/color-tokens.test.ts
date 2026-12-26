@@ -150,6 +150,11 @@ test("control outlines and signal colors reach 3:1 against the surfaces they sit
 test("the phone's dock reads from its brightest corner down to the tabs", () => {
     for (const [text, background, floor] of [["text", "dock-high", 4.5], ["text-muted", "dock-high", 4.5], ["text-soft", "dock-high", 4.5], ["error-text", "dock-mid", 4.5], ["text", "dock-bar", 4.5], ["text-soft", "dock-bar", 4.5], ["primary", "dock-bar", 4.5]] as [string, Paint, number][])
         assert.ok(wcag(text, background) >= floor, `--${text} on --${background}: WCAG ${wcag(text, background).toFixed(2)}`);
+    // Closed, there is no box: the tabs stay readable over the brightest thing that can scroll under them, a white card picture.
+    // Browsers blend see-through layers in display values, not linear light.
+    const [, l, c, h, alpha] = resolve("dock-fade").match(/^oklch\(([\d.]+)%\s+([\d.]+)\s+([\d.]+)\s*\/\s*([\d.]+)\)$/)!.map(Number);
+    const shaded = linear([l / 100, c, h]).map(v => decode(encode(v) * alpha + 1 - alpha)) as Rgb;
+    for (const name of ["text-muted", "primary"]) assert.ok(wcag(name, shaded) >= 4.5, `--${name} over a white picture`);
 });
 
 test("the verified deal is the most chromatic color in the interface", () => {
