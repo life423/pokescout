@@ -353,6 +353,11 @@ async function flexCapacityRejection(response: Response): Promise<boolean> {
     if (!reply?.error || reply.id != null || reply.status != null || reply.output != null || reply.usage != null) return false;
     return [reply.error.code, reply.error.type].some(code => code === "resource_unavailable" || code === "flex_unavailable");
 }
+/** Nothing reached OpenAI, so a receipt of no tokens is exact: the whole hold returns to the day's budget. */
+export const NOT_SENT_RECEIPT = Object.freeze({ service_tier: "default", usage: Object.freeze({ input_tokens: 0, output_tokens: 0 }) });
+async function settleUnsent(reservation: Awaited<ReturnType<typeof aiSpending.reserve>> | null) {
+    await aiSpending.settle(reservation, NOT_SENT_RECEIPT).catch(() => { console.error("An unsent AI request kept its reservation."); });
+}
 /** Diagnostics are append-only; the spending ledger remains authoritative. */
 function logUsage(entry: Record<string, unknown>) {
     const at = new Date().toISOString(), file = path.join(DATA_DIR, "ai-usage", `${at.slice(0, 10)}.ndjson`);
@@ -390,6 +395,8 @@ async function runStructured(body: Record<string, unknown>, prefix: string, step
         let flexFallback: string | undefined, flexElapsedMs: number | undefined, sentAt = 0;
         let countedTokens: number | null = null, countElapsedMs: number | undefined;
         let reservation: Awaited<ReturnType<typeof aiSpending.reserve>> | null = null;
+        // A hold whose request never left this process can't be billed, so it goes back to the day's budget at once.
+        let unsent: Awaited<ReturnType<typeof aiSpending.reserve>> | null = null;
         const response = await withStructuredAiSlot(() => withAiDispatchSignal(active, () => dispatch(rejected ? { ...body, retry: randomUUID() } : body, async beforeSend => {
             slotMs = Math.round(performance.now() - queuedAt);
             const context = getBudgetContext();
@@ -403,17 +410,22 @@ async function runStructured(body: Record<string, unknown>, prefix: string, step
                 countElapsedMs = Math.round(performance.now() - countStarted);
             }
             const reserving = performance.now();
-            reservation = await aiSpending.reserve(payload, context, stage, active, countedTokens);
+            reservation = unsent = await aiSpending.reserve(payload, context, stage, active, countedTokens);
             reserveMs = Math.round(performance.now() - reserving);
-            active.throwIfAborted();
-            await beforeSend();
-            active.throwIfAborted();
+            try {
+                active.throwIfAborted();
+                await beforeSend();
+                active.throwIfAborted();
+            } catch (error) {
+                await settleUnsent(unsent);
+                throw error;
+            }
             sentAt = performance.now();
             // Once accepted, finish saving the paid answer even if the browser stops.
-            const send = (request: Record<string, unknown>, milliseconds: number) => fetch("https://api.openai.com/v1/responses", { method: "POST", redirect: "error",
+            const send = (request: Record<string, unknown>, milliseconds: number) => (unsent = null, fetch("https://api.openai.com/v1/responses", { method: "POST", redirect: "error",
                 headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` },
                 // As bytes, so the text form of the photos is not also held until the reply.
-                body: Buffer.from(JSON.stringify(request)), signal: AbortSignal.timeout(milliseconds) });
+                body: Buffer.from(JSON.stringify(request)), signal: AbortSignal.timeout(milliseconds) }));
             // Flex is OpenAI's half-price, lower-priority tier. The saved-answer key
             // still uses the normal body, so earlier answers keep matching. When flex
             // is busy, unavailable or slow, the same request is sent once at the normal tier.

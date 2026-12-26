@@ -272,12 +272,21 @@ async function stopServer() {
     moversSchedule?.stop();
     server.close();
     if (secondaryServer?.listening) secondaryServer.close();
+    // Hand back the day's spare AI money now and again below: Azure may end the container before the waits finish.
+    // Only money no call has set aside goes back; a call still on its way keeps its hold until its receipt arrives.
+    const handBack = () => aiSpending.returnUnused().catch(() => {});
+    void handBack();
     // Answers already being worked out are finished and sent first: a value lookup spends much of its time outside shared work.
     const answersBy = Date.now() + ANSWERS_WAIT_MS;
     while (activeApiRequests > 0 && Date.now() < answersBy) await new Promise(resolve => setTimeout(resolve, 100));
+    void handBack();
     const timeoutMs = 120_000;
     const { complete, pending } = await drainSharedWork({ timeoutMs });
-    if (!complete) console.error(`Shutdown timed out with ${pending} unfinished operations. Unresolved provider claims were retained.`);
+    if (!complete) {
+        console.error(`Shutdown timed out with ${pending} unfinished operations. Unresolved provider claims were retained.`);
+        // Unfinished calls keep their holds; only spare money goes back.
+        await Promise.race([handBack(), new Promise<void>(resolve => setTimeout(resolve, 5_000).unref())]);
+    }
     server.closeAllConnections();
     secondaryServer?.closeAllConnections();
     if (complete) {
