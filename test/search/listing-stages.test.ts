@@ -1129,7 +1129,7 @@ test("promo slabs pass on their printed label, whatever the photos make of the f
             printingAssessment: { release: "other", edition: null, confidence: "high", observations: [["anniversary-mark", logo], ["edition-stamp", "absent"], ["copyright-line", "present"], ["front-layout", "present"], ["variant-stamp", "absent"]]
                 .map(([feature, value]) => ({ feature, value, photoIndices: [1], evidence: "Seen on the front" })) },
             observations: [["name", name], ["number", printed], ["set", seenSet], ["language", "English"], ["finish", finish], ["grader", "PSA"], ["grade", "9"]]
-                .map(([field, value]) => ({ field, value, source: "photo", photoIndex: 1, evidence: value })) };
+                .filter(([, value]) => value).map(([field, value]) => ({ field, value, source: "photo", photoIndex: 1, evidence: value })) };
         return createListingReviewer({ ...base, ...receiptStore(), details: async () => ({ ...details, title: "PSA 9 Pikachu with Grey Felt Hat 085", aspects: {}, condition: "Graded" }), read: async () => reading,
             finishPrinting: async () => ({ name, number, set: "SVP Black Star Promos", catalogId: "svp-085", finishes: only ? [only] : ["holo", "non-holo"], exclusiveFinish: only || undefined }) as any })(
             { ...input, criteria: parseCardSearch({ name, number, set, grader: "PSA", grade: "9", finish: "non-holo" }) });
@@ -1140,6 +1140,12 @@ test("promo slabs pass on their printed label, whatever the photos make of the f
     }
     for (const change of [{ only: "" }, { issues: ["stock-photo"] }, { text: "2023 P.M. BLACK STAR PROMO POKEMON X VAN GOGH PIKACHU/GFH-2 CARD PK-EN MINT 9", seenSet: "2023 P.M. Black Star Promo", printed: "085/SVP" }])
         assert.equal((await run(change)).eligibleForComparison, false, JSON.stringify(change));
+    // Item 128255258737: the number wasn't read. That asks for another look; it doesn't prove another card.
+    const unread = { text: "2023 POKEMON SVP EN PIKACHU/GREY FELT HAT MINT 9", printed: "", seenSet: "SVP Black Star Promos" };
+    const open = await run(unread);
+    assert.deepEqual([open.eligibleForComparison, open.labelUnsure, open.identityTriage === "rejected"], [false, "label", false], open.warnings.join(" | "));
+    for (const change of [{ only: "" }, { printed: "027/SVP EN" }, { text: "2023 POKEMON SVP EN #027 PIKACHU MINT 9" }, { seenSet: "Crown Zenith" }])
+        assert.notEqual((await run({ ...unread, ...change })).verdict, "likely-match", JSON.stringify(change));
 });
 
 test("a seller's deep scratch disclosure survives a saved label replay at the same grade and price", async () => {

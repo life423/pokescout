@@ -154,13 +154,29 @@ function labelNamesCard(views: LabelView[], criteria: Required<CardSearchRequest
     }
     return named;
 }
+/** A promo is no "special printing" or anniversary reprint of itself, unless a stamp was seen on the card. */
+function asPromo(reading: Extraction, criteria: Required<CardSearchRequest>): Partial<Extraction> {
+    const marks = reading.printingAssessment;
+    if (!promoWords(criteria.set) || marks?.observations.some(item => item.feature === "variant-stamp" && item.value === "present")) return {};
+    return { issues: reading.issues.filter(issue => issue !== "special-printing"), ...(marks && { printingAssessment: { ...marks,
+        observations: marks.observations.map(item => item.feature === "anniversary-mark" ? { ...item, value: "absent" as const } : item) } }) };
+}
+/** With its number unread, a slab of the right name and set isn't another card for its foil alone when the catalog knows this one in one
+ * finish only. It stays open for another look, and is never accepted here. Pikachu 085, item 128255258737, December 25. */
+function withOnlyFinish(reading: Extraction, views: LabelView[], criteria: Required<CardSearchRequest>, onlyFinish?: string): Extraction {
+    const seen = (field: IdentityField) => reading.observations.filter(item => item.source === "photo" && item.field === field).map(item => item.value);
+    if (!onlyFinish || onlyFinish !== criteria.finish || seen("number").length ||
+        views.some(({ text }) => /#\s*[a-z]{0,5}\d/i.test(text) || OTHER_VERSION.test(text) || normalizeObservedFinish(norm(text))) ||
+        !seen("name").length || !seen("name").every(name => norm(name) === norm(criteria.name)) || !seen("set").length || !seen("set").every(set => setsAgree(set, criteria.set))) return reading;
+    return { ...reading, ...asPromo(reading, criteria), observations: reading.observations.map(item => item.source === "photo" && item.field === "finish" && item.value !== onlyFinish
+        ? { ...item, value: onlyFinish, evidence: `The catalog lists this card only as ${onlyFinish}` } : item) };
+}
 /** A slab's label settles what a look through its holder only guesses at. When it names the wanted card, foil the catalog's only finish
  * rules out is a glare, and a promo is no "special printing" or anniversary reprint of itself. Pikachu 085, December 25: 18 of 18
  * PSA 9 slabs were turned down. A stamp seen on the card, another number or other words on the label still count. */
 export function slabAsLabelled(reading: Extraction, views: LabelView[], criteria: Required<CardSearchRequest>, onlyFinish?: string): Extraction {
-    const photoIndex = labelNamesCard(views, criteria), marks = reading.printingAssessment;
-    if (photoIndex === null) return reading;
-    const promo = Boolean(promoWords(criteria.set)) && !marks?.observations.some(item => item.feature === "variant-stamp" && item.value === "present");
+    const photoIndex = labelNamesCard(views, criteria);
+    if (photoIndex === null) return withOnlyFinish(reading, views, criteria, onlyFinish);
     const words = new Set(norm(criteria.name).split(" ")), evidence = views.find(view => view.photoIndex === photoIndex)!.text.slice(0, 220);
     const settled = new Map<IdentityField, string>([["set", criteria.set], ["number", criteria.number], ...(onlyFinish && onlyFinish === criteria.finish ? [["finish", onlyFinish] as const] : [])]);
     // A clear reading of another card in the holder is left alone. "085/SVP EN" and "Pikachu/Grey Felt Hat" are this one.
@@ -171,8 +187,7 @@ export function slabAsLabelled(reading: Extraction, views: LabelView[], criteria
             ...[...settled].map(([field, value]) => ({ field, value, source: "photo" as const, photoIndex,
                 evidence: field === "finish" ? `The label names this card, which the catalog lists only as ${value}` : evidence }))],
         unreadableFields: reading.unreadableFields?.filter(field => !settled.has(field)),
-        ...(promo && { issues: reading.issues.filter(issue => issue !== "special-printing"), ...(marks && { printingAssessment: { ...marks,
-            observations: marks.observations.map(item => item.feature === "anniversary-mark" ? { ...item, value: "absent" as const } : item) } }) }) };
+        ...asPromo(reading, criteria) };
 }
 
 // Require the full English card identity and the grade together on one photo.
