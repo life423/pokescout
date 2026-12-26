@@ -37,12 +37,8 @@
 .headline { display: flex; align-items: flex-start; gap: var(--space-2); margin: 0 0 var(--space-1); color: var(--text); font-size: var(--text-lg); font-weight: 650; line-height: 1.3; letter-spacing: -.005em; }
 .headline svg { flex: none; margin-top: .2em; color: var(--deal); }
 .headline + h3 .titleButton { color: var(--text-soft); }
-.why { display: flex; flex-direction: column; gap: var(--space-3); margin: 0 var(--space-5); padding: var(--space-4) 0 var(--space-4); border-top: 1px solid var(--border-soft); }
-.whyHeading { margin: 0; color: var(--text-muted); font-size: var(--text-sm); font-weight: 650; }
 /* The top pick's own tile wears a thin foil edge: in this app foil means a real copy that was kept. */
 @keyframes previewIn { from { opacity: 0; transform: translateY(4px) scale(.98); } }
-.notes { display: flex; flex-direction: column; gap: var(--space-1); margin: 0; padding-left: 1.1rem; color: var(--text-soft); font-size: var(--text-sm); line-height: 1.55; }
-.notes li[data-limit] { color: var(--text-muted); }
 /* A pick card lets its photo previews float past its edge, except while the foil pass plays. */
 .card[data-why]:not([data-play]) { overflow: visible; }
 .card:focus { outline: none; }
@@ -117,9 +113,10 @@ p.questions { padding-left: 0; }
 .pickLink { grid-area: link; }
 .pickLink:empty { display: none; }
 .pickLink .primaryLink { margin: 0; font-size: var(--text-md); }
-.pick .why { grid-column: 1 / -1; gap: var(--space-1); margin: 0; padding: var(--space-4) 0 0; border-top: 1px solid var(--border); }
-.pick .whyHeading { color: var(--text); font-weight: 700; }
-.pick .notes:has(> :only-child) { padding: 0; list-style: none; }
+.why { grid-column: 1 / -1; padding-top: var(--space-4); border-top: 1px solid var(--border); }
+.whyHeading { margin: 0 0 var(--space-1); color: var(--text); font-size: var(--text-sm); font-weight: 700; }
+.reasons { display: flex; flex-direction: column; gap: var(--space-1); margin: 0; padding: 0; color: var(--deal); font-size: var(--text-sm); font-weight: 600; line-height: 1.55; list-style: none; }
+.reasons li { display: flex; gap: var(--space-2); }
 .best .askButton { border-color: var(--border-control); background: var(--surface-raised); color: var(--text); }
 .best .askButton:hover { border-color: var(--text-soft); }
 /* With room, the price and its button stand in their own column and the reasons join the condition. */
@@ -130,7 +127,7 @@ p.questions { padding-left: 0; }
     .pickCondition .conditionHeadline { font-size: var(--text-xl); }
     .pickCost { align-self: end; }
     .pickLink, .pickCost { padding-left: var(--space-5); }
-    .pick .why { grid-area: why; padding: 0; border: 0; max-width: 70ch; }
+    .why { grid-area: why; padding: 0; border: 0; }
     .pick::before { content: ""; grid-area: 1 / 3 / -1 / 4; border-left: 1px solid var(--border); pointer-events: none; }
 }
 @media (min-width: 60.01rem) { .pick { grid-template-columns: 148px minmax(0, 1fr) 248px; } }
@@ -208,7 +205,6 @@ p.questions { padding-left: 0; }
     .dealBadge ~ :is(.ebayLink, .primaryLink) { grid-row: 2/6; }
     .outcome { padding-inline: var(--space-4); }
     .actions { padding-inline: var(--space-4); gap: 0 var(--space-3); }
-    .why { margin-inline: var(--space-4); }
 }
 @media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
 

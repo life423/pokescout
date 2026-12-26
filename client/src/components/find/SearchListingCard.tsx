@@ -444,8 +444,6 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
     // A finished pick explains itself against the whole field; its headline replaces the outcome strip and badge.
     const explained = showBest && !provisional && explanation ? explanation : undefined;
     const headlineCount = explained && /^(.*) of ([\d,]+ cop(?:y|ies) checked)$/.exec(explained.headline);
-    const isLimit = (note: string) => /glare|reflection|obscur|hidden|unclear|partly|not visible|limit|confiden|may |might |possibl/i.test(note);
-    const plainNotes = explained ? explained.notes.filter(note => !isLimit(note)).slice(0, 3) : [];
     // Corners, edges, surface and centering as scorecard rows; front and back become photo views instead.
     const scorecard = (["corners", "edges", "surface", "centering"] as const).flatMap(area => {
         const rows = assessment?.findings.filter(finding => finding.area === area) ?? [];
@@ -560,11 +558,11 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
     const breakdown = <span className={styles.breakdown}>{money(listing.price)} + {listing.shipping === 0 ? "free shipping" : listing.shipping === null ? "shipping not quoted" : `${money(listing.shipping)} shipping`}</span>;
     const tax = <span className={styles.tax}>Before tax</span>;
     const ebayLink = href && <a className={topPick ? styles.primaryLink : styles.ebayLink} href={href} target="_blank" rel="noopener noreferrer">View on eBay <span aria-hidden="true">↗</span></a>;
-    const why = explained && !expanded && plainNotes.length > 0 && <section className={styles.why} data-crowned={topPick || undefined} aria-labelledby={`${headlineId}-why`}>
-        {/* Why this pick talks about this copy alone, in plain words: no other listings, counts or hedges. */}
+    // The closed card gives only the reasons to buy; condition and grade stay beside the photo, and wear is told in the opened listing.
+    const why = explained && topPick && explained.reasons.length > 0 && <section className={styles.why} aria-labelledby={`${headlineId}-why`}>
         <h4 id={`${headlineId}-why`} className={styles.whyHeading}>Why this pick</h4>
         <p className={styles.visuallyHidden}>{explained.verdict}.</p>
-        <ul className={styles.notes}>{plainNotes.map(note => <li key={note}>{note}</li>)}</ul>
+        <ul className={styles.reasons}>{explained.reasons.map(reason => <li key={reason}><StatusIcon tone="deal" />{reason}</li>)}</ul>
     </section>;
     return <article ref={cardElement} id={onClose ? undefined : listingDomId(listing.id)} tabIndex={-1} onKeyDown={event => {
         // An enlarged photo and a panel around the card close themselves.
@@ -587,7 +585,7 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
             <div className={styles.pickNotes}>{heading}{sellerNotes}{checkNotes}</div>
             <div className={styles.pickLink}>{ebayLink}</div>
             {why}
-        </div> : <><div className={styles.body}>
+        </div> : <div className={styles.body}>
             {photo}
             <div className={styles.info}>
                 {/* The crowned pick carries the screen's one mint accent: its Best pick badge. */}
@@ -607,8 +605,7 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
                 {tax}
                 {ebayLink}
             </div>
-        </div>
-        {why}</>}
+        </div>}
         {!expanded && <div className={styles.actions}>
             <button type="button" className={styles.detailsButton} aria-expanded={expanded} aria-controls={panelId} onClick={toggle}>View listing details<span aria-hidden="true">+</span></button>
             {canAsk && <button type="button" className={styles.askButton} onClick={askAboutCopy}>Ask about this copy</button>}
@@ -624,7 +621,8 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
                     {facts.length > 0 && <dl className={styles.facts}>{facts.map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>}
                     {showBest && pickReason && !explained && <section className={styles.verdict}><h4>Why this pick</h4><p>{pickReason}</p></section>}
                     {assessment && <section className={styles.conditionReport} aria-label="Condition findings">
-                        <h4>Condition</h4><p>{assessment.summary.split(/(?<=[.!?])\s+/).filter(sentence => !/glare|reflection/i.test(sentence)).slice(0, 1).join(" ")}</p>
+                        {/* Everything the closed card leaves out is told here, wear and warnings included. */}
+                        <h4>Condition</h4><p>{assessment.summary.split(/(?<=[.!?;])\s+/).filter(clause => !/glare|reflection/i.test(clause)).join(" ").replace(/;$/, ".") || assessment.summary}</p>
                         {scorecard.length > 0 && <ul className={styles.scorecard}>{scorecard.map((finding, order) => <li key={finding.area} style={{ "--i": order } as CSSProperties}>
                             <button type="button" className={styles.scoreRow} aria-pressed={photoView === finding.area} onClick={() => { const first = photosFor(finding.photoIndices).found[0]; if (first) openEvidencePhoto(first.url, finding.area); }}>
                                 <span className={styles.areaName}>{finding.area[0].toUpperCase() + finding.area.slice(1)}</span>

@@ -159,9 +159,13 @@ test("the search box keeps an identified card's full title without changing the 
         for (const fact of [condition, total]) assert.ok(fact.x >= photo.x + photo.width && fact.y >= photo.y - 24 && fact.y + fact.height <= photo.y + photo.height + 48, `beside the photo at ${width}`);
         assert.ok(width <= 640 ? ebay.y >= photo.y + photo.height && ebay.width > whole.width * .85 : ebay.x >= condition.x + condition.width && ebay.y >= total.y + total.height, `the eBay button at ${width}`);
         assert.deepEqual(await pick.evaluate(el => [...el.querySelectorAll("p, strong, span, a, button")].filter(each => each.clientWidth > 1 && each.scrollWidth > each.clientWidth + 1 && getComputedStyle(each).display !== "inline").map(each => each.textContent)), [], `every word fits at ${width}`);
+        // Closed, it gives only the reasons to buy; its wear is told once it opens.
+        assert.equal(await pick.getByRole("region", { name: "Why this pick" }).getByRole("listitem").innerText(), "The only copy that passed every check");
+        assert.equal(await pick.getByText(/edge wear/i).filter({ visible: true }).count(), 0, `no wear on the closed card at ${width}`);
         // It opens from its title and closes back to it.
         await pick.getByRole("button", { name: "Charizard 4/102", exact: true }).press("Enter");
         await page.locator('article[data-expanded="true"]').waitFor();
+        await page.getByText("Edge wear.", { exact: true }).waitFor();
         await page.keyboard.press("Escape");
         await page.waitForFunction(() => document.activeElement?.textContent === "Charizard 4/102" && document.activeElement.closest('article[data-expanded="false"]'));
         await box.focus();
