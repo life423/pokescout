@@ -17,13 +17,26 @@
 .track li[data-state="active"] .stageLabel { color: var(--stage); font-weight: 650; }
 .track li[data-state="done"] .stageLabel { color: var(--stage); }
 
-/* Phones: one line and the track. It is the minimized panel, or stands over the page while a tall panel is scrolled past. */
-.slim[data-over] { position: fixed; z-index: 6; top: calc(var(--space-2) + env(safe-area-inset-top)); left: var(--space-4); right: var(--space-4); }
-.slim { width: 100%; display: grid; gap: 8px; min-height: var(--tap); padding: 10px 14px 12px; border: 0; border-radius: 14px;
-    background: color-mix(in srgb, var(--verified) 4%, var(--layer-2)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--verified) 20%, transparent), var(--elev-2); color: var(--text); font: inherit; text-align: left; cursor: pointer; animation: slide 220ms var(--ease-out); }
+/* Phones: the panel follows over the page in either size. What it is about to show, the card under review and Cards to beat, comes after it and scrolls. */
+.phone { display: contents; }
+.phone > [data-follows] { position: sticky; z-index: 5; top: calc(var(--space-2) + var(--status-inset, env(safe-area-inset-top, 0px))); margin: var(--space-4) 0; }
+.details { margin-bottom: var(--space-4); }
+.details .inspection { grid-template: "lens" auto "beat" auto / minmax(0, 1fr); }
+/* Minimized: one line, the track and the newest cards. */
+.slim { width: 100%; display: grid; align-content: start; gap: 8px; min-height: var(--tap); padding: 10px 14px 12px; border: 0; border-radius: 14px;
+    background: color-mix(in srgb, var(--verified) 4%, var(--layer-2)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--verified) 20%, transparent), var(--elev-2); color: var(--text); font: inherit; text-align: left; cursor: pointer;  }
 .slimText { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 var(--space-3); font-size: var(--text-sm); }
 .slimTrack { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; }
-.slimFoot { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--space-4); }
+.slimFoot { display: flex; align-items: center; gap: var(--space-3); }
+.slimFoot .slimTrack { flex: 1; min-width: 0; }
+/* The newest cards, fanned beside the words that bring them back. A new one slides in on top, as it does in the row. */
+.stack { display: grid; flex: none; margin: -4px 4px -4px 0; }
+.stack > span { grid-area: 1 / 1; width: 20px; height: 28px; border-radius: 3px; background: var(--surface-raised); box-shadow: 0 0 0 1px var(--layer-2), var(--elev-1); transform: rotate(var(--turn)); transform-origin: 50% 90%; transition: transform 300ms var(--ease-out); animation: arriveOnStack 480ms var(--ease-out) both; }
+.stack > span[data-verdict="busy"] { box-shadow: 0 0 0 1.5px var(--stage-condition), var(--elev-1); }
+.stack > span[data-verdict="pass"] { box-shadow: 0 0 0 1.5px var(--stage-pick), var(--elev-1); }
+.stack > span[data-verdict="fail"] img { filter: grayscale(1) brightness(.6); }
+.stack img { display: block; width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
+@keyframes arriveOnStack { from { opacity: 0; transform: translateX(-22px) rotate(-24deg); } }
 .size { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 0; border: 0; background: none; color: var(--link); font: inherit; font-size: var(--text-sm); font-weight: 650; white-space: nowrap; cursor: pointer; }
 .size svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 button.size { min-height: var(--tap); }
@@ -31,8 +44,7 @@ button.size { min-height: var(--tap); }
 .slim .bar[data-state="done"] { background: var(--stage-pick); }
 .slim .bar[data-state="active"] { background: color-mix(in srgb, var(--stage) 25%, var(--border-soft)); }
 .slim .bar[data-state="active"]::after { content: ""; position: absolute; inset: 0; width: 60%; background: linear-gradient(90deg, transparent, var(--stage), var(--text), var(--stage), transparent); animation: travel 1.4s cubic-bezier(.45, 0, .55, 1) infinite; }
-@keyframes slide { from { opacity: 0; transform: translateY(-12px); } }
-@media (prefers-reduced-motion: reduce) { .slim { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .stack > span { animation: none; transition: none; } }
 
 .headline { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
 .headline h3 { font-size: 1.0625rem; font-weight: 700; letter-spacing: -.01em; }
@@ -85,7 +97,7 @@ button.size { min-height: var(--tap); }
 @keyframes ring { 50% { box-shadow: 0 0 0 2px var(--stage), 0 0 0 7px color-mix(in oklch, var(--stage) 18%, transparent); } }
 /* No answer came back: the card fades out with nothing said about it. The empty label line keeps it level with its neighbors. */
 .sheet li[data-verdict="left"] { padding-bottom: 26px; pointer-events: none; animation: fadeOut 220ms ease both, closeUp 280ms var(--ease-in-out) 220ms both; }
-.panel[data-has-picks] .sheet li[data-verdict="left"] { padding-bottom: 0; }
+.panel[data-compact] .sheet li[data-verdict="left"] { padding-bottom: 0; }
 @keyframes fadeOut { to { opacity: 0; } }
 @keyframes closeUp { to { width: 0; margin-right: -10px; } }
 @keyframes leave { 0%, 82% { max-width: 160px; margin-right: 0; opacity: 1; } 92% { max-width: 160px; margin-right: 0; opacity: 0; } to { min-width: 0; max-width: 0; margin-right: -10px; opacity: 0; } }
@@ -96,16 +108,16 @@ button.size { min-height: var(--tap); }
 .stop { justify-self: start; min-height: var(--tap); padding: 0; border: 0; background: none; color: var(--quiet-action); font-size: var(--text-sm); cursor: pointer; }
 .stop:hover { color: var(--text); }
 
-@media (max-width: 40rem) { .panel { grid-template-columns: minmax(0, 1fr); padding: 16px; } .panel:not([data-has-picks]) .headline { min-height: 59px; align-content: flex-start; } .panel:not([data-has-picks]) .funnel { min-height: 60px; align-content: flex-start; align-items: center; } .stageLabel { display: none; }.track li[aria-current="step"] .stageLabel { display: block; overflow: visible; } }
+@media (max-width: 40rem) { .panel { grid-template-columns: minmax(0, 1fr); padding: 16px; } .panel:not([data-compact]) .headline { min-height: 59px; align-content: flex-start; } .panel:not([data-compact]) .funnel { min-height: 60px; align-content: flex-start; align-items: center; } .stageLabel { display: none; }.track li[aria-current="step"] .stageLabel { display: block; overflow: visible; } }
 
 /* Phones: the row already says why a copy left it, so its count gives up the space. A graded search's two counts fit one line. */
-@media (max-width: 40rem) { .ruledOut { display: none; } .panel[data-graded]:not([data-has-picks]) .funnel { min-height: 0; } }
+@media (max-width: 40rem) { .ruledOut { display: none; } .panel[data-graded]:not([data-compact]) .funnel { min-height: 0; } }
 
-@media (max-width: 26rem) { .panel:not([data-has-picks]) .headline { min-height: 84px; } }
+@media (max-width: 26rem) { .panel:not([data-compact]) .headline { min-height: 84px; } }
 /* The counts keep two lines, two by two, however large they grow. */
-@media (max-width: 26rem) { .panel:not([data-has-picks]) .funnel { display: grid; grid-template-columns: auto auto; justify-content: space-between; gap: 6px 4px; white-space: nowrap; } .panel:not([data-has-picks]) .arrow { display: none; } }
-@media (max-width: 24rem) { .panel:not([data-has-picks]) .funnel { font-size: var(--text-xs); } }
-@media (max-width: 21rem) { .panel:not([data-has-picks]) .count { gap: 3px; letter-spacing: -0.02em; } .panel:not([data-has-picks]) .count strong { font-size: var(--text-sm); } }
+@media (max-width: 26rem) { .panel:not([data-compact]) .funnel { display: grid; grid-template-columns: auto auto; justify-content: space-between; gap: 6px 4px; white-space: nowrap; } .panel:not([data-compact]) .arrow { display: none; } }
+@media (max-width: 24rem) { .panel:not([data-compact]) .funnel { font-size: var(--text-xs); } }
+@media (max-width: 21rem) { .panel:not([data-compact]) .count { gap: 3px; letter-spacing: -0.02em; } .panel:not([data-compact]) .count strong { font-size: var(--text-sm); } }
 
 /* Hover or focus a photo for a larger look. */
 .sheet li { cursor: zoom-in; }
@@ -118,39 +130,39 @@ button.size { min-height: var(--tap); }
 @keyframes grow { from { opacity: 0; transform: translateY(8px) scale(.6); } }
 
 /* Picks are already on screen below: the panel stays pinned and live, in a compact form that covers less of them. Photos keep sliding in from the left at every width. */
-.panel[data-has-picks] { grid-template-columns: minmax(0, 1fr) auto; gap: 8px 16px; padding: 12px 16px; }
-.panel[data-has-picks] .track, .panel[data-has-picks] .inspection { grid-column: 1 / -1; }
-.panel[data-has-picks] .headline h3 { font-size: var(--text-sm); }
-.panel[data-has-picks] .funnel { grid-column: 1; }
-.panel[data-has-picks] .stop { grid-column: 2; grid-row: 2 / span 2; align-self: center; justify-self: end; }
-.panel[data-has-picks] .sheet { min-height: 46px; padding: 4px 0; }
-.panel[data-has-picks] .sheet li { width: 30px; gap: 0; }
-.panel[data-has-picks] .thumb { width: 28px; height: 38px; border-radius: 4px; }
-.panel[data-has-picks] .label, .panel[data-has-picks] .thumb::after { display: none; }
+.panel[data-compact] { grid-template-columns: minmax(0, 1fr) auto; gap: 8px 16px; padding: 12px 16px; }
+.panel[data-compact] .track, .panel[data-compact] .inspection { grid-column: 1 / -1; }
+.panel[data-compact] .inspection { grid-template: "row" auto / minmax(0, 1fr); }
+.panel[data-compact] .headline h3 { font-size: var(--text-sm); }
+.panel[data-compact] .funnel { grid-column: 1; }
+.panel[data-compact] .stop { grid-column: 2; grid-row: 2 / span 2; align-self: center; justify-self: end; }
+.panel[data-compact] .sheet { min-height: 46px; padding: 4px 0; }
+.panel[data-compact] .sheet li { width: 30px; gap: 0; }
+.panel[data-compact] .thumb { width: 28px; height: 38px; border-radius: 4px; }
+.panel[data-compact] .label, .panel[data-compact] .thumb::after { display: none; }
 /* No line of labels here, so a ruled-out card carries its reason beside it. */
-.panel[data-has-picks] .sheet li[data-verdict="fail"] { grid-auto-flow: column; grid-auto-columns: max-content; align-items: center; gap: 6px; width: max-content; min-width: 30px; }
-.panel[data-has-picks] .sheet li[data-verdict="fail"] .label { display: block; max-width: none; }
+.panel[data-compact] .sheet li[data-verdict="fail"] { grid-auto-flow: column; grid-auto-columns: max-content; align-items: center; gap: 6px; width: max-content; min-width: 30px; }
+.panel[data-compact] .sheet li[data-verdict="fail"] .label { display: block; max-width: none; }
 /* On a phone it says what the slim bar says, then the moving cards, then its two buttons. */
 .panel[data-follows] { gap: 10px 16px; padding: 10px 14px 0; }
 .panel[data-follows] .slimText { grid-column: 1 / -1; }
 .panel[data-follows] .track li { gap: 0; }
 .panel[data-follows] .track .stageLabel { display: none; }
-.panel[data-follows] .sheet { min-height: 62px; }
+.panel[data-follows] .sheet { min-height: 62px; padding-inline: 2px; }
 .panel[data-follows] .sheet li { width: 40px; }
 .panel[data-follows] .thumb { width: 38px; height: 52px; }
 .panel[data-follows] .sheet li[data-verdict="fail"] { width: max-content; min-width: 40px; }
 .panel[data-follows] .stop { grid-area: auto; justify-self: start; }
 .panel[data-follows] .size { justify-self: end; }
-.panel[data-has-picks] .preview { translate: none; transform-origin: top center; }
+.panel[data-compact] .preview { translate: none; transform-origin: top center; }
 
 /* Phones and tablets read top down: the lens, its row, then cards to beat. */
-@media (max-width: 52rem) { .inspection { grid-template: "lens" auto "row" auto "beat" auto / minmax(0, 1fr); } }
+@media (max-width: 52rem) { .panel:not([data-compact]):not(.details) .inspection { grid-template: "lens" auto "row" auto "beat" auto / minmax(0, 1fr); } }
 /* Wider, the row and the lens share a line. The lens stays about as short as the row, so neither leaves a gap over cards to beat. */
 @media (min-width: 52.01rem) {
     .panel { container: search / inline-size; }
     .inspection { grid-template: "row lens" auto "beat beat" auto / minmax(0, 1fr) auto; align-items: center;
         --lens-width: 360px; --lens-card: 74px; --lens-body: 101px; --lens-areas: 1fr 1fr; --lens-caption: none; }
-    .panel[data-has-picks] .inspection { grid-template: "row" auto / minmax(0, 1fr); }
     .inspection[data-spots="1"] { grid-template: "row lens" auto "beat lens" 1fr / minmax(0, 1fr) auto; align-items: stretch;
         --one-spot: 1fr;
         --lens-width: 340px; --lens-card: 170px; --lens-body: 232px; --lens-areas: auto; --lens-caption: -webkit-box; }

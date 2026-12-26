@@ -172,8 +172,8 @@
 .altCard { composes: orbit halo from "./Orbit.module.css"; }
 
 .progressShell { position: sticky; top: var(--space-2); z-index: 5; margin: var(--space-4) 0; }
-/* On a phone it follows once copies are below it, in its compact or minimized form. Before that it is taller than the screen. */
-@media (max-width: 40rem) { .progressShell { top: calc(var(--space-2) + env(safe-area-inset-top)); } .progressShell:not(:has(> [data-follows])) { position: static; } }
+/* On a phone only the panel itself follows, not the rest of what SearchProgress shows. */
+@media (max-width: 40rem) { .progressShell { display: contents; } }
 
 /* "Not this card?": hovering draws the card from the deck; choosing it flips it into the panel. */
 .altCard::after { border-radius: 22px; }

@@ -67,12 +67,20 @@ test("an ungraded search shows its best copy so far, keeps it when stopped, and 
             identityCandidateIds: listings.map(row => row.id), best: null, notice: "" } }, { type: "phase", phase: "assessing", total: 8 }, ...listings.map(row => ({ type: "started", listingId: row.id })), reviewed(3, 1)]);
         await results.getByText("Your best deals appear here once the matching copies are checked.").waitFor();
         assert.equal(await heading.count(), 0, "nothing graded yet");
-        // Before a copy passes, a phone's panel is too tall to follow. Scrolled past, a slim line stands in and leads back.
-        const back = page.getByRole("button", { name: "Back to the search's progress" });
-        await page.evaluate(() => { const space = document.createElement("div"); space.id = "space"; space.style.height = "2000px"; document.body.append(space); window.scrollTo(0, 2000); });
-        if (width < 640) { await back.click(); await back.waitFor({ state: "detached" }); }
-        else assert.equal(await back.count(), 0);
-        await page.evaluate(() => { document.getElementById("space").remove(); window.scrollTo(0, 0); });
+        // Before a copy passes, a phone's panel follows and minimizes the same way.
+        const minimize = page.getByRole("button", { name: "Minimize progress" }), slim = page.getByRole("button", { name: /Show cards/ });
+        if (width < 640) {
+            await page.getByRole("complementary", { name: "Inspection lens" }).evaluate(node => window.scrollTo(0, node.getBoundingClientRect().top + scrollY - 60));
+            await page.waitForTimeout(150);
+            assert.ok(Math.abs((await minimize.locator("..").boundingBox()).y - 8) <= 1, "it is pinned to the top");
+            process.env.POKESCOUT_SHOTS && await page.screenshot({ path: `${process.env.POKESCOUT_SHOTS}/early-${width}.png` });
+            await minimize.click();
+            await page.waitForTimeout(700);
+            assert.ok((await slim.boundingBox()).y >= 0 && (await slim.boundingBox()).height <= 74);
+            process.env.POKESCOUT_SHOTS && await page.screenshot({ path: `${process.env.POKESCOUT_SHOTS}/early-minimized-${width}.png` });
+            await slim.click();
+            await page.evaluate(() => window.scrollTo(0, 0));
+        }
         await send([preview([3])]);
         await heading.waitFor();
         await page.getByText("The leading copy is below · still checking the rest").first().waitFor();
@@ -91,7 +99,6 @@ test("an ungraded search shows its best copy so far, keeps it when stopped, and 
         assert.ok(top.y + top.height <= spots.y, "it comes before the other conditions");
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "the page scrolls sideways");
         // The panel and its moving cards follow over the copy at every width. A phone can minimize it into a slim bar and bring it back.
-        const minimize = page.getByRole("button", { name: "Minimize progress" }), slim = page.getByRole("button", { name: /Show cards/ });
         const stages = page.getByRole("list", { name: "Search progress" }), photos = page.getByRole("list", { name: "Seller photos being checked" }), stop = page.getByRole("button", { name: "Stop checking" });
         const shot = name => process.env.POKESCOUT_SHOTS && page.screenshot({ path: `${process.env.POKESCOUT_SHOTS}/${name}-${width}.png` });
         await shot("top");
@@ -108,6 +115,7 @@ test("an ungraded search shows its best copy so far, keeps it when stopped, and 
             await large(true);
             await fits(await panel.elementHandle(), .35);
             await large(false);
+            await page.evaluate(() => window.scrollBy(0, 100));
             await page.waitForTimeout(150);
             const before = await card.boundingBox();
             await minimize.click();

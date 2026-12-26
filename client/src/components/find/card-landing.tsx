@@ -57,7 +57,7 @@ const rowEnd = (row: DOMRect): Box => ({ left: row.right - 66, top: row.top + ro
 /** Where a copy lifts off, dimming its photo while it is away. seen is false when it starts from the row's end instead of its
  * photo. With no row on screen there is no start: the copy drops in from just above its place. */
 export function takeoff(section: HTMLElement, id: string): { from?: Box; seen: boolean; source?: Animation } {
-    const row = section.parentElement?.querySelector<HTMLElement>("[data-inspection-row]"), edge = row?.getBoundingClientRect();
+    const row = (section.closest("[data-search-progress]") ?? section.parentElement)?.querySelector<HTMLElement>("[data-inspection-row]"), edge = row?.getBoundingClientRect();
     if (!row || !edge || edge.bottom <= 0 || edge.top >= innerHeight) return { seen: false };
     const photo = row.querySelector<HTMLElement>(`[data-photo-id="${CSS.escape(id)}"] img`), from = photo?.getBoundingClientRect();
     if (!photo || !from || from.width <= 0 || from.left < edge.left || from.right >= edge.left + edge.width * .92 || from.bottom <= 0 || from.top >= innerHeight) return { from: rowEnd(edge), seen: false };
