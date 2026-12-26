@@ -39,7 +39,7 @@ export function findRecord(searchId: string, data: CardSearchResponse, outcome: 
     const copies = picks.flatMap(({ listing }): SavedCopy[] => {
         const seller = sellerKey(listing.seller), review = outcome.reviews[listing.id]?.result, slab = review?.slabLabel, seen = review?.conditionAssessment;
         return seller && listing.total !== null ? [{ seller, readAt: listing.checkedAt, copy: { itemId: listing.id, title: listing.title, url: listing.url, imageUrl: listing.images?.[0] ?? listing.image,
-            condition: seen?.condition ?? null, psa: seen?.grade ?? null, cgc: seen?.cgcGrade ?? null, slab: slab ? `${slab.grader} ${slab.grade}` : null, totalCents: cents(listing.total)! } }] : [];
+            condition: seen?.condition ?? null, psa: seen?.grade ?? null, cgc: seen?.cgcGrade ?? null, slab: slab ? `${slab.grader} ${slab.grade}` : null, totalCents: cents(listing.total)!, ...(listing.sourceFingerprint && { fingerprint: listing.sourceFingerprint }) } }] : [];
     });
     const card = outcome.groups.find(group => group.criteria.number === criteria.number && group.criteria.set === criteria.set)?.card ?? outcome.groups[0]?.card;
     return {

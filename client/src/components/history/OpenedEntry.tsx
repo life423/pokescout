@@ -1,9 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { bestCards, cardFlips } from "../../../../shared/calculators/market.ts";
-import type { HistoryEntry, PastCopy, PastSearch } from "../../../../shared/history.ts";
-import { CONDITION_NAMES, conditionName } from "../../../../shared/photo-grade.ts";
+import type { HistoryEntry, PastSearch } from "../../../../shared/history.ts";
+import { conditionName } from "../../../../shared/photo-grade.ts";
 import type { EntryState } from "../../back.ts";
-import { conditionNames } from "../find/search-fields.ts";
 import type { SearchStart } from "../find/CardSearch.tsx";
 import { GradeReasons } from "../grade/PhotoGrader.tsx";
 import { EbayLink } from "../flips/parts.tsx";
@@ -11,8 +10,10 @@ import { readSettings } from "../flips/settings.ts";
 import { EntryPhoto, KindTag } from "./parts.tsx";
 import { PutAwayButtons } from "../put-away/SwipeRow.tsx";
 import type { PutAwayActions } from "../put-away/usePutAway.tsx";
+import { CardLine } from "./CardLine.tsx";
+import { lookups } from "./deals.ts";
 import { openEntry, type Opened } from "./load.ts";
-import { checkedText, count, price } from "./words.ts";
+import { checkedText, count, price, type Left } from "./words.ts";
 import styles from "./History.module.css";
 
 /** The only ways out of an old result that look anything up again. */
@@ -22,30 +23,33 @@ export interface HistoryActions {
     flip: (query: string) => void;
     grade: () => void;
 }
-const cents = (dollars: number) => Math.round(dollars * 100);
 
-export function OpenedEntry({ entry, focus, actions, away }: { entry: HistoryEntry; focus: boolean; actions: HistoryActions; away: PutAwayActions }) {
+export function OpenedEntry({ entry, focus, actions, away, onLeft }: { entry: HistoryEntry; focus: boolean; actions: HistoryActions; away: PutAwayActions; onLeft: (id: string, left: Left) => void }) {
+    const heading = useRef<HTMLHeadingElement>(null), { find, value } = lookups(entry), card = Boolean(find || value), { detail } = find ?? entry;
+    useEffect(() => { if (focus) heading.current?.focus({ preventScroll: true }); }, []);
+    return <article className={styles.panel} aria-labelledby="history-entry">
+        <header className={styles.head}>
+            <EntryPhoto entry={entry} className={styles.photo} />
+            <div>{!card && <KindTag kind={entry.kind} long />}<h3 id="history-entry" ref={heading} tabIndex={-1}>{entry.name}</h3>{detail && <p>{detail}</p>}</div>
+        </header>
+        {card ? <CardLine entry={entry} actions={actions} onLeft={onLeft} /> : <Alone entry={entry} actions={actions} />}
+        <PutAwayButtons item={entry} away={away} className={styles.put} />
+    </article>;
+}
+
+/** An auction search, a flip or a grade, as it was. */
+function Alone({ entry, actions }: { entry: HistoryEntry; actions: HistoryActions }) {
     const [opened, setOpened] = useState<Opened | "loading" | "error">("loading");
     const [attempt, setAttempt] = useState(0);
-    const heading = useRef<HTMLHeadingElement>(null);
-    useEffect(() => { if (focus) heading.current?.focus({ preventScroll: true }); }, []);
     useEffect(() => {
         const controller = new AbortController();
         setOpened("loading");
         openEntry(entry, controller.signal).then(result => { if (!controller.signal.aborted) setOpened(result); }, () => { if (!controller.signal.aborted) setOpened("error"); });
         return () => controller.abort();
     }, [entry.id, attempt]);
-    return <article className={styles.panel} aria-labelledby="history-entry">
-        <header className={styles.head}>
-            <EntryPhoto entry={entry} className={styles.photo} />
-            <div><KindTag kind={entry.kind} long /><h3 id="history-entry" ref={heading} tabIndex={-1}>{entry.name}</h3>{entry.detail && <p>{entry.detail}</p>}</div>
-        </header>
-        {opened === "loading" ? <div className={styles.loading} role="status"><span className={styles.hidden}>Opening…</span></div>
-            : opened === "error" ? <div className={styles.message} role="alert"><p className={styles.messageTitle}>This one didn't open</p><p>Try again in a moment.</p><button type="button" onClick={() => setAttempt(n => n + 1)}>Try again</button></div>
-            : opened.kind === "grade" ? <Grade entry={entry} result={opened.result} actions={actions} />
-            : <Search entry={entry} search={opened.details.search} expired={opened.details.listingsExpired} actions={actions} />}
-        <PutAwayButtons item={entry} away={away} className={styles.put} />
-    </article>;
+    if (opened === "loading") return <div className={styles.loading} role="status"><span className={styles.hidden}>Opening…</span></div>;
+    if (opened === "error") return <div className={styles.message} role="alert"><p className={styles.messageTitle}>This one didn't open</p><p>Try again in a moment.</p><button type="button" onClick={() => setAttempt(n => n + 1)}>Try again</button></div>;
+    return opened.kind === "grade" ? <Grade entry={entry} result={opened.result} actions={actions} /> : <Search entry={entry} search={opened.details.search} expired={opened.details.listingsExpired} actions={actions} />;
 }
 
 function Checked({ at, verb, children, action, onAction }: { at: string; verb?: string; children?: ReactNode; action: string; onAction: () => void }) {
@@ -60,58 +64,22 @@ const EXPIRED = "eBay listings are only shown for 6 hours, so this is the summar
 
 function Search({ entry, search, expired, actions }: { entry: HistoryEntry; search: PastSearch; expired: boolean; actions: HistoryActions }) {
     switch (search.kind) {
-        case "find": return <Find entry={entry} search={search} expired={expired} actions={actions} />;
         case "auctions": return <>
             <Checked at={entry.at} action="Search again" onAction={() => actions.find({ criteria: search.criteria, auctionHours: search.windowHours })}>Bids change by the minute, so the auctions aren't kept.</Checked>
             <Facts items={[["Auctions found", String(search.auctions)], ["Ending within", count(search.windowHours, "hour")]]} />
         </>;
-        case "value": return <Value entry={entry} value={search.value} actions={actions} />;
         case "flip": return <Flip entry={entry} search={search} expired={expired} actions={actions} />;
+        // One card's page shows these (CardLine.tsx).
+        case "find": case "value": return null;
     }
 }
 
-function Find({ entry, search: { criteria, searched, copies }, expired, actions }: { entry: HistoryEntry; search: Extract<PastSearch, { kind: "find" }>; expired: boolean; actions: HistoryActions }) {
-    const result = entry.result.kind === "find" ? entry.result : null, { minPrice, maxPrice } = criteria;
-    const range = minPrice != null && maxPrice != null ? `${price(cents(minPrice))} to ${price(cents(maxPrice))}` : minPrice != null ? `From ${price(cents(minPrice))}` : maxPrice != null ? `Up to ${price(cents(maxPrice))}` : null;
-    return <>
-        <Checked at={entry.at} action="Search again" onAction={() => actions.find({ criteria })}>
-            {!result?.copies ? "No copy matched what you asked for." : expired ? EXPIRED : "These copies may have sold or changed price since."}</Checked>
-        <Facts items={[["Top pick, with shipping", result?.bestCents != null && price(result.bestCents)], ["Best copies shown", result?.copies ? String(result.copies) : null],
-            ["Listings found", searched.toLocaleString("en-US")], ["Your price range", range]]} />
-        {copies.length > 0 && <section className={styles.part}><h4>{copies.length === 1 ? "The best copy then" : `The ${copies.length} best copies then`}</h4>
-            <ol className={styles.copies}>{copies.map((copy, index) => <Copy key={copy.itemId} rank={index + 1} copy={copy} />)}</ol></section>}
-    </>;
-}
 function Listing({ rank, photo, title, detail, amount, note, url, label }: { rank: number; photo: ReactNode; title: string; detail: string | null; amount: string; note: string; url: string; label: string }) {
     return <li><span className={styles.rank} aria-hidden="true">{rank}</span>{photo}
         <span className={styles.copyWhat}><strong>{title}</strong>{detail && <span>{detail}</span>}</span>
         <span className={styles.copyPrice}><strong>{amount}</strong><span>{note}</span></span>
         <EbayLink quiet url={url} label={label} /></li>;
 }
-function Copy({ rank, copy }: { rank: number; copy: PastCopy }) {
-    const condition = copy.condition && (conditionNames as Record<string, string>)[copy.condition];
-    return <Listing rank={rank} photo={copy.imageUrl ? <img src={copy.imageUrl} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={event => { event.currentTarget.style.visibility = "hidden"; }} /> : <span />}
-        title={copy.slab ?? condition ?? copy.title} detail={copy.slab || copy.psa === null ? null : `PSA ${copy.psa}, our photo grade`}
-        amount={price(copy.totalCents)} note="with shipping" url={copy.url} label={`View on eBay: copy ${rank}, ${price(copy.totalCents)}`} />;
-}
-
-function Value({ entry, value, actions }: { entry: HistoryEntry; value: Extract<PastSearch, { kind: "value" }>["value"]; actions: HistoryActions }) {
-    const { printing, target, estimate, tcgplayer, conditions, pokescout } = value, market = entry.result.kind === "value" ? entry.result.tcgplayerCents : null;
-    const rows = conditions.flatMap(({ condition, price: sold }) => {
-        const listed = tcgplayer.find(row => row.condition === condition)?.price ?? null;
-        return condition === "any" || sold === null && listed === null ? [] : [{ condition, sold, listed }];
-    });
-    const amount = (dollars: number | null) => dollars === null ? "–" : price(cents(dollars));
-    return <>
-        <Checked at={entry.at} action="Check today's price" onAction={() => actions.value({ value: [printing.name, printing.set, printing.number].filter(Boolean).join(" "), target,
-            printing: { ...printing, firstEdition: printing.edition === "first-edition" } })}>Prices may have moved since.</Checked>
-        <Facts items={[["Pokescout price", pokescout && price(cents(pokescout.price))], ["eBay sales", estimate.price !== null && price(cents(estimate.price))], ["TCGplayer", market !== null && price(market)]]} />
-        {rows.length > 0 && <table className={styles.table}><caption>Each condition that day</caption>
-            <thead><tr><th scope="col">Condition</th><th scope="col">eBay sales</th><th scope="col">TCGplayer</th></tr></thead>
-            <tbody>{rows.map(row => <tr key={row.condition}><th scope="row">{CONDITION_NAMES[row.condition]}</th><td>{amount(row.sold)}</td><td>{amount(row.listed)}</td></tr>)}</tbody></table>}
-    </>;
-}
-
 function Flip({ entry, search: { query, market }, expired, actions }: { entry: HistoryEntry; search: Extract<PastSearch, { kind: "flip" }>; expired: boolean; actions: HistoryActions }) {
     const result = entry.result.kind === "flip" ? entry.result : null;
     const flips = useMemo(() => { const settings = readSettings(); return bestCards(market.cards.map(card => cardFlips(card, settings))); }, [market]);
