@@ -587,3 +587,17 @@ test("one area holds the grade back only when its wear is the worst and more tha
     assert.equal(limitingArea(areas("unassessable", null, "none-visible", null)), null);
     assert.equal(limitingArea([]), null);
 });
+
+test("named back corners reach the grader, and every other request stays word for word the same", () => {
+    const hint = (kind: string) => ({ kind, issues: [] }), url = (byte: number) => `data:image/jpeg;base64,${Buffer.from([255, 216, byte]).toString("base64")}`;
+    const send = (...kinds: string[]) => {
+        const { roles, notes, capture } = parsePhotos({ front: url(1), back: url(2), closeUps: kinds.map((_, index) => url(3 + index)), capture: ["front", "back", ...kinds].map(hint) });
+        return JSON.parse(photoPrompt(roles, notes, capture)) as { captureGuide?: string; photos: { capture?: { kind: string } }[] };
+    };
+    const back = send("back-corner-top-left", "back-corner-bottom-right");
+    assert.deepEqual(back.photos.map(photo => photo.capture?.kind), ["front", "back", "back-corner-top-left", "back-corner-bottom-right"]);
+    assert.match(back.captureGuide!, /only\. Corner views show the corner named\. Check/);
+    assert.equal(send("corner-top-left").captureGuide, "Requested views and possible image quality problems only. Corner views target the front. Check the images yourself. These hints never establish card identity, visibility, damage or grade.");
+    assert.equal(send().captureGuide, undefined);
+    assert.throws(() => send("back-corner-top-left", "back-corner-top-left"), PhotoGradeInputError);
+});

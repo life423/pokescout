@@ -12,6 +12,7 @@ export type Corner = typeof CORNERS[number];
 export const SHOT_KINDS = [
     "front", "back",
     "corner-top-left", "corner-top-right", "corner-bottom-left", "corner-bottom-right",
+    "back-corner-top-left", "back-corner-top-right", "back-corner-bottom-left", "back-corner-bottom-right",
     "tilt",
     "slab-label", "slab-front", "slab-back",
     "lamp-left", "lamp-right",
@@ -19,6 +20,8 @@ export const SHOT_KINDS = [
 export type ShotKind = typeof SHOT_KINDS[number];
 /** The front again, twice, with one lamp low at the side. Asked for only in the closer look, before a 10. */
 export const LAMP_KINDS = ["lamp-left", "lamp-right"] as const satisfies readonly ShotKind[];
+/** A close-up of one back corner. The grader accepts these; the guide doesn't ask for them. */
+export const isBackCorner = (kind: string) => kind.startsWith("back-corner-");
 export const isLamp = (kind: string) => (LAMP_KINDS as readonly string[]).includes(kind);
 
 /** Which guide the viewfinder draws: the whole card, one corner's bracket, a slab's label box, or the whole slab. */

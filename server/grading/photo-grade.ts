@@ -1,4 +1,5 @@
 import { MAX_NOTES_LENGTH } from "../../shared/scanner/grade-notes.ts";
+import { isBackCorner } from "../../shared/scanner/capture-plan.ts";
 import { parseCaptureHints, type CaptureHint } from "../../shared/scanner/capture-bundle.ts";
 import { CONDITION_LIMITS, FINE_SEVERITIES, DUAL_GRADE_CONDITION_INSTRUCTIONS, DUAL_GRADE_CONDITION_SCHEMA, validateConditionAssessment, validDualGradeConditionShape, observedCrease, possibleFolds, unresolvedPhotoFold } from "../search/listing-condition.ts";
 import { gradeStore as defaultGradeStore, sha256, type GradeReceipt, type GradeRequest, type GradeStore } from "../ai/grade-store.ts";
@@ -150,7 +151,7 @@ export const photoBytes = (image: string) => Buffer.from(image.slice(image.index
 export const LAMP_GUIDE = `"lamp-left" and "lamp-right" show the front again with one lamp low at that side and other lights off, so uneven brightness and long shadows are expected and are not wear. Low light shows hairline scratches, print lines and small dents that flat light hides: search both photos for them. A mark at the same spot on the artwork in both photos is on the card. A bright patch that moves with the lamp is a reflection. A crisp line that shows from one side only can still be a real scratch, because it catches light from one direction: report it as one-angle.`;
 export const photoPrompt = (roles: PhotoRole[], ownerNotes?: string | null, capture?: CaptureHint[]) => JSON.stringify({
     ownerNotes: ownerNotes || null, task: "in-person-grade",
-    ...(capture && { captureGuide: "Requested views and possible image quality problems only. Corner views target the front. Check the images yourself. These hints never establish card identity, visibility, damage or grade." }),
+    ...(capture && { captureGuide: `Requested views and possible image quality problems only. ${capture.some(hint => isBackCorner(hint.kind)) ? "Corner views show the corner named." : "Corner views target the front."} Check the images yourself. These hints never establish card identity, visibility, damage or grade.` }),
     photos: roles.map((role, index) => ({ photo: index + 1, is: role, capture: capture?.[index] })),
 });
 
