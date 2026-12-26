@@ -53,6 +53,8 @@ test("on a phone, Movers opens from Check value's start screen and leaves once a
     const rows = preview.getByRole("listitem");
     await rows.first().waitFor();
     assert.equal(await rows.count(), 5);
+    const source = await preview.getByText("TCGplayer market prices, Near Mint").boundingBox();
+    assert.ok(source.y < (await rows.first().boundingBox()).y, "whose prices these are comes before them");
     const name = preview.getByText("Riser With A Rather Long Name 1", { exact: true });
     assert.ok(await name.evaluate(el => el.scrollHeight <= el.clientHeight + 1 && el.scrollWidth <= el.clientWidth), "a long name shows whole");
     await preview.getByRole("button", { name: "Losers", exact: true }).click();
