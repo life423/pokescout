@@ -62,10 +62,17 @@ for (const [code, short, era] of PLAIN_PROMOS) {
     register(`${code} Black Star Promos`, ...printed, ...[short, era, `${short} ${era}`, ...printed, ...printed.flatMap(mark => [`${mark} ${short}`, `${mark} ${code}`, `${mark} ${era}`])]
         .flatMap(name => kinds.map(kind => `${name} ${kind}`)), ...printed.flatMap(mark => kinds.map(kind => `${era} ${kind} ${mark}`)));
 }
+const plainPromo = (set: string) => PLAIN_PROMOS.find(([code]) => knownExpansionName(set) === `${code} Black Star Promos`);
+/** A number read together with this promo set's printed mark ("SVP EN 053", "053 SVP") without the mark, as the catalog writes it. In a search
+ * for any other set the mark stays, because it tells the SVP promo 027 from the Wizards one. */
+export function promoNumber(value: string, set: string): string {
+    const code = plainPromo(set)?.[0];
+    return code && new RegExp(`^(?:[A-J][ -]?)?${code}(?:[ -]?EN)?[ #-]*(\\d{1,3})$|^#?(\\d{1,3})[ /-]*${code}(?:[ -]?EN)?$`, "i").exec(value.trim())?.slice(1).find(Boolean) || value;
+}
 /** Whether part of a seller's title was read as a set, while the whole title names this promo set. "Mew ex SVP 053 Black Star Promo" and
  * "Mew ex 053 Promo Holo SV Scarlet & Violet" both mean the SVP promos, though "Black Star Promo" and "Scarlet & Violet" alone don't. */
 export function titleNamesPromo(title: string, part: string, set: string): boolean {
-    const promo = PLAIN_PROMOS.find(([code]) => knownExpansionName(set) === `${code} Black Star Promos`);
+    const promo = plainPromo(set);
     if (!promo) return false;
     const [code, short, era] = promo.map(plainText) as [string, string, string], text = plainText(title);
     if (!new RegExp(`\\b${code}\\d*\\b`).test(text) && !(/\bpromos?\b/.test(text) && new RegExp(`\\b(?:${short}|${era})\\b`).test(text))) return false;

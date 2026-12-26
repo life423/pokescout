@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { isExpansionName, isModernSet, sellerSetName, setKey, setsAgree, titleNamesPromo } from "../../shared/sets.ts";
+import { isExpansionName, isModernSet, promoNumber, sellerSetName, setKey, setsAgree, titleNamesPromo } from "../../shared/sets.ts";
 import { conflicts } from "../../server/search/identity-values.ts";
 
 test("a set matches however sellers write it, and never another set", () => {
@@ -46,4 +46,12 @@ test("a title that names the SVP promos as a whole does, whichever part of it wa
     for (const [title, part, wanted] of [["Mew ex 053 Black Star Promo Holo", "Black Star Promo", set], ["Mew ex 053 Scarlet & Violet", "Scarlet & Violet", set], ["Mew SVP Promo", "Wizards Promo", set],
         ["Mew ex SVP 053 Promo Paldean Fates", "Paldean Fates", set], ["Mew ex SVP 053 Promo Scarlet & Violet 151", "Scarlet & Violet 151", set], ["Mew ex SVP 053 Promo", "Promo", "Scarlet & Violet 151"], ["Lucario MEP 053 Promo", "Promo", set]] as const)
         assert.equal(titleNamesPromo(title, part, wanted), false, title);
+});
+
+test("the mark printed beside a promo's number is part of the number only in a search for another set", () => {
+    // Mew ex 053, December 26: six right copies were ruled out because their number was read as "SVP EN 053".
+    const set = "Scarlet & Violet Promo Cards";
+    for (const read of ["SVP EN 053", "SVP 053", "053 SVP EN", "SVP-053", "SVP053", "G SVP EN 053", "053/SVP EN", "053"]) assert.equal(promoNumber(read, set), "053", read);
+    for (const read of ["053/198", "SVP EN 053/198", "SWSH053", "MEP EN 053"]) assert.equal(promoNumber(read, set), read);
+    assert.equal(promoNumber("SVP EN 027", "Wizards Black Star Promos"), "SVP EN 027");
 });

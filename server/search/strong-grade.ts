@@ -15,6 +15,7 @@ import { lookupFinishPrinting } from "./catalog/catalog.ts";
 import { cautiousAssessment, hiddenInHolder, showsNoSingleCard } from "./cautious-grade.ts";
 import { cornersHidden, withoutCorners } from "./cropped-photos.ts";
 import { type FoilFinish, foilFinish, isFoilFinish, plainCard, soldInBothFoils, soldPlainOrReverse } from "./foil-area.ts";
+import { promoNumber } from "../../shared/sets.ts";
 import { observedCrease, recommendable } from "./listing-condition.ts";
 import { loadListingImages } from "./listing-images.ts";
 import { printedNumber } from "./printed-number.ts";
@@ -270,7 +271,11 @@ export function createStrongGrader(overrides: Partial<typeof live> = {}, everyPh
             if (before && assessment && assessment.confidence === "low" && (assessment.grade ?? 0) >= (before.grade ?? 0)) return null;
             const wanted = saved.criteria.number ?? saved.review.resolvedCriteria?.number;
             if (wanted && normalizeCardNumber(wanted)?.number != null) {
-                const { agrees, printed, enlarged } = await numberAgrees(saved.review, wanted, numbers, photos, url => charged(searchId, listingId, () => deps.number(url, signal)));
+                const plain = (number: string) => promoNumber(number, saved.criteria.set ?? saved.review.resolvedCriteria?.set ?? "");
+                const { agrees, printed, enlarged } = await numberAgrees(saved.review, wanted, numbers.map(plain), photos, async url => {
+                    const read = await charged(searchId, listingId, () => deps.number(url, signal));
+                    return read && plain(read);
+                });
                 if (printed || !numbers.length) console.info("strong-grade-number", { searchId, listingId, wanted, numbers, enlarged, printed, agrees });
                 // The catalog's one finish or set stood in for what the photos or the seller say. That holds only with a number read without the title.
                 const assumed = saved.review.observations.some(item => item.supersededByCatalog) ||

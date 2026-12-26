@@ -40,7 +40,7 @@ import { cents, money } from "../../shared/money.ts";
 import { resolveObservedIdentity, normalizeObservedEdition } from "./catalog/observed-catalog.ts";
 import { labelEdition, psaBaseSetLabel, SLAB_LABEL_INSTRUCTIONS, SLAB_STATUSES, type SlabStatus } from "./graded/label-read.ts";
 import { plainText as norm } from "../../shared/text.ts";
-import { namesAnotherExpansion, titleNamesPromo } from "../../shared/sets.ts";
+import { namesAnotherExpansion, promoNumber, titleNamesPromo } from "../../shared/sets.ts";
 import { claimsFirstEdition, numberInTitle } from "./listing-title.ts";
 import { conflicts, disagree, explicitBaseSetEdition, normalizedValue, normalizeObservedFinish, same, TITLE_FINISH } from "./identity-values.ts";
 import { baseSlabEvidence, prepareSlabReading, slabAsLabelled, tidySlabAnswer, twoPrintings } from "./graded/slab-evidence.ts";
@@ -662,7 +662,8 @@ export function reconcileListingReading(reading: Extraction, details: ListingDet
         // "1999 POKEMON GAME" is PSA's name for original Base Set, never another set.
         // The printing gate still decides whether the photos support that release.
         .map(item => requiresBaseSet && item.field === "set" && (psaBaseSetLabel(item.value) || stamped && /^deck exclusives?$/i.test(item.value.trim())) ? { ...item, value: "Base Set" } :
-            item.field === "set" && item.source === "title" && titleNamesPromo(details.title, item.value, criteria.set) ? { ...item, value: criteria.set } : item);
+            item.field === "set" && item.source !== "photo" && titleNamesPromo(details.title, item.value, criteria.set) ? { ...item, value: criteria.set } :
+            item.field === "number" ? { ...item, value: promoNumber(item.value, criteria.set) } : item);
     // “Black Star Promo” spans several eras. A photographed promo mark and
     // Wizards copyright on the same front identify the Wizards release.
     if (stated.some(item => item.field === "set" && /^black star promos?$/.test(norm(item.value)))) {

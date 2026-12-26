@@ -1123,16 +1123,19 @@ function slabReading(grader = "PSA", grade = "9", slabStatus = "standard") {
 test("a loose promo stays when its title names the promo set in pieces", async () => {
     // Mew ex 053, December 26.
     const name = "Mew ex", number = "053", set = "Scarlet & Violet Promo Cards", target = parseCardSearch({ name, set, number, finish: "holo" });
-    const run = async (title: string, seller: string) => {
+    const run = async (title: string, seller: string, printed = number, aspects = {}) => {
         const photo: any = { ...identity(), unreadableFields: ["set", "year", "grade", "edition"], printingAssessment: { ...originalPrinting(), release: "other", observations: [
             { feature: "variant-stamp", value: "absent", photoIndices: [1], evidence: "No added stamp." }] },
-            observations: [...[["name", name], ["number", number], ["language", "English"], ["finish", "holo"], ["grader", "raw"]].map(([field, value]) => ({ field, value, source: "photo", photoIndex: 1, evidence: value })),
+            observations: [...[["name", name], ["number", printed], ["language", "English"], ["finish", "holo"], ["grader", "raw"]].map(([field, value]) => ({ field, value, source: "photo", photoIndex: 1, evidence: value })),
                 { field: "set", value: seller, source: "title", photoIndex: null, evidence: seller }] };
-        const reviewer = createListingReviewer({ ...base, ...analysisCache(() => photo), ...receiptStore(), details: async () => ({ ...details, title, aspects: {} }), finishPrinting: async () => undefined });
+        const reviewer = createListingReviewer({ ...base, ...analysisCache(() => photo), ...receiptStore(), details: async () => ({ ...details, title, aspects }), finishPrinting: async () => undefined });
         return (await reviewer({ ...input, criteria: target })).identityStatus;
     };
     assert.equal(await run("Mew ex SVP 053 Black Star Promo Full Art NM", "Black Star Promo"), "confirmed");
     assert.equal(await run("Mew EX 053 Promo Holo SV Scarlet & Violet Card NM", "Scarlet & Violet"), "confirmed");
+    assert.equal(await run("Mew ex SVP EN 053 Promo NM", "Promo", "SVP EN 053"), "confirmed");
+    assert.equal(await run("Mew EX 053 Promo Holo SV Scarlet & Violet Card NM", "Scarlet & Violet", "053", { Set: "Scarlet & Violet" }), "confirmed");
+    assert.notEqual(await run("Mew ex SVP EN 151 Promo NM", "Promo", "SVP EN 151"), "confirmed");
     assert.notEqual(await run("Mew ex 053 Obsidian Flames Holo NM", "Obsidian Flames"), "confirmed");
 });
 
