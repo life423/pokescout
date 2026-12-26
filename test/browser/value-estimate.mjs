@@ -302,11 +302,12 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
             const before = await place();
             await page.evaluate(() => {
                 window.seen = [];
-                const look = () => { window.seen.push({ height: document.documentElement.scrollHeight, scroll: Math.round(scrollY) }); requestAnimationFrame(look); };
+                // The note can be gone again before anything outside the page looks for it.
+                const look = () => { window.waited ||= document.body.innerText.includes("Loading the price history…"); window.seen.push({ height: document.documentElement.scrollHeight, scroll: Math.round(scrollY) }); requestAnimationFrame(look); };
                 look();
             });
             await chip.click();
-            await page.getByText("Loading the price history…").waitFor();
+            await page.waitForFunction(() => window.waited);
             await page.locator('polyline[class*="pokescoutLine"]').waitFor();
             for (const now of [...await page.evaluate(() => window.seen), await place()]) assert.deepEqual(now, before, "width " + width);
             await page.close();
