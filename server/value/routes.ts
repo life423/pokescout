@@ -16,6 +16,7 @@ import { valueRecord } from "../history/record.ts";
 import { remember, type PastSearches } from "../history/store.ts";
 
 // POST /api/value             { catalogId, finish?, firstEdition?, target, remember? }   one card's value and every sale behind it
+//                             `older` reads the next older sales first
 //                             (`remember`: the person looked it up on Check value, so it joins their history)
 // GET  /api/value/prices      ?catalogId&finish&firstEdition                TCGplayer's prices alone, at once, while the sales are read
 // POST /api/value/find        { input, card? }                             free text read the way Find a card reads it, or the exact card Movers listed
@@ -114,7 +115,7 @@ export function valueRoutes(deps = { value: valueCard, prices: cardPrices, find:
         };
         try {
             const value = await deps.value({ catalogId, finish: finishOf(req.body?.finish), firstEdition: req.body?.firstEdition === true,
-                target, deeper: true, ...(stream && { onPrimary }) }, signal);
+                target, deeper: true, ...(req.body?.older === true && { older: true }), ...(stream && { onPrimary }) }, signal);
             if (signal.aborted) return;
             if (history && req.body?.remember === true) void remember(history, res.locals.account?.id, () => valueRecord(value, new Date()));
             if (res.headersSent) res.end(JSON.stringify({ sold: value.sold, pokescout: value.pokescout, tcgplayer: value.tcgplayer }) + "\n");

@@ -25,7 +25,7 @@ import { matchesDatedCard, matchesDatedOption, matchesRequest, numberedPromo, pr
 import { POKEMON_NAMES, tidyCardText } from "../../shared/card-text.ts";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
 import type { ListedCard } from "../../shared/movers/types.ts";
-import type { CardPrices, CardPrinting, CardValue, CheckedSale, ConditionEstimate, ConditionPrice, DailyPrice, DailyVolume, SoldSale, ValueTarget } from "../../shared/market-value.ts";
+import type { CardPrices, CardPrinting, CardValue, CheckedSale, ConditionEstimate, ConditionPrice, DailyPrice, DailyVolume, DropReason, SoldSale, ValueTarget } from "../../shared/market-value.ts";
 import { CONDITION_CODES, valueConditionForFilter } from "../../shared/photo-grade.ts";
 import { checkSales, needsRead } from "./clean.ts";
 import { READ_BATCH, readTitles } from "./condition.ts";
@@ -73,6 +73,10 @@ export const CREDIT_CAPS = { value: 121, prices: 2, find: 100 } as const;
  * older ones, `step` rows at a time, until the condition has `enough` sales or `most` rows are held. Each row costs a credit
  * once, so it stops while today's credits are still above `reserve`. */
 export const DEEPER = { enough: 20, step: 40, most: 500, reserve: 5_000 } as const;
+/** What one press of "Load older sales" reads, and the most rows a card's list is ever read to. */
+export const OLDER = { step: 100, most: 1_000 } as const;
+/** Why a real sale of this very card can be out of the price and still worth listing. */
+const LISTED: ReadonlySet<DropReason | null> = new Set<DropReason | null>(["other-condition", "outside-window", "foreign-seller"]);
 export const seriesCap = (days: number, rowsPerDay: number) => 1 + seriesRows(days, rowsPerDay) + 10;
 /** A chart's sale counts: the first read, and the longer one a quiet card may need after it. */
 export const volumeCap = (period: Parameters<typeof volumeReads>[0]) => { const { first, most } = volumeReads(period), rows = volumeRowsPerDay(true); return seriesCap(first, rows) + (most > first ? seriesRows(most, rows) : 0); };
@@ -89,7 +93,8 @@ const cardId = (catalogId: string) => {
 };
 
 export interface ValueRequest { onPrimary?: (value: CardValue) => void; catalogId: string; finish?: Finish; firstEdition?: boolean; target: ValueTarget; today?: string;
-    /** Reads further back when the chosen condition has few sales (DEEPER). */ deeper?: boolean }
+    /** Reads further back when the chosen condition has few sales (DEEPER). */ deeper?: boolean;
+    /** Reads the next older sales first (OLDER). */ older?: boolean }
 
 export interface ValueDeps { get: typeof pkmnPricesGet; sales: ReturnType<typeof createSalesStore>; read: typeof readTitles; label: PhotoLabel; log: LogWrongEdition; creditsLeft: typeof pkmnPricesCreditsLeft }
 const LIVE: ValueDeps = { get: pkmnPricesGet, sales: salesStore, read: readTitles, label: labelCatalogPhoto, log: logWrongEdition, creditsLeft: pkmnPricesCreditsLeft };
@@ -153,25 +158,28 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
         };
         // A saved list can hold sales from before its cursor, so what is held counts too, and a step that brings nothing new is the last.
         let failed = answers.some(answer => answer.failed);
-        if (request.deeper && band) while (!failed && rows !== undefined && Math.max(rows, sales.length) < DEEPER.most && estimateValue(judged().checked, request.target, today, reads).salesUsed < DEEPER.enough) {
+        const readOlder = async (most: number): Promise<boolean> => {
             const left = await creditsLeft().catch(() => null);
-            if (left === null || left < DEEPER.reserve) break;
+            if (left === null || left < DEEPER.reserve) return false;
             const held = sales.length;
             // The sales in hand still price the card when older ones can't be read.
-            const older = await store.load(query, undefined, Math.min(rows + DEEPER.step, DEEPER.most)).catch(error => {
+            const older = await store.load(query, undefined, most).catch(error => {
                 signal?.throwIfAborted();
                 console.error("Older sales could not be read:", error instanceof Error ? error.message : error);
                 return null;
             });
-            if (!older) break;
+            if (!older) return false;
             ({ sales, complete, rows } = older);
             asked = needsRead(sales, printing, request.target);
             const answer = await read(asked.filter(sale => !reads.has(sale.id)), signal, { cardId: id, fresh: true });
             for (const [saleId, value] of answer.reads) reads.set(saleId, value);
             signal?.throwIfAborted();
             failed = answer.failed;
-            if (sales.length === held) break;
-        }
+            return sales.length > held;
+        };
+        if (request.older && rows !== undefined && rows < OLDER.most) await readOlder(Math.min(rows + OLDER.step, OLDER.most));
+        else if (request.deeper && band) while (!failed && rows !== undefined && Math.max(rows, sales.length) < DEEPER.most && estimateValue(judged().checked, request.target, today, reads).salesUsed < DEEPER.enough)
+            if (!await readOlder(Math.min(rows + DEEPER.step, DEEPER.most))) break;
         const titlesDone = performance.now();
         printing.image = await photo;
         const { unread, usable, checked } = judged();
@@ -189,10 +197,9 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
         const estimate = estimateValue(checked, request.target, today, reads);
         if (!complete && estimate.price !== null) estimate.basis += "; based on a limited saved sample, so older sales may be missing";
         const result: CardValue = { printing, target: request.target, estimate, sales: checked,
-            ...(request.target.kind === "raw" && request.target.condition !== "any" && {
-                anyConditionSaleIds: anySales.filter(sale => sale.counted).map(sale => sale.id),
-            }),
-            salesCoverage: { sampled: sales.length, complete }, tcgplayer, conditions, mix: raw ? conditionMix(anySales) : {}, checkedAt: new Date().toISOString(), notes: [] };
+            // The mixed estimate judges the sales of every condition, so its copy knows which prices are far from the rest.
+            otherSaleIds: (raw ? anySales : checked).filter((sale, index) => !checked[index]!.counted && (sale.counted || LISTED.has(sale.reason))).map(sale => sale.id),
+            salesCoverage: { sampled: sales.length, complete, ...(rows !== undefined && rows < OLDER.most && { older: true }) }, tcgplayer, conditions, mix: raw ? conditionMix(anySales) : {}, checkedAt: new Date().toISOString(), notes: [] };
         if (band) {
             const liveDay = result.checkedAt.slice(0, 10);
             const prior = await history ?? [];

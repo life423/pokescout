@@ -139,10 +139,10 @@ export interface CardValue {
     target: ValueTarget;
     estimate: ValueEstimate;
     sales: CheckedSale[];
-    /** IDs used by the separate Any condition estimate for this same printing. */
-    anyConditionSaleIds?: number[];
-    /** Whether the saved provider sample exhausted its 180-day result set. */
-    salesCoverage?: { sampled: number; complete: boolean };
+    /** Real sales of this same printing (or grade) that don't set this price: other or unstated conditions, older ones, sellers abroad. */
+    otherSaleIds?: number[];
+    /** Whether the saved provider sample exhausted its 180-day result set. `older`: more of it can still be read. */
+    salesCoverage?: { sampled: number; complete: boolean; older?: boolean };
     tcgplayer: ConditionPrice[];
     /** Raw cards: our estimate for every condition, from the same sales. Empty for a graded card. */
     conditions: ConditionEstimate[];

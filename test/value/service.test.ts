@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import express from "express";
-import { DEEPER, catalogQueries, findCardForValue, findListedCard, finishesOf, hasFirstEdition, printingFrom, printingOptions, valueCard, ValueInputError, variantFor } from "../../server/value/service.ts";
+import { DEEPER, OLDER, catalogQueries, findCardForValue, findListedCard, finishesOf, hasFirstEdition, printingFrom, printingOptions, valueCard, ValueInputError, variantFor } from "../../server/value/service.ts";
 import { resolvePkmnPricesCatalog } from "../../server/search/catalog/pkmnprices-catalog.ts";
 import { valueCatalog } from "../../server/value/dated-catalog.ts";
 import { resolveCatalog, type CatalogQuery } from "../../server/search/catalog/catalog.ts";
@@ -100,7 +100,7 @@ test("more sales are the Any condition evidence for the same printing, never ext
             read: async () => ({ reads: new Map(), failed: false }) });
     assert.equal(value.estimate.price, 500);
     assert.deepEqual(value.sales.filter(row => row.counted).map(row => row.id), [1]);
-    assert.deepEqual(value.anyConditionSaleIds, [3, 2, 1]);
+    assert.deepEqual(value.otherSaleIds, [3, 2], "the first edition and the lot are not this card");
 });
 
 test("a condition with no sales of its own is priced from the ones beside it, never from TCGplayer's own figure", async () => {
@@ -892,4 +892,32 @@ test("reading further back stops when title reads fail, and never pays again for
     assert.equal((await run(full, "work")).pages, 0);
     await full.write(key, { ...list, sales: list.sales.slice(0, 300), backfill: { cursor: "120", rows: 120 } });
     assert.equal((await run(full, "work")).pages, DEEPER.step / 20, "one step finds nothing new and ends it");
+});
+
+test("older sales load a step at a time, and older or unstated ones are listed without setting the price", async () => {
+    const detail = fixture("charizard-base-detail.json"), source = fakeListings(10, "2026-12-18"), saved = memory();
+    const get = async (path: string) => {
+        if (!path.includes("/listings/ebay?")) return detail;
+        const page = await source.get(path);
+        return { ...page, data: page.data.map((row: Json) => ({ ...row, title: `Charizard 4/102 ${row.id % 2 ? "Near Mint" : row.id % 10 ? "Holo" : "Near Mint lot of 3"}` })) };
+    };
+    const look = (credits: number, older = false) => valueCard({ catalogId: "pkmnprices-12927", target: { kind: "raw", condition: "NM" }, today: "2026-12-18", deeper: true, older }, undefined,
+        { get, sales: createSalesStore({ get, store: saved, now: () => Date.parse("2026-12-18T12:00:00Z"), keep: async () => true }),
+            read: async sales => ({ reads: new Map(sales.map(sale => [sale.id, { condition: "unknown", confidence: 1, graded: false, lot: false, altered: false, edition: null }] as const)), failed: false }),
+            label: async () => null, log: async () => {}, creditsLeft: async () => credits });
+    const first = await look(15_000);
+    assert.deepEqual(first.salesCoverage, { sampled: MAX_ROWS, complete: false, older: true });
+    assert.equal(first.otherSaleIds!.length, 48, "the unstated ones, not the lots");
+    assert.equal((await look(100, true)).sales.length, MAX_ROWS, "not when the day's credits are low");
+    const more = await look(15_000, true);
+    assert.equal(more.sales.length, MAX_ROWS + OLDER.step);
+    let last = more;
+    for (let press = 0; press < 12; press++) last = await look(15_000, true);
+    assert.equal(last.sales.length, OLDER.most);
+    assert.deepEqual(last.salesCoverage, { sampled: OLDER.most, complete: false });
+    assert.equal(new Set(source.paths).size, source.paths.length, "no page is bought twice");
+    // Only the newest month sets the price of a card that sells this fast; the older ones are still listed.
+    const set = last.sales.filter(sale => sale.counted), other = last.sales.filter(sale => last.otherSaleIds!.includes(sale.id));
+    assert.equal(set.every(sale => sale.condition === "NM" && sale.soldOn >= "2026-11-18"), true);
+    assert.equal(set.length + other.length, OLDER.most * 0.9);
 });
