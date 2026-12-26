@@ -147,6 +147,9 @@ test("On a phone, every old search and grade opens as it was saved, and none of 
         await page.getByText(says, { exact: true }).waitFor();
         assert.equal(await page.locator("[data-entry]:visible").count(), 0, `${name} opens on its own`);
         assert.ok(await overflow() <= 0, `${name} scrolls sideways`);
+        await page.evaluate(() => { document.documentElement.style.fontSize = "32px"; });
+        assert.ok(await overflow() <= 0, `${name} scrolls sideways at the largest text`);
+        await page.evaluate(() => { document.documentElement.style.fontSize = ""; });
         await shot("open-" + name.toLowerCase().replace(/\W+/g, "-"));
         // Android's Back, and the link at the top, both return to the list.
         if (name === "Gengar") assert.equal(await page.evaluate(() => window.__pokescoutBack()), true); else await page.getByRole("button", { name: "Recent cards", exact: true }).last().click();
@@ -333,8 +336,8 @@ test("Find's start screen on a phone shows the last three cards, and Back from o
     for (const width of [320, 360, 390]) { await page.setViewportSize({ width, height: 844 }); assert.ok(await overflow() <= 0, "width " + width); }
     await shot("find-recent");
 
-    // One opens as it was, one step from Find.
-    await rows.first().click();
+    // One opens as it was, one step from Find. While it loads the page's links stay below the screen, where a second tap can't open one.
+    assert.ok(await rows.first().evaluate(async node => { node.click(); await new Promise(requestAnimationFrame); return document.querySelector("footer").getBoundingClientRect().top - innerHeight; }) >= 0, "the footer stays out of reach");
     await page.getByText("Checked today at 7:12 PM").waitFor();
     assert.equal(await page.evaluate(() => window.__pokescoutBack()), true);
     await rows.first().waitFor();

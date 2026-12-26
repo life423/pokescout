@@ -61,6 +61,8 @@
 .head h3:focus { outline: none; }
 .head p { margin-top: var(--space-1); color: var(--text-soft); }
 .loading { height: 180px; border-radius: 12px; background: var(--surface-panel); }
+/* Where it opens alone, the room below keeps the page's footer away from the second tap of a double tap. */
+@media (max-width: 79.99rem) { .loading { margin-bottom: calc(100svh - 180px); } }
 .checked { display: grid; gap: var(--space-3); padding: var(--space-4); border-radius: 12px; background: var(--bg); box-shadow: var(--elev-1); }
 .checked p:first-child { font-weight: 700; }
 .checked p + p { margin-top: 2px; color: var(--text-soft); font-size: var(--text-sm); }
@@ -83,6 +85,8 @@
 .copyWhat strong { color: var(--text); font-size: var(--text-md); font-weight: 650; overflow-wrap: anywhere; }
 .copyPrice { justify-items: end; white-space: nowrap; }
 .copyPrice strong { color: var(--text); font-size: 1.125rem; font-weight: 750; font-variant-numeric: tabular-nums; }
+/* At the largest text a table can be wider than a phone: it scrolls by itself, and the page stays put. */
+.tableRoom { min-width: 0; overflow-x: auto; }
 .table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .table caption { margin-bottom: var(--space-2); font-weight: 700; text-align: left; }
 .table :is(th, td) { padding: 10px var(--space-3); border-bottom: 1px solid var(--border-soft); text-align: right; font-weight: 600; }
