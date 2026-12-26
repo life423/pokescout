@@ -126,6 +126,10 @@ export function settled(copy: Prospect, graded: Iterable<Rival>, dry = 0, fill =
 export const couldLead = (copy: Prospect, graded: Iterable<Rival>) => !copy.lastResort && (copy.claimed || Boolean(copy.promising)) &&
     [...graded].every(other => other.level === null || other.level < copy.best || other.cents > copy.cents);
 
+/** A graded copy's price for its condition, to name the best one while a search still runs. The finished search compares them more
+ * carefully. In three live searches on December 25 this named the same copy among those compared. */
+export const priceForGrade = (cents: number, grade: number) => cents / STEP_PREMIUM ** gradeLevel(grade) / 1.1 ** Math.max(0, grade - 7);
+
 /** The copies most likely to matter come first: a fair price for the condition they probably have. */
 export function byProspect(a: Prospect, b: Prospect, criteria: Pick<CardSearchRequest, "condition">): number {
     const broad = !onlyOneCondition(criteria);

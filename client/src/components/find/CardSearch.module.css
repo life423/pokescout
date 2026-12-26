@@ -207,6 +207,13 @@
 .lay { display: grid; grid-template-columns: minmax(0, 1fr); column-gap: var(--space-5); align-items: start; }
 .layMain { min-width: 0; }
 .layMain > :first-child { margin-top: var(--space-4); }
+/* The best copy so far sits right under the progress; the other conditions follow it. */
+.layMain[data-early] { display: flex; flex-direction: column; }
+.layMain[data-early] > .finishedSpots { order: 1; margin-top: 0; }
+.layMain[data-early] > .results { margin: var(--space-4) 0 var(--space-5); }
+.layMain[data-early] .resultsHeader { margin-bottom: 0; }
+.layMain[data-early] .resultNotice { margin-bottom: var(--space-2); }
+.layMain[data-early] :is(.timestamp, .searchCoverage)[hidden] { display: none; }
 @media (min-width: 73.75rem) {
     .lay[data-rail] { --rail: 340px; grid-template-columns: minmax(0, 1fr) var(--rail); }
     .lay[data-rail] > .completionPanel { grid-column: 2; grid-row: 1; position: sticky; top: var(--space-4); }
