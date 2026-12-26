@@ -39,6 +39,7 @@ test("sales text follows the window", () => {
     assert.equal(salesText(row(5), "7d"), "4 sales");
     assert.equal(salesText(row(5), "30d", true), "12 Near Mint sales this month");
     assert.equal(salesText(row(5, { sales7d: 1 }), "24h", true), "1 Near Mint sale this week");
+    assert.equal(salesText(row(5, { sales7d: 0, weekLow: true }), "24h", true), "12 Near Mint sales this month");
 });
 
 test("a short list says it is every card that moved", () => {

@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { candidates, displayName, moverFor, rankMovers } from "../../server/movers/rank.ts";
+import { candidates, displayName, moverFor, rankMovers, weekCountsLow } from "../../server/movers/rank.ts";
 import type { JustTcgCard, JustTcgVariant } from "../../server/movers/scan.ts";
 
 type Range = { avg: number; min: number; max: number };
@@ -174,4 +174,16 @@ test("every row carries the card's moves in all windows and its 30-day range for
     const [one] = candidates([card([nm({ price: 50, d24: 2.5, d7: 10, d30: 25, range: { avg: 45, min: 38, max: 52 } })])]);
     assert.deepEqual(one!.base.moves, { "24h": 2.5, "7d": 10, "30d": 25 });
     assert.deepEqual(one!.base.range30, { low: 38, high: 52, avg: 45 });
+});
+
+test("when a whole scan's weekly counts are far too low, 30-day sales decide, and the weekly rule returns with the counts", () => {
+    const market = (s7: number) => Array.from({ length: 500 }, () => card([nm({ price: 50, d24: 0, s7, s30: 30 })]));
+    const cards = (s7: number) => [...market(s7),
+        card([nm({ price: 50, d24: 5, s7: 0, s30: 12 })], "Set", "Busy month"), card([nm({ price: 50, d24: 6, s7: 0, s30: 11 })], "Set", "Thin month"),
+        card([nm({ price: 100, d24: 60, s7: 0, s30: 20 })], "Set", "Big jump, few sales"), card([nm({ price: 100, d24: 60, s7: 0, s30: 21 })], "Set", "Big jump, busy"),
+        card([nm({ price: 50, d24: 4, s7: 3, s30: 12 })], "Set", "Busy week")];
+    const names = (s7: number) => rankMovers(cards(s7))["24h-up"].map(row => [row.name, row.weekLow ?? false]);
+    assert.deepEqual(names(3), [["Big jump, busy", true], ["Busy month", true], ["Busy week", true]]);
+    assert.deepEqual(names(4), [["Busy week", false]], "just over half an even week's sales is an ordinary quiet week");
+    assert.equal(weekCountsLow(candidates(cards(0)).slice(0, 499)), false, "a few cards say nothing about the market");
 });

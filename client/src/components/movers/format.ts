@@ -41,20 +41,22 @@ export function sinceText(generatedAt: string | null, window: MoverWindow): stri
 export const WINDOW_LABELS: Record<MoverWindow, string> = { "24h": "24 hours", "7d": "7 days", "30d": "30 days" };
 export const CHANGE_LABELS: Record<MoverWindow, string> = { "24h": "24h change", "7d": "7-day change", "30d": "30-day change" };
 
+/** Whether 30-day sales qualified a list's rows; every row of a list says the same. */
+export const byMonth = (row: MoverRow | undefined, window: MoverWindow) => window === "30d" || !!row?.weekLow;
 /** The sales count that qualified a row for this window. */
-export const salesFor = (row: MoverRow, window: MoverWindow) => window === "30d" ? row.sales30d : row.sales7d;
+export const salesFor = (row: MoverRow, window: MoverWindow) => byMonth(row, window) ? row.sales30d : row.sales7d;
 export function salesText(row: MoverRow, window: MoverWindow, long = false): string {
     const count = salesFor(row, window);
     if (!long) return `${count} sale${count === 1 ? "" : "s"}`;
-    return `${count} Near Mint sale${count === 1 ? "" : "s"} ${window === "30d" ? "this month" : "this week"}`;
+    return `${count} Near Mint sale${count === 1 ? "" : "s"} ${byMonth(row, window) ? "this month" : "this week"}`;
 }
 /** The card's name without JustTCG's "(10)" number suffix when the number is shown beside it. */
 export { moverCardName as cardName } from "../../../../shared/movers/photo.ts";
 export function detailText(row: MoverRow): string {
     return [row.set, row.number, row.printing].filter(Boolean).join(" · ");
 }
-export function ruleText(window: MoverWindow): string {
-    return window === "30d"
+export function ruleText(month: boolean): string {
+    return month
         ? "Cards need at least 12 Near Mint sales this month to make the list."
         : "Cards need at least 3 Near Mint sales this week to make the list.";
 }

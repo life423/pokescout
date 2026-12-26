@@ -114,7 +114,7 @@ export function CardDetails({ row, listWindow, generatedAt, id, onClose, onCheck
         row.range30 && { label: "30-day low", value: money(row.range30.low) },
         row.range30 && { label: "30-day high", value: money(row.range30.high) },
         row.range30 && { label: "30-day average", value: money(row.range30.avg) },
-        { label: "Sales, 7 days", value: String(row.sales7d) },
+        !row.weekLow && { label: "Sales, 7 days", value: String(row.sales7d) },
         { label: "Sales, 30 days", value: String(row.sales30d) },
         row.moves?.["24h"] !== undefined && { label: "24-hour change", value: percent(row.moves["24h"]), up: row.moves["24h"] >= 0 },
     ].filter((s): s is { label: string; value: string; up?: boolean } => Boolean(s));
@@ -134,7 +134,7 @@ export function CardDetails({ row, listWindow, generatedAt, id, onClose, onCheck
                     <span>in {WINDOW_LABELS[window]}</span>
                 </p>
                 {day && <p className={styles.was}>was {money(previous)} on {dayText(addDays(day, -WINDOW_DAYS[window]))}</p>}
-                <p className={styles.sales}>{row.sales7d} sale{row.sales7d === 1 ? "" : "s"} this week · {row.sales30d} in 30 days</p>
+                <p className={styles.sales}>{row.weekLow ? `${row.sales30d} sale${row.sales30d === 1 ? "" : "s"}` : `${row.sales7d} sale${row.sales7d === 1 ? "" : "s"} this week · ${row.sales30d}`} in 30 days</p>
                 <dl className={styles.stats} data-count={stats.length}>
                     {stats.map(stat => <div key={stat.label}><dt>{stat.label}</dt><dd data-up={stat.up}>{stat.value}</dd></div>)}
                 </dl>

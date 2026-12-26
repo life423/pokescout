@@ -1,6 +1,6 @@
 import type { MoversSnapshot } from "../../shared/movers/types.ts";
 import { createMarketArchive, type MarketArchive } from "./archive.ts";
-import { candidates, rankMovers } from "./rank.ts";
+import { candidates, rankMovers, weekCountsLow } from "./rank.ts";
 import { createHistoryStore, marketDay, recordDay, withHistory, type HistoryStore } from "./history.ts";
 import { maxRequestsFromEnv, scanJustTcg, type ScanOptions, type ScanStop } from "./scan.ts";
 import { createPopularStore, mostPopular, type PopularStore } from "./popular.ts";
@@ -48,6 +48,7 @@ export async function runMoversScan(options: Omit<ScanOptions, "key"> & { key?: 
     try { console.info("movers-archive", JSON.stringify({ day, ...await archive.save(day, result.cards) })); }
     catch (error) { console.error("movers-archive failed", { day, error: error instanceof Error ? error.message : "unknown" }); }
     let ranked: MoversSnapshot = { version: 1, generatedAt: time.toISOString(), source: "justtcg", lists: rankMovers(result.cards, undefined, pool), requestsUsed: result.requestsUsed };
+    if (weekCountsLow(pool)) console.warn("movers: 7-day sales counts are low; this scan's lists use 30-day sales", { day });
     // The price line for card details; a history failure still saves the lists.
     try {
         const today = centralDay(time);
