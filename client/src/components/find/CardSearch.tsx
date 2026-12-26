@@ -121,8 +121,6 @@ export interface SearchGate {
     onSearchSent: () => void;
     /** Owners and admins also see what each search cost; buyers never do. */
     admin?: boolean;
-    /** A search to run once, after coming back from sign-in. */
-    resumeQuery: string | null;
     /** The quiet balance line under the search button. */
     hint: string | null;
 }
@@ -130,7 +128,7 @@ export interface SearchGate {
 /** A past search to run again: every detail as it was asked, and the auction window when it was for auctions. */
 export interface SearchStart { criteria: CardSearchRequest; auctionHours?: number; /** Only fill the box: its words have to change first. */ hold?: true }
 
-export function CardSearch({ onShippingSettings, gate, startQuery, start, recent = favorites => favorites }: { start?: SearchStart; /** What the start screen shows in place of the favorites, given them to fall back on. */ recent?: (favorites: ReactNode) => ReactNode; onShippingSettings: () => void; gate?: SearchGate; /** A search another page asked for (Movers' "Find deals now"): filled in and run once. */ startQuery?: string }) {
+export function CardSearch({ onShippingSettings, gate, startQuery, start, onStartTaken, recent = favorites => favorites }: { /** Called as `start` or `startQuery` is sent, so it is never given again. */ onStartTaken?: () => void; start?: SearchStart; /** What the start screen shows in place of the favorites, given them to fall back on. */ recent?: (favorites: ReactNode) => ReactNode; onShippingSettings: () => void; gate?: SearchGate; /** A search asked for by another page (Movers' "Find deals now") or before signing in: filled in and run once. */ startQuery?: string }) {
     const [form, setForm] = useState(initial);
     const [openOption, setOpenOption] = useState<ChoiceKind | null>(null);
     const lastOption = useRef<ChoiceKind>("condition");
@@ -271,11 +269,11 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
         printingHeading.current.closest("section")?.scrollIntoView({ block: "start", behavior: "instant" });
     }, [choosingPrinting]);
     useEffect(() => () => { chatRequests.current.forEach(request => request.abort()); }, []);
-    // Coming back from sign-in: fill in the search the visitor typed and run it once.
+    // A search asked for elsewhere: fill it in and run it once.
     const resumed = useRef(false);
-    const [filledIn, setFilledIn] = useState(false);
+    const [filledIn, setFilledIn] = useState<"send" | "hold" | null>(null);
     useEffect(() => {
-        const query = start?.criteria.name || startQuery || gate?.resumeQuery;
+        const query = start?.criteria.name || startQuery;
         if (!query || gate?.signedOut || resumed.current) return;
         resumed.current = true;
         if (start) {
@@ -286,13 +284,14 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
             for (const key of Object.keys(initial) as (keyof SearchInput)[]) if (key !== "name" && fields[key] !== initial[key]) changedAfterText.current.add(key);
             if (auctionHours) { chooseListingType("auction"); auctionWindow.current = auctionHours; }
         } else setForm(previous => ({ ...previous, name: query }));
-        setFilledIn(true);
-    }, [start, startQuery, gate?.resumeQuery, gate?.signedOut]);
+        setFilledIn(start?.hold ? "hold" : "send");
+    }, [start, startQuery, gate?.signedOut]);
     // Set together with the words, so they are in the box by now. A frame could come before them, and the browser quietly refuses to send an empty box.
     useEffect(() => {
         if (!filledIn) return;
-        setFilledIn(false);
-        if (start?.hold) searchField.current?.focus(); else searchForm.current?.requestSubmit();
+        setFilledIn(null);
+        onStartTaken?.();
+        if (filledIn === "hold") searchField.current?.focus(); else searchForm.current?.requestSubmit();
     }, [filledIn]);
     useEffect(() => {
         let active = true;
@@ -734,7 +733,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
     useEffect(() => {
         if (pickedUp.current || zip === undefined || gate?.signedOut) return;
         pickedUp.current = true;
-        if (!form.name && !busy && !result && !start && !startQuery && !gate?.resumeQuery) void resumeSearch(true, resumeId ? null : finishedSearch());
+        if (!form.name && !busy && !result && !start && !startQuery) void resumeSearch(true, resumeId ? null : finishedSearch());
     }, [zip, gate?.signedOut]);
     async function continueWorkflow(selected?: PrintingGroup) {
         const saved = workflow.current;

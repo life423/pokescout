@@ -68,7 +68,6 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
     const [settingsOpen, setSettingsOpen] = useState(false);
     // Until the account is known, render only the header so nothing flashes.
     const [account, setAccount] = useState<AccountState | null>(null);
-    const [resumeQuery, setResumeQuery] = useState<string | null>(null);
     // A card Movers opened in Check value; any nav click clears it, and one on Check value itself starts that page over.
     const [valueSearch, setValueSearch] = useState<ValueStart>(savedValue);
     const [valueStart, setValueStart] = useState(0);
@@ -76,8 +75,11 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
     const [flipStart, setFlipStart] = useState(0);
     // Recent cards does too, when one of them is open over its list.
     const [historyStart, setHistoryStart] = useState(0);
-    // A card Movers asked Find a card to search for; each one remounts the search and runs it once.
-    const [findSearch, setFindSearch] = useState<{ query?: string; again?: SearchStart; at: number } | undefined>(carriedSearch && { again: carriedSearch, at: 0 });
+    // A search another page or a sign-in asked Find for. Each one remounts the search and is taken as it is sent, so nothing that
+    // remounts it later, such as signing out and in, can pay for it again. The id stays, to keep the page that is showing it.
+    const [findSearch, setFindSearch] = useState<{ query?: string; again?: SearchStart; id: number }>({ again: carriedSearch, id: 0 });
+    const askFind = (search: { query?: string; again?: SearchStart }) => setFindSearch(({ id }) => ({ ...search, id: id + 1 }));
+    const findTaken = (taken: number) => setFindSearch(search => search.id === taken ? { id: taken } : search);
     const [view, setView] = useState<View>(() => {
         const requested = new URLSearchParams(window.location.search).get("view");
         return ebayReturnNotice || requested === "sniper" ? "auctions" : requested === "grade" ? "grade" : requested === "value" ? "value" : requested === "flip" ? "flip" : requested === "movers" ? "movers" : requested === "history" ? "history" : requested === "training" ? "training" : savedView() ?? "search";
@@ -93,7 +95,7 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
     /** Starts a search on Find from another page. It opens at the top, not where the last search was left. */
     function findFrom(search: { query?: string; again?: SearchStart }) {
         delete places.current.search;
-        setFindSearch({ ...search, at: Date.now() });
+        askFind(search);
         openPage("search");
     }
     /** Opens a page as a step Back can undo. `value` and the rest are what Check value should look up; `flip` is a search for Flip to run. */
@@ -176,7 +178,10 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
         return () => resized.disconnect();
         // The nav only exists once the account has loaded.
     }, [tab, account === null, wide, phone]);
-    useEffect(() => { if (account?.account) setResumeQuery(query => query ?? takePendingSearch()); }, [account?.account]);
+    useEffect(() => {
+        const query = account?.account && takePendingSearch();
+        if (query && !findSearch.query && !findSearch.again) askFind({ query });
+    }, [account?.account]);
 
     useEffect(() => { if (barred && account && !signedOut) setView("search"); }, [barred, account, signedOut]);
 
@@ -193,7 +198,6 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
         onSignInNeeded: query => { try { if (query) sessionStorage.setItem(PENDING_SEARCH, query); } catch { /* the search just won't resume */ } void refreshAccount(); },
         onSearchSent: () => { void refreshAccount(); },
         admin: Boolean(account.isAdmin),
-        resumeQuery,
         // Signed in, the balance lives in the menu, so the search row stays for the search.
         hint: signedOut ? "One free search every day" : null,
     } : undefined;
@@ -237,7 +241,7 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
             </section>}
             {account && !signedOut && <>
                 {/* Signing in remounts the search so it loads the account's settings. */}
-                <div hidden={page !== "search"}><PageBoundary><CardSearch key={(signedOut ? "signed-out" : "signed-in") + (findSearch ? `-find-${findSearch.at}` : "")} onShippingSettings={() => setSettingsOpen(true)} gate={gate} startQuery={findSearch?.query} start={findSearch?.again}
+                <div hidden={page !== "search"}><PageBoundary><CardSearch key={findSearch.id} onShippingSettings={() => setSettingsOpen(true)} gate={gate} startQuery={findSearch.query} start={findSearch.again} onStartTaken={() => findTaken(findSearch.id)}
                     recent={phone ? favorites => <RecentPreview active={page === "search"} flips={canFlip} onOpen={openRecent} onSeeAll={() => openPage("history")}>{favorites}</RecentPreview> : undefined} /></PageBoundary></div>
                 {(page === "grade" || graderOpened) && <div hidden={page !== "grade"}><PageBoundary><PhotoGrader active={page === "grade"} /></PageBoundary></div>}
                 {/* Keyed by page, so leaving a broken page and coming back tries it again. */}
