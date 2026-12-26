@@ -10,11 +10,9 @@ import styles from "./CardRing.module.css";
 // the top of a stack the ring turns to it; a swipe or a tap on a price turns it by hand, and it then stays put until the
 // search has its winner. A tap on the front card opens its listing,
 // and a tap on a card beside it brings that one to the front.
-const SHORT: Record<string, string> = { "Near mint or better": "NM+", "Near mint": "NM", "Lightly played": "LP", "Moderately played": "MP", "Heavily played": "HP", "Heavy wear": "HP" };
+const SHORT: Record<string, string> = { "Near mint or better": "NM+", "Near mint": "NM", "Lightly played": "LP", "Moderately played": "MP", "Heavily played": "HP", "Damaged": "DMG" };
 /** Copies drawn in each stack. Stacks stay small; the count under the front card says how many there are. */
 const DRAWN = 4;
-/** The button for this stack says HP; this says what else is in it. */
-const FULL: Record<string, string> = { "Heavy wear": "HP or damaged" };
 const SWIPE_PX = 28;
 /** A mouse that moved this far was dragging, even when it came back. For a finger the browser itself decides what was a tap. */
 const TAP_PX = 10;
@@ -53,8 +51,8 @@ export function CardRing({ spots, listings, photos, left, bestId, unchecked = 0,
         : landed[front]!.length ? null : { spot: landed.findIndex(stack => stack.length), cause: "filled" };
     if (next && next.spot >= 0 && next.cause !== cause && (crowned || !held)) setTurn({ front: next.spot, held: false, cause: next.cause });
     const turnTo = (spot: number) => setTurn({ front: (spot + count) % count, held: true, cause });
-    /** 0 is in front, 1 and -1 beside it, 2 at the back. */
-    const seat = (spot: number) => { const steps = (spot - front + count) % count; return steps === count - 1 && count > 2 ? -1 : steps; };
+    /** 0 is in front, 1 and -1 beside it. A fourth stack waits at the back in seat 2, and a fifth shares the back in seat -2. */
+    const seat = (spot: number) => { const steps = (spot - front + count) % count; return steps > 2 || steps === 2 && count === 3 ? steps - count : steps; };
 
     // A finger on the front card tilts it and moves the light across the foil.
     const swipe = useRef<number | null>(null);
@@ -68,6 +66,8 @@ export function CardRing({ spots, listings, photos, left, bestId, unchecked = 0,
     const pressing = (event: PointerEvent<HTMLElement>) => event.pointerId === pressed.current?.pointer;
     const settle = (event: PointerEvent<HTMLElement>) => { if (swipe.current !== null && pressed.current && !pressing(event)) return; swipe.current = null; for (const name of ["--tilt-x", "--tilt-y", "--lit"]) event.currentTarget.style.removeProperty(name); };
 
+    // Five prices leave no room for "+ ship" beside a name or for the cents of a four-figure price, so there a plus follows whole dollars; the line above says it in full.
+    const tight = count > 4;
     const lead = landed[front]![0], size = landed[front]!.length, won = crowned !== undefined && lead === crowned;
     const gap = lead && crowned && !won ? compare(lead, crowned) : null;
     const verdict = lead && [!lead.delivered && "+ ship", isBeaten(landed, front) ? "A better card costs less" : gap && `${gap.price}, ${gap.condition}`].filter(Boolean).join(", ");
@@ -104,17 +104,17 @@ export function CardRing({ spots, listings, photos, left, bestId, unchecked = 0,
             </button>}
         </div>
         <div className={styles.now}>
-            <p data-beaten={!won && isBeaten(landed, front) || undefined}>{lead && <Price key={front} value={lead.price} />}<span>{FULL[spots[front]!.name] ?? spots[front]!.name}</span></p>
+            <p data-beaten={!won && isBeaten(landed, front) || undefined}>{lead && <Price key={front} value={lead.price} />}<span>{spots[front]!.name}</span></p>
             {/* The verdict first, then how many copies it is based on. */}
             <p>{!lead ? left ? "None yet" : "None found" : <>
                 {won ? <em>✓ Best deal</em> : verdict && <><b>{verdict}</b><i aria-hidden="true">·</i></>}
                 <span key={`${front}:${size}`} data-count>{size === 1 ? "1 copy" : `${size} copies`}</span></>}</p>
         </div>
-        <ul className={styles.prices} style={{ "--spots": count } as CSSProperties}>
+        <ul className={styles.prices} data-tight={tight || undefined} style={{ "--spots": count } as CSSProperties}>
             {spots.map(({ name }, spot) => {
-                const top = landed[spot]![0], best = crowned?.spot === spot;
+                const top = landed[spot]![0], best = crowned?.spot === spot, unpaid = top?.delivered === false;
                 return <li key={name} data-won={best || undefined}><button type="button" aria-label={[name, top ? `${money(top.price)}${top.delivered ? "" : " plus shipping"}` : "none yet", best && "best deal"].filter(Boolean).join(", ")} aria-pressed={spot === front} data-beaten={!best && isBeaten(landed, spot) || undefined} onClick={() => turnTo(spot)}>
-                    <span>{best && "✓ "}{SHORT[name] ?? name}{top && !top.delivered && " + ship"}</span>{top ? <Price value={top.price} /> : <strong>–</strong>}
+                    <span>{best && "✓ "}{SHORT[name] ?? name}{!tight && unpaid && " + ship"}</span>{top ? <span className={styles.amount}><Price value={tight && top.price >= 1000 ? Math.round(top.price) : top.price} />{tight && unpaid && "+"}</span> : <strong>–</strong>}
                 </button></li>;
             })}
         </ul>

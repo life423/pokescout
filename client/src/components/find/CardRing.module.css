@@ -20,6 +20,9 @@
 .seat[data-seat="1"] { z-index: 3; transform: translate3d(var(--beside), 2px, -110px) rotateY(-38deg); filter: brightness(.62); }
 .seat[data-seat="-1"] { z-index: 3; transform: translate3d(calc(-1 * var(--beside)), 2px, -110px) rotateY(38deg); filter: brightness(.62); }
 .seat[data-seat="2"] { z-index: 1; transform: translate3d(0, -14px, -260px); filter: brightness(.36); }
+/* Five stacks: the two at the back stand apart, so both can be seen. */
+.stage:has([data-seat="-2"]) .seat[data-seat="2"] { transform: translate3d(calc(var(--beside) * .5), -14px, -260px); }
+.seat[data-seat="-2"] { z-index: 1; transform: translate3d(calc(var(--beside) * -.5), -14px, -260px); filter: brightness(.36); }
 .seat[data-rest] { visibility: hidden; transition: none; }
 .stack { position: absolute; inset: 0; transform-style: preserve-3d; transition: transform 260ms ease-out; }
 .seat[data-seat="0"] .stack { transform: rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, -7deg)); }
@@ -56,6 +59,8 @@
 .prices { display: grid; grid-template-columns: repeat(var(--spots), minmax(0, 1fr)); margin: 0; padding: 3px; border-radius: 12px; background: var(--layer-1); list-style: none; }
 .prices button { display: grid; justify-items: center; align-content: center; gap: 1px; width: 100%; min-height: 48px; padding: 4px 2px; border: 0; border-radius: 9px; background: none; color: var(--text); font: inherit; white-space: nowrap; cursor: pointer; transition: background 300ms; }
 .prices span { color: var(--quiet-action); font-size: min(var(--text-xs), 3.6vw); font-weight: 600; }
+.prices .amount { color: inherit; font-size: min(1rem, 4.6vw); }
+.prices[data-tight] .amount, .prices[data-tight] strong { font-size: min(1rem, 4vw); }
 .prices strong { font-size: min(1rem, 4.6vw); font-weight: 700; font-stretch: 80%; font-variant-numeric: tabular-nums; }
 .prices button[aria-pressed="true"] { background: var(--surface-selected-strong); }
 .prices button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }

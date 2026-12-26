@@ -34,7 +34,7 @@ test("cards to beat fits every screen, never moves while the search runs and cro
             const { startCheck } = await import("/client/src/components/find/search-progress-view.ts");
             const { searchSpots } = await import("/client/src/components/find/cards-to-beat.ts");
             const root = createRoot(document.getElementById("root")), spots = searchSpots(filter, slab);
-            const conditions = filter === "near-mint" ? ["near-mint"] : filter === "mint-or-near-mint" ? ["mint", "near-mint"] : ["near-mint", "lightly-played", "moderately-played", "heavily-played"];
+            const conditions = filter === "near-mint" ? ["near-mint"] : filter === "mint-or-near-mint" ? ["mint", "near-mint"] : ["near-mint", "lightly-played", "moderately-played", "heavily-played", "damaged"];
             const prices = [1035, 12.5, 90, 24, 36, 55, 210, 34, 18, 37, 14480, 70, 33, 140, 26, 1260.75];
             let listings = prices.map((price, i) => ({ id: "v" + i, image: "/favorites/base1-4.png", price, delivered: i % 5 !== 4 }));
             let photos = [], identified = 0, assessed = 0, matched = 0, stage = "reviewing";
@@ -141,7 +141,7 @@ test("on a phone the ring turns to a new leader, to a tap and to a swipe", async
         const { CardsToBeat } = await import("/client/src/components/find/CardsToBeat.tsx");
         const { searchSpots } = await import("/client/src/components/find/cards-to-beat.ts");
         const root = createRoot(document.getElementById("root")), spots = searchSpots("any"), image = "/favorites/base1-4.png";
-        const cards = [["near-mint", 90], ["lightly-played", 60], ["lightly-played", 50], ["lightly-played", 70], ["moderately-played", 40], ["heavily-played", 30]];
+        const cards = [["near-mint", 90], ["lightly-played", 60], ["lightly-played", 50], ["lightly-played", 70], ["moderately-played", 40], ["damaged", 30]];
         const listings = cards.map(([, price], i) => ({ id: "v" + i, image, price, delivered: true }));
         // kept: which cards have passed. Two more are always ruled out.
         const photos = kept => [...cards.map(([condition], i) => ({ id: "v" + i, image, look: "condition", ...kept.includes(i) ? { verdict: "pass", condition } : { verdict: "busy" } })),
@@ -158,14 +158,14 @@ test("on a phone the ring turns to a new leader, to a tap and to a swipe", async
     await search([0, 1, 4]); await facing("Moderately played, $40", "and the next");
     await search([0, 1, 4, 2]); await facing("Lightly played, $50", "a cheaper copy takes the top");
     await page.getByRole("button", { name: /^Near mint or better/ }).tap(); await facing("Near mint or better", "tap");
-    await search([0, 1, 4, 2, 5]); await page.getByRole("button", { name: /^Heavy wear, \$30/ }).waitFor(); await facing("Near mint or better", "a stack turned to by hand stays in front");
+    await search([0, 1, 4, 2, 5]); await page.getByRole("button", { name: /^Damaged, \$30/ }).waitFor(); await facing("Near mint or better", "a stack turned to by hand stays in front");
     const stage = await page.locator("[data-stage]").boundingBox();
     const swipe = async by => { await page.mouse.move(stage.x + 180, stage.y + 90); await page.mouse.down(); await page.mouse.move(stage.x + 180 + by, stage.y + 95, { steps: 4 }); await page.mouse.up(); };
     await swipe(-90); await facing("Lightly played", "swipe left");
-    await swipe(90); await swipe(90); await facing("Heavy wear", "swipe right wraps round");
-    await swipe(10); await facing("Heavy wear", "a nudge is not a swipe");
+    await swipe(90); await swipe(90); await facing("Damaged", "swipe right wraps round");
+    await swipe(10); await facing("Damaged", "a nudge is not a swipe");
     await page.touchscreen.tap(stage.x + stage.width - 24, stage.y + 100); await facing("Near mint or better", "a tap on the card to the right");
-    await page.touchscreen.tap(stage.x + 24, stage.y + 100); await facing("Heavy wear", "a tap on the card to the left");
+    await page.touchscreen.tap(stage.x + 24, stage.y + 100); await facing("Damaged", "a tap on the card to the left");
     // A swipe that ends on the card it began on, by mouse or by finger, never opens it. A tap or a key press does.
     const middle = { x: stage.x + stage.width / 2, y: stage.y + 100 }, touch = await page.context().newCDPSession(page);
     const drag = async path => {
@@ -175,11 +175,11 @@ test("on a phone the ring turns to a new leader, to a tap and to a swipe", async
         await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
     };
     await drag([-15, -30, -45]); await facing("Near mint or better", "finger swipe left");
-    await drag([15, 30, 45]); await facing("Heavy wear", "finger swipe right");
-    await drag([20, 40, 20, 0]); await facing("Heavy wear", "there and back");
+    await drag([15, 30, 45]); await facing("Damaged", "finger swipe right");
+    await drag([20, 40, 20, 0]); await facing("Damaged", "there and back");
     await page.waitForTimeout(400);
     assert.deepEqual(await page.evaluate(() => window.opened), [], "swipes open nothing");
-    const card = page.getByRole("button", { name: "Open the listing: Heavy wear, $30" });
+    const card = page.getByRole("button", { name: "Open the listing: Damaged, $30" });
     await card.tap(); await card.press("Enter"); await card.click();
     assert.deepEqual(await page.evaluate(() => window.opened.splice(0)), ["v5", "v5", "v5"]);
     // A mouse resting on the page never spoils a finger's tap, whether it moves before the finger lifts or just after.
@@ -197,14 +197,14 @@ test("on a phone the ring turns to a new leader, to a tap and to a swipe", async
     assert.equal(await page.getByText(/ruled out/).filter({ visible: true }).count(), 0, "a phone gives ruled-out copies no space of their own");
 
     await page.evaluate(() => window.finish("v2")); await facing("Lightly played, $50, best deal", "the winner comes to the front");
-    await page.getByRole("button", { name: /^Heavy wear/ }).tap(); await facing("Heavy wear", "other stacks can still be looked at");
+    await page.getByRole("button", { name: /^Damaged/ }).tap(); await facing("Damaged", "other stacks can still be looked at");
     await card.tap();
     assert.deepEqual(await page.evaluate(() => window.opened), ["v5"], "still opens once the search is over");
     await page.getByText("$20 less, more worn").waitFor();
     // The winner keeps its mark while another stack is in front, and only the stack in front is filled.
     const fill = name => page.getByRole("button", { name }).evaluate(el => getComputedStyle(el).backgroundColor);
     await page.waitForTimeout(400);
-    assert.notEqual(await fill(/^Heavy wear/), await fill(/^Lightly played/));
+    assert.notEqual(await fill(/^Damaged/), await fill(/^Lightly played/));
     assert.match(await page.getByRole("button", { name: /^Lightly played/ }).innerText(), /✓/);
     assert.deepEqual(errors, []);
 });
@@ -250,10 +250,11 @@ test("a stack on the phone ring stays small and always says how many copies it h
         }
         assert.ok(reach[1] > reach[0] && reach[2] > reach[1], `${width}: the first copies show: ${reach}`);
         assert.ok(reach.slice(3).every(right => right === reach[2]) && reach[2] - reach[0] < 14, `${width}: a tall stack stays small: ${reach}`);
-        assert.match(await page.getByRole("button", { name: /^Heavy wear/ }).innerText(), /^HP/);
+        assert.match(await page.getByRole("button", { name: /^Heavily played/ }).innerText(), /^HP/);
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
         if (process.env.POKESCOUT_UI_AUDIT === "1") await page.screenshot({ path: `output/tall-stack-${width}.png` });
-        // HP stands for "Heavily played" or for "Heavy wear", never for both in one search.
+        assert.match(await page.getByRole("button", { name: /^Damaged/ }).innerText(), /^DMG/);
+        // Every stack in a search has its own short name.
         for (const filter of ["any", "exclude-damaged", "lightly-played-or-better", "moderately-played-or-better", "mint-or-near-mint"]) {
             await page.evaluate(filter => window.show(1, filter), filter);
             await page.waitForFunction(async filter => { const { searchSpots } = await import("/client/src/components/find/cards-to-beat.ts"); return document.querySelectorAll("[data-seat]").length === searchSpots(filter).length; }, filter);
