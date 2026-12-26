@@ -82,7 +82,7 @@ test("In a store? opens the offer from the Pokescout price: a sheet on a phone, 
         await price.fill("430");
         await store.getByRole("button", { name: "Firm" }).click();
         await store.getByRole("button", { name: "NM", exact: true }).click();
-        await page.locator("[class*='_choices_'] button[aria-pressed='true']").filter({ hasText: /^NM$/ }).waitFor({ state: "attached" });
+        await page.locator(width <= 640 ? "[data-now] [aria-label='Condition: Near Mint']" : "[class*='_choices_'] button[aria-pressed='true'][aria-label='Near Mint']").waitFor({ state: "attached" });
         await store.locator("[class*='_most_']").getByText(/\$(?!399\.55)/).waitFor();
         assert.equal(await price.inputValue(), "430");
         assert.equal(await store.getByRole("button", { name: "Firm" }).getAttribute("aria-pressed"), "true");

@@ -1,5 +1,5 @@
 /* The search box: the request in plain words, its prompts, and the Find button.
-   Each kind keeps one color here and in its choices: cyan is the card, lavender its condition, gold its price. */
+   The lit words and their colors are common/SmartSentence.module.css. */
 .box { --section: var(--section-find); composes: orbit from "./Orbit.module.css"; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-height: 76px; padding: 10px 10px 10px 24px; border-radius: 22px;
     background: var(--surface-panel); border: 1px solid color-mix(in oklch, var(--section) 55%, var(--border-control));
     box-shadow: var(--lift), 0 0 34px -6px color-mix(in oklch, var(--section) 30%, transparent); }
@@ -16,17 +16,12 @@
 .drawn, .field textarea { grid-area: 1 / 1; min-width: 0; margin: 0; padding: 7px 0; border: 0; font: inherit; font-size: 1.375rem; font-weight: 550; line-height: 34px; letter-spacing: normal; word-spacing: .08em; white-space: pre-wrap; overflow-wrap: break-word; }
 .drawn { color: var(--text); pointer-events: none; user-select: none; }
 /* As wide as the words themselves, so a lit word never moves the text around it. */
-.drawn > span { margin-inline: -3px; padding: 3px; border-radius: 7px; color: var(--word); background: color-mix(in oklab, var(--word) 15%, transparent); box-decoration-break: clone; -webkit-box-decoration-break: clone; animation: lit 260ms var(--ease-out); }
-.drawn > span[data-open] { box-shadow: 0 0 0 1.5px var(--word); }
-@keyframes lit { from { background: color-mix(in oklab, var(--word) 55%, transparent); } }
+.drawn > span { margin-inline: -3px; }
 .drawn { min-height: 48px; }
 .drawn > i { visibility: hidden; font-style: normal; font-weight: 450; }
 .field textarea { width: 100%; height: 100%; outline: 0; resize: none; overflow: hidden; background: transparent; color: transparent; caret-color: var(--focus); }
 .field textarea::placeholder { color: var(--text-muted); font-weight: 450; }
 .field textarea::selection { color: transparent; background: color-mix(in oklab, var(--focus) 35%, transparent); }
-[data-kind] { --word: var(--foil-cyan); }
-[data-kind="condition"] { --word: var(--foil-lavender); }
-[data-kind="price"] { --word: var(--foil-gold); }
 
 .prompts { display: flex; flex-wrap: wrap; align-items: center; margin-block: -4px; }
 /* The button is a full 44 px to touch; only the pill inside it is drawn. */
@@ -62,5 +57,5 @@
     .prompt { font-size: .875rem; }
     .prompt > span { padding: 1px 7px; border-radius: 8px; }
 }
-@media (prefers-reduced-motion: reduce) { .drawn > span, .covers img { animation: none; } .prompt > span { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .covers img { animation: none; } .prompt > span { transition: none; } }
 @media (forced-colors: active) { .field textarea { color: CanvasText; } .drawn { visibility: hidden; } }

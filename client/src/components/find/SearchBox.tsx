@@ -1,6 +1,7 @@
 import { useRef, type CSSProperties, type MouseEvent, type ReactNode, type Ref } from "react";
 import type { SearchWord } from "../../../../shared/search-words.ts";
 import type { ChoiceKind } from "./search-fields.ts";
+import sentence from "../common/SmartSentence.module.css";
 import styles from "./SearchBox.module.css";
 
 export interface SearchPrompt { kind: Exclude<ChoiceKind, "type">; label: string; value: string; /** Already a word in the box. */ written: boolean; /** What it says while open, when that isn't "any". */ open?: string }
@@ -18,7 +19,7 @@ export function SearchBox({ boxRef, fieldRef, text, words, prompts, covers, read
     const pieces: ReactNode[] = [];
     let at = 0;
     for (const { kind, start, end } of words) {
-        pieces.push(text.slice(at, start), <span key={start} data-kind={kind} data-open={open === kind || undefined}>{text.slice(start, end)}</span>);
+        pieces.push(text.slice(at, start), <span key={start} className={sentence.word} data-kind={kind} data-open={open === kind || undefined}>{text.slice(start, end)}</span>);
         at = end;
     }
     return <div ref={boxRef} className={styles.box} data-ready={ready || undefined} data-covers={covers.length || undefined}>

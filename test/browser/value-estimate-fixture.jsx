@@ -50,7 +50,7 @@ const tcgplayer = ["NM", "LP", "MP", "HP", "DMG"].map(condition => ({ condition,
 function value(target) {
     const factor = target.kind === "raw" ? FACTOR[target.condition] : 2.4;
     const sales = saleDays.map((back, i) => ({ id: i, counted: true, condition: target.condition === "any" ? "LP" : target.condition, conditionFrom: "title", title: caseName === "busy" ? `Sample Dragon 1/100 Synthetic Set Holo ${["Near Mint", "NM", "NM/M Condition"][i % 3]}` : "Synthetic sale " + (i + 1),
-        price: Math.round((trend(back) + (i * 7 % 11 - 5) * 3) * factor * (saleTypeOf(i) === "auction" ? .8 : 1) * 100) / 100, soldOn: dayAgo(back), saleType: saleTypeOf(i), url: null }));
+        price: Math.round((trend(back) + (i * 7 % 11 - 5) * 3) * factor * (saleTypeOf(i) === "auction" ? .8 : 1) * 100) / 100, soldOn: dayAgo(back), saleType: saleTypeOf(i), url: "https://example.invalid/" + i }));
     // As the server marks them: a busy condition's eBay price needs only its newest sales.
     const picked = pickSales(sales, TODAY), counting = new Set(picked.used);
     for (const sale of sales) if (!counting.has(sale)) Object.assign(sale, { counted: false, reason: "outside-window" });

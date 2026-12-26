@@ -9,7 +9,7 @@
 .hero { display: grid; gap: var(--space-5); }
 @container (min-width: 68rem) { .hero { width: max(24rem, calc((100% - var(--space-6)) / 3.1)); } }
 .identity { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-4); align-items: center; }
-.art { width: clamp(5.5rem, 12vw, 8rem); aspect-ratio: 63 / 88; border-radius: var(--radius-control); }
+.art { width: clamp(5.5rem, 12vw, 8rem); aspect-ratio: 63 / 88; border-radius: var(--card-corner); }
 .name { display: grid; gap: var(--space-3); }
 .name i, .ours i, .estimate i { display: block; height: 12px; border-radius: 6px; background: var(--surface-raised); }
 .name i:first-child { width: 65%; height: 26px; }

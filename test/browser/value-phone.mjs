@@ -3,9 +3,9 @@ import test from "node:test";
 import { chromium } from "playwright-core";
 import { fixtureServer } from "./fixture-server.mjs";
 
-// Check value on a phone, over made-up data (value-estimate-fixture.jsx answers every request itself): the condition, our price
-// and the chart come first, and the source prices follow the chart. A wider screen keeps its two columns.
-test("a phone puts the condition, our price and the chart first, one kind of copy at a time", async t => {
+// Check value on a phone, over made-up data (value-estimate-fixture.jsx answers every request itself): the sentence,
+// then the chart, our price and the source prices. A wider screen keeps its two columns.
+test("a phone says its condition and price in a sentence that changes them, with the chart right after", async t => {
     const server = await fixtureServer(t);
     const browser = await chromium.launch({ channel: "chrome" });
     t.after(() => browser.close());
@@ -19,16 +19,25 @@ test("a phone puts the condition, our price and the chart first, one kind of cop
         return page;
     };
     const top = locator => locator.evaluate(element => element.getBoundingClientRect().top + scrollY);
-    const parts = page => ({ conditions: page.getByRole("group", { name: "Condition", exact: true }), price: page.locator("[class*=ours]").first(), chart: page.locator("figure svg[role]"),
-        views: page.getByRole("group", { name: "What the chart shows" }), ebay: page.locator("[class*=estimate][data-source=ebay]"), list: page.getByRole("tablist", { name: "Source" }) });
+    const word = (page, kind = "condition") => page.locator(`[data-now] [data-kind=${kind}]`), choices = page => page.locator("#search-option-panel");
+    const parts = page => ({ sentence: word(page), price: page.locator("[class*=ours]").first(), chart: page.locator("figure svg[role]"),
+        views: page.getByRole("group", { name: "Sales on the chart" }), ebay: page.locator("[class*=estimate][data-source=ebay]"), list: page.getByRole("tablist", { name: "Source" }) });
+    const fits = page => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
 
     for (const width of [320, 360, 390, 430]) {
-        const page = await open(width), { conditions, price, chart, views, ebay, list } = parts(page);
-        const order = await Promise.all([conditions, price, chart, views, ebay, list].map(top));
+        const page = await open(width), { sentence, price, chart, views, ebay, list } = parts(page);
+        const order = await Promise.all([sentence, chart, views, price, ebay, list].map(top));
         assert.deepEqual(order, [...order].sort((a, b) => a - b), "order at " + width);
-        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "no sideways scroll at " + width);
-        const rows = await conditions.getByRole("button").evaluateAll(buttons => new Set(buttons.map(button => button.getBoundingClientRect().top)).size);
-        assert.equal(rows, 1, "seven conditions on one line at " + width);
+        assert.match(await page.locator("p[data-now]").innerText(), /^A Lightly Played copy\s+sells for \$[\d.]+$/);
+        const switched = await views.getByRole("button").evaluateAll(buttons => buttons.map(button => button.getBoundingClientRect()).map(box => [box.top, box.height]));
+        assert.ok(switched.every(([at, height]) => at === switched[0][0] && height === 44), "three short names on one line at " + width);
+        // The choices open over the page, inside the screen, and move nothing.
+        const before = await top(list);
+        await sentence.click();
+        const panel = await choices(page).boundingBox();
+        assert.ok(panel.x >= 0 && panel.x + panel.width <= width);
+        assert.equal(await top(list), before);
+        assert.ok(await fits(page), "no sideways scroll at " + width);
         await page.close();
     }
 
@@ -41,24 +50,65 @@ test("a phone puts the condition, our price and the chart first, one kind of cop
         await page.close();
     }
 
-    const page = await open(390), { conditions } = parts(page), kinds = page.getByRole("group", { name: "Kind of copy" });
-    assert.equal(await page.getByRole("group", { name: "Grading company" }).count(), 0);
-    await conditions.getByRole("button", { name: "Moderately Played" }).click();
-    await kinds.getByRole("button", { name: "Graded", exact: true }).click();
-    assert.equal(await conditions.count(), 0);
-    await page.getByRole("combobox", { name: "Grade" }).selectOption("7");
+    const page = await open(390), focused = () => page.evaluate(() => document.activeElement?.getAttribute("aria-label"));
+    const choose = name => choices(page).getByRole("button", { name, exact: true }).click();
+    await word(page).click();
+    assert.equal(await choices(page).getByRole("button", { name: "Lightly played", exact: true }).getAttribute("aria-pressed"), "true");
+    assert.equal(await choices(page).getByRole("button", { name: "Any but damaged" }).count(), 0, "only what has a price here");
+    // Choosing puts them away, and the focus stays with the word.
+    await choose("Moderately played");
+    assert.equal(await choices(page).count(), 0);
+    assert.equal(await focused(), "Condition: Moderately Played");
+    // So do Escape, a tap elsewhere and the phone's Back.
+    await word(page).press("Enter");
+    await page.keyboard.press("Escape");
+    assert.equal(await choices(page).count(), 0);
+    assert.equal(await focused(), "Condition: Moderately Played");
+    await word(page).click();
+    await page.mouse.click(5, 700);
+    assert.equal(await choices(page).count(), 0);
+    await word(page).click();
+    assert.equal(await page.evaluate(() => window.__pokescoutBack()), true);
+    await choices(page).waitFor({ state: "detached" });
+    // A company still needs its grade, so they stay open until that is chosen. Each kind keeps what was chosen in it.
+    await word(page).click();
+    await choose("SGC");
+    await page.locator("p[data-now]").filter({ hasText: /^An SGC 9 copy/ }).waitFor();
+    await choose("PSA");
+    await choose("7");
+    assert.equal(await choices(page).count(), 0);
     await page.getByRole("slider", { name: /PSA 7 prices/ }).waitFor();
-    // Each kind keeps what was chosen in it.
-    await kinds.getByRole("button", { name: "Ungraded" }).click();
-    assert.equal(await conditions.getByRole("button", { name: "Moderately Played" }).getAttribute("aria-pressed"), "true");
-    await kinds.getByRole("button", { name: "Graded", exact: true }).click();
-    assert.equal(await page.getByRole("combobox", { name: "Grade" }).inputValue(), "7");
-
-    // Any has no price of ours, so the source prices come before the chart.
-    await kinds.getByRole("button", { name: "Ungraded" }).click();
-    await conditions.getByRole("button", { name: "Any condition" }).click();
+    await word(page).click();
+    await choose("Ungraded");
+    assert.equal(await choices(page).getByRole("button", { name: "Moderately played", exact: true }).getAttribute("aria-pressed"), "true");
+    await choose("Mint");
+    await page.locator("p[data-now]").filter({ hasText: "A Mint copy has no price yet" }).waitFor();
+    await word(page).click();
+    await choose("Any condition");
+    await page.locator("p[data-now]").filter({ hasText: "Pick a condition to price this copy" }).waitFor();
     await page.getByRole("img", { name: /prices since/ }).or(page.getByRole("slider")).waitFor();
-    assert.ok(await top(parts(page).ebay) < await top(page.locator("figure")));
+    assert.ok(await top(page.locator("figure")) < await top(parts(page).ebay));
+    await word(page).click();
+    await choose("Near mint");
+
+    // Scrolled past, a slim line keeps the condition and price, and changes them there without moving the page.
+    const list = parts(page).list, brief = page.locator("div[data-now]");
+    await list.evaluate(element => element.scrollIntoView({ block: "start" }));
+    await brief.waitFor();
+    assert.match(await brief.innerText(), /Near Mint\s+\$[\d.]+/);
+    assert.equal((await brief.boundingBox()).y, 0);
+    const inView = () => list.evaluate(element => Math.round(element.getBoundingClientRect().top)), at = await inView();
+    await word(page).click();
+    await choose("Lightly played");
+    await brief.getByText("Lightly Played").waitFor();
+    await page.getByRole("slider", { name: /Lightly Played prices/ }).waitFor();
+    assert.ok(Math.abs(await inView() - at) <= 1, "what is being read stays put");
+    // The whole sale opens its listing.
+    const sale = page.getByRole("link", { name: /^View listing/ }).first().locator("..");
+    await sale.evaluate(element => element.scrollIntoView({ block: "center" }));
+    assert.equal(await sale.evaluate(element => { const box = element.getBoundingClientRect(); return document.elementFromPoint(box.left + 40, box.bottom - 6)?.closest("a")?.target; }), "_blank");
+    await brief.getByRole("button", { name: /^Back up to/ }).click();
+    await page.locator("p[data-now]").waitFor();
 
     // One line above the chart names the lines with today's prices, and the touched day's while one is read. Nothing moves.
     const busy = await open(390, "full"), chart = busy.getByRole("slider", { name: /prices/ }), line = busy.locator("[class*=readout]"), title = busy.locator("figcaption");
@@ -76,11 +126,12 @@ test("a phone puts the condition, our price and the chart first, one kind of cop
     assert.deepEqual(await prices(), today);
     for (const width of [320, 360, 390]) {
         await busy.setViewportSize({ width, height: 800 });
-        assert.ok(await line.evaluate(element => element.scrollWidth <= element.clientWidth), "the line fits at " + width);
+        const wide = await line.evaluate(element => [element.scrollWidth, element.clientWidth, element.innerText]);
+        assert.ok(wide[0] <= wide[1], `the line fits at ${width}: ${wide}`);
     }
 
     const wide = await open(1440);
-    assert.equal(await wide.getByRole("group", { name: "Kind of copy" }).count(), 0);
+    assert.equal(await word(wide).count(), 0);
     assert.equal(await wide.getByRole("group", { name: "Grading company" }).count(), 1);
     assert.deepEqual(errors, []);
 });
