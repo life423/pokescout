@@ -20,7 +20,8 @@ test("settled auctions with features become training rows; pending ones and ones
     const row = { ...base, seenAt: NOW.toISOString(), sightings: 1, method: "factor-0.91" };
     const done = { status: "settled" as const, final: { price: 280, soldOn: "2026-12-21", saleType: "auction" } };
     const rows: AuctionSnapshot[] = [{ ...row, ...done }, { ...row, status: "pending", final: null }, { ...row, ...done, features: null }];
-    assert.deepEqual(settledRows(rows), [{ features: base.features, usual: 300 * 0.91, final: 280, seenAt: NOW.toISOString() }]);
+    // The ninth number is the old weekend feature: it told the day of the search, not the day the auction ended.
+    assert.deepEqual(settledRows(rows), [{ features: base.features!.slice(0, 8), usual: 300 * 0.91, final: 280, seenAt: NOW.toISOString(), soldOn: "2026-12-21" }]);
 });
 
 test("old settled snapshots from a fixed-price sale never train an auction model", () => {
