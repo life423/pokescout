@@ -135,7 +135,7 @@ export function validateConditionAssessment(input: unknown, photoCount: number, 
     const inFoil = /\b(?:lines|marks)\s+(?:(?:run|extend|running|extending) )?(?:cross(?:ing)?|across) (?:the |its )?(?:(?:front|back|lower|upper|left|right|dark|shiny|printed) ){0,2}(?:holo\w*|foil)\b/i;
     if (!findings.some(observedCrease) && !resolved.test(reading.summary) && findings.some(f =>
         (f.area === "front" || f.area === "surface" || f.area === "back") && f.photoIndices.length &&
-        !resolved.test(f.detail) && f.detail.split(/[.!?;]/).some(part => crossing.test(part) && !inFoil.test(part) &&
+        !resolved.test(f.detail) && foldWords(f.detail).search(DENIED_FOLD) < 0 && f.detail.split(/[.!?;]/).some(part => crossing.test(part) && !inFoil.test(part) &&
             !/\b(?:(?:no|without) (?:visible |clear |pale )?(?:lines|marks|linear marks)|print(?:ed|ing)? lines|on the sleeve|on the holder|(?:sleeve|holder) (?:has|shows))\b/i.test(part))))
         return { ...reading, ...noGrades, condition: null, confidence: "low",
             summary: "Several lines cross the card. Another angle is needed to tell whether they are folds." };
@@ -152,18 +152,32 @@ export function validateConditionAssessment(input: unknown, photoCount: number, 
     return withinFindings(reading, usage);
 }
 
+/** Words that can stand between a denial and the damage it denies: "no clear deep scratch or crease". */
+const LISTED = String.raw`(?:(?:a|an|any|other|evidence of|signs? of|anything like|visible|definite|clear|obvious|distinct|clearly|identifiable|discernible|observed|confirmed|established|apparent|true|real|actual|deep|severe|heavy|extensive|major|minor|large|noticeable|prominent|card|corner|edge|surface|holo|foil|scratch(?:es|ing)?|scuffs?|marks?|stains?|dents?|breaks?|splits?|tears?|peel(?:ing)?|whitening|damage|fold|or|nor|and)[\s,]+){0,12}`;
+/** Ways to say "no" without the word: "neither view establishes a crease", "nothing suggests a bend", "it doesn't show a dent",
+ * "a reflection rather than a crease". Only the words up to the denied damage go, so damage named elsewhere in the sentence still
+ * counts: "the crease breaks the back, while neither front view confirms scratches". Abra 43/102, December 26: the grader gave a
+ * 7 and wrote of a hairline that "neither shows a definite crease", which was read as a crease and made the copy Damaged. */
+const denied = (damage: string) => {
+    const seen = String.raw`shows?|has|have|displays?|reveals?|establish(?:es)?|confirms?|proves?|suggests?|indicates?|looks? like|appears? to (?:be|show)|(?:is|are) (?:clear|distinct|sharp) enough to (?:confirm|establish|prove|show)`;
+    // "Neither face shows a convincing scuff, dent or crease": any describing word may stand in the list, but not one that starts something new.
+    const list = String.raw`(?:the (?:lines?|marks?|spots?) (?:as|is|are|to be) )?(?:(?!(?:the|this|that|its|where|which|while|because|as|is|are|at|on|in|near|from|for|beyond|besides?|except|than|with|crosses|runs)\b)[a-z'’-]+(?:\s+|,\s*(?!(?:an?|one)\b))){0,12}`;
+    return new RegExp(String.raw`\b(?:(?:neither|none|nothing)(?: (?!(?:and|or|as|is|are|was|were|while|where|that|which|fold)\b)[a-z'’-]+){0,5}? (?:(?:${seen}) ${list}|(?:is|are|was|were) (?:(?:clearly |definitely )?(?:confirmed|established|proven|identified) as )?${LISTED})|` +
+        String.raw`(?:neither(?= (?:an? )?(?:fold|scratch|dent|bend))|nor (?:is|are) there|(?:does|do|did)n['’]t (?:clearly |definitely )?(?:establish|confirm|prove|show|reveal|look like|appear to be)|(?:is|are|was|were)n['’]t(?: clearly| definitely)?(?: (?:confirmed|established) as)?|rather than|instead of) ${LISTED})(?:${damage})\b(?![- ]like\b)`, "gi");
+};
+const DENIED_FOLD = denied(String.raw`fold|dent(?:s|ed)?|indentations?|wrinkl(?:es?|ing)|pressure[- ]marks?`), DENIED_WEAR = denied("paper loss|water damage|peeling|whitening|scratch(?:es|ing)?|chip(?:s|ping)|nicks");
+const LISTED_FOLD = new RegExp(String.raw`\b(?:no|without|not a|not an)\s+${LISTED}fold\b(?![- ]like\b)`, "g");
+
 // Consume only negated wear lists. An arbitrary span after "no" can swallow
 // a second, independent finding ("no scratch on front and a crease on back").
+const foldWords = (text: string) => text.toLowerCase().replace(/\b(?:creas(?:e[ds]?|ing)|bend(?:s|ing)?|bent|fold(?:ed|s|ing)?)\b/g, "fold");
 function photoClaim(part: string): string {
-    return part.toLowerCase()
-        .replace(/\b(?:creas(?:e[ds]?|ing)|bend(?:s|ing)?|bent|fold(?:ed|s|ing)?)\b/g, "fold")
-        // "Neither face shows a crease" says there is none. Only this plain form: "neither corner is clean and a crease shows" is damage.
-        .replace(/\bneither (?:face|side|photo|surface|(?:the )?front nor (?:the )?back)(?: of the card)?(?: clearly| obviously| definitely)? (?:shows?|has|displays?|reveals?)(?= )/g, "no")
+    return foldWords(part)
+        .replace(DENIED_FOLD, "unmarked")
         // A line the grader looked at and did not find to be a crease. Its grade already allows for it: withholding
         // the grade for this wording refused sound grades on slabs from PSA 4 to 10.
         .replace(/\b(?:does|do|did) not (?:clearly )?(?:establish|confirm|prove|show)(?= )|\bnot (?:confirmed|established) as(?= )/g, "no")
-        .replace(/\bnone of the (?:photos|views|images)(?: clearly)? shows?(?= )/g, "no")
-        .replace(/\b(?:no|without|not a|not an)\s+(?:(?:a|an|any|other|evidence of|visible|definite|clear|obvious|distinct|clearly|identifiable|discernible|observed|apparent|deep|severe|major|minor|large|noticeable|prominent|card|corner|surface|holo|foil|scratch(?:es)?|scuffs?|marks?|stains?|dents?|splits?|tears?|peel(?:ing)?|damage|fold|or|and)[\s,]+){0,12}fold\b(?![- ]like\b)/g, "no mark")
+        .replace(LISTED_FOLD, "no mark")
         .replace(/\b(card|copy) in (?:a |the )?(?:clear )?(?:sleeve|holder|toploader)\b/g, "$1");
 }
 
@@ -174,7 +188,7 @@ function possiblePhotoFold(words: string): boolean {
     if (holder && !(alternative && /\bcard\b/.test(words)) &&
         !/\b(?:cannot|can't|unable to)\s+(?:tell|determine|exclude|rule out)\b/.test(words)) return false;
     if (/\b(?:not (?:a |an )?|no (?:evidence of (?:a )?|visible |definite |possible |clear )?|without (?:a )?)(?:card )?fold\b|\bfold[- ]free\b/.test(words)) return false;
-    return words.includes("?") || /\bfold[- ]like\b|\bfold (?:is |was )?not (?:confirmed|ruled out|excluded)\b/.test(words) ||
+    return words.includes("?") || /\b(?:neither|none|nothing)\b.{0,40}\b(?:rules? out|excludes?)\b.{0,40}\bfold\b/.test(words) || /\bfold[- ]like\b|\bfold (?:is |was )?not (?:confirmed|ruled out|excluded)\b/.test(words) ||
         /\b(?:possible|possibly|potential|suspected|may|might|could|appears to be|looks like|cannot|can't|unable to|unclear|uncertain|unconfirmed)\b.{0,70}\bfold\b/.test(words) ||
         /\bfold (?:is |remains )?(?:possible|suspected|uncertain|unconfirmed|(?:cannot|can't|could not) be (?:ruled out|excluded|confirmed))\b/.test(words) ||
         /\bfold or (?:a |an )?(?:(?:faint|slight|light|small|minor|subtle|thin) )?(?:reflection|glare|print line|scratch|sleeve|scuff)\b/.test(words) ||
@@ -226,7 +240,7 @@ export function observedCrease(finding: ConditionAssessment["findings"][number])
     return ["trace", "minor", "moderate", "major"].includes(finding.severity) && finding.photoIndices.length > 0 &&
         photoStructure(finding.detail) === "confirmed";
 }
-const affirmative = (text: string, pattern: RegExp) => text.split(/[.!?;]|\b(?:but|however)\b/i).some(part => pattern.test(part) &&
+const affirmative = (text: string, pattern: RegExp) => text.replace(DENIED_WEAR, "unmarked").split(/[.!?;]|\b(?:but|however)\b/i).some(part => pattern.test(part) &&
     !/\b(?:no|not|without|never|possible|possibly|may|might|could|if)\b/i.test(part));
 const observedHoloScratch = (item: ConditionAssessment["findings"][number]) => item.photoIndices.length > 0 &&
     ["minor", "moderate", "major"].includes(item.severity) && ["front", "back", "surface"].includes(item.area) &&
