@@ -1722,12 +1722,12 @@ test("only as many copies without a delivery cost are fully checked as the looku
     const lookups = undelivered(f);
     regraded(f, f.rows.map(() => ["heavily-played", 3]), criteria);
     const outcome = await runDealWorkflow(f.data, criteria, f.services, f.events, new AbortController().signal);
-    // The two further ones were already checked, and might have beaten these.
-    assert.equal(lookups.length, DELIVERY_LOOKUP_CAP + 2);
-    assert.deepEqual([...lookups].sort(), f.rows.slice(0, DELIVERY_LOOKUP_CAP + 2).map(row => row.id).sort(), "the cheapest ones");
+    // The further ones were already checked, and might have beaten these.
+    assert.equal(lookups.length, DELIVERY_LOOKUP_CAP + LEADER_LOOKUPS);
+    assert.deepEqual([...lookups].sort(), f.rows.slice(0, DELIVERY_LOOKUP_CAP + LEADER_LOOKUPS).map(row => row.id).sort(), "the cheapest ones");
     const checked = new Set(f.calls.filter(call => call.stage === "deep").map(call => call.id));
     assert.ok(checked.size <= DELIVERY_LOOKUP_CAP + 16, `${checked.size} full checks`);
-    assert.equal(outcome.evaluation!.evaluatedListingIds.length, DELIVERY_LOOKUP_CAP + 2);
+    assert.equal(outcome.evaluation!.evaluatedListingIds.length, DELIVERY_LOOKUP_CAP + LEADER_LOOKUPS);
 });
 
 test("a search whose graded copies all pass the final check doesn't go back", async () => {
