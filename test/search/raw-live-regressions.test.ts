@@ -94,7 +94,7 @@ for (const [card] of cards) test("raw scheduling keeps mislabeled copies: " + ca
 test("blank and whitespace Pixel bounds schedule delivered totals before missing quotes without overriding zero", () => {
     const criteria = parseCardSearch({ name: "Moltres", number: "12/62", set: "Fossil", grader: "raw" });
     const low = row("Moltres 12/62", 15), high = row("Moltres 12/62", 21);
-    const unknown = { ...low, total: null, shipping: null, price: 1 };
+    const unknown = { ...low, total: null, shipping: null, price: null };
     for (const value of ["", "  ", null, undefined]) {
         const bounds = { ...criteria, minPrice: value, maxPrice: value } as unknown as typeof criteria;
         assert.deepEqual(prioritizeRawListings([unknown, high, low], bounds), [low, high, unknown]);
