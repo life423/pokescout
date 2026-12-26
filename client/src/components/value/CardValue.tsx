@@ -30,7 +30,8 @@ import { useBack } from "../../back.ts";
 // - A switch above the chart shows the market price (the default) or auctions against Buy It Now, two eBay lines (Andrew, Dec 23).
 //   Every line is named at its right end with its latest price. How often the card sells is a sentence, not bars.
 // - Sources come in two tabs, eBay sales and TCGplayer. No lists of left-out sales, no shares, no process notes,
-//   no confidence label. The eBay list shows every sale, or Buy It Now or auctions alone, with how many each has. Counts agree everywhere; "Estimated" shows when few sales were in the chosen condition.
+//   no confidence label. The eBay list shows the sales that set the price, then every other real sale of the card (Andrew,
+//   Dec 25: a much longer list), as every sale, or Buy It Now or auctions alone, with how many each has. Counts agree everywhere; "Estimated" shows when few sales were in the chosen condition.
 // - TCGplayer's prices show at once; the eBay side fills in when its sales are read.
 
 const money = (value: number) => value >= 1000 ? `$${Math.round(value).toLocaleString("en-US")}` : `$${value.toFixed(2)}`;
@@ -172,6 +173,22 @@ export function CardValuePanel({ catalogId, finish, expectedEdition, firstEditio
     }, [catalogId, finish, firstEdition, targetKey(target), attempt]);
 
     const current = answers.current.get(targetKey(target)) ?? null;
+    // Older sales join the price, the chart and the list together. The other selections are worked out again when they're next picked.
+    const [olderFor, setOlderFor] = useState<string | null>(null);
+    const [olderFailed, setOlderFailed] = useState(false);
+    const olderStop = useRef<AbortController | null>(null);
+    useEffect(() => () => { olderStop.current?.abort(); setOlderFor(null); setOlderFailed(false); }, [catalogId, finish, firstEdition, targetKey(target)]);
+    const loadOlder = () => {
+        const key = targetKey(target), controller = olderStop.current = new AbortController();
+        setOlderFor(key); setOlderFailed(false);
+        fetchCardValue({ catalogId, finish, firstEdition, target, older: true }, controller.signal).then(result => {
+            if (controller.signal.aborted) return;
+            setOlderFailed(result.sales.length <= (answers.current.get(key)?.sales.length ?? 0) && result.salesCoverage?.older === true);
+            answers.current.clear();
+            answers.current.set(key, result);
+            setOlderFor(null);
+        }, () => { if (!controller.signal.aborted) { setOlderFor(null); setOlderFailed(true); } });
+    };
     // Any raw answer carries every condition's estimate and the condition mix.
     const rawAnswer = current?.target.kind === "raw" ? current : [...answers.current.values()].find(answer => answer.target.kind === "raw") ?? null;
     const requestedEdition = firstEdition ? "first-edition" : expectedEdition ?? card?.edition;
@@ -226,7 +243,8 @@ export function CardValuePanel({ catalogId, finish, expectedEdition, firstEditio
                     {foldSales && <button type="button" className={styles.fold} aria-expanded={salesOpen} aria-controls={salesOpen ? salesId : undefined} onClick={() => setSalesOpen(open => !open)}>
                         {salesOpen ? "Hide" : "See"} {salesBehind(current)}<span aria-hidden="true">{salesOpen ? "−" : "+"}</span></button>}
                     {salesOpen && <div id={salesId}><Sources value={current} tcgplayer={tcgplayer} tcgSales={quotePending ? "loading" : quote?.conditions ?? null}
-                        filter={saleFilter} onFilter={setSaleFilter} onCompare={compare} /></div>}
+                        filter={saleFilter} onFilter={setSaleFilter} onCompare={compare}
+                        older={{ load: loadOlder, loading: olderFor !== null, failed: olderFailed }} /></div>}
                 </> : loading && <div className={styles.graphWait} aria-hidden="true" />}
         </div>
     </div>
@@ -695,19 +713,25 @@ function niceScale(min: number, max: number): [number, number, number[]] {
     return [low, high, ticks];
 }
 
-const FIRST_SALES = 8;
+/** Sales shown at first in each part of the list, and added by each "Show more". */
+const FIRST_SALES = 20, MORE_SALES = 40;
+interface OlderSales { load: () => void; loading: boolean; failed: boolean }
 /** The two sources, eBay sales then TCGplayer, as two tabs. */
-function Sources({ value, tcgplayer: settled, tcgSales, filter, onFilter, onCompare }: {
-    value: CardValue; tcgplayer: Prices | null; tcgSales: ConditionSales[] | "loading" | null; filter: SaleFilter; onFilter: (filter: SaleFilter) => void; onCompare: () => void;
+function Sources({ value, tcgplayer: settled, tcgSales, filter, onFilter, onCompare, older }: {
+    value: CardValue; tcgplayer: Prices | null; tcgSales: ConditionSales[] | "loading" | null; filter: SaleFilter; onFilter: (filter: SaleFilter) => void; onCompare: () => void; older: OlderSales;
 }) {
     const id = useId();
     const graded = value.target.kind === "graded";
     const [tab, setTab] = useState<"tcgplayer" | "ebay">("ebay");
-    const counted = value.sales.filter(sale => sale.counted), kinds = salesByType(counted);
-    // A kind this condition has no sales of can't be shown alone, so its list is every sale until one has some again.
+    const counted = value.sales.filter(sale => sale.counted), countedKinds = salesByType(counted);
+    const also = new Set(value.otherSaleIds), others = value.sales.filter(sale => !sale.counted && also.has(sale.id));
+    const every = [...counted, ...others], kinds = salesByType(every);
+    // A kind this card has no sales of can't be shown alone, so its list is every sale until one has some again.
     const shown: SaleFilter = filter !== "all" && kinds[filter].length ? filter : "all";
-    const listed = shown === "all" ? counted : kinds[shown];
-    const what = targetLabel(value.target), any = value.target.kind === "raw" && value.target.condition === "any";
+    const only = (sales: CheckedSale[]) => shown === "all" ? sales : salesByType(sales)[shown];
+    const setting = only(counted), rest = only(others), listed = setting.length + rest.length;
+    const oldest = [...setting, ...rest].map(sale => sale.soldOn).sort()[0];
+    const any = value.target.kind === "raw" && value.target.condition === "any";
     // Until TCGplayer's prices are settled, the conditions show with their prices still on the way.
     const tcgplayer = settled ?? value.tcgplayer;
     const wrong = settled ? wrongPrices(settled, value.conditions) : [];
@@ -739,16 +763,21 @@ function Sources({ value, tcgplayer: settled, tcgSales, filter, onFilter, onComp
             </>}</div>
         </section>
         <section id={`${id}-ebay-panel`} className={styles.source} data-source="ebay" hidden={tab !== "ebay"} role="tabpanel" aria-labelledby={`${id}-ebay-tab`}>
-            <div className={styles.sourceHead}><h4>eBay sold listings</h4><p className={styles.sourceNote}>{what} · {listed.length.toLocaleString("en-US")} {shown === "all" ? "" : shown === "auction" ? "auction " : "Buy It Now "}{listed.length === 1 ? "sale" : "sales"}{shown === "all" && " used"}</p></div>
+            <div className={styles.sourceHead}><h4>eBay sold listings</h4><p className={styles.sourceNote}>{listed.toLocaleString("en-US")} {shown === "all" ? "" : shown === "auction" ? "auction " : "Buy It Now "}{listed === 1 ? "sale" : "sales"} of this card{oldest && ` · back to ${dayLabel(oldest)}`}</p></div>
             <div className={styles.sourceBody}>
             {kinds.fixed.length + kinds.auction.length > 0 && <div className={styles.filterRow}>
-                <div className={styles.views} role="group" aria-label="Sales to show">{([["all", "All", counted], ["fixed", KIND_NAMES.fixed, kinds.fixed], ["auction", KIND_NAMES.auction, kinds.auction]] as const).map(([key, name, sales]) =>
+                <div className={styles.views} role="group" aria-label="Sales to show">{([["all", "All", every], ["fixed", KIND_NAMES.fixed, kinds.fixed], ["auction", KIND_NAMES.auction, kinds.auction]] as const).map(([key, name, sales]) =>
                     <button key={key} type="button" aria-pressed={shown === key} disabled={!sales.length} onClick={() => onFilter(key)}>{name} <span className={styles.filterCount}>{sales.length.toLocaleString("en-US")}</span></button>)}</div>
-                {!any && kinds.fixed.length > 0 && kinds.auction.length > 0 && <button type="button" className={styles.more} data-compare onClick={onCompare}>Compare on the chart</button>}
+                {!any && countedKinds.fixed.length > 0 && countedKinds.auction.length > 0 && <button type="button" className={styles.more} data-compare onClick={onCompare}>Compare on the chart</button>}
             </div>}
             <p className={styles.sourceNote}>Newest first. Shipping isn't included.</p>
-            {value.salesCoverage?.complete === false && <p className={styles.sourceNote}>Based on a sample of {value.salesCoverage.sampled.toLocaleString("en-US")} saved {value.salesCoverage.sampled === 1 ? "sale" : "sales"}{graded ? "" : " across all conditions"}. Older sales may be missing.</p>}
-            <SaleEvidence key={targetKey(value.target)} value={value} counted={listed} filter={shown} />
+            {setting.length > 0 && <SaleList key={`${targetKey(value.target)}:${shown}:set`} title="Sales behind these prices" sales={setting} />}
+            {rest.length > 0 && <SaleList key={`${targetKey(value.target)}:${shown}:more`} title="More sales of this card" sales={rest}
+                note={graded || any ? "Older sales and sellers abroad. They don't change these prices." : "In any condition, to compare with. They don't change these prices."} />}
+            {value.salesCoverage?.older && <div className={styles.older}>
+                <button type="button" className={styles.olderButton} disabled={older.loading} onClick={older.load}>{older.loading ? "Loading older sales…" : "Load older sales"}</button>
+                <span className={styles.sourceNote} role="status">{older.failed ? "No older sales came in. Try again later." : ""}</span>
+            </div>}
             </div>
         </section>
     </section>;
@@ -764,25 +793,21 @@ function SaleTotal({ window }: { window: SalesWindow }) {
     return <span className={styles.saleTitle} data-none={sales === 0 || undefined}>{salesCount(window)} in {days} days{average !== null && <small>{average}{range && <><span className={styles.totalDot}> · </span><span className={styles.totalRange}>{range}</span></>}</small>}</span>;
 }
 
-function SaleEvidence({ value, counted, filter }: { value: CardValue; counted: CheckedSale[]; filter: SaleFilter }) {
-    const [showAll, setShowAll] = useState(false);
-    const any = new Set(value.anyConditionSaleIds);
-    const uncounted = value.sales.filter(sale => !sale.counted && any.has(sale.id));
-    const others = filter === "all" ? uncounted : salesByType(uncounted)[filter];
-    return <>
-        {counted.length > 0 && <ul className={styles.sales}>{(showAll ? counted : counted.slice(0, FIRST_SALES)).map(sale => <Sale key={sale.id} sale={sale} />)}</ul>}
-        {!showAll && counted.length > FIRST_SALES && <button type="button" className={styles.more} onClick={() => setShowAll(true)}>Show all {counted.length.toLocaleString("en-US")}</button>}
-        {others.length > 0 && <details className={styles.relatedSales}>
-            <summary>View {others.length} more {filter === "all" ? "" : filter === "auction" ? "auction " : "Buy It Now "}{others.length === 1 ? "sale" : "sales"} for this printing</summary>
-            <p className={styles.sourceNote}>Across all conditions, for comparison only. These sales don’t affect the {targetLabel(value.target)} price.</p>
-            <ul className={styles.sales}>{others.map(sale => <Sale key={sale.id} sale={sale} />)}</ul>
-        </details>}
-    </>;
+/** One part of the eBay list: its first sales, then more at a time. */
+function SaleList({ title, note, sales }: { title: string; note?: string; sales: CheckedSale[] }) {
+    const [most, setMost] = useState(FIRST_SALES);
+    const id = useId(), left = sales.length - most;
+    return <section className={styles.saleGroup} aria-labelledby={id}>
+        <h5 id={id}>{title} <span className={styles.filterCount}>{sales.length.toLocaleString("en-US")}</span></h5>
+        {note && <p className={styles.sourceNote}>{note}</p>}
+        <ul className={styles.sales}>{sales.slice(0, most).map(sale => <Sale key={sale.id} sale={sale} />)}</ul>
+        {left > 0 && <button type="button" className={styles.more} onClick={() => setMost(most + MORE_SALES)}>Show {Math.min(MORE_SALES, left)} more</button>}
+    </section>;
 }
 
 function conditionText(sale: CheckedSale) {
     if (!sale.condition) return null;
-    if (sale.condition === "unknown") return "Condition unknown";
+    if (sale.condition === "unknown") return "Condition not stated";
     return sale.conditionFrom === "read" ? `${CONDITION_NAMES[sale.condition]} (read from the title)` : CONDITION_NAMES[sale.condition];
 }
 const TYPE_ICONS = {

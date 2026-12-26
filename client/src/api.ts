@@ -193,10 +193,10 @@ async function readPrintings<T extends { options: PrintingOption[] }>(url: strin
     found.options.forEach((option, index) => { if (option.photo === "waiting") place(index, null); });
     return found;
 }
-export function fetchCardValue(input: { catalogId: string; finish?: string; firstEdition?: boolean; target: ValueTarget; /** Adds it to the person's history. */ remember?: boolean }, signal?: AbortSignal, onPrimary?: (value: CardValue) => void): Promise<CardValue> {
+export function fetchCardValue(input: { catalogId: string; finish?: string; firstEdition?: boolean; target: ValueTarget; /** Adds it to the person's history. */ remember?: boolean; /** Reads the next older sales first. */ older?: boolean }, signal?: AbortSignal, onPrimary?: (value: CardValue) => void): Promise<CardValue> {
     return throughUpdates(() => readCardValue(input, signal, onPrimary), signal);
 }
-async function readCardValue(input: { catalogId: string; finish?: string; firstEdition?: boolean; target: ValueTarget; /** Adds it to the person's history. */ remember?: boolean }, signal?: AbortSignal, onPrimary?: (value: CardValue) => void): Promise<CardValue> {
+async function readCardValue(input: { catalogId: string; finish?: string; firstEdition?: boolean; target: ValueTarget; /** Adds it to the person's history. */ remember?: boolean; /** Reads the next older sales first. */ older?: boolean }, signal?: AbortSignal, onPrimary?: (value: CardValue) => void): Promise<CardValue> {
     const response = await reach("/api/value", { method: "POST", headers: { "Content-Type": "application/json", Accept: LINES },
         body: JSON.stringify(input), signal, cache: "no-store" });
     if (!response.ok) throw await refusal(response, signal);
@@ -204,7 +204,8 @@ async function readCardValue(input: { catalogId: string; finish?: string; firstE
     let primary: CardValue | undefined;
     try {
         for await (const event of readLines<{ value?: CardValue; sold?: CardValue["sold"]; pokescout?: CardValue["pokescout"]; tcgplayer?: CardValue["tcgplayer"] }>(response)) {
-            if (!primary && event.value) { primary = event.value; onPrimary?.(primary); }
+            // A second value replaces the first: the server read older sales in between.
+            if (event.value) { primary = event.value; onPrimary?.(primary); }
             else if (primary && Array.isArray(event.sold)) return { ...primary, sold: event.sold, ...event.pokescout !== undefined && { pokescout: event.pokescout }, ...event.tcgplayer && { tcgplayer: event.tcgplayer } };
         }
     } catch (error) {

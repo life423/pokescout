@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import express from "express";
-import { catalogQueries, findCardForValue, findListedCard, finishesOf, hasFirstEdition, printingFrom, printingOptions, valueCard, ValueInputError, variantFor } from "../../server/value/service.ts";
+import { DEEPER, OLDER, catalogQueries, findCardForValue, findListedCard, finishesOf, hasFirstEdition, printingFrom, printingOptions, valueCard, ValueInputError, variantFor } from "../../server/value/service.ts";
 import { resolvePkmnPricesCatalog } from "../../server/search/catalog/pkmnprices-catalog.ts";
 import { valueCatalog } from "../../server/value/dated-catalog.ts";
 import { resolveCatalog, type CatalogQuery } from "../../server/search/catalog/catalog.ts";
@@ -100,7 +100,7 @@ test("more sales are the Any condition evidence for the same printing, never ext
             read: async () => ({ reads: new Map(), failed: false }) });
     assert.equal(value.estimate.price, 500);
     assert.deepEqual(value.sales.filter(row => row.counted).map(row => row.id), [1]);
-    assert.deepEqual(value.anyConditionSaleIds, [3, 2, 1]);
+    assert.deepEqual(value.otherSaleIds, [3, 2], "the first edition and the lot are not this card");
 });
 
 test("a condition with no sales of its own is priced from the ones beside it, never from TCGplayer's own figure", async () => {
@@ -826,6 +826,120 @@ test("a set's own EX is not taken for the card's, and a real ex is never looked 
     assert.deepEqual(await search(typed, plain), { asked: [typed, plain], found: 1, shown: typed });
     assert.deepEqual(await search(typed, typed), { asked: [typed], found: 1, shown: typed });
     assert.deepEqual(await search("Jirachi EX Unknown Set", ""), { asked: ["Jirachi EX Unknown Set"], found: 0, shown: "Jirachi EX Unknown Set" });
+});
+
+test("Check value reads older sales only while the chosen condition is short, within its cap and the day's credits", async () => {
+    const detail = fixture("charizard-base-detail.json"), now = () => Date.parse("2026-12-18T12:00:00Z");
+    // Ten sales a day, one in ten of them Near Mint: the newest 120 rows hold 12.
+    const lookup = async ({ nearMint = 10, credits = 15_000 as number | null, deeper = true, condition = "NM" as "NM" | "any" } = {}) => {
+        const source = fakeListings(10, "2026-12-18"), saved = memory();
+        const get = async (path: string) => {
+            if (!path.includes("/listings/ebay?")) return detail;
+            const page = await source.get(path);
+            return { ...page, data: page.data.map((row: Json) => ({ ...row, title: `Charizard 4/102 ${row.id % nearMint === 0 ? "Near Mint" : "Lightly Played"}` })) };
+        };
+        const deps = { get, sales: createSalesStore({ get, store: saved, now, keep: async () => true }), read: async () => ({ reads: new Map(), failed: false }),
+            label: async () => null, log: async () => {}, creditsLeft: async () => credits };
+        const request = { catalogId: "pkmnprices-12927", target: { kind: "raw", condition } as const, today: "2026-12-18", deeper };
+        const value = await valueCard(request, undefined, deps), first = source.paths.length;
+        await valueCard(request, undefined, deps);
+        assert.equal(source.paths.length, first, "a repeat buys nothing");
+        assert.equal(new Set(source.paths).size, first, "no page is bought twice");
+        return { rows: value.sales.length, used: value.estimate.salesUsed };
+    };
+    assert.deepEqual(await lookup({ deeper: false }), { rows: MAX_ROWS, used: 12 });
+    assert.deepEqual(await lookup(), { rows: 200, used: DEEPER.enough });
+    assert.deepEqual(await lookup({ nearMint: 2 }), { rows: MAX_ROWS, used: 60 }, "enough already");
+    assert.equal((await lookup({ nearMint: 7000 })).rows, DEEPER.most, "a condition that hardly sells stops at the cap");
+    assert.equal((await lookup({ condition: "any" })).rows, MAX_ROWS);
+    assert.equal((await lookup({ credits: DEEPER.reserve - 1 })).rows, MAX_ROWS, "the day's credits are low");
+    assert.equal((await lookup({ credits: null })).rows, MAX_ROWS, "or unknown");
+});
+
+test("a lookup that reads further back sends what is in hand first, then the whole answer", async () => {
+    const detail = fixture("charizard-base-detail.json");
+    const run = async (nearMint: number) => {
+        const source = fakeListings(10, "2026-12-18"), sent: { sales: number; priced: boolean; pages: number }[] = [];
+        const get = async (path: string) => {
+            if (!path.includes("/listings/ebay?")) return detail;
+            const page = await source.get(path);
+            return { ...page, data: page.data.map((row: Json) => ({ ...row, title: `Charizard 4/102 ${row.id % nearMint === 0 ? "Near Mint" : "Lightly Played"}` })) };
+        };
+        const value = await valueCard({ catalogId: "pkmnprices-12927", target: { kind: "raw", condition: "NM" }, today: "2026-12-18", deeper: true,
+            onPrimary: part => { sent.push({ sales: part.sales.length, priced: part.pokescout != null, pages: source.paths.length }); } }, undefined,
+            { get, sales: createSalesStore({ get, store: memory(), now: () => Date.parse("2026-12-18T12:00:00Z"), keep: async () => true }),
+                read: async () => ({ reads: new Map(), failed: false }), label: async () => null, log: async () => {}, creditsLeft: async () => 15_000 });
+        return { sent, sales: value.sales.length };
+    };
+    const deep = await run(10);
+    assert.deepEqual(deep, { sent: [{ sales: MAX_ROWS, priced: true, pages: MAX_ROWS / 20 }, { sales: 200, priced: true, pages: 10 }], sales: 200 });
+    assert.deepEqual((await run(2)).sent, [], "nothing to wait for, so nothing is sent early");
+});
+
+test("when older sales can't be read, the ones in hand still price the card", async () => {
+    const detail = fixture("charizard-base-detail.json"), source = fakeListings(10, "2026-12-18");
+    let pages = 0;
+    const get = async (path: string) => {
+        if (!path.includes("/listings/ebay?")) return detail;
+        if (++pages > 7) throw new Error("service down");
+        const page = await source.get(path);
+        return { ...page, data: page.data.map((row: Json) => ({ ...row, title: `Charizard 4/102 ${row.id % 1000 === 0 ? "Near Mint" : "Lightly Played"}` })) };
+    };
+    const value = await valueCard({ catalogId: "pkmnprices-12927", target: { kind: "raw", condition: "NM" }, today: "2026-12-18", deeper: true }, undefined,
+        { get, sales: createSalesStore({ get, store: memory(), now: () => Date.parse("2026-12-18T12:00:00Z"), keep: async () => true }),
+            read: async () => ({ reads: new Map(), failed: false }), label: async () => null, log: async () => {}, creditsLeft: async () => 15_000 });
+    assert.equal(value.estimate.salesUsed, 12);
+});
+
+test("reading further back stops when title reads fail, and never pays again for sales a saved list already holds", async () => {
+    const detail = fixture("charizard-base-detail.json"), now = () => Date.parse("2026-12-18T12:00:00Z");
+    const run = async (saved: ReturnType<typeof memory>, reads: "fail" | "work") => {
+        const source = fakeListings(10, "2026-12-18");
+        let asked = 0;
+        const get = async (path: string) => path.includes("/listings/ebay?") ? source.get(path) : detail;
+        await valueCard({ catalogId: "pkmnprices-12927", target: { kind: "raw", condition: "NM" }, today: "2026-12-18", deeper: true }, undefined,
+            { get, sales: createSalesStore({ get, store: saved, now, keep: async () => true }), label: async () => null, log: async () => {}, creditsLeft: async () => 15_000,
+                read: async sales => { asked += sales.length; return reads === "fail" ? { reads: new Map(), failed: sales.length > 0 }
+                    : { reads: new Map(sales.map(sale => [sale.id, { condition: "LP", confidence: 1, graded: false, lot: false, altered: false, edition: null }] as const)), failed: false }; } });
+        return { pages: source.paths.length, asked };
+    };
+    assert.deepEqual(await run(memory(), "fail"), { pages: MAX_ROWS / 20, asked: MAX_ROWS });
+    // Read to the cap, then the cursor put back where an older version left it.
+    const full = memory();
+    assert.equal((await run(full, "work")).pages, DEEPER.most / 20);
+    const key = storeKey({ cardId: 12927, variant: "Holofoil", target: { kind: "raw", condition: "NM" } }), list = (await full.read(key))!;
+    await full.write(key, { ...list, backfill: { cursor: "120", rows: 120 } });
+    assert.equal((await run(full, "work")).pages, 0);
+    await full.write(key, { ...list, sales: list.sales.slice(0, 300), backfill: { cursor: "120", rows: 120 } });
+    assert.equal((await run(full, "work")).pages, DEEPER.step / 20, "one step finds nothing new and ends it");
+});
+
+test("older sales load a step at a time, and older or unstated ones are listed without setting the price", async () => {
+    const detail = fixture("charizard-base-detail.json"), source = fakeListings(10, "2026-12-18"), saved = memory();
+    const get = async (path: string) => {
+        if (!path.includes("/listings/ebay?")) return detail;
+        const page = await source.get(path);
+        return { ...page, data: page.data.map((row: Json) => ({ ...row, title: `Charizard 4/102 ${row.id % 2 ? "Near Mint" : row.id % 10 ? "Holo" : "Near Mint lot of 3"}` })) };
+    };
+    const look = (credits: number, older = false) => valueCard({ catalogId: "pkmnprices-12927", target: { kind: "raw", condition: "NM" }, today: "2026-12-18", deeper: true, older }, undefined,
+        { get, sales: createSalesStore({ get, store: saved, now: () => Date.parse("2026-12-18T12:00:00Z"), keep: async () => true }),
+            read: async sales => ({ reads: new Map(sales.map(sale => [sale.id, { condition: "unknown", confidence: 1, graded: false, lot: false, altered: false, edition: null }] as const)), failed: false }),
+            label: async () => null, log: async () => {}, creditsLeft: async () => credits });
+    const first = await look(15_000);
+    assert.deepEqual(first.salesCoverage, { sampled: MAX_ROWS, complete: false, older: true });
+    assert.equal(first.otherSaleIds!.length, 48, "the unstated ones, not the lots");
+    assert.equal((await look(100, true)).sales.length, MAX_ROWS, "not when the day's credits are low");
+    const more = await look(15_000, true);
+    assert.equal(more.sales.length, MAX_ROWS + OLDER.step);
+    let last = more;
+    for (let press = 0; press < 12; press++) last = await look(15_000, true);
+    assert.equal(last.sales.length, OLDER.most);
+    assert.deepEqual(last.salesCoverage, { sampled: OLDER.most, complete: false });
+    assert.equal(new Set(source.paths).size, source.paths.length, "no page is bought twice");
+    // Only the newest month sets the price of a card that sells this fast; the older ones are still listed.
+    const set = last.sales.filter(sale => sale.counted), other = last.sales.filter(sale => last.otherSaleIds!.includes(sale.id));
+    assert.equal(set.every(sale => sale.condition === "NM" && sale.soldOn >= "2026-11-18"), true);
+    assert.equal(set.length + other.length, OLDER.most * 0.9);
 });
 
 test("the last name tried keeps the card's form", () => {

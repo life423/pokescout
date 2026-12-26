@@ -16,7 +16,7 @@ const printing = { catalogId: card.catalogId, name: card.name, set: card.set, nu
 const value = target => {
     const sales = Array.from({ length: 56 }, (_, i) => ({ id: i, counted: true, condition: target.kind === "graded" ? null : target.condition === "any" ? "LP" : target.condition, conditionFrom: "title", title: `Ninetales sale ${i}`,
         price: 65 - i * .15 + i * 7 % 11, soldOn: ago(2 + i * 3), saleType: i % 3 ? "fixed_price" : "auction", url: null }));
-    return { printing, pokescout: pokescoutPrice(target, sales, today, null), tcgplayer: [], target, sales, anyConditionSaleIds: [], conditions: [], mix: { LP: 1 }, notes: [], checkedAt: at,
+    return { printing, pokescout: pokescoutPrice(target, sales, today, null), tcgplayer: [], target, sales, otherSaleIds: [], conditions: [], mix: { LP: 1 }, notes: [], checkedAt: at,
         estimate: { price: 60, estimated: false, basis: "", salesUsed: 56, inCondition: 56, windowDays: 180 } };
 };
 const listings = [60.65, 71.12, 74.99].map((total, i) => ({ id: `v1|12000000000${i}|0`, title: "1999 Pokemon Base Set Ninetales 12/102 PSA 7", url: `https://www.ebay.com/itm/12000000000${i}`,

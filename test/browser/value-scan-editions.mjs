@@ -34,7 +34,7 @@ test("Value scan shows no condition and lets the edition be switched", async t =
             const body = JSON.parse(route.request().postData());
             valued.push(body);
             const answer = { printing: printing(body.catalogId), tcgplayer: [{ condition: "NM", price: 410 }], target: body.target, sales, salesCoverage: { sampled: 40, complete: true },
-                anyConditionSaleIds: [], mix: { NM: 1 }, estimate: { price: 455, salesUsed: 8, inCondition: 8, windowDays: 30 }, checkedAt: "2026-12-21T00:00:00Z" };
+                otherSaleIds: [], mix: { NM: 1 }, estimate: { price: 455, salesUsed: 8, inCondition: 8, windowDays: 30 }, checkedAt: "2026-12-21T00:00:00Z" };
             return route.fulfill({ contentType: "application/x-ndjson", body: JSON.stringify({ value: answer }) + "\n" });
         }
         if (url.pathname.startsWith("/api/")) return route.fulfill({ json: { days: [] } });

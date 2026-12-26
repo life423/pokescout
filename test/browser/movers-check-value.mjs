@@ -32,7 +32,7 @@ test("Check value and Buy on eBay leave Movers for the right page, and Back retu
         if (url.pathname === "/api/value") {
             valued.push(body());
             return route.fulfill({ contentType: "application/x-ndjson", body: JSON.stringify({ value: { printing, tcgplayer: [{ condition: "NM", price: 57.59 }], target: body().target, sales: [], salesCoverage: { sampled: 0, complete: true },
-                anyConditionSaleIds: [], mix: {}, estimate: { price: 55, salesUsed: 3, inCondition: 3, windowDays: 30, basis: "" }, checkedAt: "2026-12-23T14:00:00Z" } }) + "\n" });
+                otherSaleIds: [], mix: {}, estimate: { price: 55, salesUsed: 3, inCondition: 3, windowDays: 30, basis: "" }, checkedAt: "2026-12-23T14:00:00Z" } }) + "\n" });
         }
         if (url.pathname.startsWith("/api/value/")) return route.fulfill({ json: { days: [] } });
         if (url.pathname.startsWith("/api/")) return route.fulfill({ json: { mode: "off", zip: "12345", signInRequired: true, isAdmin: true, searches: null, available: true,

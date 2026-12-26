@@ -13,7 +13,7 @@ test("Value keeps price context through loading and retry, defaults to sales and
     const sales = Array.from({ length: 10 }, (_, i) => ({ id: String(i), counted: true, condition: "LP", title: "Dark Charizard 4/82 Team Rocket Holo 1st Edition",
         price: 550 - i, soldOn: "2026-12-" + (19-i), url: "https://example.invalid/item/" + i }));
     const answer = { printing, tcgplayer, target: { kind: "raw", condition: "any" }, sales: [...sales, { ...sales[0], id: "other", soldOn: "2026-10-21", counted: false, reason: "wrong-card" }],
-        salesCoverage: { sampled: 120, complete: false }, anyConditionSaleIds: [], mix: { LP: 1 },
+        salesCoverage: { sampled: 120, complete: false }, otherSaleIds: [], mix: { LP: 1 },
         estimate: { price: 545.5, salesUsed: 10, inCondition: 10, windowDays: 30 }, checkedAt: "2026-12-20T00:00:00Z" };
     let page = await browser.newPage({ hasTouch: true, reducedMotion: "reduce" });
     const errors = [];
@@ -34,7 +34,8 @@ test("Value keeps price context through loading and retry, defaults to sales and
             const sold = [{ source: "justtcg", periods: [{ days: 7, sales: 1, average: 410, low: 410, high: 410 }, { days: 30, sales: 43, average: 431.2, low: 380, high: 1475 }],
                 conditions: [{ condition: "LP", windows: [{ days: 7, sales: 1, average: 410, low: 410, high: 410 }, { days: 30, sales: 43, average: 431.2, low: 380, high: 1475 }] },
                     { condition: "HP", windows: [{ days: 7, sales: 0, average: null, low: null, high: null }, { days: 30, sales: null, average: null, low: null, high: null }] }] }];
-            return route.fulfill({ contentType: "application/x-ndjson", body: JSON.stringify({ value: { ...answer, sold: [] } }) + "\n" + JSON.stringify({ sold }) + "\n" });
+            return route.fulfill({ contentType: "application/x-ndjson", // The sales in hand come first, then the same card with the older ones read too.
+                body: JSON.stringify({ value: { ...answer, sold: [], sales: answer.sales.slice(0, 1) } }) + "\n" + JSON.stringify({ value: { ...answer, sold: [] } }) + "\n" + JSON.stringify({ sold }) + "\n" });
         }
         if (url.pathname.startsWith("/api/")) return route.fulfill({ json: { days: [] } });
         return route.continue();
@@ -94,7 +95,7 @@ test("Value keeps price context through loading and retry, defaults to sales and
         }, token);
         assert.equal(accent.border, accent.expected);
         assert.equal(accent.icon, accent.expected);
-        assert.equal(await page.getByRole("tabpanel").getByRole("heading").evaluate(h => getComputedStyle(h).color), accent.expected);
+        assert.equal(await page.getByRole("tabpanel").getByRole("heading", { level: 4 }).evaluate(h => getComputedStyle(h).color), accent.expected);
         if (await tab.evaluate(b => b.matches(":focus-visible"))) assert.equal(accent.focus, accent.expected);
     };
     await checkAccent(sold, "--foil-gold");
@@ -113,7 +114,6 @@ test("Value keeps price context through loading and retry, defaults to sales and
     await checkAccent(sold, "--foil-gold");
     assert.equal(await sold.getAttribute("aria-selected"), "true");
     await page.setViewportSize({ width: 390, height: 840 });
-    await page.getByRole("button", { name: "Show all 10" }).tap();
     assert.equal(await page.getByRole("link", { name: /View listing/ }).count(), 10);
     assert.equal(attempts, 2);
     assert.deepEqual(errors, []);

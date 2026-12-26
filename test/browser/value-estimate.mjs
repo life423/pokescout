@@ -57,7 +57,7 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
             await page.getByRole("button", { name: "Market price" }).click();
             assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "width " + width);
             // An accepted offer says Buy It Now; a sale of unknown kind says nothing.
-            await page.getByRole("button", { name: /^Show all/ }).click();
+            await page.getByRole("button", { name: /^Show \d+ more$/ }).click();
             const list = page.getByRole("tabpanel", { name: "eBay sales" });
             assert.equal(await list.getByText("Auction", { exact: true }).count(), 9);
             assert.equal(await list.getByText("Buy It Now", { exact: true }).count(), 27);
@@ -76,18 +76,17 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
             const tops = await filter.getByRole("button").evaluateAll(buttons => buttons.map(item => item.getBoundingClientRect()).map(box => [box.top, box.height]));
             assert.ok(tops.every(([top, height]) => top === tops[0][0] && height >= 44), "one row of full-size buttons at " + width);
             await button(/^Auction/).click();
-            await list.getByText("Lightly Played · 9 auction sales", { exact: true }).waitFor();
-            await list.getByRole("button", { name: "Show all 9", exact: true }).click();
+            await list.getByText(/^9 auction sales of this card · back to /).waitFor();
             assert.equal(await rows.count(), 9);
             assert.equal(await list.getByText("Auction", { exact: true }).count(), 9);
             await button(/^Buy It Now/).click();
-            await list.getByText("Lightly Played · 27 Buy It Now sales", { exact: true }).waitFor();
+            await list.getByText(/^27 Buy It Now sales of this card · back to /).waitFor();
             assert.equal(await list.getByText("Buy It Now", { exact: true }).count(), await rows.count());
             // The choice stays through a change of condition.
             await page.getByRole("button", { name: "NM", exact: true }).or(page.getByRole("button", { name: "Near Mint", exact: true })).first().click();
-            await list.getByText("Near Mint · 27 Buy It Now sales", { exact: true }).waitFor();
+            await list.getByText(/^27 Buy It Now sales of this card · back to /).waitFor();
             await button(/^All/).click();
-            await list.getByText("Near Mint · 45 sales used", { exact: true }).waitFor();
+            await list.getByText(/^45 sales of this card · back to /).waitFor();
             await list.getByRole("button", { name: "Compare on the chart" }).click();
             const view = page.getByRole("button", { name: "Auction vs Buy It Now" });
             assert.equal(await view.getAttribute("aria-pressed"), "true");
@@ -100,6 +99,30 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
         assert.ok(await page.getByRole("button", { name: "Auction 0", exact: true }).isDisabled());
         assert.equal(await page.getByRole("button", { name: "Compare on the chart" }).count(), 0);
         await page.close();
+    });
+
+    await t.test("a busy card lists every real sale, says which set the price, and loads older ones when asked", async () => {
+        for (const width of [320, 390, 820, 1440, 2560]) {
+            const { page } = await open("busy", { viewport: { width, height: 900 } }, "slider", /Near Mint prices/);
+            const list = page.getByRole("tabpanel", { name: "eBay sales" }), part = name => list.getByRole("region", { name });
+            const set = part(/^Sales behind these prices 19$/), more = part(/^More sales of this card 380$/);
+            assert.equal(await set.locator("li").count(), 19);
+            assert.equal(await more.locator("li").count(), 20);
+            await more.getByRole("button", { name: "Show 40 more" }).click();
+            assert.equal(await more.locator("li").count(), 60);
+            assert.equal(await list.getByText(/reject|unsure|unknown/i).count(), 0);
+            // Failing says so and can be tried again; the prices and the list stay.
+            const older = list.getByRole("button", { name: "Load older sales" });
+            await older.click();
+            await list.getByText("No older sales came in. Try again later.").waitFor();
+            await older.click();
+            await list.getByRole("button", { name: "Loading older sales…" }).waitFor();
+            await part(/^More sales of this card 480$/).waitFor();
+            assert.equal(await list.getByText("No older sales came in. Try again later.").count(), 0);
+            assert.equal(await part(/^More sales of this card 480$/).locator("li").count(), 60, "what was open stays open");
+            assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "width " + width);
+            await page.close();
+        }
     });
 
     await t.test("Back after comparing on the chart returns to the sales, then leaves the page alone", async () => {

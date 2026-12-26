@@ -189,12 +189,15 @@
 .source[hidden] { display: none; }
 .sourceNote { color: var(--text-muted); font-size: var(--text-sm); }
 .sales { list-style: none; margin: 0; padding: 0; display: grid; }
-.relatedSales { border-top: 1px solid var(--border-soft); font-size: var(--text-sm); }
-.relatedSales summary { min-height: var(--tap); padding-block: var(--space-3); color: var(--link); font-weight: 650; cursor: pointer; }
-.relatedSales summary:hover { text-decoration: underline; }
-.relatedSales summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.relatedSales[open] summary { margin-bottom: var(--space-2); }
-.relatedSales p { margin: 0 0 var(--space-3); }
+.saleGroup { display: grid; gap: var(--space-1); padding-top: var(--space-2); }
+.saleGroup + .saleGroup { margin-top: var(--space-3); padding-top: var(--space-4); border-top: 1px solid var(--border); }
+.saleGroup h5 { margin: 0; font-size: var(--text-md); font-weight: 700; color: var(--text); }
+.saleGroup h5 .filterCount { color: var(--text-muted); font-weight: 600; }
+.saleGroup .sales { margin-top: var(--space-1); }
+.older { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); padding-top: var(--space-3); }
+.olderButton { min-height: var(--tap); padding: 0 var(--space-4); border: 1px solid var(--border-control); border-radius: var(--radius-control); background: transparent; color: var(--link); font: inherit; font-size: var(--text-sm); font-weight: 650; cursor: pointer; }
+.olderButton:hover:not(:disabled) { border-color: currentColor; }
+.olderButton:disabled { color: var(--text-muted); cursor: progress; }
 .sale { display: grid; grid-template-columns: 4rem 5.5rem minmax(0, 1fr) auto; align-items: center; gap: 2px var(--space-3); padding: var(--space-2) 0; border-top: 1px solid color-mix(in srgb, var(--text) 15%, transparent); font-size: var(--text-sm); }
 .saleDate { color: var(--text-muted); white-space: nowrap; }
 .salePrice { font-weight: 700; font-variant-numeric: tabular-nums; }
@@ -230,7 +233,7 @@
 }
 .more { min-height: var(--tap); border: 0; background: transparent; color: var(--link); font: inherit; font-size: var(--text-sm); font-weight: 650; cursor: pointer; padding: 0; text-align: left; justify-self: start; }
 
-.chip:focus-visible, .ranges button:focus-visible, .tabs button:focus-visible, .gradeSelect select:focus-visible, .change:focus-visible, .more:focus-visible, .near:focus-visible, .retry:focus-visible, .saleLink:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.chip:focus-visible, .ranges button:focus-visible, .tabs button:focus-visible, .gradeSelect select:focus-visible, .change:focus-visible, .more:focus-visible, .olderButton:focus-visible, .near:focus-visible, .retry:focus-visible, .saleLink:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) { .price { animation: none; background: none; color: var(--text); } .placeholder, .graphWait, .totalWait { animation: none; } }
 
 .marketActivity { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--space-4); row-gap: var(--space-1); color: var(--text-soft); font-size: var(--text-sm); }
