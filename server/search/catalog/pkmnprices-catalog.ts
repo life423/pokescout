@@ -24,8 +24,10 @@ export const sameSet = (left: string, right: string) => setKey(left) === setKey(
  * and the full number belong to one card, so with both of them known that word doesn't have to be written. */
 export type PriceQuery = CatalogQuery & { formOptional?: boolean };
 export function namesCatalogCard(found: string, query: Pick<PriceQuery, "name" | "set" | "number" | "formOptional">) {
-    return sameCatalogName(found, query.name) || Boolean(query.formOptional && query.set && query.number?.includes("/")) &&
-        sameCatalogName(found.replace(/[\s-]+(?:ex|gx|v|vmax|vstar)$/i, ""), query.name);
+    // A gold star's Delta Species label is the catalog's: no Pokémon has a gold star both with and without it.
+    const name = /\bstar\s+\(delta species\)$/i.test(found) ? found.replace(/\s+\(delta species\)$/i, "") : found;
+    return sameCatalogName(found, query.name) || sameCatalogName(name, query.name) || Boolean(query.formOptional && query.set && query.number?.includes("/")) &&
+        sameCatalogName(name.replace(/[\s-]+(?:ex|gx|v|vmax|vstar|star)$/i, ""), query.name);
 }
 export interface PkmnCatalogDependencies { get: (path: string) => Promise<unknown> }
 
@@ -163,6 +165,12 @@ export async function resolvePkmnPricesCatalog(query: PriceQuery, signal?: Abort
             const spaced = query.name.replace(/-(?=(?:ex|gx)$)/i, " ");
             if (!listed.rows.length && spaced !== query.name) {
                 params.set("name", spaced);
+                listed = page(await get("/cards?" + params), perPage);
+            }
+            // "H9/H32" is filed as "H09/H32": the catalog matches a number as written.
+            const short = /^([a-z]+)(\d)$/i.exec(params.get("number") ?? "");
+            if (!listed.rows.length && short) {
+                params.set("number", `${short[1]}0${short[2]}`);
                 listed = page(await get("/cards?" + params), perPage);
             }
             truncated ||= listed.truncated;

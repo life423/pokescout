@@ -19,8 +19,12 @@
 .thumbnails img { width: 100%; height: 100%; object-fit: contain; }
 .thumbnails span { position: absolute; bottom: 3px; right: 3px; min-width: 18px; padding: 1px 3px; border-radius: 4px; background: var(--bg); font-size: var(--text-xs); }
 .imageLoading { position: absolute; inset: 0; display: grid; place-items: center; color: var(--text-muted); font-size: var(--text-xs); pointer-events: none; }
+.imageSlow { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: var(--space-3); padding: var(--space-3); color: var(--text-muted); font-size: var(--text-sm); text-align: center; }
+/* Above the button that enlarges the photo, so Retry can be pressed. */
+.imageError { position: relative; }
+.imageError, .imageSlow { z-index: 1; }
 .imageError, .empty { min-height: 160px; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: var(--space-3); color: var(--text-muted); font-size: var(--text-sm); text-align: center; padding: var(--space-4); }
-.imageError button, .loadError button { border: 1px solid var(--border-control); border-radius: var(--radius-control); background: var(--surface); color: var(--link); padding: var(--space-2) var(--space-4); cursor: pointer; }
+.imageError button, .imageSlow button, .loadError button { border: 1px solid var(--border-control); border-radius: var(--radius-control); background: var(--surface); color: var(--link); padding: var(--space-2) var(--space-4); cursor: pointer; }
 .status, .loadError { margin-top: var(--space-3); line-height: 1.5; }
 .loadError { color: var(--warning); font-size: var(--text-xs); }
 .loadError button { margin-top: var(--space-2); }

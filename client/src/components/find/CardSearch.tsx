@@ -193,7 +193,8 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
     const [interruptedId, setInterruptedId] = useState<string | null>(null);
     const [resumeId, setResumeId] = useState(pendingSearch);
     const [searchStopped, setSearchStopped] = useState(false);
-    const [zip, setZip] = useState<string | null>(null);
+    /** Undefined until the saved one has been read. */
+    const [zip, setZip] = useState<string | null>();
     const [shippingError, setShippingError] = useState(false);
     // Nobody has to enter a ZIP to search: a starting one is used, with a line asking for theirs.
     const [zipIsDefault, setZipIsDefault] = useState(false);
@@ -755,7 +756,6 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
     useSearchOrbit(searchBar, busy ? "running" : error ? "error" : completion === "complete" && recommendations.length > 0 ? "done" : "idle", phase);
     const checked = Object.values(reviewStates).flatMap(entry => entry.result ? [entry.result] : []);
     const { matched: matchedCount, assessed: assessedCount } = checkCounts(checked);
-    const invalidCount = checked.filter(review => review.analysisOutcome === "invalid-response").length;
     const missingPhotos = checked.filter(review => review.analysisOutcome === "no-usable-photos").length;
     const missingTotals = checked.filter(review => review.identityTriage === "plausible" && review.refreshedTerms?.total == null).length;
     const displayedCompletion = completion;
@@ -909,7 +909,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
             </div></div>
             <div className={styles.terms}>
                 <button type="button" className={styles.term} aria-expanded={openOption === "type"} aria-controls="search-option-panel" onClick={event => openChoices("type", event.detail === 0)}><span>{listingType === "auction" ? "Auctions" : "Buy now"}</span></button>
-                {!gate?.signedOut && <button ref={zipButton} type="button" className={styles.term} aria-label={zip ? `Ships to ${zip}. Change ZIP` : "Add shipping ZIP"} onClick={() => shippingError ? onShippingSettings() : setZipPrompt(true)}><span>{shippingError ? "Check ZIP" : zip ? `To ${zip}` : "Add ZIP"}</span></button>}
+                {!gate?.signedOut && <button ref={zipButton} type="button" className={styles.term} aria-label={zip ? `Ships to ${zip}. Change ZIP` : zip === undefined ? "Shipping ZIP" : "Add shipping ZIP"} onClick={() => shippingError ? onShippingSettings() : setZipPrompt(true)}><span>{shippingError ? "Check ZIP" : zip ? `To ${zip}` : zip === undefined ? "Ship to" : "Add ZIP"}</span></button>}
                 {gate?.hint && <span className={styles.balanceHint}>{gate.hint}</span>}
                 <span className={styles.termsEnd}>
                     {(form.name || result || plan) && <button type="button" className={styles.quietButton} onClick={newSearch}>New search</button>}
@@ -917,7 +917,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
                 </span>
             </div>
             {zipIsDefault && !gate?.signedOut && <p className={styles.zipNudge}>Shipping to {DEFAULT_SHIPPING_PLACE}. <button type="button" className={styles.quietButton} onClick={() => setZipPrompt(true)}>Use your ZIP</button></p>}
-        {zipPrompt && <ZipPrompt current={zip} isDefault={zipIsDefault} returnFocus={zipButton} onClose={() => setZipPrompt(false)} />}
+        {zipPrompt && <ZipPrompt current={zip ?? null} isDefault={zipIsDefault} returnFocus={zipButton} onClose={() => setZipPrompt(false)} />}
         </form>
         {plan && selectedCard && !choicesOpen && !(valueOpen && !phone) && <section className={styles.yourCard} aria-labelledby="your-card-name">
             {/* The card's own art, blurred into a soft glow: each search gets its color from the card, not the palette. */}
@@ -1014,9 +1014,8 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
             <details className={styles.searchCoverage}><summary>What was checked</summary>
                 <p>We scanned {result.searched} eBay listings. We use seller photos to check {graded ? "the printing, grading company and label grade" : "the printing and condition"}. We compare matching offers by price with shipping before tax.</p>
                 {!busy && !graded && identifiedCount > 0 && <p>{identifiedCount} photo checks · {matchedCount} possible matches · {assessedCount} condition reviews</p>}
-                {!busy && !graded && invalidCount > 0 && <p>We couldn’t validate {invalidCount} photo results.</p>}
-                {!busy && !graded && missingPhotos > 0 && <p>{missingPhotos} listings had no usable photos.</p>}
-                {!busy && !graded && missingTotals > 0 && <p>{missingTotals} possible matches lacked a delivered price.</p>}
+                {!busy && !graded && missingPhotos > 0 && <p>{missingPhotos} {missingPhotos === 1 ? "listing" : "listings"} had no usable photos.</p>}
+                {!busy && !graded && missingTotals > 0 && <p>{missingTotals} possible {missingTotals === 1 ? "match" : "matches"} lacked a delivered price.</p>}
                 {!busy && deferredCount > 0 && <p>We saw the asking price only for {deferredCount} other {deferredCount === 1 ? "listing" : "listings"}. Shipping and photos were not verified.</p>}
                 {!busy && priceOnlyCount > 0 && <p>We checked prices and shipping for {priceOnlyCount} other {priceOnlyCount === 1 ? "listing" : "listings"} without reviewing the photos.</p>}
             </details>
