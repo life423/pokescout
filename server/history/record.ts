@@ -4,6 +4,7 @@ import { bestCards, cardFlips, FLIP_DEFAULTS, type FlipListing, type FlipMarket,
 import type { AuctionEvent, AuctionRequest } from "../../shared/auctions/types.ts";
 import { conditionNames, type CardSearchRequest, type CardSearchResponse, type SearchListing } from "../../shared/card-search.ts";
 import { conditionAreas, conditionSummary, copyPhotos, sellerCaution } from "../../shared/copy-evidence.ts";
+import { dealCriteriaKey } from "../../shared/deals.ts";
 import type { HistoryEntry, PastCopy, PastSearch } from "../../shared/history.ts";
 import { normalizedPhoto } from "../../shared/listing-evidence.ts";
 import { mixedPrice, targetLabel, type CardValue } from "../../shared/market-value.ts";
@@ -75,6 +76,14 @@ const day = (at: Date) => at.toLocaleDateString("en-CA", { timeZone: "America/Ch
 function stableId(...parts: unknown[]): string {
     const hex = createHash("sha256").update(JSON.stringify(parts)).digest("hex");
     return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+}
+export const unfinishedId = (criteria: CardSearchRequest) => stableId("unfinished", dealCriteriaKey(criteria));
+export function unfinishedRecord(criteria: CardSearchRequest, reason: string, refused: boolean, at: Date): SavedSearch {
+    return {
+        entry: { id: unfinishedId(criteria), kind: "find", at: at.toISOString(), name: criteria.name, imageUrl: null, detail: asked(criteria), result: { kind: "unfinished" } },
+        search: { kind: "unfinished", criteria, reason, ...(refused && { refused }) },
+        copies: [],
+    };
 }
 /** One card looked up several times in a day, for several conditions, is one line showing the last. */
 export function valueRecord(value: CardValue, at: Date): SavedSearch {

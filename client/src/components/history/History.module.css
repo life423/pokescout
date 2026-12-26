@@ -16,7 +16,7 @@
 .list[hidden] { display: none; }
 .day { margin-bottom: var(--space-2); color: var(--text-soft); font-size: var(--text-sm); font-weight: 650; }
 .rows { display: grid; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
-.waiting { height: 88px; border-radius: var(--radius-card); background: var(--surface-panel); }
+.waiting { height: 88px; border: 1px solid var(--border-soft); border-radius: var(--radius-card); background: var(--surface-panel); }
 .row { display: grid; grid-template-columns: 48px minmax(0, 1fr) auto; align-items: center; gap: var(--space-3); width: 100%; min-height: 88px; padding: 10px var(--space-3) 10px 10px; border: 1px solid var(--border-soft); border-radius: var(--radius-card);
     background: linear-gradient(90deg, color-mix(in oklab, var(--accent) 16%, transparent), transparent 40%) var(--surface-panel); color: var(--text); text-align: left; cursor: pointer; transition: background-color var(--dur-fast) var(--ease-out); }
 .row[aria-current] { border-color: color-mix(in oklab, var(--accent) 50%, var(--surface-panel)); background: color-mix(in oklab, var(--accent) 16%, var(--surface-panel)); }

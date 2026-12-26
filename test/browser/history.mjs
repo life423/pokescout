@@ -183,6 +183,39 @@ test("On a phone, choosing Recent cards in the menu closes the open card, and Ba
     await page.locator("[data-entry]:visible").first().waitFor({ state: "hidden" });
 });
 
+test("A search that didn't finish says why, and can be tried again or put into other words", async t => {
+    const { page, state, errors, shot, overflow, row, load } = await open(t, { width: 390 });
+    const failed = (n, name, detail) => entry(n, "find", "2026-12-24T18:40:00-06:00", name, detail, { kind: "unfinished" });
+    state.entries = [failed(21, "Blastoise", "Base Set · 2/102"), failed(22, "Pikachu 58/102 yellow cheeks", ""), ...entries];
+    state.searches[21] = { kind: "unfinished", criteria: { name: "Blastoise", set: "Base Set", number: "2/102" }, reason: "eBay is temporarily limiting listing searches. Try again later." };
+    state.searches[22] = { kind: "unfinished", criteria: { name: "Pikachu 58/102 yellow cheeks" }, reason: "This search supports one English card.", refused: true };
+    await page.reload(); await load();
+    await row("Blastoise").getByText("Didn't finish").waitFor();
+    await shot("unfinished-list");
+    await row("Pikachu 58/102 yellow cheeks").click();
+    await page.getByText("This search supports one English card.").waitFor();
+    assert.ok(await overflow() <= 0);
+    await shot("unfinished-words");
+    await page.getByRole("button", { name: "Change the words" }).click();
+    const box = page.getByRole("textbox", { name: "Card name" });
+    await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Card name" || document.activeElement?.value?.includes("yellow cheeks"));
+    assert.equal(await box.inputValue(), "Pikachu 58/102 yellow cheeks");
+    await page.waitForTimeout(200);
+    assert.deepEqual(lookups(state), [], "the words wait to be changed");
+    // Each start of Find is told apart by its time, which stands still here.
+    await page.clock.setFixedTime(new Date(Date.parse(NOW) + 1000));
+    await page.goBack();
+    await page.getByRole("button", { name: "Recent cards", exact: true }).last().click();
+    await row("Blastoise").click();
+    await page.getByText("eBay is temporarily limiting listing searches. Try again later.").waitFor();
+    await shot("unfinished-opened");
+    await page.getByRole("button", { name: "Try again" }).click();
+    for (let n = 0; n < 50 && !lookups(state).length; n++) await page.waitForTimeout(50);
+    assert.deepEqual(lookups(state).slice(0, 1), ["POST /api/card-search/interpret"]);
+    assert.match(JSON.stringify(state.bodies["/api/card-search/interpret"]), /Blastoise/);
+    assert.deepEqual(errors, []);
+});
+
 test("Search, filters, older entries and deleting one", async t => {
     const { page, state, errors, shot, row } = await open(t, { width: 390 });
     const chip = name => page.getByRole("group", { name: "Show" }).getByRole("button", { name, exact: true });

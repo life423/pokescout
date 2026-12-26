@@ -86,7 +86,7 @@ test("stopping a raw search early after keeping copies does not claim no offer w
     const browser = await chromium.launch({ channel: "chrome" });
     t.after(() => browser.close());
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: "reduce", serviceWorkers: "block" });
-    const errors = [];
+    const errors = [], stops = [];
     page.setDefaultTimeout(6000);
     page.on("pageerror", error => errors.push(error.message));
     const rawCriteria = { name: "Poliwrath", number: "13/102", set: "Base Set", year: 1999, edition: "unlimited", finish: "holo",
@@ -114,7 +114,11 @@ test("stopping a raw search early after keeping copies does not claim no offer w
             const card = { catalogId: "pkmnprices-1", name: rawCriteria.name, number: rawCriteria.number, set: rawCriteria.set, year: 1999, finishes: ["holo"] };
             return route.fulfill({ json: { input: "1999 Base Set Poliwrath", criteria: rawCriteria, year: 1999, source: "ai", notes: [], choices: [card], requiresReview: false, catalogStatus: "matched" } });
         }
-        if (url.pathname === "/api/card-search/run/stop") return route.fulfill({ status: 204, body: "" });
+        if (url.pathname === "/api/card-search/run/stop") {
+            stops.push(route.request().postDataJSON().searchId);
+            // The phone is offline for the first try and the site restarts during the second.
+            return stops.length === 1 ? route.abort() : route.fulfill({ status: stops.length === 2 ? 503 : 204, body: "" });
+        }
         if (url.pathname.startsWith("/api/")) return route.fulfill({ json: { mode: "off", zip: "12345", signInRequired: false, searches: null, account: null, available: true, costUsd: 0 } });
         return route.continue();
     });
@@ -145,5 +149,8 @@ test("stopping a raw search early after keeping copies does not claim no offer w
     await page.getByRole("heading", { name: "Search incomplete" }).waitFor();
     await page.getByText("Checking stopped before the best deals were picked. The copies checked so far are above.").waitFor();
     assert.equal(await page.getByText("No offer was verified before checking stopped.").count(), 0);
+    for (let n = 0; n < 100 && stops.length < 3; n++) await page.waitForTimeout(50);
+    await page.waitForTimeout(500);
+    assert.deepEqual(stops, [searchId, searchId, searchId], "Stop is sent again until the server has it, then no more");
     assert.deepEqual(errors, []);
 });

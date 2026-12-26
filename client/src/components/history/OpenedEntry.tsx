@@ -68,6 +68,7 @@ function Search({ entry, search, expired, actions }: { entry: HistoryEntry; sear
             <Checked at={entry.at} action="Search again" onAction={() => actions.find({ criteria: search.criteria, auctionHours: search.windowHours })}>Bids change by the minute, so the auctions aren't kept.</Checked>
             <Facts items={[["Auctions found", String(search.auctions)], ["Ending within", count(search.windowHours, "hour")]]} />
         </>;
+        case "unfinished": return <Checked at={entry.at} verb="Tried" action={search.refused ? "Change the words" : "Try again"} onAction={() => actions.find({ criteria: search.criteria, ...(search.refused && { hold: true }) })}>{search.reason}</Checked>;
         case "flip": return <Flip entry={entry} search={search} expired={expired} actions={actions} />;
         // One card's page shows these (CardLine.tsx).
         case "find": case "value": return null;

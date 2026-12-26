@@ -26,13 +26,15 @@ import { createKeyedLock } from "../lib/keyed-lock.ts";
 const FOLLOW_MS = 180_000;
 
 export function cardSearchRoutes({ shutdownSignal, followMs = FOLLOW_MS, search = searchCards, prepare = prepareCardSearch, details = getSearchListingDetails, chat = askListingQuestion, peek = cardPeek, sets = cardSets, pictures = setPictures, suggest = suggestWords, cardsOf = setCards, withFinish = withSearchFinish,
-    spending = id => aiSpending.summary(id), ebayCalls = id => withProviderContext({ searchId: id }, async () => (await browseSearchAllowance())?.used ?? 0), run, access }: {
+    spending = id => aiSpending.summary(id), ebayCalls = id => withProviderContext({ searchId: id }, async () => (await browseSearchAllowance())?.used ?? 0), run, access, read }: {
     spending?: (searchId: string) => Promise<{ settledUsd: number; heldUsd: number }>;
     /** eBay Browse calls this search has used against the 5,000-a-day limit. */
     ebayCalls?: (searchId: string) => Promise<number>;
     shutdownSignal?: AbortSignal; followMs?: number; search?: typeof searchCards; prepare?: typeof prepareCardSearch;
     details?: typeof getSearchListingDetails; peek?: typeof cardPeek; sets?: typeof cardSets; pictures?: typeof setPictures; suggest?: typeof suggestWords; cardsOf?: typeof setCards; chat?: typeof askListingQuestion; withFinish?: typeof withSearchFinish;
-    run?: Partial<SearchRunDependencies>; access?: SearchAccess } = {}) {
+    run?: Partial<SearchRunDependencies>; access?: SearchAccess;
+    /** Told what became of the words someone searched: why they weren't read, or null when they were. */
+    read?: (owner: string | undefined, words: string, refusal: { reason: string; invalid: boolean } | null) => void } = {}) {
     const router = Router();
     const runs = createSearchRuns({ search, ...run }, shutdownSignal);
     // This server route owns the interactive scope. Client fields/headers never
@@ -134,6 +136,7 @@ export function cardSearchRoutes({ shutdownSignal, followMs = FOLLOW_MS, search 
             signal.throwIfAborted();
             const result = await waitForRoute(signal, () => withProviderContext({ searchId: permit, feature: "find" },
                 () => withAiUsageContext({ searchId: permit }, () => prepare(req.body, signal, photoDeadline))));
+            read?.(res.locals.account?.id, input.trim(), null);
             if (!res.destroyed) res.json({ ...result, ...(access && { preparationId: permit }) });
         }
         catch (error) {
@@ -147,6 +150,9 @@ export function cardSearchRoutes({ shutdownSignal, followMs = FOLLOW_MS, search 
                 : error instanceof StorageUnavailableError ? "Saved storage is unavailable. Search has stopped to protect your request history."
                 : error instanceof SearchInterpretationError ? error.message
                 : "The card description could not be understood right now. Try a card name, with the other details in the fields below.";
+            const words: unknown = req.body?.input;
+            if (typeof words === "string" && words.trim() && words.length <= 240)
+                read?.(res.locals.account?.id, words.trim(), { reason: message, invalid: invalid || error instanceof SearchInterpretationError && error.status === 422 });
             res.status(signal.aborted ? 504 : invalid ? 400 : 503).json({ error: message });
         } finally { req.off("aborted", abort); res.off("close", abort); }
     });

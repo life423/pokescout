@@ -21,6 +21,10 @@ import { findRecord, flipRecord, flipSettings, valueRecord, type SavedSearch } f
 import { putAway } from "../../server/history/put-away.ts";
 import { historyRoutes } from "../../server/history/routes.ts";
 import { PAGE, pastSearches, remember } from "../../server/history/store.ts";
+import { unfinishedSearches } from "../../server/history/unfinished.ts";
+import { SearchInterpretationError } from "../../server/search/interpret.ts";
+import { cardSearchRoutes } from "../../server/search/routes.ts";
+import { createSearchRuns } from "../../server/search/search-run.ts";
 import { localApi } from "../../server/lib/local-api.ts";
 import { searchPicture } from "../../server/search/catalog/past-picture.ts";
 
@@ -170,6 +174,47 @@ test("a Find search is kept once it settles, not while it waits for a choice", (
     assert.equal(entry.detail, "Base Set · 4/102 · Unlimited · PSA 9");
     assert.deepEqual(entry.result, { kind: "find", bestCents: null, copies: 0 });
     assert.equal(search.kind === "find" && search.complete, false);
+});
+
+test("a search that ends without an answer is one line that says why, beside the card's good search, and goes once the same search works", async t => {
+    const marks = putAway(await temp()), store = pastSearches(await temp(), undefined, undefined, soon, marks), unfinished = unfinishedSearches(store, marks);
+    const app = await server(store, [], undefined, marks);
+    t.after(app.close);
+    const criteria = { name: "Blastoise", set: "Base Set", number: "2/102" }, list = async () => (await app.call("/api/history")).body.entries as { id: string; name: string; result: { kind: string } }[];
+    await store.save("me", findRecord(uuid(1), { searched: 9, verified: [], candidates: [] } as unknown as CardSearchResponse, { status: "no-listings", criteria, reviews: {}, groups: [], evaluation: null } as unknown as WorkflowOutcome, new Date("2026-12-23T18:00:00Z"))!);
+    await unfinished.failed("me", criteria, "eBay is temporarily limiting listing searches. Try again later.");
+    await unfinished.failed("me", { ...criteria, name: "blastoise " }, "The search could not finish.");
+    await unfinished.failed(null, { name: "Nobody's" }, "Not saved.");
+    assert.deepEqual((await list()).map(entry => entry.result.kind), ["unfinished", "find"]);
+    const [{ id }] = await list() as [{ id: string }], opened = (await app.call("/api/history/" + id)).body;
+    assert.deepEqual([opened.search.reason, opened.search.criteria.set, opened.listingsExpired], ["The search could not finish.", "Base Set", false]);
+    await unfinished.worked("me", { name: "Blastoise", number: "4/102" });
+    assert.equal((await list()).length, 2, "another search working says nothing about this one");
+    await unfinished.worked("me", criteria);
+    assert.deepEqual((await list()).map(entry => entry.result.kind), ["find"]);
+    await unfinished.failed("me", criteria, "Down again.");
+    assert.equal((await list()).length, 2, "it is back when it fails again");
+});
+
+test("words Find can't read are kept with the reason, and a failed run tells once", async t => {
+    const told: unknown[] = [];
+    let answer: () => unknown = () => { throw new SearchInterpretationError("This search supports one English card."); };
+    const app = await server(pastSearches(await temp()), [], app => app.use("/api/card-search", cardSearchRoutes({ prepare: async () => answer() as never, read: (...args) => { told.push(args); } })));
+    t.after(app.close);
+    const ask = (input: string) => app.call("/api/card-search/interpret", "POST", { input });
+    await ask(" Pikachu 58/102 yellow cheeks ");
+    answer = () => { throw new SearchInterpretationError("Search interpretation is unavailable.", "INTERPRETATION_UNAVAILABLE", 503); };
+    await ask("Pikachu 58/102");
+    answer = () => ({ criteria: {} });
+    await ask("Pikachu 58/102");
+    assert.deepEqual(told, [["me", "Pikachu 58/102 yellow cheeks", { reason: "This search supports one English card.", invalid: true }],
+        ["me", "Pikachu 58/102", { reason: "Search interpretation is unavailable.", invalid: false }], ["me", "Pikachu 58/102", null]]);
+
+    const failed: unknown[] = [], runs = createSearchRuns({ search: async () => { throw new Error("offline"); }, failed: (_id, criteria, reason) => { failed.push([criteria.name, reason]); }, replay: () => "off" });
+    t.mock.method(console, "error", () => {});
+    await runs.start(uuid(3), { kind: "new", criteria: { name: "Blastoise", set: "Base Set", number: "2/102" } });
+    for (let n = 0; n < 200 && !failed.length; n++) await new Promise(resolve => { setTimeout(resolve, 20); });
+    assert.deepEqual(failed, [["Blastoise", "The search stopped before any listings arrived. Try the search again."]]);
 });
 
 async function server(store: ReturnType<typeof pastSearches>, grades: SavedGrade[] = [], extra?: (app: express.Express) => void, given?: ReturnType<typeof putAway>) {

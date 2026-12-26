@@ -36,6 +36,7 @@ export function rowText({ result, detail, at, also }: HistoryEntry, left?: Left,
             return also?.result.kind === "value" && figureOf(also.result) ? rowText(also) : { figure: count(result.copies, "deal"), note: "out of date", line: detail };
         }
         case "auctions": return { figure: count(result.auctions, "auction"), note: `within ${count(result.windowHours, "hour")}`, line: detail };
+        case "unfinished": return { figure: "Didn't finish", note: "", line: detail };
         case "value": {
             const deals = also?.result.kind === "find" && also.result.copies > 0 && listingsShown(also.at, now), priced = figureOf(result);
             if (deals) return rowText(also, left, now);
