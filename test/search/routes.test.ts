@@ -201,6 +201,36 @@ test("an immediate graded retry waits for an accepted label to save and never re
     assert.deepEqual(events, ["comparing"]);
 });
 
+test("asking for the same search again while it works joins it instead of starting another", async t => {
+    let started = 0;
+    const gate = Promise.withResolvers<void>();
+    const owners = new Map<string, string>();
+    const app = express().use(express.json()).use((req, res, next) => { res.locals.account = { id: req.get("X-Account") ?? "one" }; next(); }).use(cardSearchRoutes({
+        withFinish: async body => body,
+        access: { begin: async (_req: unknown, res: any, searchId: string) => { owners.set(searchId, res.locals.account.id); return searchId; },
+            allowed: async (res: any, searchId: string) => owners.get(searchId) === res.locals.account.id } as any,
+        search: (async (_criteria: unknown, signal: AbortSignal) => { started++; await Promise.race([gate.promise, once(signal, "abort")]); throw new Error("Nothing to show"); }) as any,
+    }));
+    const server = app.listen(0, "127.0.0.1"); await once(server, "listening");
+    t.after(() => { gate.resolve(); server.closeAllConnections(); server.close(); });
+    const post = (body: object, account = "one") => fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/run`,
+        { method: "POST", headers: { "Content-Type": "application/json", "X-Account": account }, body: JSON.stringify(body), signal: AbortSignal.timeout(8000) });
+    const card = { name: "Shining Gyarados", set: "Neo Revelation", number: "65/64", grader: "raw", finish: "holo", condition: "any" };
+    const id = (response: Response) => response.headers.get("X-Search-Id");
+    const [first, second] = await Promise.all([post(card), post({ ...card, preparationId: "fa50dba1-f336-49c6-81d2-6324c83c50b7" })]);
+    const third = await post(card);
+    assert.ok(id(first));
+    assert.deepEqual([id(second), id(third)], [id(first), id(first)]);
+    const [filtered, someoneElse] = [await post({ ...card, condition: "near-mint" }), await post(card, "two")];
+    assert.equal(new Set([first, filtered, someoneElse].map(id)).size, 3);
+    gate.resolve();
+    await Promise.all([first, second, third, filtered, someoneElse].map(response => response.text()));
+    assert.equal(started, 3);
+    // Once it has ended, asking again is a new search.
+    const again = await post(card); await again.text();
+    assert.notEqual(id(again), id(first));
+});
+
 test("repeated search planning shares the server permit across AI and catalog credits", async t => {
     const permit = "fa50dba1-f336-49c6-81d2-6324c83c50b7";
     const prepare = async () => {
