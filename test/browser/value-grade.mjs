@@ -214,3 +214,69 @@ test("Grade requires both sides and keeps notes through the result and owner his
     assert.deepEqual(errors, []);
 });
 
+test("A saved grade opens its photos large and looks up a price only when asked", async t => {
+    const server = await fixtureServer(t), origin = server.resolvedUrls.local[0];
+    const browser = await chromium.launch({ channel: "chrome" });
+    t.after(() => browser.close());
+    const shots = process.env.POKESCOUT_SHOTS;
+    for (const width of [360, 390, 820, 1440]) {
+        const page = await browser.newPage({ viewport: { width, height: 844 }, deviceScaleFactor: shots ? 2 : 1, reducedMotion: "reduce" });
+        const errors = [], prices = [], asked = [];
+        page.on("pageerror", error => errors.push(error.message));
+        page.setDefaultTimeout(7000);
+        const saved = { id: "one", card: { name: "Wartortle", number: "171/165", set: "151" }, psa: 8, cgc: 8.5, condition: "NM" };
+        const sides = ["#c9512f", "#22406f", "#4c7a3d"].map(color => `<svg xmlns="http://www.w3.org/2000/svg" width="900" height="1200"><rect width="900" height="1200" fill="#59483c"/><rect x="135" y="160" width="630" height="880" rx="30" fill="${color}"/></svg>`);
+        await page.route("**/*", route => {
+            const url = new URL(route.request().url());
+            if (url.origin !== new URL(origin).origin) return route.abort();
+            if (url.pathname === "/") return route.fulfill({ contentType: "text/html", body: '<meta name="viewport" content="width=device-width,initial-scale=1"><main id="root" style="max-width:1080px;margin:auto;padding:16px"></main>' });
+            if (url.pathname === "/api/my-grades") return route.fulfill({ json: [{ ...saved, title: null, notes: null, answers: [], thumbnailUrl: "/api/my-grades/one/thumbnail", gradedAt: "2026-12-25T00:00:00Z" }] });
+            if (url.pathname === "/api/my-grades/one/thumbnail") return route.fulfill({ contentType: "image/svg+xml", body: sides[0] });
+            const photo = url.pathname.match(/^\/api\/my-grades\/one\/photos\/(\d)$/)?.[1];
+            if (photo) { asked.push(photo); return route.fulfill({ contentType: "image/svg+xml", body: sides[photo - 1] }); }
+            if (url.pathname === "/api/my-grades/one") return route.fulfill({ json: { ...saved, status: "graded", confidence: "medium", areas: [], summary: "A nick on the back's bottom left corner.", costUsd: null, savedToGrades: true, photos: ["front", "back", "close-up"] } });
+            if (url.pathname.startsWith("/api/value")) { prices.push(url.pathname); return route.fulfill({ status: 503, json: { error: "Prices are out." } }); }
+            if (url.pathname.startsWith("/api/")) return route.fulfill({ json: { gradesLeft: 2, unlimited: true } });
+            return route.continue();
+        });
+        await page.goto(origin);
+        await page.evaluate(async () => {
+            const { React, createRoot } = await import("/test/browser/raw-fixture.jsx");
+            const { PhotoGrader } = await import("/client/src/components/grade/PhotoGrader.tsx");
+            await import("/client/src/styles/tokens.css"); await import("/client/src/styles/base.css");
+            createRoot(document.getElementById("root")).render(React.createElement(PhotoGrader, { active: true }));
+        });
+        await page.getByRole("button", { name: "My grades" }).click();
+        await page.getByText("Wartortle", { exact: true }).click();
+        const opener = page.getByRole("button", { name: /See 3 photos/ }), value = page.getByRole("button", { name: "Check today’s value" });
+        await value.waitFor();
+        await page.waitForTimeout(200);
+        assert.deepEqual([prices, asked], [[], []], "opening an old grade asks for no price and no large photo");
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "overflow " + width);
+        if (shots) await page.screenshot({ path: `${shots}/grade-${width}.png` });
+        await opener.click();
+        const viewer = page.getByRole("dialog"), side = name => viewer.getByRole("button", { name, exact: true });
+        await viewer.getByRole("img", { name: "Front" }).waitFor();
+        await side("Back").click();
+        const back = viewer.getByRole("img", { name: "Back" });
+        await back.waitFor();
+        const whole = await back.boundingBox();
+        assert.ok(whole.x >= 0 && whole.x + whole.width <= width && whole.height > 500, "the whole photo is in view");
+        for (const box of await viewer.getByRole("button").evaluateAll(list => list.map(node => node.getBoundingClientRect().height))) assert.ok(box >= 44, `${box} px tall`);
+        if (shots) await page.screenshot({ path: `${shots}/photo-${width}.png` });
+        await side("Zoom in").click();
+        assert.ok((await back.boundingBox()).width > whole.width * 2.4);
+        await side("Show the whole photo").click();
+        await page.keyboard.press("ArrowRight");
+        await viewer.getByRole("img", { name: "Close-up" }).waitFor();
+        // Android's Back closes the photo and leaves the grade open.
+        assert.equal(await page.evaluate(() => window.__pokescoutBack()), true);
+        await viewer.waitFor({ state: "hidden" });
+        assert.ok(await opener.evaluate(node => node === document.activeElement));
+        await value.click();
+        await page.getByText("Prices are out.").waitFor();
+        assert.ok(prices.length > 0);
+        assert.deepEqual(errors, []);
+        await page.close();
+    }
+});
