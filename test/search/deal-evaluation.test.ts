@@ -3,6 +3,7 @@ import { clearStampArea } from "./printing-fixture.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createDealEvaluator, parseDealSales, loadDealMarketComparisons, MARKET_CONTEXT_BUDGET_MS } from "../../server/search/deal-evaluation.ts";
+import { checkCase, type FindCase } from "../../scripts/find-cases.ts";
 import { parseCardSearch } from "../../server/search/card-search.ts";
 import { BenchmarkEvidence, benchmarkEvidence } from "../../server/search/benchmark-evidence.ts";
 import { listingSourceFingerprint } from "../../server/search/listing-source.ts";
@@ -2029,4 +2030,18 @@ test("among near mint copies a higher grade leads for at most 15% more per grade
     assert.equal(await lead([110, 100], [9, 8], [2]), id(2));
     assert.equal(await lead([200, 100], [9, 8], [1]), id(1));
     assert.equal(await lead([200, 100], [9, 8], [1, 2]), id(2));
+});
+
+test("a saved case passes, breaks, or is known to fail", () => {
+    const rows = [listing(1, 100), listing(2, 180)], search = { ...criteria, condition: "any" as const }, number = (index: number) => id(index).split("|")[1]!;
+    const saved: FindCase = { card: "Made-up Mewtwo", must: "The first copy leads", source: "This test", criteria: search, orders: [[1, 2].map(id)],
+        copies: rows.map(details => ({ details, review: review(details) })) as FindCase["copies"], first: [number(1)] };
+    const ask = (change: Partial<FindCase>) => checkCase({ ...saved, ...change });
+    assert.deepEqual(ask({}), { card: "Made-up Mewtwo", faults: [], outcome: "passes" });
+    assert.equal(ask({ knownFailing: true }).outcome, "fixed");
+    const wrong = { first: [number(2)], worse: [number(1)] };
+    assert.equal(ask(wrong).outcome, "broken");
+    assert.equal(ask({ ...wrong, knownFailing: true }).outcome, "known failing");
+    assert.match(ask({ first: [number(2)] }).faults[0]!, /nobody has judged/);
+    assert.match(ask({ inFive: [number(9)] }).faults[0]!, /never compared/);
 });
