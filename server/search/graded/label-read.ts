@@ -14,6 +14,14 @@ Certificate digits are optional. Use null unless completely clear at a glance on
 export const SLAB_STATUSES = ["standard", "unreadable", "qualified", "premium", "damaged-holder", "different-copy", "ungraded"] as const;
 export type SlabStatus = typeof SLAB_STATUSES[number];
 
+export function labelGrader(value: string) {
+    const company = plainText(value).toUpperCase();
+    if (company === "PROFESSIONAL SPORTS AUTHENTICATOR") return "PSA";
+    if (company === "CERTIFIED GUARANTY COMPANY") return "CGC";
+    if (/^(?:BGS BECKETT|BECKETT(?: GRADING SERVICES)?)$/.test(company)) return "BGS";
+    return /^(?:PSA|CGC|BGS|SGC|TAG|ACE)$/.test(company) ? company : null;
+}
+
 /** Parse only text actually quoted from the holder. A missing phrase proves nothing. */
 export function labelEdition(text: string) {
     if (/\b(?:1\s*st|first)[\s.-]*ed(?:ition)?\b/i.test(text)) return "first-edition";

@@ -1189,6 +1189,50 @@ test("a loose promo stays when its title names the promo set in pieces", async (
     assert.notEqual(await run("Mew ex 053 Obsidian Flames Holo NM", "Obsidian Flames"), "confirmed");
 });
 
+async function sylveonSlab(edition: string, wanted = "any", stamp = "absent", grader = "PSA") {
+    const name = "Sylveon VMAX", number = "212/203", set = "Evolving Skies";
+    const reading = { ...slabReading(grader, "10"), unreadableFields: ["year"],
+        printingAssessment: { release: "other", edition: null, confidence: "high", observations: [["anniversary-mark", "absent"], ["edition-stamp", stamp], ["copyright-line", "present"], ["front-layout", "present"], ["variant-stamp", "absent"]]
+            .map(([feature, value]) => ({ feature, value, photoIndices: [1], evidence: "Seen on the front" })) },
+        observations: [["name", name], ["number", number], ["set", set], ["language", "English"], ["finish", "holo"], ["grader", grader], ["grade", "10"], ["edition", edition]]
+            .map(([field, value]) => ({ field, value, source: "photo", photoIndex: 1, evidence: value })) };
+    return createListingReviewer({ ...base, ...receiptStore(), details: async () => ({ ...details, title: "PSA 10 Sylveon VMAX 212/203", aspects: {}, condition: "Graded" }),
+        read: async () => reading, finishPrinting: async () => undefined })({ ...input,
+        criteria: parseCardSearch({ name, number, set, grader: "PSA", grade: "10", finish: "holo", edition: wanted }) });
+}
+
+test("a rarity, artwork or blank in the edition field leaves the photographed stamp in charge", async () => {
+    for (const value of ["Secret Rare", "Secret Rare (label designation)", "Full Art", "First Partner Illustration", "Not printed"]) {
+        const match = await sylveonSlab(value);
+        assert.equal(match.eligibleForComparison, true, match.summary);
+        assert.equal(match.slabLabel?.edition, "unlimited");
+        const stamped = await sylveonSlab(value, "unlimited", "present");
+        assert.equal(stamped.eligibleForComparison, false);
+        assert.equal(stamped.labelUnsure, undefined);
+    }
+});
+
+test("a different label edition is proof and an unknown printing stays unsettled", async () => {
+    for (const [value, wanted] of [["1st Edition", "unlimited"], ["Unlimited", "first-edition"], ["Shadowless", "unlimited"]] as const) {
+        const review = await sylveonSlab(value, wanted, "unreadable");
+        assert.deepEqual([review.eligibleForComparison, review.labelUnsure], [false, undefined]);
+    }
+    for (const value of ["4th print", "Celebrations reprint", "unclear stamp"]) {
+        const review = await sylveonSlab(value);
+        assert.deepEqual([review.eligibleForComparison, review.labelUnsure], [false, "printing"]);
+    }
+});
+
+test("an unknown grader gets a second look and another company rules the slab out", async () => {
+    const unsure = await sylveonSlab("Unlimited", "any", "absent", "FSA");
+    assert.notEqual(unsure.verdict, "conflicting-evidence");
+    assert.deepEqual([unsure.eligibleForComparison, unsure.slabLabel, unsure.labelUnsure], [false, undefined, "label"]);
+    for (const grader of ["SGC", "CGC", "BGS", "Beckett", "TAG", "ACE"]) {
+        const review = await sylveonSlab("Unlimited", "any", "absent", grader);
+        assert.deepEqual([review.eligibleForComparison, review.labelUnsure], [false, undefined], grader);
+    }
+});
+
 test("promo slabs pass on their printed label, whatever the photos make of the foil", async () => {
     // Pikachu 085, December 25: 18 PSA 9 slabs read, none shown.
     const name = "Pikachu with Grey Felt Hat", number = "085", set = "SV: Scarlet & Violet Promo Cards";
