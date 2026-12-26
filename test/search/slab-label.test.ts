@@ -53,8 +53,10 @@ test("a label called qualified is only turned down when a qualifier was read off
 
 test("a lead photo that seems to show another grade asks for a second look only when it was plainly read", () => {
     const target = parseCardSearch({ name: "Blastoise", number: "2/102", set: "Base Set", grader: "PSA", grade: "9" });
-    const look = (changes: Partial<PhotoCheckReading>) => judgePhotoCheck({ holder: "slab", grader: "PSA", grade: "9", language: "english", anniversaryLogo: "absent",
-        collectorNumber: "2/102", ...changes }, target, "Blastoise 2/102 PSA 9");
+    const look = (changes: Partial<PhotoCheckReading>, title = "Blastoise 2/102 PSA 9") => judgePhotoCheck({ holder: "slab", grader: "PSA", grade: "9", language: "english", anniversaryLogo: "absent",
+        collectorNumber: "2/102", ...changes }, target, title);
+    assert.deepEqual(look({ grader: "FSA" }, "Blastoise 2/102"), { plausible: true });
+    assert.equal(look({ grader: "SGC" }, "Blastoise 2/102").plausible, false);
     assert.deepEqual(look({ grade: "MINT 8" }), { plausible: true, labelDoubt: true });
     assert.deepEqual(look({ grader: "CGC" }), { plausible: true, labelDoubt: true });
     for (const changes of [{}, { grader: "BGA" }, { grade: "unreadable" }]) assert.deepEqual(look(changes), { plausible: true });

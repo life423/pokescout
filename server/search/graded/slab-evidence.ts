@@ -6,10 +6,9 @@ import { catalogSetName, observedSetName, promoWords, setsAgree } from "../../..
 import { plainText as norm } from "../../../shared/text.ts";
 import type { Extraction } from "../listing-review.ts";
 import { copyrightPrint } from "../listing-printing.ts";
-import { normalizeObservedEdition } from "../catalog/observed-catalog.ts";
 import { normalizedValue, normalizeObservedFinish, same } from "../identity-values.ts";
 import type { LabelView } from "./certificate.ts";
-import { GRADE_WORDS, gradeWordDisagrees, labelEdition, labelGradeNumber, labelRelease, psaBaseSetLabel, readLabelText } from "./label-read.ts";
+import { GRADE_WORDS, gradeWordDisagrees, labelEdition, labelGradeNumber, labelGrader, labelRelease, psaBaseSetLabel, readLabelText } from "./label-read.ts";
 
 // What a slab label reading adds to the photo evidence: normalized label
 // spellings, the transcript's own readings, and whether one holder shows the
@@ -69,16 +68,24 @@ export function tidySlabAnswer(answer: Entry): Entry {
  * normalized (a qualifier never becomes a plain grade), then the transcript's
  * own grader, grade, release, finish and edition added as photo readings. */
 export function prepareSlabReading(reading: Extraction, views: LabelView[]): Extraction {
-    // A blank edition line is recorded on the label view; as an "edition" value it is not an edition.
-    reading = { ...reading, observations: reading.observations.filter(item => !(item.field === "edition" && item.source === "photo" &&
-        !normalizeObservedEdition(item.value) && /\b(?:no|none|blank|empty|without)\b/i.test(item.value))) };
+    reading = { ...reading, observations: reading.observations.filter(item => {
+        if (item.source !== "photo") return true;
+        // A misspelled company would count as proof of another grader during reconciliation.
+        if (item.field === "grader") {
+            const grader = labelGrader(item.value);
+            if (!grader) return normalizedValue("grader", item.value) === "raw";
+            item.value = grader;
+        }
+        // A rarity leaves the stamp check in charge. An unfamiliar printing still raises a doubt.
+        if (item.field === "edition") return !/\b(?:no|not|none|blank|empty|without)\b/i.test(item.value) &&
+            (!!labelEdition(item.value) || /\b(?:ed(?:ition)?|(?:re)?print(?:ing|ed)?|stamp(?:ed)?)\b|^\s*(?:1st|first)\s*$/i.test(item.value));
+        return true;
+    }) };
     // "EX-MT" beside "6" is the word half of the same grade line, not a second grade.
     if (reading.observations.some(item => item.field === "grade" && item.source === "photo" && labelGradeNumber(item.value)))
         reading.observations = reading.observations.filter(item => !(item.field === "grade" && item.source === "photo" && GRADE_WORD_ONLY.test(item.value.trim())));
     for (const item of reading.observations) {
         if (item.source !== "photo") continue;
-        if (item.field === "grader" && /^(?:psa|cgc|bgs(?: beckett)?|professional sports authenticator|certified guaranty company|beckett(?: grading services)?)$/.test(norm(item.value)))
-            item.value = normalizedValue("grader", item.value).toUpperCase();
         // PSA prints the finish onto the name: "DARK RAICHU-HOLO".
         if (item.field === "name") item.value = item.value.replace(/\s*[-\u2013\u2014]\s*(?:(?:reverse|rev\.?)\s+)?holo(?:foil)?$/i, "");
         if (item.field === "set") item.value = catalogSetName(observedSetName(item.value));
