@@ -433,7 +433,7 @@ function citedCondition(candidate: Candidate, index: unknown): { text: string; i
     return { text: settledText(selected?.text ?? "") || settledText(usableConditionText(assessment.summary) ?? "") || `Assessed condition: ${assessment.condition!.replace(/-/g, " ")}`,
         index: selected?.index ?? null };
 }
-function recommendations(value: unknown, candidates: Candidate[], criteria: Required<CardSearchRequest>): { picks: DealRecommendation[]; omittedAlternatives: number; comparisons: Record<string, string> } {
+export function recommendations(value: unknown, candidates: Candidate[], criteria: Required<CardSearchRequest>): { picks: DealRecommendation[]; omittedAlternatives: number; comparisons: Record<string, string> } {
     if (!object(value) || Object.keys(value).some(key => key !== "picks") || !Array.isArray(value.picks) || value.picks.length < 1 || value.picks.length > 5)
         throw new DealEvaluationError("The offer comparison could not support a final choice. Its saved response was retained.");
     const seen = new Set<string>(), picks: DealRecommendation[] = [], comparisons: Record<string, string> = {};
