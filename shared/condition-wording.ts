@@ -136,10 +136,15 @@ export function agreeingNotes<T extends Graded & { findings: { detail: string }[
 /** "Excellent" as a condition, not praise for one thing about the card: "excellent centering". */
 const PRAISE = /\bexcellent\b(?!\s*(?:$|[)\],;:|/.!–-]|condition\b|shape\b))/gi;
 const CLEAN_CLAIM = /\b(?:near[ -]?mint|nm|mint)\b/i;
+/** Other words sellers use for these conditions, written as the usual ones. eBay's own "Very good" is its moderately played. */
+const inUsualWords = (text: string) => text.replace(PRAISE, "")
+    .replace(/\b(?:slightly[ -]played|light play)\b/gi, "LP")
+    .replace(/\b(?:very good|vg)\b(?=\s*(?:$|[)\],;:|/.!+–-]|condition\b|shape\b))/gi, "MP")
+    .replace(/(?<!\b(?:not|never|no|lightly|moderately|heavily|barely|hardly)[ -]+)\bplayed\b(?!\s+with\b)/gi, "MP");
 /** What the seller calls a played or damaged copy, or null when nothing says so or the same words also say near mint.
  * The title is the seller's own and counts first: many leave eBay's field at "Near mint or better". */
 export function sellerPlayWords(title: string, condition?: string | null): string | null {
-    const own = title.replace(NO_CLAIM, "").replace(PRAISE, ""), field = (condition ?? "").replace(NO_CLAIM, "");
+    const own = inUsualWords(title.replace(NO_CLAIM, "")), field = inUsualWords((condition ?? "").replace(NO_CLAIM, ""));
     const played = (text: string) => BETTER_CLAIM.test(text) || MODERATE_CLAIM.test(text) || Boolean(heavyPlayWord(text)) || listedAsDamaged(text);
     if (CLEAN_CLAIM.test(own)) return null;
     return played(own) ? own : !CLEAN_CLAIM.test(field) && played(field) ? field : null;

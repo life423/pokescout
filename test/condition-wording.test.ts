@@ -86,6 +86,9 @@ test("praise for one thing about a card isn't its condition", () => {
     assert.equal(sellerCondition("Pichu 12/111 excellent centering"), null);
     assert.equal(sellerCondition("Pichu 12/111 Excellent"), "LP");
     assert.equal(sellerCondition("Pichu 12/111 excellent condition"), "LP");
+    for (const word of ["VG", "Very Good", "Very good condition", "Played", "played condition", "VG+"]) assert.equal(sellerCondition(`Pichu 12/111 ${word}`, "Near mint or better"), "MP", word);
+    for (const word of ["never played", "very good centering", "not played", "NM VG seller"]) assert.equal(sellerCondition(`Pichu 12/111 ${word}`, "Near mint or better"), null, word);
+    assert.deepEqual(["Slightly Played", "Lightly Played", "Heavily Played"].map(word => sellerCondition(`Pichu 12/111 ${word}`)), ["LP", "LP", "HP"]);
     assert.deepEqual(["MP/HP", "HP", "DMG", "NM/LP"].map(word => sellerCondition(`Pichu 12/111 ${word}`, "Near mint or better")), ["MP", "HP", "DMG", null]);
 });
 
