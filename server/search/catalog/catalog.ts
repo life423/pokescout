@@ -242,6 +242,13 @@ export function createFinishLookup({ resolve = resolveCatalog, now = Date.now, w
 }
 export const lookupFinishPrinting = createFinishLookup();
 
+/** Every card of this name in one set, or null when the catalog can't say that these are all of them. */
+export async function lookupNamesakes(name: string, set: string, signal?: AbortSignal, resolve = resolveCatalog): Promise<CatalogCard[] | null> {
+    const late = AbortSignal.timeout(FINISH_LOOKUP_WAIT), { status, truncated, candidates } = await resolve({ name, set }, { preferred: null, signal: signal ? AbortSignal.any([signal, late]) : late,
+        read: (key, hours) => readCache(key + ":variants:v3", hours), write: (key, value) => writeCache(key + ":variants:v3", value) });
+    return truncated || !["matched", "ambiguous"].includes(status) || candidates.some(card => setKey(card.set) !== setKey(set)) ? null : candidates;
+}
+
 /** PKMNPrices supplies catalog identity and artwork. Consult TCGdex only
  * for a missing match, incomplete evidence or a requested release year. */
 async function resolveCatalogProviders(query: CatalogQuery, options: Partial<CatalogDependencies> & { signal?: AbortSignal }, scope?: string[]): Promise<CatalogResolution> {

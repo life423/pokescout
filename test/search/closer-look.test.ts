@@ -93,15 +93,15 @@ const grade = (change: Partial<ConditionAssessment> = {}): ConditionAssessment =
 const maybeCreased = grade({ summary: "A line near the lower center is visible, but a crease cannot be confirmed." });
 const full = (row: Omit<Row, "id">, conditionAssessment: unknown = grade()) => ({ identityReading: reading(row), conditionAssessment, identityConcerns: [] });
 const open = { ...ROWS[0]!, copyright: "Copyright line visible; small print is indistinct." };
-interface Setup { details?: Partial<ListingDetails>; page?: { details: ListingDetails; words: string } | Error; target?: typeof criteria }
-async function check(answers: unknown[], first: unknown = reading(ROWS[0]!), { details = {}, page, target = criteria }: Setup = {}) {
+interface Setup { details?: Partial<ListingDetails>; page?: { details: ListingDetails; words: string } | Error; target?: typeof criteria; proof?: Parameters<typeof createListingReviewer>[0] }
+async function check(answers: unknown[], first: unknown = reading(ROWS[0]!), { details = {}, page, target = criteria, proof = {} }: Setup = {}) {
     const searchId = randomUUID();
     const asked: string[] = [], saved: unknown[] = [], prompts: any[] = [], pages: string[] = [], models: string[] = [];
     const reviewer = createListingReviewer({ ready: async () => {}, details: async () => ({ ...listing(ROWS[0]!.title), ...details }),
         images: async (urls: string[]) => urls.map(url => ({ url, dataUrl: "data:image/jpeg;base64,/9j/2Q==" })),
         page: async id => { pages.push(id); if (page instanceof Error) throw page; return page ?? null; },
         save: async (_search, _criteria, review) => review, receipt: async () => null, saveReceipt: async value => { saved.push(value.extraction); }, readSaved: async () => null,
-        finishPrinting: async () => null, now: () => new Date(at), read: async request => {
+        finishPrinting: async () => null, ...proof, now: () => new Date(at), read: async request => {
             // What is really sent: a key the request builder drops or refuses never reaches the AI.
             const sent: any = publicListingAnalysisBody(request);
             const prompt = JSON.parse(sent.input[0].content[0].text), { closerLook, analysisStage } = prompt;
@@ -203,6 +203,41 @@ test("the seller's page can't settle a printing that the photos leave open", asy
     const result = await run("deep");
     assert.equal(result.eligibleForComparison, false);
     assert.deepEqual(result.unsettled, { question: "printing", closerLook: true, sellerPage: true });
+});
+
+test("a covered number is proven when the photos leave only one card, and stays open when two are possible", async () => {
+    // Blastoise 4/165, December 26: eBay's "Authenticity Guarantee" print lies over the number of a $483.79 copy, and the best deal cost $856.05.
+    const target = parseCardSearch({ name: "Blastoise", number: "4/165", set: "Expedition Base Set", finish: "holo", edition: "any", condition: "any" });
+    const title = "Blastoise 4/165 Holo Rare Expedition Base Set 2002 WOTC Pokemon Card";
+    const card = (number: string, ...finishes: string[]) => ({ name: "Blastoise", number, set: "Expedition Base Set", finishes }) as never;
+    const all = [card("4/165", "holo", "reverse-holo"), card("36/165", "non-holo", "reverse-holo"), card("37/165", "non-holo", "reverse-holo")];
+    const seen = (change: (value: any) => void = () => {}) => {
+        const value = reading({ ...ROWS[0]!, copyright: "© 2002 Pokémon / Nintendo", release: "other", edition: null, confidence: "high" });
+        value.observations = value.observations.filter(item => !["number", "finish"].includes(item.field)).map(item => item.field === "name" ? { ...item, value: "Blastoise", evidence: "Printed name: Blastoise" } : item);
+        Object.assign(value.printingAssessment.observations[1]!, { value: "present", evidence: "Small circular Expedition/e-Reader set mark at the lower right." });
+        value.observations.push({ field: "set", value: "Expedition Base Set", source: "title", photoIndex: null, evidence: "Expedition Base Set" } as never);
+        change(value);
+        return { identityReading: value, conditionAssessment: grade(), identityConcerns: [] };
+    };
+    const mark = (index: number, value: string, evidence?: string) => (row: any) => { Object.assign(row.printingAssessment.observations[index]!, { value, ...(evidence && { evidence }) }); };
+    const outcome = async ({ change, words = title, cards = all, foil = "holo" as "holo" | "reverse-holo" | null, search = target }: { change?: (value: any) => void; words?: string; cards?: never[] | null; foil?: "holo" | "reverse-holo" | null; search?: typeof target } = {}) => {
+        const looks: string[] = [];
+        const { run } = await check([seen(change), seen(change)], undefined, { target: search, details: { title: words }, proof: { namesakes: async () => cards, foil: async url => { looks.push(url); return foil; } } });
+        const result = await run("deep");
+        return { kept: result.eligibleForComparison, looks: looks.length, result };
+    };
+    const { kept, looks, result } = await outcome();
+    assert.deepEqual([kept, looks, result.identityStatus, result.unsettled], [true, 1, "confirmed", undefined]);
+    assert.ok(!result.observations.some(item => item.field === "number" && item.source === "photo"), "the number isn't said to come from a photo");
+    assert.deepEqual([(await outcome({ cards: [all[0]!], foil: null })).kept, (await outcome({ cards: [all[0]!] })).looks], [true, 0], "the only one of its name needs no foil");
+    const open = { "the foil isn't seen": { foil: null }, "the foil is around the artwork": { foil: "reverse-holo" }, "two holos of that name": { cards: [...all, card("150/165", "holo")] },
+        "a card whose finishes the catalog doesn't know": { cards: [...all, card("150/165")] }, "no catalog answer": { cards: null }, "the searched card isn't in the catalog's list": { cards: [all[1]!] },
+        "the only holo is another card": { cards: [card("4/165", "reverse-holo"), card("36/165", "holo")] }, "a search for the reverse holo": { search: { ...target, finish: "reverse-holo" }, words: title.replace("Holo", "Reverse Holo") },
+        "another number in a photo": { change: (row: any) => { row.observations.push({ field: "number", value: "36/165", source: "photo", photoIndex: 1, evidence: "Printed number: 36/165" }); } },
+        "an anniversary logo not ruled out": { change: mark(0, "unreadable") }, "no set symbol": { change: mark(1, "unreadable") }, "a symbol of no named set": { change: mark(1, "present", "Small round set symbol at the lower right.") },
+        "another set's symbol": { change: mark(1, "present", "Aquapolis set symbol at the lower right.") }, "no copyright line": { change: mark(2, "unreadable") },
+        "unclear photos": { change: (row: any) => { row.issues.push("unclear-photos"); } }, "no number from the seller": { words: "Blastoise Holo Rare Expedition Base Set 2002" }, "another number from the seller": { words: title.replace("4/165", "36/165") } } as Record<string, Parameters<typeof outcome>[0]>;
+    for (const [why, setup] of Object.entries(open)) assert.equal((await outcome(setup)).kept, false, why);
 });
 
 test("a copyright line filed as a grade is dropped without a second paid answer", async () => {

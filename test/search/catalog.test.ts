@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createFinishLookup, resolveCatalog, type CatalogDependencies, type CatalogResolution } from "../../server/search/catalog/catalog.ts";
+import { createFinishLookup, lookupNamesakes, resolveCatalog, type CatalogDependencies, type CatalogResolution } from "../../server/search/catalog/catalog.ts";
 import { StorageUnavailableError } from "../../server/storage/index.ts";
 import { PriceResearchBudgetError } from "../../server/pricing/research-budget.ts";
 
@@ -491,4 +491,15 @@ test("the ex can be left off a name only when asked for, with its set and full n
     assert.equal((await resolveCatalog(named, f.deps)).status, "not-found");
     assert.equal((await resolveCatalog({ ...named, formOptional: true }, f.deps)).candidates[0]?.name, "Charizard ex", "the saved miss isn't reused");
     assert.equal((await resolveCatalog({ ...named, number: "4", formOptional: true }, fixtures({}, cards).deps)).status, "not-found");
+});
+
+test("the cards that share a name in one set are listed only when the catalog has them all", async () => {
+    const card = (number: string, set = "Expedition Base Set") => ({ catalogId: `ecard1-${number}`, name: "Blastoise", number, set, year: 2002, finishes: ["holo"], sourceUrl: "" }) as never;
+    const ask = (status: "matched" | "ambiguous" | "not-found" | "unavailable", candidates: never[], truncated = false) =>
+        lookupNamesakes("Blastoise", "Expedition Base Set", undefined, async query => { assert.deepEqual(query, { name: "Blastoise", set: "Expedition Base Set" }); return { status, candidates, truncated }; });
+    assert.equal((await ask("ambiguous", [card("4/165"), card("36/165")]))?.length, 2);
+    assert.equal((await ask("matched", [card("4/165")]))?.length, 1);
+    assert.equal(await ask("ambiguous", [card("4/165"), card("36/165")], true), null, "a page left some out");
+    assert.equal(await ask("ambiguous", [card("4/165"), card("2/102", "Base Set")]), null, "another set's card came along");
+    for (const status of ["not-found", "unavailable"] as const) assert.equal(await ask(status, []), null, status);
 });
