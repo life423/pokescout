@@ -212,10 +212,11 @@
 .lay { display: grid; grid-template-columns: minmax(0, 1fr); column-gap: var(--space-5); align-items: start; }
 .layMain { min-width: 0; }
 .layMain > :first-child { margin-top: var(--space-4); }
-/* The best copy so far sits right under the progress; the other conditions follow it. */
-.layMain[data-early] { display: flex; flex-direction: column; }
-.layMain[data-early] > .finishedSpots { order: 1; margin-top: 0; }
-.layMain[data-early] > .results { margin: var(--space-4) 0 var(--space-5); }
+/* The best copy comes first, while the search runs and once it is over; the other conditions follow it. */
+.layMain[data-pick-first] { display: flex; flex-direction: column; }
+.layMain[data-pick-first] > :is(.finishedSpots, .openCopy) { margin-top: 0; }
+.layMain[data-pick-first] > .results { margin: var(--space-4) 0 var(--space-5); }
+.toConditions { margin-bottom: var(--space-2); }
 .layMain[data-early] .resultsHeader { margin-bottom: 0; }
 .layMain[data-early] .resultNotice { margin-bottom: var(--space-2); }
 .layMain[data-early] :is(.timestamp, .searchCoverage)[hidden] { display: none; }
@@ -231,6 +232,12 @@
     .lay[data-rail]:has(.finishedSpots):has(.otherListings > li > article[data-expanded="true"]) {
         > .completionPanel { position: static; }
         .otherListings { width: calc(100% + var(--rail) + var(--space-5)); }
+    }
+    /* With the best pick first there is nothing above the listing to clear the summary, so the summary goes under it all. */
+    .lay[data-rail]:has(> .layMain[data-pick-first] .otherListings > li > article[data-expanded="true"]) {
+        grid-template-columns: minmax(0, 1fr);
+        > .completionPanel { grid-column: 1; grid-row: 2; }
+        .otherListings { width: auto; }
     }
 }
 .openCopy { margin-bottom: var(--space-5); }

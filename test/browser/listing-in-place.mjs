@@ -18,7 +18,7 @@ test("an open listing shows its photos side by side at every width, and closes b
         await page.route("**/*", route => {
             const url = new URL(route.request().url());
             // Slabs are tall and narrow; one seller photo in "wide" is a landscape shot.
-            if (url.hostname === "i.ebayimg.com") return route.fulfill({ contentType: "image/svg+xml", body: url.pathname.includes("wide") ? photo(1600, 1200) : photo(950, 1600) });
+            if (url.hostname === "i.ebayimg.com") return route.fulfill({ contentType: "image/svg+xml", body: url.pathname.includes("wide") ? photo(1600, 1200) : url.pathname.includes("small") ? photo(127, 225) : photo(950, 1600) });
             if (url.origin !== new URL(origin).origin) return route.abort();
             return url.pathname === "/" ? route.fulfill({ contentType: "text/html", body: '<meta name="viewport" content="width=device-width"><main id="root"></main>' }) : route.continue();
         });
@@ -41,14 +41,15 @@ test("an open listing shows its photos side by side at every width, and closes b
             };
         });
         const card = page.locator("article"), open = page.locator('article[data-expanded="true"]');
-        for (const [names, slab] of [[["a", "b"], true], [["a"], true], [["a", "wide", "c", "d", "e"], true], [["a", "b", "c"], false]]) {
+        for (const [names, slab] of [[["a", "b"], true], [["a"], true], [["a", "wide", "c", "d", "e"], true], [["a", "b", "c", "small"], false]]) {
             const at = `${width}, ${names.length} photos, ${slab ? "slab" : "raw"}`;
             await page.evaluate(([names, slab]) => window.show(names, slab, false), [names, slab]);
             const opener = card.getByRole("button", { name: "Growlithe 28/102", exact: true });
             await opener.press("Enter");
             await open.waitFor();
             const photos = open.getByRole("button", { name: /^Enlarge seller photo/ });
-            assert.equal(await photos.count(), Math.min(2, names.length), at);
+            // Side by side only when it is the front and the back.
+            assert.equal(await photos.count(), slab && names.length > 2 ? 1 : Math.min(2, names.length), at);
             await page.waitForFunction(() => [...document.querySelectorAll('article[data-expanded="true"] [data-photo-stage] img')].every(image => image.complete && image.naturalWidth));
             await page.waitForTimeout(100);
             // Nothing stays written over a loaded photo.
@@ -61,6 +62,25 @@ test("an open listing shows its photos side by side at every width, and closes b
             for (const fact of ["Jan 4 to Jan 9", "Not accepted", ...(slab ? ["PSA certificate"] : ["Corners"])]) assert.equal(await open.getByText(fact, { exact: true }).count(), 1, `${at}: ${fact}`);
             // A raw card's front leads although the seller put its back first.
             if (!slab) assert.deepEqual(await open.locator("figcaption").allInnerTexts(), ["Front", "Back"], at);
+            if (!slab) {
+                const next = open.getByRole("button", { name: "Next seller photo" }), position = (await next.boundingBox()).y;
+                await next.click();
+                assert.equal(await photos.count(), 1, `${at}: any other photo stands alone`);
+                await open.getByText("3 / 4", { exact: true }).waitFor();
+                await next.click();
+                await page.waitForFunction(() => document.querySelector('article[data-expanded="true"] [data-photo-stage] img')?.naturalWidth === 127);
+                await page.waitForFunction(() => document.querySelector('article[data-expanded="true"] [data-photo-stage]').getBoundingClientRect().width <= 127.5);
+                assert.equal((await next.boundingBox()).y, position, `${at}: Next stays under the finger`);
+                // Another photo, chosen while enlarged, keeps the keyboard's place when it closes.
+                await photos.click();
+                await page.keyboard.press("ArrowLeft");
+                await page.keyboard.press("Escape");
+                await page.locator("dialog[open]").waitFor({ state: "detached" });
+                assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "Enlarge seller photo 3", at);
+                await next.click();
+                await next.click();
+                assert.equal(await photos.count(), 2, `${at}: and it comes round to the pair`);
+            }
             if (process.env.POKESCOUT_UI_AUDIT === "1") await open.screenshot({ path: `output/listing-${slab ? "slab" : "raw"}-${names.length}-${width}.png` });
             // Escape leaves an enlarged photo first, then the listing.
             await photos.last().click();
