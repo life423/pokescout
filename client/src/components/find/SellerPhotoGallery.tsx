@@ -56,6 +56,7 @@ export function SellerPhotoGallery({ images, title, captions = {}, loading = fal
     const [naturalSize, setNaturalSize] = useState<{ url: string; width: number; height: number } | null>(null);
     const dialog = useRef<HTMLDialogElement>(null);
     const viewport = useRef<HTMLDivElement>(null);
+    const strip = useRef<HTMLDivElement>(null);
     const opener = useRef<HTMLElement | null>(null);
     const handledPhotoRequest = useRef<number | null>(null);
     const drag = useRef<{ x: number; y: number; left: number; top: number; id: number } | null>(null);
@@ -77,6 +78,11 @@ export function SellerPhotoGallery({ images, title, captions = {}, loading = fal
         handledPhotoRequest.current = openPhoto.requestId;
         setSelectedUrl(requested); setZoom(1);
     }, [openPhoto, photoIdentity]);
+    // On a phone the small photos are one row that scrolls sideways: the chosen one stays in sight.
+    useEffect(() => {
+        const row = strip.current, chosen = row?.children[index] as HTMLElement | undefined;
+        if (row && chosen) row.scrollLeft = chosen.offsetLeft - row.offsetLeft - (row.clientWidth - chosen.offsetWidth) / 2;
+    }, [index, photoIdentity]);
     useEffect(() => {
         if (!open || !dialog.current) return;
         const element = dialog.current;
@@ -147,7 +153,7 @@ export function SellerPhotoGallery({ images, title, captions = {}, loading = fal
                 stage={offset === 0} title={title} position={first + offset + 1} count={urls.length} onEnlarge={() => { choose(first + offset); setOpen(true); }} />)}</div>
             {views && views.length > 1 && <div className={styles.views} role="group" aria-label="Show photos">{views.map(option => <button key={option.key} type="button"
                 aria-pressed={(view?.key ?? "all") === option.key} onClick={() => onView?.(option.key)}>{option.label}<span>{option.urls.length}</span></button>)}</div>}
-            {urls.length > 2 && <div className={styles.thumbnails} aria-label="Choose a seller photo">{urls.map((photo, position) => <button key={photo} type="button" aria-pressed={shown.includes(photo)} aria-label={`Show seller photo ${position + 1} of ${urls.length}`} onClick={() => choose(position)}>
+            {urls.length > 2 && <div ref={strip} className={styles.thumbnails} aria-label="Choose a seller photo">{urls.map((photo, position) => <button key={photo} type="button" aria-pressed={shown.includes(photo)} aria-label={`Show seller photo ${position + 1} of ${urls.length}`} onClick={() => choose(position)}>
                 <img src={photo} alt="" loading="lazy" decoding="async" onError={event => { event.currentTarget.style.visibility = "hidden"; }} />
                 <span>{position + 1}</span>
             </button>)}</div>}
