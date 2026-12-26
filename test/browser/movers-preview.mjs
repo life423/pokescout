@@ -156,6 +156,8 @@ test("a slow, failed or empty list says so and keeps See all", async t => {
     state.movers = undefined;
     await preview.getByRole("button", { name: "Try again" }).click();
     await preview.getByRole("listitem").first().waitFor();
+    // With motion reduced every style change still takes 0.01 ms, so the first frame can hold the padding of the message before it.
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
     const list = (await preview.getByRole("list").boundingBox()).height;
     assert.ok(Math.abs(list - waiting) <= 8, `the page doesn't jump when the list arrives: ${waiting} then ${list}`);
     state.movers = "none";
