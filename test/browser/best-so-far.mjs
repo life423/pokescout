@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { chromium } from "playwright-core";
 import { dealCriteriaKey, dealEvidenceKey } from "../../shared/deals.ts";
+import { SELLER_CREASE } from "../../shared/condition-wording.ts";
 import { clearStampArea } from "../search/printing-fixture.ts";
 import { fixtureServer } from "./fixture-server.mjs";
 const searchId = "a23e726a-0323-442a-bd36-e57d5bed6015", zip = "60601", at = new Date().toISOString(),
@@ -25,6 +26,8 @@ for (const [i, value] of [[0, "first-edition"], [1, "unlimited"]]) entries[i].re
 // The third's seller calls it heavily played, which lowers the name of its condition and not its PSA 4.
 listings[3].condition = "Heavily played (Poor)";
 Object.assign(entries[3].result, { photoAssessment: entries[3].result.conditionAssessment, conditionAssessment: { ...entries[3].result.conditionAssessment, condition: "heavily-played" } });
+// The first's seller mentions a crease that its photo grade didn't find.
+entries[0].result.conditionAssessment.summary += ` ${SELLER_CREASE}`;
 const evaluation = ids => ({ status: "complete", searchId, criteriaKey: dealCriteriaKey(criteria), shippingDestination: zip, checkedAt: at, basis: "current-offer-comparison", recommendations: ids.map((i, n) => ({ listingId: listings[i].id, label: n ? "good-deal" : "best-overall", reason: "Clean front and light corner wear.", sourceFingerprint: listings[i].sourceFingerprint, total: listings[i].total })),
   evaluatedListingIds: ids.map(i => listings[i].id), excludedListingIds: [], evidence: ids.map(i => ({ listingId: listings[i].id, key: dealEvidenceKey(entries[i].result) })), marketComparisons: [], notice: "" });
 test("an ungraded search shows its best copy so far, keeps it when stopped, and gives way to the finished picks", async t => {
@@ -114,6 +117,7 @@ test("an ungraded search shows its best copy so far, keeps it when stopped, and 
             await card.getByText("1st Edition · More wear than your pick · $9.66 less").waitFor();
             // Two copies with one grade and different conditions: the row says whose word that is.
             await card.getByText("Seller’s condition is “Heavily played (Poor)”.").waitFor();
+            await card.getByText("Seller mentions a crease.").first().waitFor();
             await page.getByRole("region", { name: "Cards to beat" }).getByText("5 weren’t worth opening").waitFor();
             assert.equal(await page.getByText("not checked").count(), 0);
             await results.getByText("What was checked").click();

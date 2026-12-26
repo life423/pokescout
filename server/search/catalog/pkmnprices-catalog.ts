@@ -3,7 +3,7 @@ import type { CatalogQuery, CatalogResolution } from "./catalog.ts";
 import type { CatalogChoice } from "../../../shared/search-plan.ts";
 import { compareCardNumbers, normalizeCardNumber } from "../../../shared/card-number.ts";
 import { catalogSetName, setKey, setsAgree, setSearchNames } from "../../../shared/sets.ts";
-import { sameCatalogName } from "../../identity/catalog-name.ts";
+import { alwaysFoil, sameCatalogName } from "../../identity/catalog-name.ts";
 import { getProviderContext, withProviderContext } from "../../lib/provider-context.ts";
 import { withPriceResearchSignal } from "../../pricing/research-budget.ts";
 import { priceVariants, type PriceVariant } from "../../pricing/printing-variants.ts";
@@ -202,7 +202,8 @@ export async function resolvePkmnPricesCatalog(query: PriceQuery, signal?: Abort
                     !detailNumber || !sameNumber(number, detailNumber) || !sameNumber(detailNumber, number) || specialPrinting(detailed))
                     throw new ProviderError("The card catalog returned conflicting card details.");
                 const variants = priceVariants(detailed);
-                const knownFinishes = [...new Set(variants.map(v => v.finish))];
+                // One stray plain price on Milotic ex 96/106 made a search ask which finish was meant.
+                const knownFinishes = [...new Set(variants.map(v => v.finish))].filter((finish, _, all) => finish !== "non-holo" || !all.includes("holo") || !alwaysFoil(printedCatalogName(detailed)));
                 if (query.finish && query.finish !== "any" && knownFinishes.length && !knownFinishes.includes(query.finish)) continue;
                 const image = pkmnCatalogImage(detailed.image_url ?? brief.image_url);
                 const choice: CatalogChoice = { catalogId: `pkmnprices-${brief.id}`, provider: "PKMNPrices", name: printedCatalogName(detailed), set: set.name, number,

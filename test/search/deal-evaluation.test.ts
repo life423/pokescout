@@ -371,16 +371,25 @@ test("[critical:creaseTitle] a seller title declaring a crease cannot become an 
     }
 });
 
-test("[critical:disclosure] a disclosed crease needs a positive photo finding, not a negated mention", async () => {
+test("[critical:disclosure] a disclosed crease needs a positive photo finding or a grade a creased card can have, not a negated mention", async () => {
     const row = listing();
-    for (const [detail, expected] of [["No crease is visible; there is heavy wear.", 0], ["A crease crosses the back.", 1]] as const) {
-        const f = fixture([row], [3], { finalist: async () => ({ ...row, retrievedAt: at, conditionNotes: ["Seller description: There is a crease on the card"] }),
+    for (const [detail, grade, expected] of [["No crease is visible; there is wear.", 5, 0], ["No crease is visible; there is heavy wear.", 3, 1], ["A crease crosses the back.", 3, 1]] as const) {
+        const f = fixture([row], [grade], { finalist: async () => ({ ...row, retrievedAt: at, conditionNotes: ["Seller description: There is a crease on the card"] }),
             select: async () => ({ picks: [pick(row.id, "only-reviewed-match")] }) });
         f.reviews.get(row.id)!.conditionAssessment!.findings = [{ area: "back", detail, severity: "major", photoIndices: [2] },
             { area: "edges", detail: "Edge wear is visible.", severity: "moderate", photoIndices: [2] }];
         const result = await f.evaluate(request([row.id]));
         assert.equal(result.recommendations.length, expected, detail);
     }
+});
+
+test("a worn copy whose seller names a tiny crease stays in the running, and the buyer is told about it", async () => {
+    // Milotic ex 398418511908, December 26: graded 4 at $399, it was left out while a $673.53 copy graded 4 became a pick.
+    const base = listing(), row = { ...base, title: `${base.title} (Very Small Border Crease)` };
+    const f = fixture([row], [4], { finalist: async () => ({ ...row, retrievedAt: at }), select: async () => ({ picks: [pick(row.id, "only-reviewed-match")] }) });
+    const result = await f.evaluate(request([row.id]));
+    assert.deepEqual(result.recommendations.map(item => item.listingId), [row.id]);
+    assert.match(result.verifiedReviews!.at(-1)!.conditionAssessment!.summary, /Seller mentions a crease\.$/);
 });
 
 test("a finalist accounting failure stops comparison instead of being treated as a missing listing", async () => {
@@ -1139,7 +1148,7 @@ test("a failed cheap finalist cannot reappear as the cheapest passing comparison
     const rows = [listing(1, 9), listing(2, 17)];
     const f = fixture(rows, [4, 6], { finalist: async (id: string) => {
         const row = rows.find(item => item.id === id)!;
-        return { ...row, retrievedAt: at, conditionNotes: id === rows[0]!.id ? ["Card has a crease"] : [] };
+        return { ...row, retrievedAt: at, conditionNotes: id === rows[0]!.id ? ["Tape on back of card"] : [] };
     } });
     const result = await f.evaluate(request());
     assert.deepEqual(result.recommendations.map(p => p.listingId), [id(2)]);

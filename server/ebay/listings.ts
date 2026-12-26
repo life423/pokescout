@@ -671,6 +671,9 @@ export async function recoverFinalistQuote(id: string, fingerprint: string, sign
 }
 
 /** A seller can hide the exact number above ten, and eBay then gives only that threshold. */
+/** eBay names a card's condition in the seller's language ("Nicht bewertet"), beside an ID that is the same in all of them. */
+const conditionLabel = ({ condition, conditionId }: EbayItem) => !condition || /^very good$/i.test(condition) ? condition ?? null
+    : { 2750: "Graded", 4000: "Ungraded" }[Number(conditionId)] ?? condition;
 const copiesForSale = (item: EbayItem) => Math.max(0, ...(item.estimatedAvailabilities ?? []).map(entry => Number(entry.estimatedAvailableQuantity ?? entry.availabilityThreshold) || 0));
 function toListingDetails(item: EbayItem): ListingDetails {
     const { fields, cardCondition, conditionNotes } = structuredCondition(item);
@@ -694,7 +697,7 @@ function toListingDetails(item: EbayItem): ListingDetails {
         // authenticityVerification refers to the seller, not an inspection of this card.
         authenticityGuarantee: Boolean(item.qualifiedPrograms?.includes("AUTHENTICITY_GUARANTEE") ||
             item.authenticityGuarantee?.description || item.authenticityGuarantee?.termsWebUrl),
-        condition: item.condition ?? null,
+        condition: conditionLabel(item),
         cardCondition,
         conditionNotes,
         aspects: {

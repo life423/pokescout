@@ -125,6 +125,9 @@ export function agreeingNotes<T extends Graded & { findings: { detail: string }[
     return summary === assessment.summary && findings.every((item, index) => item === assessment.findings[index]) ? assessment : { ...assessment, summary, findings };
 }
 
+/** Said of a copy whose seller names a crease that our photo grade didn't find, so the buyer isn't surprised by it. */
+export const SELLER_CREASE = "Seller mentions a crease.";
+
 /** A copy its seller calls Heavily played or Damaged is never shown as better than that. No seller's word raises a grade. */
 export function withinSellerCeiling<T extends Graded>(assessment: T, title: string, label?: string | null): T {
     const ceiling = assessment.condition && assessment.grade !== null ? sellerCeiling(title, label) : null;

@@ -41,6 +41,10 @@ test("eBay's stock condition text never counts as the seller's words, in any lan
         if (row[2]) assert.deepEqual(withoutConditionSpecifics(details.aspects), {}, "the seller's condition stays out of AI requests");
     }
 
+    // Magikarp 860265023344, December 26: the best pick's card said "Seller listed: Nicht bewertet".
+    answer = page("state", stock[4]!, { condition: "Nicht bewertet" });
+    assert.equal((await getListingDetails("state", { maxAgeHours: 0 })).condition, "Ungraded");
+
     // The same words from the seller still count.
     answer = page("own-words", stock[1]!, { conditionDescription: "Leggera sgualcitura" });
     const own = await getListingDetails("own-words", { maxAgeHours: 0 });

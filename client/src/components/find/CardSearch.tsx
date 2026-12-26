@@ -427,12 +427,13 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
         setForm({ ...initial, name, number, set, finish, minPrice, maxPrice, ...(kept && { grader, grade, condition }) });
         searchField.current?.focus();
     }
-    function chooseCard(card: CatalogChoice) {
+    function chooseCard(card: CatalogChoice, pickedFinish?: CatalogChoice["finishes"][number]) {
         if (!plan) return;
+        if (pickedFinish) manualFields.current.add("finish");
         const keepFinish = manualFields.current.has("finish") || (plan.requiresReview && form.finish !== "any");
         const next = { ...form, name: card.name, set: card.set, number: card.number,
             edition: form.edition === "any" && card.edition ? card.edition : form.edition,
-            finish: keepFinish ? form.finish : card.finishes.length === 1 ? card.finishes[0]! : "any" };
+            finish: pickedFinish ?? (keepFinish ? form.finish : card.finishes.length === 1 ? card.finishes[0]! : "any") };
         const needsFinish = next.finish === "any" && card.finishes.length !== 1 && !manualFields.current.has("finish");
         const selectedPlan: SearchPlan = { ...plan, requiresReview: needsFinish,
             criteria: { ...plan.criteria, name: next.name, set: next.set, number: next.number, finish: next.finish as CardSearchRequest["finish"], edition: next.edition as CardSearchRequest["edition"] } };
@@ -950,7 +951,10 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
                     {plan.choices.length > 4 ? <button type="button" className={styles.quietButton} onClick={() => setChoicesOpen(true)}>See all {plan.choices.length}</button> : plan.choices.length <= 1 && <button type="button" className={styles.quietButton} onClick={() => { searchField.current?.focus(); searchField.current?.select(); }}>Edit the search</button>}
                 </div>
                 {!gate?.signedOut && selectedCard.catalogId.startsWith("pkmnprices-") && <button ref={valueLink} type="button" className={`${styles.quietButton} ${styles.goLink} ${styles.valueLink}`} onClick={() => setValueOpen(true)}>See its value</button>}
-                {plan.requiresReview && !busy && !result && <p className={styles.nextHint}>{form.finish === "any" && selectedCard.finishes.length !== 1 ? "Choose a finish above, then find deals." : "If this is your card, find deals."}</p>}
+                {plan.requiresReview && !busy && !result && (form.finish === "any" && selectedCard.finishes.length > 1
+                    ? <div className={styles.notThis} role="group" aria-labelledby="which-finish"><span id="which-finish">Which finish?</span>
+                        {selectedCard.finishes.map(finish => <button key={finish} type="button" className={styles.altCard} {...orbitHandlers} onClick={() => chooseCard(selectedCard, finish)}><span>{finishLabels[finish]}</span></button>)}</div>
+                    : <p className={styles.nextHint}>{form.finish === "any" && !selectedCard.finishes.length ? "Add a finish with “Add a detail”, then find deals." : "If this is your card, find deals."}</p>)}
             </div>
         </section>}
         {valueCard && <OpenInPlace open={valueOpen} onClose={() => setValueOpen(false)} title={`${valueCard.name} · ${valueCard.set} ${valueCard.number}`}

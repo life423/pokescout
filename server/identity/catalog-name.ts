@@ -39,3 +39,7 @@ export function printedName(name: string): string {
     const shorter = name.replace(/\s*\([^()]*\)\s*$/, "");
     return shorter && shorter !== name && sameCatalogName(shorter, name) ? printedName(shorter) : name;
 }
+
+const ALWAYS_FOIL = /[\s-](?:ex|gx|break)$|[\u2605\u2606]$/i;
+/** Pokémon GX, EX, ex, BREAK and gold stars were only ever printed in foil, whatever a catalog lists. */
+export const alwaysFoil = (name: string): boolean => ALWAYS_FOIL.test(name.trim());

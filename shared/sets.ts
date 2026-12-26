@@ -101,7 +101,7 @@ export function canonicalBaseSet2(key: string): string {
 // A set's name as a lookup key, so the price sources' spellings match:
 // "SWSH09: Brilliant Stars" and "Brilliant Stars" are the same set, and a
 // printing in the name ("Base Set (Shadowless)") is still Base Set.
-export const setKey = (name: string): string => writtenKey(knownExpansionName(name) ?? name);
+export const setKey = (name: string): string => writtenKey(fullSetName(name) ?? name);
 /** The key for a name as it's written, without joining the sources' different names for one set. */
 function writtenKey(name: string): string {
     return canonicalBaseSet2(name
@@ -137,6 +137,13 @@ const ERA_FIRST = new RegExp(["ex (?=(?:ruby sapphire|team magma vs team aqua|fi
     "(?:hgss|hs|heartgold soulsilver) (?=(?:unleashed|undaunted|triumphant)$)",
     "(?:bw|black white) (?=(?:emerging powers|noble victories|next destinies|dark explorers|dragons exalted|boundaries crossed|plasma storm|plasma freeze|plasma blast|legendary treasures)$)",
 ].map(era => `^${era}`).join("|"));
+/** The older sets that are left out above, by the spelling two names are compared in. */
+const ERA_SETS = new Map(["Ruby & Sapphire", "Team Magma vs Team Aqua", "FireRed & LeafGreen", "Team Rocket Returns", "Deoxys", "Emerald", "Delta Species", "Legend Maker", "Holon Phantoms", "Dragon Frontiers", "Power Keepers",
+    "Diamond & Pearl", "Mysterious Treasures", "Secret Wonders", "Great Encounters", "Majestic Dawn", "Legends Awakened", "Stormfront", "Rising Rivals", "Arceus", "Unleashed", "Undaunted", "Triumphant",
+    "Black & White", "Emerging Powers", "Noble Victories", "Next Destinies", "Dark Explorers", "Dragons Exalted", "Boundaries Crossed", "Plasma Storm", "Plasma Freeze", "Plasma Blast", "Legendary Treasures",
+].map(name => [comparable(name), name]));
+/** The catalog's name for a value already known to be a set. "EX Emerald" is Emerald: with the era left on, the catalog found no card at all. */
+export const fullSetName = (value: string): string | undefined => knownExpansionName(value) ?? ERA_SETS.get(comparable(value));
 /** One spelling for a set's name, for comparing two of them. */
 function comparable(name: string): string {
     const text = plainText(knownExpansionName(name) ?? name).replace(/^pokemon (?=.)/, "").replace(/ and /g, " ").replace(/\bfire red leaf green\b/, "firered leafgreen")
@@ -218,7 +225,7 @@ export function setsAgree(a: string, b: string): boolean {
 const SHORTENED: [catalog: string, written: string][] = [["Expedition Base Set", "Expedition"], ["Scarlet & Violet 151", "151"]];
 /** The set name nearly every seller writes. eBay requires every query word, so
  * a word sellers leave out would hide their listings. */
-export const sellerSetName = (set: string) => SHORTENED.find(([catalog]) => setKey(catalog) === setKey(set))?.[1] ?? knownExpansionName(set)?.replace(/^EX /, "") ?? set;
+export const sellerSetName = (set: string) => SHORTENED.find(([catalog]) => setKey(catalog) === setKey(set))?.[1] ?? fullSetName(set)?.replace(/^EX /, "") ?? set;
 /** The catalog name for a shortened set name; any other name is returned unchanged. */
 export const catalogSetName = (name: string) => SHORTENED.find(([, written]) => setKey(written) === setKey(name))?.[0] ?? name;
 

@@ -31,8 +31,10 @@ export const STRONG_GRADE_WORKERS = 6;
 export const sellerNamesDamage = (notes: readonly string[]) =>
     sellerDisclosesSevereDamage(notes) || sellerDisclosesCardTape(notes) || sellerDisclosesCardPeel(notes) || sellerDisclosesCardInk(notes);
 /** The seller names a crease that the photo grade didn't find. */
-const unseenCrease = (notes: readonly string[], assessment: ConditionAssessment | undefined) =>
+export const unseenCrease = (notes: readonly string[], assessment: ConditionAssessment | undefined) =>
     sellerDisclosesCardCrease(notes) && !assessment?.findings.some(observedCrease);
+/** The best grade a creased card can have. A copy graded this low already counts as worn enough for the crease its seller names. */
+const CREASED_BEST = 4;
 
 /** The seller's own words that rule a copy out, for the server log. */
 export const damagingWords = (notes: readonly string[]) =>
@@ -41,7 +43,7 @@ export const damagingWords = (notes: readonly string[]) =>
 /** Whether the seller's words leave a copy's photo grade believable. They never set a grade. */
 export function sellerWordsAllow({ title, cardCondition, conditionNotes }: Pick<ListingDetails, "title" | "cardCondition" | "conditionNotes">, review: ListingReview): boolean {
     const assessment = review.conditionAssessment, notes = [title, ...conditionNotes];
-    if (sellerNamesDamage(notes) || unseenCrease(notes, assessment)) return false;
+    if (sellerNamesDamage(notes) || unseenCrease(notes, assessment) && (assessment?.grade ?? 10) > CREASED_BEST) return false;
     // A strong grade outweighs the seller's general condition words.
     if (review.strongGrade) return true;
     if (unresolvedEdgeMark(review, title, cardCondition)) return false;

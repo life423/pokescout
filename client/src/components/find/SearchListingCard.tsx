@@ -6,7 +6,7 @@ import type { ListingChatMessage, ListingChatResponse } from "../../../../shared
 import { SellerPhotoGallery, sellerPhotoIdentity, sellerPhotoUrls, type PhotoView } from "./SellerPhotoGallery.tsx";
 import styles from "./SearchListingCard.module.css";
 import { useBack } from "../../back.ts";
-import { agreesWithSeller, sellerWarningText } from "../../../../shared/condition-wording.ts";
+import { agreesWithSeller, SELLER_CREASE, sellerWarningText } from "../../../../shared/condition-wording.ts";
 import { differsFromName, sellerFeedbackNote, SEVERITY_LABEL } from "./search-workflow.ts";
 import { excludedReview } from "../../../../shared/search-pipeline.ts";
 import { normalizeCardNumber } from "../../../../shared/card-number.ts";
@@ -482,8 +482,8 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
         ...(slab && certificate && certificateLink ? [[`${slab.grader} certificate`, link(certificateLink, certificate.number)] as [string, ReactNode]] : []),
     ] : [];
     // It also explains a copy its seller's word lowered: "Heavily played" beside a PSA 4 looks like a mistake without it.
-    const sellerWarning = !slab && assessment?.condition && (report?.photoAssessment || !["damaged", "heavily-played"].includes(assessment.condition))
-        ? sellerWarningText(listing.title, listing.condition) : null;
+    const sellerWarning = !slab && assessment?.condition ? (report?.photoAssessment || !["damaged", "heavily-played"].includes(assessment.condition)) &&
+        sellerWarningText(listing.title, listing.condition) || (assessment.summary.includes(SELLER_CREASE) ? SELLER_CREASE : null) : null;
     const grades = hasCompanyGrades && !slab ? [
         assessment?.grade != null && `PSA ${assessment.grade}`,
         assessment?.cgcGrade != null && `CGC ${assessment.cgcGrade}`,

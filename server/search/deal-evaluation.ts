@@ -1,6 +1,6 @@
 import { rankRaw, type RawOffer, type SaleBand } from "./raw-rank.ts";
 import { trackMarket } from "../value/market-calibration.ts";
-import { agreeingNotes, sellerDamageWarning, withinSellerCeiling, withinSeveralCopies } from "../../shared/condition-wording.ts";
+import { agreeingNotes, SELLER_CREASE, sellerDamageWarning, withinSellerCeiling, withinSeveralCopies } from "../../shared/condition-wording.ts";
 import { observe, type Observation } from "../db/observations.ts";
 import { finalistForecast, rememberPaidPage, type VerifiedPeer } from "../value/market-evidence.ts";
 import { droppedFinalists } from "../db/search-audit.ts";
@@ -17,7 +17,7 @@ import { runDealSelectionStructured, STRONGER_VERIFY } from "../ai/text.ts";
 import { aiSpendingFailure, SearchCostLimitError } from "../ai/spending.ts";
 import { withAiUsageContext } from "../ai/usage-context.ts";
 import { ambiguousGalleryIds, getCurrentOfferDetails, getFinalistDetails, OFFER_QUOTE_MAX_AGE_MS, SUMMARY_MAX_AGE_MS, searchSummaryDetails, type ListingDetails } from "../ebay/listings.ts";
-import { damagingWords, gradeEveryPhoto, sawEveryPhoto, sellerWordsAllow } from "./strong-grade.ts";
+import { damagingWords, gradeEveryPhoto, sawEveryPhoto, sellerWordsAllow, unseenCrease } from "./strong-grade.ts";
 import { observedCrease, recommendable } from "./listing-condition.ts";
 import { gradeLevel } from "./grade-need.ts";
 import { pickWording } from "./pick-wording.ts";
@@ -178,7 +178,9 @@ function forListing(review: ListingReview, details: ListingDetails): ListingRevi
     // Words that rule a copy out are judged against the grade its photos earned.
     if (!seen || !sellerWordsAllow(details, review)) return review;
     const sellers = withinSellerCeiling(seen, details.title, details.cardCondition), capped = sellers === seen ? seen : agreeingNotes(sellers);
-    const held = withinSeveralCopies(capped, details.copies, details.title, details.cardCondition);
+    const told = unseenCrease([details.title, ...details.conditionNotes], capped) && !capped.summary.includes(SELLER_CREASE)
+        ? { ...capped, summary: `${capped.summary} ${SELLER_CREASE}`.trim() } : capped;
+    const held = withinSeveralCopies(told, details.copies, details.title, details.cardCondition);
     return held === seen ? review : { ...review, conditionAssessment: held, ...(capped !== seen && { photoAssessment: review.photoAssessment ?? seen }) };
 }
 const dollars = (value: number) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(value);
