@@ -10,7 +10,7 @@ import { startDeletionPolling } from "./ebay/deletion-queue.ts";
 import { scheduleSellerCleanup } from "./ebay/seller-privacy.ts";
 import { storageBackend } from "./storage/config.ts";
 import { localApi } from "./lib/local-api.ts";
-import { builtPageName, namePage } from "./lib/page-build.ts";
+import { builtPageName, keepBuiltFiles, namePage } from "./lib/page-build.ts";
 import { legalRoutes } from "./legal/pages.ts";
 import { listenHost, localHostOnly, publicOrigin, rateLimit, securityHeaders } from "./lib/hardening.ts";
 import { ownerWarnings } from "./accounts/owner.ts";
@@ -232,7 +232,7 @@ app.get("/favorites/:id.png", (req, res, next) => {
     res.set("Cache-Control", "public, max-age=86400").type("png").send(scan);
 });
 
-const builtClient = express.static(dist, { setHeaders: (res, file) => { if (path.basename(file) === "index.html") res.setHeader("Cache-Control", "no-store"); } });
+const builtClient = express.static(dist, { setHeaders: keepBuiltFiles(dist) });
 const builtPage: express.RequestHandler = (_req, res) => {
     res.set("Cache-Control", "no-store").sendFile(path.join(dist, "index.html"), error => {
         if (error && !res.headersSent) res.status(503).type("text").send("The app hasn't been built on this computer yet. Run npm run build.");
