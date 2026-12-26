@@ -36,7 +36,7 @@ const fly: Fly = (section, target, id) => {
     return { card, source };
 };
 
-export function CardRing({ spots, listings, photos, left, bestId, unchecked = 0, onOpen }: CardsToBeatProps) {
+export function CardRing({ spots, listings, photos, left, bestId, unchecked = 0, notWorthOpening = 0, onOpen }: CardsToBeatProps) {
     const section = useRef<HTMLElement>(null), count = spots.length;
     const copies = useMemo(() => keptCopies(photos, listings, spots), [photos, listings, spots]);
     const { placed, arriving } = useLandings(copies, count, section, fly);
@@ -75,7 +75,7 @@ export function CardRing({ spots, listings, photos, left, bestId, unchecked = 0,
     return <section ref={section} className={styles.ring} aria-label="Cards to beat">
         <div className={styles.head}>
             <h4>Cards to beat</h4>
-            <p><BeatStatus left={left} unchecked={unchecked} unquoted={landed.some(stack => stack[0]?.delivered === false)} back={styles.back} /></p>
+            <p><BeatStatus left={left} unchecked={unchecked} notWorthOpening={notWorthOpening} unquoted={landed.some(stack => stack[0]?.delivered === false)} back={styles.back} /></p>
         </div>
         <div className={styles.stage} data-stage data-pair={count === 2 || undefined} onPointerDown={event => { swipe.current = event.clientX; pressed.current = { id: lead?.id, pointer: event.pointerId, x: event.clientX, y: event.clientY }; light(event); }}
             onPointerMove={event => { const from = pressed.current; if (from && event.pointerType === "mouse" && pressing(event) && Math.hypot(event.clientX - from.x, event.clientY - from.y) > TAP_PX) pressed.current = null; light(event); }} onPointerLeave={settle} onPointerCancel={settle}

@@ -22,6 +22,9 @@ const entries = listings.map((_, i) => ({ result: review(i) }));
 // The second of the two finished picks is a 1st Edition.
 for (const [i, value] of [[0, "first-edition"], [1, "unlimited"]]) entries[i].result.resolvedIdentity =
     [...(entries[i].result.resolvedIdentity ?? []).filter(fact => fact.field !== "edition"), { field: "edition", value, source: "photo", photoIndices: [1], evidence: "The stamp area.", sellerCorrections: [] }];
+// The third's seller calls it heavily played, which lowers the name of its condition and not its PSA 4.
+listings[3].condition = "Heavily played (Poor)";
+Object.assign(entries[3].result, { photoAssessment: entries[3].result.conditionAssessment, conditionAssessment: { ...entries[3].result.conditionAssessment, condition: "heavily-played" } });
 const evaluation = ids => ({ status: "complete", searchId, criteriaKey: dealCriteriaKey(criteria), shippingDestination: zip, checkedAt: at, basis: "current-offer-comparison", recommendations: ids.map((i, n) => ({ listingId: listings[i].id, label: n ? "good-deal" : "best-overall", reason: "Clean front and light corner wear.", sourceFingerprint: listings[i].sourceFingerprint, total: listings[i].total })),
   evaluatedListingIds: ids.map(i => listings[i].id), excludedListingIds: [], evidence: ids.map(i => ({ listingId: listings[i].id, key: dealEvidenceKey(entries[i].result) })), marketComparisons: [], notice: "" });
 test("an ungraded search shows its best copy so far, keeps it when stopped, and gives way to the finished picks", async t => {
@@ -70,6 +73,9 @@ test("an ungraded search shows its best copy so far, keeps it when stopped, and 
         // A listing its first look finds to be another card has nothing left to check. Feraligatr, December 25: "248 more copies" stayed to the end.
         await send([{ type: "reviewed", listingId: listings[7].id, entry: { screened: true, otherCard: true }, completed: 3 }]);
         await results.getByText("Still checking 5 more copies, so a better one may take its place.").waitFor();
+        // Gengar, December 25: 276 copies priced too high to win stayed "still to check" to the end, then "not checked" under "Deal comparison complete".
+        await send([{ type: "skipped", looks: 3, checks: 0 }]);
+        await results.getByText("Still checking 2 more copies, so a better one may take its place.").waitFor();
         assert.equal(await card.count(), 1, "one copy, not a list");
         assert.equal(await page.getByText(/✓ Best deal|Your best deals/).count(), 0, "nothing is called a deal yet");
         const [top, spots] = await Promise.all([card.boundingBox(), page.getByRole("region", { name: "Cards to beat" }).boundingBox()]);
@@ -86,7 +92,9 @@ test("an ungraded search shows its best copy so far, keeps it when stopped, and 
         if (width < 640) {
             const box = await slim.boundingBox();
             assert.ok(box.y >= 0 && box.height >= 44 && box.y + box.height <= 82, `${box.height} px tall`);
-            for (const size of ["200%", ""]) { await page.evaluate(size => { document.documentElement.style.fontSize = size; }, size); assert.ok(await slim.evaluate(node => node.scrollWidth <= node.clientWidth && node.offsetHeight < innerHeight / 5)); }
+            for (const size of ["200%", ""]) { await page.evaluate(size => { document.documentElement.style.fontSize = size; }, size); 
+                // The new text size takes a frame to settle, and the line can leave and come back in it.
+                await page.waitForFunction(() => { const node = document.querySelector("[aria-label=\"Back to the search's progress\"]"); return node?.offsetHeight > 0 && node.scrollWidth <= node.clientWidth && node.offsetHeight < innerHeight / 5; }); }
             await slim.click();
             await slim.waitFor({ state: "detached" });
         } else assert.equal(await slim.count(), 0);
@@ -99,12 +107,20 @@ test("an ungraded search shows its best copy so far, keeps it when stopped, and 
             assert.equal(await page.getByText(/have a current price check/).count(), 0, "its price wasn't checked again");
         } else {
             const reviews = Object.fromEntries([0, 1, 3].map(i => [listings[i].id, { ...entries[i], offerChecked: true }]));
-            await send([reviewed(1, 3), { type: "outcome", outcome: { status: "complete", note: "", criteria, reviews, groups: [], evaluation: evaluation([1, 0]) } }]);
+            await send([reviewed(1, 3), { type: "outcome", outcome: { status: "complete", note: "", criteria, reviews, groups: [], evaluation: evaluation([1, 0, 3]) } }]);
             await results.getByRole("heading", { name: "Your best deals" }).waitFor();
             await card.getByText("$64.99", { exact: true }).first().waitFor();
             // Feraligatr, December 25: a $656.85 1st Edition sat above cheaper, cleaner Unlimited copies with no word why.
             await card.getByText("1st Edition · More wear than your pick · $9.66 less").waitFor();
+            // Two copies with one grade and different conditions: the row says whose word that is.
+            await card.getByText("Seller’s condition is “Heavily played (Poor)”.").waitFor();
+            await page.getByRole("region", { name: "Cards to beat" }).getByText("5 weren’t worth opening").waitFor();
+            assert.equal(await page.getByText("not checked").count(), 0);
+            await results.getByText("What was checked").click();
+            await results.getByText("We left 5 listings unopened. Going by the price, delivery and title, they couldn’t beat the copies here.").waitFor();
             assert.equal(await heading.count(), 0);
+            await page.evaluate(() => window.scrollTo(0, 0));
+            await shot("finished");
         }
         assert.deepEqual(errors, []);
         await page.close();

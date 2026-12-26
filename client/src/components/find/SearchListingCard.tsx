@@ -481,7 +481,8 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
         ...(guarantee ? [["Authenticity", "eBay Authenticity Guarantee"] as [string, ReactNode]] : []),
         ...(slab && certificate && certificateLink ? [[`${slab.grader} certificate`, link(certificateLink, certificate.number)] as [string, ReactNode]] : []),
     ] : [];
-    const sellerWarning = !slab && assessment?.condition && !["damaged", "heavily-played"].includes(assessment.condition)
+    // It also explains a copy its seller's word lowered: "Heavily played" beside a PSA 4 looks like a mistake without it.
+    const sellerWarning = !slab && assessment?.condition && (report?.photoAssessment || !["damaged", "heavily-played"].includes(assessment.condition))
         ? sellerWarningText(listing.title, listing.condition) : null;
     const grades = hasCompanyGrades && !slab ? [
         assessment?.grade != null && `PSA ${assessment.grade}`,

@@ -137,6 +137,8 @@ export interface WorkflowEvents {
     resolved(group: PrintingGroup): void;
     received?(data: CardSearchResponse): void;
     preview?(evaluation: DealEvaluation | null): void;
+    /** Copies left alone because they could no longer change the picks: `looks` were never opened, `checks` had only their first look. */
+    skipped?(looks: number, checks: number): void;
 }
 /** One coordinator for new searches, printing selection and failed-stage retry.
  * Accepted analysis stays on the server; cancellation never starts another stage.
@@ -162,6 +164,8 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
     /** Copies whose missing delivery cost was asked for. */
     const lookedUp = new Set<string>();
     const ceilingSkipped = new Set<string>(), ceilingSkippedFirstLook = new Set<string>();
+    let undeliverableCount = 0;
+    const tellSkipped = () => given.skipped?.(ceilingSkippedFirstLook.size + undeliverableCount, ceilingSkipped.size);
     let reviewLimited = false, reviewTimedOut = false;
     let wakeForTimeLimit = () => {};
     let timer: NodeJS.Timeout | undefined;
@@ -419,8 +423,8 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         if (!quiet) events.phase("assessing", pending.length);
         await autoReviewListings(pending, async listing => {
             const before = reviews[listing.id]?.result;
-            if (before && irrelevant(listing)) { ceilingSkipped.add(listing.id); return before; }
-            ceilingSkipped.delete(listing.id);
+            if (before && irrelevant(listing)) { ceilingSkipped.add(listing.id); tellSkipped(); return before; }
+            if (ceilingSkipped.delete(listing.id)) tellSkipped();
             attemptedConditions.add(JSON.stringify([listing.id, criteria]));
             // Phase 2 is one full-gallery assessment.
             return trackAssessmentOutcome(await reviewPhoto(listing, "deep"));
@@ -479,9 +483,11 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
                     const unusable = undeliverable(row), reason = unusable ?? titleNamesOtherCard(row, criteria);
                     if (!reason) return true;
                     reviews[row.id] = { error: reason, screened: true, ...(!unusable && { otherCard: true }), offerChecked: false };
-                    if (!unusable) screened.push(row.id);
+                    if (unusable) undeliverableCount++;
+                    else screened.push(row.id);
                     return false;
                 }));
+                if (undeliverableCount) tellSkipped();
                 const first = identities.slice(0, 20);
                 console.info("raw-queue", { added: seen.size - prior, first: first.length, priced: first.filter(row => row.total != null).length });
             }
@@ -541,7 +547,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
                     else {
                         const saved = reviews[listing.id]?.result;
                         // Defer expensive first looks until the ordinary queue finishes.
-                        if (!saved && criteria.set && criteria.number && irrelevant(listing)) { ceilingSkippedFirstLook.add(listing.id); continue; }
+                        if (!saved && criteria.set && criteria.number && irrelevant(listing)) { ceilingSkippedFirstLook.add(listing.id); tellSkipped(); continue; }
                         // Restoration already checked the fingerprint, including for legacy
                         // inventories that carried it only in the stored Browse summary.
                         const reuse = saved?.analysisOutcome === "assessed" && (options.restored && options.seed?.[listing.id]?.result === saved ||
@@ -806,9 +812,9 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
             evaluation = null;
             throw new Error("The comparison no longer matches the reviewed listings and current prices.");
         }
-        return outcome(data.partialReason || unusableAssessments.size || failedListings.size ? "partial" : "complete",
-            failedListings.size ? "These deals compare the completed reviews; the search is incomplete and saved work is retained." :
-            unusableAssessments.size ? `${unusableAssessments.size} listing${unusableAssessments.size === 1 ? "" : "s"} had no usable photo check and ${unusableAssessments.size === 1 ? "was" : "were"} left out. These deals compare the rest.`
+        const unchecked = new Set([...failedListings, ...unusableAssessments]).size;
+        return outcome(data.partialReason || unchecked ? "partial" : "complete",
+            unchecked ? `${unchecked} listing${unchecked === 1 ? "" : "s"} had no usable photo check and ${unchecked === 1 ? "was" : "were"} left out. These deals compare the rest.`
                 : data.partialReason === "ebay-rate-limited" ? "eBay limited the search before all pages loaded. These deals compare the listings received."
                 : data.partialReason ? "The search is incomplete. These deals compare the completed reviews." : "");
     } catch (error) {

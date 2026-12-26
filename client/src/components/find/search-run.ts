@@ -30,6 +30,7 @@ export interface SearchRunHandlers {
     reviewed(listingId: string, entry: ReviewEntry, completed: number): void;
     resolved(group: PrintingGroup): void;
     preview(evaluation: DealEvaluation | null): void;
+    skipped(looks: number, checks: number): void;
     sales(sales: RecentSales | null): void;
 }
 export type SearchRunResult = { kind: "outcome"; outcome: WorkflowOutcome } | { kind: "refused"; message: string } | { kind: "stopped" };
@@ -125,6 +126,7 @@ async function followStream(route: "run" | "run/continue", body: object, handler
                     case "started": handlers.started(event.listingId); break;
                     case "reviewed": handlers.reviewed(event.listingId, event.entry, event.completed); break;
                     case "resolved": handlers.resolved(event.group); break;
+                    case "skipped": handlers.skipped(event.looks, event.checks); break;
                     case "preview": handlers.preview(event.evaluation); break;
                     case "sales": handlers.sales(event.sales); break;
                     case "outcome":
