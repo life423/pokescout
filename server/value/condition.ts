@@ -48,6 +48,15 @@ function withoutOwnNames(title: string, names: readonly string[]): string {
     }, plain(title));
 }
 
+/** Sellers who follow TCGplayer's grades write "DM" for Damaged. Only capitals standing alone count: not "DM me" or "please DM", not
+ * Dragon Majesty's code ("DM 7/70", "[DM]"), and never on a title that names that set. */
+function saysDM(title: string, names: readonly string[]): boolean {
+    if ([title, ...names].some(text => /\bdragon\s+majesty\b/i.test(text))) return false;
+    return [...title.matchAll(/(?<![\w[&'])DM(?![\w\]&'])/g)].some(({ index }) =>
+        !/\b(?:please|pls|plz|or|via|by|send|my|a|just|to|for|in)\s*$/i.test(title.slice(0, index)) &&
+        !/^(?:\s*[-:#|]*\s*\d|\s+(?:me|us|for|to|if|with|before|your|any|offers?|questions?)\b)/i.test(title.slice(index + 2)));
+}
+
 /** The condition a title states in plain words. Hedges ("LP/NM") count as the lower one. `names`: the card's name and set. */
 export function titleCondition(title: string, names: readonly string[] = []): ConditionCode | null {
     // A card's hit points ("120 HP", "HP 120") aren't its condition: removed first, so they can't hide a real "HP" or "heavily played".
@@ -55,7 +64,7 @@ export function titleCondition(title: string, names: readonly string[] = []): Co
     const t = withoutOwnNames(title, names).replace(/\b[a-z]*\d+[a-z]*\s*\/\s*[a-z]*\d+[a-z]*\b/gi, " ")
         .replace(/[_/|]/g, " ").replace(/\b\d{2,3}\s?hp\b|\bhp\s?\d{2,3}\b/gi, " ").replace(NOT_THE_CARD, " ");
     const found = new Set<ConditionCode>();
-    if (DAMAGED.test(t)) found.add("DMG");
+    if (DAMAGED.test(t) || saysDM(title, names)) found.add("DMG");
     if (/\b(?:hp|heavily[\s-]played|heavy play)\b/i.test(t)) found.add("HP");
     if (/\b(?:mp|moderately[\s-]played|moderate play|very good|vg)\b/i.test(t)) found.add("MP");
     if (/\b(?:lp|lightly[\s-]played|light play|excellent)\b/i.test(t)) found.add("LP");

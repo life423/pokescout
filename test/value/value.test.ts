@@ -73,6 +73,15 @@ test("a list of what a card doesn't have is read to its end, and a flaw after it
         assert.equal(titleCondition(`Pidgey 57/102 NM ${real}`), "DMG", real);
 });
 
+test("DM means Damaged only as a grade of its own, never a message or Dragon Majesty", () => {
+    for (const title of ["Pidgey 57/102 Base Set DM", "Pidgey 57/102 DM Base Set", "Pidgey Common [BS - 57/102] DM", "Pidgey Common [BS - 57/102]DM", "Pidgey (57) - Unlimited - DM - EN", "Pidgey 57/102 (HP/DM)", "Pidgey 57/102 NM/DM"])
+        assert.equal(titleCondition(title), "DMG", title);
+    for (const title of ["Pidgey 57/102 DM me for offers", "Pidgey 57/102 please DM", "Pidgey 57/102 DM with questions", "Pidgey 57/102 offers by DM", "Pidgey 57/102 dm", "Pidgey DM 7/70", "Pidgey DM-7", "Pidgey [DM] 7/70",
+        "Pidgey [DM - 007/070]", "Pidgey ADM 57/102", "Pidgey DMX 57/102", "Pidgey 7/70 Dragon Majesty DM"]) assert.equal(titleCondition(title), null, title);
+    assert.equal(titleCondition("Pidgey 7/70 DM", ["Pidgey", "Dragon Majesty"]), null);
+    assert.equal(titleCondition("Pidgey 57/102 NM DM me"), "NM");
+});
+
 test("a pack ripped open doesn't make the card Damaged, and a rip in it does", () => {
     assert.equal(titleCondition("Charizard ex 199/165 pack fresh rip NM"), "NM");
     assert.equal(titleCondition("Umbreon VMAX pack fresh rip"), null);
