@@ -244,7 +244,7 @@ export function CardValuePanel({ catalogId, finish, expectedEdition, firstEditio
     const estimates = !mint && !(current?.salesWaiting && !salesAsked) && <Estimates edition={edition} target={target} current={salesHeld} rawAnswer={rawAnswer} tcgplayer={tcgplayer} error={error} />;
     const suspect = tcgplayer ? wrongPrices(tcgplayer, rawAnswer?.conditions) : [];
     const blended = tcgplayer && rawAnswer ? mixedPrice(tcgplayer, rawAnswer.mix) : null;
-    const comparison = target.kind === "raw" && !mint && !!tcgplayer?.length && <section className={styles.comparison} aria-label="TCGplayer prices by condition">
+    const comparison = !error && target.kind === "raw" && !mint && !!tcgplayer?.length && <section className={styles.comparison} aria-label="TCGplayer prices by condition">
         <h4>TCGplayer market prices</h4>
         <div className={styles.comparisonRows}>
             {(["any", ...CONDITION_CODES] as const).map(condition => {
