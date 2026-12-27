@@ -4,7 +4,7 @@ import type { MoverDirection, MoverRow, MoversResponse, MoverWindow } from "../.
 import { fetchMovers, type MoversQuery } from "./api.ts";
 import { byMonth, CHANGE_LABELS, cardName, dollarMoves, dollars, listEndText, money, ruleText, sinceText, updatedText, WINDOW_LABELS } from "./format.ts";
 import { CardDetails } from "./CardDetails.tsx";
-import { DirectionTabs, MoverCells, rowLabel } from "./parts.tsx";
+import { ConditionSwitch, DirectionTabs, MoverCells, rowLabel } from "./parts.tsx";
 import { Picker } from "./Picker.tsx";
 import { SmartSearch } from "../common/SmartSearch.tsx";
 import { closeKeyboard } from "../../keyboard.ts";
@@ -53,6 +53,7 @@ export function MoversPage({ onCheckValue, onSearch, onFindCard, load = fetchMov
 }) {
     // Back returns to the list this entry was showing; a new visit opens the last list chosen.
     const [first] = useState(() => entryState().movers ?? loadQuery());
+    const [all, setAll] = useState(!!first.allConditions);
     const [direction, setDirection] = useState(first.direction);
     const [period, setPeriod] = useState(first.window);
     const [minPrice, setMinPrice] = useState(first.minPrice);
@@ -70,19 +71,19 @@ export function MoversPage({ onCheckValue, onSearch, onFindCard, load = fetchMov
 
     // The page remembers its list, so Back from Check value returns to the one the card was opened in.
     useEffect(() => {
-        const movers: MoversQuery = { window: period, direction, minPrice };
+        const movers: MoversQuery = { window: period, direction, minPrice, ...(all && { allConditions: true }) };
         window.history.replaceState({ ...entryState(), movers }, "");
         saveQuery(movers);
-    }, [period, direction, minPrice]);
+    }, [all, period, direction, minPrice]);
     useEffect(() => {
         const controller = new AbortController();
         setResult({ state: "loading" });
         setShowAll(false);
-        load({ window: period, direction, minPrice }, controller.signal).then(
+        load({ window: period, direction, minPrice, ...(all && { allConditions: true }) }, controller.signal).then(
             data => { if (!controller.signal.aborted) setResult({ state: "ready", data }); },
             () => { if (!controller.signal.aborted) setResult({ state: "error" }); });
         return () => controller.abort();
-    }, [period, direction, minPrice, attempt, load]);
+    }, [all, period, direction, minPrice, attempt, load]);
     useBackOnline(result.state === "error", () => setAttempt(n => n + 1));
 
     useEffect(() => {
@@ -135,7 +136,7 @@ export function MoversPage({ onCheckValue, onSearch, onFindCard, load = fetchMov
             <div className={styles.titles}>
                 <p className={styles.section}>Movers</p>
                 <h1 className={styles.title}><Mark direction={direction} />{title}</h1>
-                <p className={styles.subtitle}>Near Mint English cards, TCGplayer market price.{data?.generatedAt && <> <span>{sinceText(data.generatedAt, period)} {updatedText(data.generatedAt)}</span></>}</p>
+                <p className={styles.subtitle}>{all ? "English cards, TCGplayer prices weighted by 30-day sales." : "Near Mint English cards, TCGplayer market price."}{data?.generatedAt && <> <span>{sinceText(data.generatedAt, period)} {updatedText(data.generatedAt)}</span></>}</p>
             </div>
             <div className={styles.controls}>
                 {directionTabs}
@@ -158,7 +159,7 @@ export function MoversPage({ onCheckValue, onSearch, onFindCard, load = fetchMov
                 </Picker>
             </h1>
             <p className={styles.subtitle}>
-                Near Mint, English, TCGplayer market price,{" "}
+                {all ? "English, TCGplayer weighted by 30-day sales," : "Near Mint, English, TCGplayer market price,"}{" "}
                 <Picker label="Minimum price" value={minPrice} options={FLOOR_OPTIONS} onChange={setMinPrice} className={styles.picker} menuClassName={styles.menu}>
                     <span className={styles.inlinePick}>${minPrice} and up<Chevron /></span>
                 </Picker>
@@ -166,6 +167,7 @@ export function MoversPage({ onCheckValue, onSearch, onFindCard, load = fetchMov
             {data?.generatedAt && <p className={styles.updated}>{sinceText(data.generatedAt, period)} {updatedText(data.generatedAt)}</p>}
         </section>
 
+        <ConditionSwitch all={all} onChange={setAll} />
         {/* The lists hold only the biggest moves, so any other card is looked up by name. */}
         {onSearch && <SmartSearch text={text} onText={setText} section="value" label="Look up any card's price change" placeholder="Look up any card" conditions editions
             onSearch={query => { closeKeyboard(); if (query.trim()) onSearch(query.trim()); }}>
@@ -192,7 +194,7 @@ export function MoversPage({ onCheckValue, onSearch, onFindCard, load = fetchMov
                 <p>The first list appears after the next daily price update.</p>
             </> : <>
                 <h2>A quiet day for prices</h2>
-                <p>No Near Mint card at {money(minPrice).replace(".00", "")} and up {direction === "up" ? "rose" : "fell"} enough in the last {WINDOW_LABELS[period]} to make the list.{period !== "7d" && " The 7-day list is ready."}</p>
+                <p>No {all ? "" : "Near Mint "}card at {money(minPrice).replace(".00", "")} and up {direction === "up" ? "rose" : "fell"} enough in the last {WINDOW_LABELS[period]} to make the list.{period !== "7d" && " The 7-day list is ready."}</p>
                 {period !== "7d" && <button type="button" className={styles.primary} onClick={() => setPeriod("7d")}>See 7-day movers</button>}
             </>}
         </section>}
@@ -235,7 +237,7 @@ export function MoversPage({ onCheckValue, onSearch, onFindCard, load = fetchMov
                         </li>)}
                     </ol>
                 </section>
-                <p className={styles.note}>{ruleText(byMonth(rows[0], period))} Tap a card to open its price chart and details.</p>
+                <p className={styles.note}>{ruleText(byMonth(rows[0], period), all)} {all ? "Tap a card for details." : "Tap a card to open its price chart and details."}</p>
             </aside>
         </div>}
 

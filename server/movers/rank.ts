@@ -30,7 +30,7 @@ const market = (variant: JustTcgVariant): JustTcgMarket | undefined => variant.m
 const salesIn = (m: JustTcgMarket, period: "7d" | "30d") => Math.max(0, num(m.periods?.[period]?.sales_count) ?? 0);
 
 /** Change percent for a window, or null when JustTCG has none. */
-function changeFor(m: JustTcgMarket, window: MoverWindow): number | null {
+export function changeFor(m: JustTcgMarket, window: MoverWindow): number | null {
     if (window === "24h") return num(m.change_24h_pct);
     return num(m.periods?.[window]?.change_pct);
 }
@@ -52,7 +52,7 @@ export function weekCountsLow(pool: Candidate[]): boolean {
 }
 
 /** Shadowless sets, and Base Set 1st Edition records (sold as Shadowless), carry bad prices. */
-function shadowlessRecord(setName: string, printing: string): boolean {
+export function shadowlessRecord(setName: string, printing: string): boolean {
     return /shadowless/i.test(setName) || (/^base set/i.test(setName.trim()) && /1st edition/i.test(printing));
 }
 

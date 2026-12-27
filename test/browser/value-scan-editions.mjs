@@ -72,6 +72,9 @@ test("Value scan shows no condition and lets the edition be switched", async t =
             if (process.env.POKESCOUT_UI_AUDIT === "1") await page.screenshot({ path: "output/scan-editions-" + phase + "-" + width + ".png", fullPage: true });
         }
     };
+    const comparison = page.getByRole("region", { name: "TCGplayer prices by condition" });
+    await comparison.getByRole("button", { name: "All conditions $410.00", pressed: true }).waitFor();
+    assert.equal(await comparison.getByRole("button").count(), 6);
     await audit("photo-pick");
 
     await editions.getByRole("button", { name: "Unlimited" }).tap();
@@ -92,6 +95,10 @@ test("Value scan shows no condition and lets the edition be switched", async t =
     assert.deepEqual(valued.at(-1).target, { kind: "raw", condition: "NM" });
     assert.equal(await page.getByText(/You typed|From your scan/).count(), 0);
     await audit("typed");
+    await comparison.getByRole("button", { name: /^All conditions/ }).press("Enter");
+    await comparison.getByRole("button", { name: /^All conditions/, pressed: true }).waitFor();
+    await comparison.getByRole("button", { name: /^Near Mint/ }).tap();
+    await comparison.getByRole("button", { name: /^Near Mint/, pressed: true }).waitFor();
     // The box stops asking what the page below already chose, and a phone gives the title's room to the price.
     const ask = page.getByRole("button", { name: "any edition", exact: true }), title = page.getByRole("heading", { name: /^Check a card's value/ });
     assert.equal(await ask.count(), 0);

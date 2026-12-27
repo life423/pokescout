@@ -50,3 +50,10 @@ export function MoverCells({ row, place, direction, window }: { row: MoverRow; p
         <span className={styles.colSales}>{salesFor(row, window)}</span>
     </>;
 }
+
+export function ConditionSwitch({ all, onChange }: { all: boolean; onChange: (all: boolean) => void }) {
+    return <div className={styles.conditionSwitch} role="group" aria-label="Mover condition">
+        {[true, false].map(value => <button key={String(value)} type="button" aria-pressed={all === value}
+            onClick={() => onChange(value)}>{value ? "All conditions" : "Near Mint"}</button>)}
+    </div>;
+}

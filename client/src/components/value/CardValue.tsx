@@ -242,6 +242,23 @@ export function CardValuePanel({ catalogId, finish, expectedEdition, firstEditio
     const loading = !current && !error;
     const salesHeld = current?.salesWaiting ? null : current;
     const estimates = !mint && !(current?.salesWaiting && !salesAsked) && <Estimates edition={edition} target={target} current={salesHeld} rawAnswer={rawAnswer} tcgplayer={tcgplayer} error={error} />;
+    const suspect = tcgplayer ? wrongPrices(tcgplayer, rawAnswer?.conditions) : [];
+    const blended = tcgplayer && rawAnswer ? mixedPrice(tcgplayer, rawAnswer.mix) : null;
+    const comparison = target.kind === "raw" && !mint && !!tcgplayer?.length && <section className={styles.comparison} aria-label="TCGplayer prices by condition">
+        <h4>TCGplayer market prices</h4>
+        <div className={styles.comparisonRows}>
+            {(["any", ...CONDITION_CODES] as const).map(condition => {
+                const label = condition === "any" ? "All conditions" : CONDITION_NAMES[condition];
+                const price = condition === "any" ? blended : tcgplayer.find(row => row.condition === condition)?.price;
+                const flagged = condition === "any" ? suspect.some(code => rawAnswer?.mix[code]) : suspect.includes(condition);
+                return <button key={condition} type="button" aria-pressed={target.condition === condition}
+                    onClick={() => pick({ kind: "raw", condition })}>
+                    <span>{label}</span><strong>{flagged ? "Check price" : price == null ? "—" : money(price)}</strong>
+                </button>;
+            })}
+        </div>
+        <p>The average reflects the condition mix of recent eBay sales.</p>
+    </section>;
     const estimatesLead = !phone || sameTarget(target, ANY);
     const fromScan = suggestions.length > 0 && <div className={styles.chips} role="group" aria-label="From your scan">
         <span className={styles.fieldLabel}>From your scan</span>
@@ -282,6 +299,7 @@ export function CardValuePanel({ catalogId, finish, expectedEdition, firstEditio
             </div>}
             {phone && <>{sentence}{editions?.guessed && <p className={styles.basis}>Edition picked from your photo. Tap it to change it.</p>}{fromScan}</>}
             {!phone && price}
+            {comparison}
             {!phone && <>{fromScan}{choices}{activity}</>}
         </div>
         <div ref={chartColumn} className={styles.side} style={{ minHeight: !mint && loading && held.chart || undefined }}>
@@ -671,7 +689,7 @@ function TrendGraph({ phone, value, settling, filter, onFilter, mix, tcgplayer, 
     const ranges = offered.length > 1 && <div className={styles.ranges} role="group" aria-label="Range">{offered.map(days => <button key={days} type="button" aria-pressed={range === days} onClick={() => { setRange(days); setHover(null); }}>{days === 365 ? "1Y" : `${days}D`}</button>)}</div>;
     const pace = !value.salesWaiting && <p className={styles.sentence}>{comparing && (["auction", "fixed"] as const).map(kind => dotsOf(kind) ? <i key={kind} className={styles.keyDot} data-kind={kind} /> : null)}{sentence}{late && <span data-hidden={comparing || undefined} aria-hidden={comparing || undefined}> The eBay line starts {dayLabel(sourceStart)}.</span>}</p>;
     // A phone keeps one line above the chart, its title and range, so the chart sits as high as it can. The rest follows it.
-    const head = phone ? <div className={styles.graphHead} data-line><figcaption>{hover ? dayLabel(hover) : comparing ? "Sold on eBay" : "Price over time"}<span className={styles.srOnly}> · {what}</span></figcaption>{ranges}</div> : <>
+    const head = phone ? <div className={styles.graphHead} data-line><figcaption>{hover ? dayLabel(hover) : comparing ? "Sold on eBay" : "Price over time"}<span className={styles.chartCondition}>{what}</span></figcaption>{ranges}</div> : <>
         <div className={styles.graphHead}>
             <figcaption>{comparing ? "What it sold for on eBay" : "Price over time"} · {what}</figcaption>
             <div className={styles.graphControls}>{views}{ranges}</div>

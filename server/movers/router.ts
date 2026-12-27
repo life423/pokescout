@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { isMoverDirection, isMoverWindow, listKey, type MoversResponse, type MoversSnapshot } from "../../shared/movers/types.ts";
+import { archivedLists } from "./mixed.ts";
 import { MIN_PRICE } from "./rank.ts";
 import { createMoversStore, type MoversStore } from "./store.ts";
 import { moverPhotoPrinting, rowEdition } from "../../shared/movers/photo.ts";
@@ -23,6 +24,7 @@ export function createMoversRouter(options: { store?: MoversStore; cacheMs?: num
         return value;
     }
 
+    let legacy: { date: string; result: ReturnType<typeof archivedLists> } | undefined;
     const router = Router();
     router.get("/", async (req, res) => {
         const window = isMoverWindow(req.query.window) ? req.query.window : "7d";
@@ -36,11 +38,30 @@ export function createMoversRouter(options: { store?: MoversStore; cacheMs?: num
             res.status(503).json({ error: "Movers are unavailable right now." });
             return;
         }
-        const body: MoversResponse = latest
+        let lists = latest?.lists;
+        if (latest && req.query.condition === "all") {
+            lists = latest.mixedLists;
+            if (!lists && window === "24h") {
+                if (legacy?.date !== latest.generatedAt) {
+                    legacy = { date: latest.generatedAt, result: archivedLists(latest) };
+                }
+                try { lists = await legacy.result; }
+                catch {
+                    legacy = undefined;
+                    res.status(503).json({ error: "Condition prices are temporarily unavailable." });
+                    return;
+                }
+            }
+        }
+        const photos = latest && lists && lists !== latest.lists
+            ? new Map(Object.values(latest.lists).flat().map(row => [row.tcgplayerId + "|" + row.printing, row.imageUrl]))
+            : null;
+        const body: MoversResponse = latest && lists
             ? { status: "ready", generatedAt: latest.generatedAt, window, direction, minPrice,
-                rows: latest.lists[listKey(window, direction)].filter(row => row.price >= minPrice).slice(0, limit).map(row => {
+                rows: lists[listKey(window, direction)].filter(row => row.price >= minPrice).slice(0, limit).map(row => {
                     const printing = moverPhotoPrinting(row), referencePhotoUrl = catalogLibrary.lookupPrinting(printing) ?? savedPictures.lookup(printing, rowEdition(row));
-                    return referencePhotoUrl ? { ...row, referencePhotoUrl } : row;
+                    const imageUrl = photos?.get(row.tcgplayerId + "|" + row.printing);
+                    return { ...row, ...(imageUrl && { imageUrl }), ...(referencePhotoUrl && { referencePhotoUrl }) };
                 }) }
             : { status: "pending", generatedAt: null, window, direction, minPrice, rows: [] };
         res.set("Cache-Control", "private, max-age=60").json(body);

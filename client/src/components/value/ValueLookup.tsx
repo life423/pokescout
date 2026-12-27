@@ -27,7 +27,7 @@ type Typed = { phase: "finding"; text: string } | { phase: "done"; text: string;
  * and initialFound is one already looked up (History), with nothing left to find.
  * `initialSalesLater`: that search came from Movers, so its eBay sales wait for a press.
  * `start` fills the page until a card is looked up. */
-export function ValueLookup({ initialQuery, initialCard, initialFound, initialSalesLater = false, start }: { initialQuery?: string; initialCard?: ListedCard; initialFound?: { printing: PrintingOption; target: ValueTarget }; initialSalesLater?: boolean; start?: ReactNode } = {}) {
+export function ValueLookup({ initialQuery, initialCard, moverTarget, initialFound, initialSalesLater = false, start }: { initialQuery?: string; initialCard?: ListedCard; moverTarget?: ValueTarget; initialFound?: { printing: PrintingOption; target: ValueTarget }; initialSalesLater?: boolean; start?: ReactNode } = {}) {
     const [text, setText] = useState(initialQuery ?? "");
     const [typed, setTyped] = useState<Typed | null>(() => initialFound ? { phase: "done", text: initialQuery ?? initialFound.printing.name, id: 0,
         result: { input: initialFound.printing.name, options: [initialFound.printing], target: initialFound.target, truncated: false, notes: [] } } : null);
@@ -88,7 +88,7 @@ export function ValueLookup({ initialQuery, initialCard, initialFound, initialSa
         if (!query) return;
         const controller = restart();
         glideIfOpening(() => { setScan(null); setTyped({ phase: "finding", text: query }); });
-        const id = ++searches.current, show = (result: CardFind) => setTyped({ phase: "done", text: query, result, id });
+        const id = ++searches.current, show = (result: CardFind) => setTyped({ phase: "done", text: query, result: card && moverTarget ? { ...result, target: moverTarget } : result, id });
         try { show(await findCardForValue(query, controller.signal, card, show)); }
         catch (reason) { if (!controller.signal.aborted) setTyped({ phase: "failed", text: query, card, error: reason instanceof Error ? reason.message : "That card couldn't be found. Try again." }); }
     }

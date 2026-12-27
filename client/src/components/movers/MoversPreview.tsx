@@ -3,7 +3,7 @@ import type { MoverDirection, MoverRow, MoversResponse } from "../../../../share
 import { useWide } from "../../phone.ts";
 import { fetchMovers, type MoversQuery } from "./api.ts";
 import { sinceText, updatedText } from "./format.ts";
-import { Arrow, DIRECTION_LABELS, DirectionTabs, MoverCells, rowLabel } from "./parts.tsx";
+import { Arrow, ConditionSwitch, DIRECTION_LABELS, DirectionTabs, MoverCells, rowLabel } from "./parts.tsx";
 import { loadQuery, saveQuery } from "./settings.ts";
 import list from "./MoversPage.module.css";
 import { useBackOnline } from "../../back-online.ts";
@@ -17,37 +17,39 @@ interface Actions { onOpen: (row: MoverRow) => void; onSeeAll: () => void }
 /** Check value's start screen: the day's biggest movers, five a side. A phone shows one side at a time and opens on the
  * side last looked at; a large screen has room for both. "See all" opens the Movers page on the same list. */
 export function MoversPreview({ onOpen, onSeeAll }: Actions) {
+    const [all, setAll] = useState(() => !!loadQuery().allConditions);
     const wide = useWide();
     const [direction, setDirection] = useState(() => loadQuery().direction);
     const [generatedAt, setGeneratedAt] = useState<string | null>(null);
-    const seeAll = (side: MoverDirection) => { saveQuery(today(side)); onSeeAll(); };
+    const seeAll = (side: MoverDirection) => { saveQuery({ ...today(side), allConditions: all }); onSeeAll(); };
     const choose = (side: MoverDirection) => { setDirection(side); saveQuery({ ...loadQuery(), direction: side }); };
-    const side = (value: MoverDirection) => <Side key={value} direction={value} onOpen={onOpen} onSeeAll={wide ? () => seeAll(value) : undefined} onDated={setGeneratedAt} />;
+    const side = (value: MoverDirection) => <Side key={value + all} all={all} direction={value} onOpen={onOpen} onSeeAll={wide ? () => seeAll(value) : undefined} onDated={setGeneratedAt} />;
     return <section className={styles.preview} aria-labelledby="movers-preview-title">
         <header className={styles.head}>
             <h3 id="movers-preview-title">Biggest movers today</h3>
             {!wide && <button type="button" className={styles.all} aria-label={`See all ${DIRECTION_LABELS[direction].toLowerCase()}`} onClick={() => seeAll(direction)}>See all</button>}
         </header>
         {/* Said before the prices: Recent cards and Check value show the Pokescout price, which differs. */}
-        <p className={`${styles.note} ${styles.source}`}>TCGplayer market prices, Near Mint</p>
+        <p className={`${styles.note} ${styles.source}`}>{all ? "TCGplayer prices weighted by 30-day sales" : "TCGplayer market prices, Near Mint"}</p>
+        <ConditionSwitch all={all} onChange={value => { setAll(value); saveQuery({ ...loadQuery(), allConditions: value }); }} />
         {wide ? <div className={styles.sides}>{side("up")}{side("down")}</div>
             : <><div className={`${list.page} ${styles.tabs}`} data-direction={direction}><DirectionTabs value={direction} onChange={choose} /></div>{side(direction)}</>}
         <p className={styles.note}>English cards, $20 and up. {generatedAt && `${sinceText(generatedAt, "24h")} ${updatedText(generatedAt)}`}</p>
     </section>;
 }
 
-function Side({ direction, onOpen, onSeeAll, onDated }: { direction: MoverDirection; onOpen: Actions["onOpen"]; onSeeAll?: () => void; onDated: (at: string | null) => void }) {
+function Side({ all, direction, onOpen, onSeeAll, onDated }: { all: boolean; direction: MoverDirection; onOpen: Actions["onOpen"]; onSeeAll?: () => void; onDated: (at: string | null) => void }) {
     const [result, setResult] = useState<Load>("loading");
     const [attempt, setAttempt] = useState(0);
     useEffect(() => {
         const controller = new AbortController();
         setResult("loading");
         // An answer without a list counts as failed: this is an extra, and must never take Check value down with it.
-        fetchMovers(today(direction), controller.signal).then(
+        fetchMovers({ ...today(direction), allConditions: all }, controller.signal).then(
             data => { if (!controller.signal.aborted) { setResult(Array.isArray(data.rows) ? data : "failed"); onDated(data.generatedAt ?? null); } },
             () => { if (!controller.signal.aborted) setResult("failed"); });
         return () => controller.abort();
-    }, [direction, attempt, onDated]);
+    }, [direction, attempt, onDated, all]);
     useBackOnline(result === "failed", () => setAttempt(n => n + 1));
     const rows = typeof result === "object" ? result.rows.slice(0, COUNT) : [];
     const label = DIRECTION_LABELS[direction];

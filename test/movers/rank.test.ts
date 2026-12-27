@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { mixedLists } from "../../server/movers/mixed.ts";
 import { candidates, displayName, moverFor, rankMovers, weekCountsLow } from "../../server/movers/rank.ts";
 import type { JustTcgCard, JustTcgVariant } from "../../server/movers/scan.ts";
 
@@ -190,4 +191,15 @@ test("when a whole scan's weekly counts are far too low, 30-day sales decide, an
     assert.deepEqual(names(3), [["Big jump, busy", true], ["Busy month", true], ["Busy week", true]]);
     assert.deepEqual(names(4), [["Busy week", false]], "just over half an even week's sales is an ordinary quiet week");
     assert.equal(weekCountsLow(candidates(cards(0)).slice(0, 499)), false, "a few cards say nothing about the market");
+});
+
+test("all conditions holds sales weights fixed, ignores other prints and rejects incomplete history", () => {
+    const worn = variant("Lightly Played", "Holofoil", { price: 20, s7: 4, s30: 10, d24: 0, d7: -20, d30: -20 });
+    const clean = nm({ price: 60, d24: 20, d7: 0, d30: 0 });
+    const lists = mixedLists([card([clean, worn, nm({ price: 100 }, "Reverse"), nm({ price: 500 }, "Holofoil", { language: "Japanese" })])]);
+    const [row] = lists["24h-up"];
+    assert.deepEqual([row?.price, row?.previousPrice, row?.sales30d, row?.allConditions], [50, 42.5, 40, true]);
+    assert.equal(lists["7d-down"][0]?.previousPrice, 51.25);
+    assert.equal(lists["30d-down"][0]?.changePct, -2.44);
+    assert.equal(mixedLists([card([clean, variant("Damaged", "Holofoil", { price: 20, ...busy, d24: null })])])["24h-up"].length, 0);
 });

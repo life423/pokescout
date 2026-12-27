@@ -209,3 +209,25 @@ test("Movers keeps its place, and Flip its unsearched words, while another page 
     assert.equal(await box.inputValue(), "");
     assert.deepEqual(state.errors, []);
 });
+
+test("the selected condition follows the preview into See all", async t => {
+    const { page, preview, state } = await openApp(t, { width: 390 });
+    await preview.getByRole("listitem").first().waitFor();
+    const all = preview.getByRole("button", { name: "All conditions" });
+    await all.tap();
+    await preview.getByRole("listitem").first().waitFor();
+    assert.equal(state.lists.at(-1).condition, "all");
+    assert.equal(await all.getAttribute("aria-pressed"), "true");
+    for (const width of [360, 820, 1440]) {
+        await page.setViewportSize({ width, height: 900 });
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+        if (process.env.POKESCOUT_UI_AUDIT === "1") await page.screenshot({ path: "output/mixed-" + width + ".png" });
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await preview.getByRole("button", { name: "See all gainers" }).tap();
+    await page.getByRole("list", { name: "Top movers" }).waitFor();
+    assert.equal(state.lists.at(-1).condition, "all");
+    await page.getByRole("button", { name: "Near Mint", exact: true }).press("Enter");
+    await page.getByRole("list", { name: "Top movers" }).waitFor();
+    assert.equal(state.lists.at(-1).condition, undefined);
+});

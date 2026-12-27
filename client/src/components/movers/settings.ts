@@ -11,6 +11,7 @@ export function loadQuery(): MoversQuery {
     let saved: Partial<MoversQuery> | null = null;
     try { saved = JSON.parse(localStorage.getItem(KEY) ?? "null") as Partial<MoversQuery> | null; } catch { /* storage is off or unreadable */ }
     return {
+        ...(saved?.allConditions === true && { allConditions: true }),
         window: isMoverWindow(saved?.window) ? saved.window : "24h",
         direction: isMoverDirection(saved?.direction) ? saved.direction : "up",
         minPrice: FLOORS.includes(Number(saved?.minPrice)) ? Number(saved?.minPrice) : 20,

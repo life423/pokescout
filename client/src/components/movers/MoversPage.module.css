@@ -216,3 +216,9 @@
     .phoneUsd { display: block; color: var(--text-muted); }
     .rowHead { display: none; }
 }
+
+.conditionSwitch { display: flex; gap: var(--space-4); border-bottom: 1px solid var(--border-soft); }
+.conditionSwitch button { min-height: var(--tap); background: none; border: 0; border-bottom: 3px solid transparent; color: var(--text-muted); font: inherit; font-weight: 650; cursor: pointer; }
+.conditionSwitch button[aria-pressed=true] { color: var(--link); border-color: currentColor; }
+.conditionSwitch button:hover { color: var(--link); }
+.conditionSwitch button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }

@@ -9,6 +9,7 @@ export type MoverDirection = typeof MOVER_DIRECTIONS[number];
 export type MoverListKey = `${MoverWindow}-${MoverDirection}`;
 
 export interface MoverRow {
+    allConditions?: true;
     /** TCGplayer product id: the key Check value opens. */
     tcgplayerId: string;
     name: string;
@@ -55,6 +56,7 @@ export interface MoversSnapshot {
     generatedAt: string;
     source: "justtcg";
     lists: MoverLists;
+    mixedLists?: MoverLists;
     requestsUsed: number;
     /** How the whole scan moved, not only the cards on the lists. Kept for our records; no page shows it. */
     market?: MarketDay;

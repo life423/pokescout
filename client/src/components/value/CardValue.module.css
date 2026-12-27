@@ -334,3 +334,15 @@
     .readout { font-size: .75rem; }
 }
 @media (max-width: 21rem) { .graphHead[data-line] { gap: var(--space-1); } .graphHead[data-line] figcaption { font-size: .8125rem; } .graphHead[data-line] .ranges button { min-width: 40px; } .readout { gap: 0 var(--space-1); } }
+
+.comparison { font-size: var(--text-sm); min-width: 0; }
+.comparison h4 { font-weight: 700; margin-bottom: var(--space-2); }
+.comparisonRows { border-radius: var(--radius-control); background: var(--surface-panel); }
+.comparisonRows button { display: flex; align-items: center; justify-content: space-between; width: 100%; gap: var(--space-2); min-height: var(--tap); padding: var(--space-2) var(--space-3); border: 0; border-bottom: 1px solid var(--border-soft); background: transparent; color: var(--text-soft); font: inherit; text-align: left; cursor: pointer; }
+.comparisonRows button:last-child { border-bottom: 0; }
+.comparisonRows strong { font-variant-numeric: tabular-nums; text-align: right; }
+.comparisonRows button[aria-pressed=true] { color: var(--link); font-weight: 700; box-shadow: inset 3px 0 currentColor; background: color-mix(in srgb, currentColor 7%, transparent); }
+.comparisonRows button:hover { color: var(--link); }
+.comparisonRows button:focus-visible { outline: 2px solid var(--focus); }
+.comparison p, .chartCondition { color: var(--text-muted); font-weight: 400; margin-top: var(--space-2); }
+.chartCondition { display: block; white-space: normal; margin-top: 0; }
