@@ -48,20 +48,24 @@ test("Value scan shows no condition and lets the edition be switched", async t =
     });
     await page.locator('input[type="file"]').first().setInputFiles({ name: "card.jpg", mimeType: "image/jpeg", buffer: card() });
 
-    const editions = page.getByRole("group", { name: "Edition", exact: true });
+    const editions = page.getByRole("group", { name: "Compare editions", exact: true });
+    const change = page.getByRole("button", { name: "Change edition" });
+    await change.waitFor();
+    assert.equal(await page.getByAltText("Your photo of the card").count(), 0);
+    await change.click();
     await editions.waitFor();
     assert.deepEqual(await editions.getByRole("button").allInnerTexts(), ["Unlimited", "Shadowless", "1st Edition"]);
     assert.equal(await editions.getByRole("button", { name: "Shadowless" }).getAttribute("aria-pressed"), "true");
-    await page.getByText(/Picked from your photo/).waitFor();
-    // A phone says it in a line under the sentence, whose edition is a lit word.
+    await change.click();
+    // The phone opens directly on the estimate and all conditions.
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.getByText("Edition picked from your photo. Tap it to change it.").waitFor();
-    assert.equal(await page.getByRole("button", { name: "Edition: Shadowless" }).count(), 1);
+    assert.equal(await page.getByRole("combobox", { name: "Condition", exact: true }).inputValue(), "any");
+    await change.tap();
     await page.setViewportSize({ width: 820, height: 1180 });
     await editions.waitFor();
     // The page makes no condition call from the scan photo, and the value opens on every condition.
     assert.equal(await page.getByText(/Looks (?:NM|LP|MP|HP|DMG)|from photo ·/i).count(), 0);
-    await page.waitForFunction(() => document.body.innerText.includes("Shadowless · 4/102"));
+    await page.getByText(/Base Set · 4\/102/).first().waitFor();
     assert.equal(valued[0].catalogId, "pkmnprices-2");
     assert.notEqual(valued[0].target.kind === "raw" && valued[0].target.condition !== "any", true);
 
@@ -75,13 +79,21 @@ test("Value scan shows no condition and lets the edition be switched", async t =
     await audit("photo-pick");
 
     await editions.getByRole("button", { name: "Unlimited" }).tap();
+    await change.tap();
     assert.equal(await editions.getByRole("button", { name: "Unlimited" }).getAttribute("aria-pressed"), "true");
     assert.equal(await page.getByText(/Picked from your photo/).count(), 0);
-    await page.waitForFunction(() => document.body.innerText.includes("Base Set · Unlimited · 4/102"));
+    await page.getByText("Unlimited", { exact: true }).first().waitFor();
     await editions.getByRole("button", { name: "1st Edition" }).tap();
-    await page.waitForFunction(() => document.body.innerText.includes("1st Edition · 4/102"));
+    await page.getByText("1st Edition", { exact: true }).first().waitFor();
+    await page.waitForFunction(() => document.body.innerText.includes("$451.08"));
     assert.deepEqual(valued.map(body => [body.catalogId, body.firstEdition]), [["pkmnprices-2", false], ["pkmnprices-1", false], ["pkmnprices-2", true]]);
     await audit("switched");
+    const condition = page.getByRole("combobox", { name: "Condition", exact: true });
+    const requested = page.waitForRequest(req => new URL(req.url()).pathname === "/api/value" && req.postDataJSON()?.target?.condition === "LP");
+    await condition.selectOption("LP");
+    await requested;
+    await condition.selectOption("any");
+    assert.equal(await condition.inputValue(), "any");
 
     // A typed card opens on the condition typed. The condition buttons already say so, so there is no row repeating it.
     await page.getByRole("textbox", { name: "Card", exact: true }).fill("charizard base set nm");

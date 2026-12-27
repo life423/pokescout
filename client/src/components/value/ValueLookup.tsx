@@ -154,7 +154,7 @@ export function ValueLookup({ initialQuery, initialCard, initialFound, initialSa
                 : <p className={styles.hint}>No card in the price catalog matches “{typed!.text}”. Try the name with its set, like “Lugia Neo Genesis”, or the number from the bottom corner, like 4/102.</p>}
         </>}
 
-        {scan && <div ref={scanRow} className={styles.scanned} aria-live="polite" tabIndex={-1}>
+        {scan && !scanned?.options.length && <div ref={scanRow} className={styles.scanned} aria-live="polite" tabIndex={-1}>
             {scan.photo && <img src={scan.photo.dataUrl} alt="Your photo of the card" />}
             <div>
                 {scan.phase === "reading" ? <><p className={styles.reading}>Reading the card…</p><p className={styles.small}>Name, number and printing from your photo</p></>
@@ -168,7 +168,7 @@ export function ValueLookup({ initialQuery, initialCard, initialFound, initialSa
             </div>
         </div>}
         {scanned && (scanned.options.length
-            ? <CardValueLookup remember key={scanned.id} scanId={scanned.id} card={reading!} preset={scanned.options} suggestions={scanSuggestions} editionFromPhoto={reading!.firstEdition || reading!.shadowless !== null} />
+            ? <CardValueLookup remember key={scanned.id} scanId={scanned.id} scanPhoto={scan?.photo?.dataUrl} card={reading!} preset={scanned.options} suggestions={scanSuggestions} editionFromPhoto={reading!.firstEdition || reading!.shadowless !== null} />
             : <p className={styles.hint}>That card isn't in the price catalog. Try typing its name and set instead.</p>)}
         {idle && scanner && smallScan && <ExpandScan onExpand={() => { setSmallScan(false); ways.current?.querySelector("button")?.focus({ preventScroll: true }); }} />}
         {idle && start}

@@ -38,9 +38,9 @@ const setName = (option: PrintingOption) => option.set.replace(/\s*\((?:shadowle
 /** `preset`: printings already found (a photo scan, a typed search), so no lookup is needed. `more`: the catalog had more matches than shown.
  * `target`: the condition or grade someone typed; it opens on that, and the condition buttons already show it.
  * `editionFromPhoto`: the preset's order puts the edition a photo points to first. */
-export function CardValueLookup({ scanId, card, finish, suggestions = [], target, preset, more = false, editionFromPhoto = false, remember, foldSales, salesLater }: {
+export function CardValueLookup({ scanPhoto, scanId, card, finish, suggestions = [], target, preset, more = false, editionFromPhoto = false, remember, foldSales, salesLater }: {
     card: { name: string; number?: string | null; set?: string | null }; finish?: PrintingOption["finish"]; suggestions?: ValueSuggestion[]; target?: ValueTarget;
-    scanId?: string; preset?: PrintingOption[]; more?: boolean; editionFromPhoto?: boolean; remember?: boolean; foldSales?: boolean; salesLater?: boolean;
+    scanPhoto?: string; scanId?: string; preset?: PrintingOption[]; more?: boolean; editionFromPhoto?: boolean; remember?: boolean; foldSales?: boolean; salesLater?: boolean;
 }) {
     const [found, setFound] = useState<PrintingOption[] | null>(null);
     const options = preset ?? found;
@@ -52,12 +52,13 @@ export function CardValueLookup({ scanId, card, finish, suggestions = [], target
         setChosenKey(optionKey(option));
         if (scanId && preset) void saveScanChoice(scanId, preset.indexOf(option)).catch(() => {});
     }
+    const [compare, setCompare] = useState(false);
     const [picking, setPicking] = useState(false);
     // On a phone the edition is a word of the sentence over the graph. Another edition is another price panel, so it opens on the
     // condition being looked at, with the focus on that word.
     const phone = usePhone(), looking = useRef<ValueTarget | null>(null), named = target ?? suggestions[0]?.target;
     const root = useRef<HTMLDivElement>(null), worded = useRef(false);
-    useEffect(() => { if (worded.current) root.current?.querySelector<HTMLElement>('[data-now] [data-kind="edition"]')?.focus({ preventScroll: true }); worded.current = false; }, [chosenKey]);
+    useEffect(() => { if (worded.current) root.current?.querySelector<HTMLElement>('[data-change-edition], [data-now] [data-kind="edition"]')?.focus({ preventScroll: true }); worded.current = false; }, [chosenKey]);
     const namedKey = JSON.stringify(named), namedBefore = useRef(namedKey);
     const opening = useMemo(() => {
         // Another condition was typed or scanned since, so that one leads.
@@ -91,7 +92,28 @@ export function CardValueLookup({ scanId, card, finish, suggestions = [], target
     const editionChoices = EDITIONS.filter(([edition]) => editions.some(option => editionOf(option) === edition));
     const guessed = editionFromPhoto && editions[0] && chosen && optionKey(editions[0]) === optionKey(chosen);
     const several = editionChoices.length > 1;
-    const editionPanel = chosen && !picking && several && !phone && <div className={styles.editionPanel}>
+    const scanEdition = scanId && chosen && several && <>
+        <div className={styles.scanEdition}>
+            <span>{EDITIONS.find(([key]) => key === editionOf(chosen))?.[1]}</span>
+            <button type="button" data-change-edition aria-expanded={compare} onClick={() => setCompare(!compare)}>Change edition</button>
+        </div>
+        {compare && <div className={styles.compare} role="group" aria-label="Compare editions">
+            {scanPhoto && <img src={scanPhoto} alt="Your scan" />}
+            <div>{editionChoices.map(([key, label]) => {
+                const option = editions.find(item => editionOf(item) === key)!;
+                return <button type="button" key={key} aria-pressed={key === editionOf(chosen)} onClick={() => {
+                    setCompare(false);
+                    if (key !== editionOf(chosen)) { worded.current = true; select(option); }
+                    else root.current?.querySelector<HTMLButtonElement>("[data-change-edition]")?.focus();
+                }}>
+                    {option.image && <span data-edition={key}><img alt="" src={option.image} onError={event => { event.currentTarget.hidden = true; }} /></span>}
+                    {label}
+                </button>;
+            })}</div>
+            <p className={styles.editionNote}>{editionChoices.some(([key]) => key === "first-edition") && "Look for the 1st Edition stamp. "}{editionChoices.some(([key]) => key === "shadowless") && "Shadowless has no shadow along the artwork’s right edge."}</p>
+        </div>}
+    </>;
+    const editionPanel = !scanId && chosen && !picking && several && !phone && <div className={styles.editionPanel}>
         <p className={styles.editionTitle} id="value-edition">Edition</p>
         <div className={styles.editions} role="group" aria-labelledby="value-edition">{editionChoices.map(([edition, label]) => {
             const option = editions.find(item => editionOf(item) === edition)!;
@@ -105,6 +127,7 @@ export function CardValueLookup({ scanId, card, finish, suggestions = [], target
         onPick: (edition: Edition) => { worded.current = true; select(editions.find(item => editionOf(item) === edition)!); } } : undefined;
     return <div ref={root} className={styles.scanValue}>
         {choosing && <div className={styles.pick}>
+            {scanPhoto && <img width="88" src={scanPhoto} alt="Your photo of the card" />}
             <div className={styles.pickHead}>
                 <p className={styles.question}>{chosen ? "Change the printing" : `Which printing is it? ${cards.length} match.`}</p>
                 {chosen && <button type="button" className={styles.cancel} onClick={() => setPicking(false)}>Keep {setName(chosen)}</button>}
@@ -124,7 +147,7 @@ export function CardValueLookup({ scanId, card, finish, suggestions = [], target
         </div>}
         {editionPanel}
         {chosen && !picking && <CardValuePanel key={optionKey(chosen)} catalogId={chosen.catalogId} finish={chosen.finish} firstEdition={chosen.firstEdition}
-            card={chosen} editions={editionWord} onTarget={next => { looking.current = next; }} onChangePrinting={cards.length > 1 ? () => setPicking(true) : undefined}
+            card={chosen} scanned={!!scanId} scanEdition={scanEdition} editions={editionWord} onTarget={next => { looking.current = next; }} onChangePrinting={cards.length > 1 ? () => setPicking(true) : undefined}
             initialTarget={opening} suggestions={suggestions} remember={remember} foldSales={foldSales} salesLater={salesLater} />}
     </div>;
 }
