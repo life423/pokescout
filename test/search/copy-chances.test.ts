@@ -12,7 +12,9 @@ test("a better grade, a CGC number that leans up and less wear each make near mi
         assert.ok(Math.abs(each.reduce((sum, chance) => sum + chance, 0) - 1) < 1e-9 && each.every(chance => chance >= 0));
         return each[0]!;
     };
-    for (let grade = 2; grade <= 9; grade++) assert.ok(nearMint(grade) > nearMint(grade - 1), `${grade}`);
+    for (let grade = 5; grade <= 9; grade++) assert.ok(nearMint(grade) > nearMint(grade - 1), `${grade}`);
+    // Two blind readers found 5 of 52 loose grade 4s near mint. The version before this one said 18%.
+    assert.ok(nearMint(4, [mark("edges", "Whitening on the back edges.", "moderate"), mark("corners", "Worn back corners.", "minor")]) < 0.1);
     assert.ok(nearMint(8, [], 8.5) > nearMint(8));
     const wear = ["trace", "minor", "moderate", "major"] as const;
     for (const area of ["edges", "corners"] as const) for (const side of ["front", "back"]) {
@@ -36,6 +38,6 @@ test("a low grade with no wear written down on its back is not taken for a clean
 });
 
 test("the learned numbers stay as they were tested", () => {
-    near(copyChances({ grade: 8, cgcGrade: 8.5, findings: [mark("corners", "A tiny touch at a back corner.", "trace")] }), [0.850, 0.080, 0.059, 0.009, 0.002]);
-    near(copyChances({ grade: 4, cgcGrade: 4, findings: [mark("edges", "Whitening along the back edges.", "moderate"), mark("corners", "Worn front corners.", "minor")] }), [0.326, 0.204, 0.355, 0.089, 0.025]);
+    near(copyChances({ grade: 8, cgcGrade: 8.5, findings: [mark("corners", "A tiny touch at a back corner.", "trace")] }), [0.888, 0.028, 0.059, 0.014, 0.010]);
+    near(copyChances({ grade: 4, cgcGrade: 4, findings: [mark("edges", "Whitening along the back edges.", "moderate"), mark("corners", "Worn front corners.", "minor")] }), [0.109, 0.510, 0.282, 0.070, 0.030]);
 });
