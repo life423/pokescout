@@ -291,6 +291,7 @@ test("flow quotes keep Find's delivered pick, title-matched median and absent ra
     assert.deepEqual(saved.map(({ data: q }) => [q.flow, q.role, q.price, q.used.map((s: any) => s.id)]),
         [["find", "cost", 29, []], ["find", "comparison", 51, [1, 3, 4]], ["find", "worth", null, []]]);
     assert.equal(saved[2].data.reason, "no-raw-valuation");
+    assert.ok(saved.every(row => row.data.searched.name === criteria.name));
     assert.ok(saved.every(row => row.data.printing?.catalogId === "pkmnprices-123"));
     assert.doesNotMatch(JSON.stringify(saved), /private|fixture|ebay|listingId|seller|10001|same-evidence|https:/i);
 });
