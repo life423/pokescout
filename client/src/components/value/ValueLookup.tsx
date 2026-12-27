@@ -168,7 +168,7 @@ export function ValueLookup({ initialQuery, initialCard, initialFound, initialSa
             </div>
         </div>}
         {scanned && (scanned.options.length
-            ? <CardValueLookup remember key={scanned.id} scanId={scanned.id} card={reading!} preset={scanned.options} suggestions={scanSuggestions} editionFromPhoto={reading!.firstEdition || reading!.shadowless !== null} />
+            ? <CardValueLookup remember key={scanned.id} scanId={scanned.id} card={reading!} preset={scanned.options} otherSet={scanned.otherSet && reading!.set} suggestions={scanSuggestions} editionFromPhoto={reading!.firstEdition || reading!.shadowless !== null} />
             : <p className={styles.hint}>That card isn't in the price catalog. Try typing its name and set instead.</p>)}
         {idle && scanner && smallScan && <ExpandScan onExpand={() => { setSmallScan(false); ways.current?.querySelector("button")?.focus({ preventScroll: true }); }} />}
         {idle && start}

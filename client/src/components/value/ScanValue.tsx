@@ -37,16 +37,17 @@ const setName = (option: PrintingOption) => option.set.replace(/\s*\((?:shadowle
 
 /** `preset`: printings already found (a photo scan, a typed search), so no lookup is needed. `more`: the catalog had more matches than shown.
  * `target`: the condition or grade someone typed; it opens on that, and the condition buttons already show it.
+ * `otherSet`: the set a photo showed has no match, so even a single card waits for a tap.
  * `editionFromPhoto`: the preset's order puts the edition a photo points to first. */
-export function CardValueLookup({ scanId, card, finish, suggestions = [], target, preset, more = false, editionFromPhoto = false, remember, foldSales, salesLater }: {
+export function CardValueLookup({ scanId, card, finish, suggestions = [], target, preset, more = false, editionFromPhoto = false, otherSet, remember, foldSales, salesLater }: {
     card: { name: string; number?: string | null; set?: string | null }; finish?: PrintingOption["finish"]; suggestions?: ValueSuggestion[]; target?: ValueTarget;
-    scanId?: string; preset?: PrintingOption[]; more?: boolean; editionFromPhoto?: boolean; remember?: boolean; foldSales?: boolean; salesLater?: boolean;
+    scanId?: string; preset?: PrintingOption[]; more?: boolean; editionFromPhoto?: boolean; otherSet?: string | null; remember?: boolean; foldSales?: boolean; salesLater?: boolean;
 }) {
     const [found, setFound] = useState<PrintingOption[] | null>(null);
     const options = preset ?? found;
     // The choice is kept by name, not as an object: its picture can arrive after it was picked.
     const [chosenKey, setChosenKey] = useState<string | null>(null);
-    const only = options?.length && options.every(option => cardKey(option) === cardKey(options[0]!)) ? options[0]! : null;
+    const only = !otherSet && options?.length && options.every(option => cardKey(option) === cardKey(options[0]!)) ? options[0]! : null;
     const chosen = options?.find(option => optionKey(option) === chosenKey) ?? only;
     function select(option: PrintingOption) {
         setChosenKey(optionKey(option));
@@ -106,7 +107,7 @@ export function CardValueLookup({ scanId, card, finish, suggestions = [], target
     return <div ref={root} className={styles.scanValue}>
         {choosing && <div className={styles.pick}>
             <div className={styles.pickHead}>
-                <p className={styles.question}>{chosen ? "Change the printing" : `Which printing is it? ${cards.length} match.`}</p>
+                <p className={styles.question}>{chosen ? "Change the printing" : otherSet ? `We couldn’t find it in ${otherSet}. Is it ${cards.length > 1 ? "one of these" : "this one"}?` : `Which printing is it? ${cards.length} match.`}</p>
                 {chosen && <button type="button" className={styles.cancel} onClick={() => setPicking(false)}>Keep {setName(chosen)}</button>}
             </div>
             <div className={styles.options} role="group" aria-label="Printings">{cards.map(group => {

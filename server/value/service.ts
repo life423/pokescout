@@ -693,7 +693,7 @@ async function findByWords(input: string, signal: AbortSignal | undefined, print
 
 const setWords = (text: string) => text.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim().split(" ").filter(Boolean);
 /** Whether every typed word is in the catalog's words: "151" in "SV: Scarlet & Violet 151", "base" in "Base Set". */
-const setNames = (catalogSet: string, typed: string) => { const have = new Set(setWords(catalogSet)); return setWords(typed).every(word => have.has(word) || word === "set"); };
+export const setNames = (catalogSet: string, typed: string) => { const have = new Set(setWords(catalogSet)); return setWords(typed).every(word => have.has(word) || word === "set"); };
 
 // Fallback for unsupported slab labels. Separate a known species plus
 // printed suffix from the set without abandoning any remaining words.

@@ -240,6 +240,8 @@ export interface CardScanResult {
     reading: { name: string; number: string | null; set: string | null; finish: PrintingOption["finish"] | null; firstEdition: boolean; shadowless: boolean | null;
         slab: { grader: string; grade: string | null } | null; condition: "NM" | "LP" | "MP" | "HP" | "DMG" | null };
     id: string; options: PrintingOption[]; target: ValueTarget | null;
+    /** No match is in the set the photo showed, so nothing opens until the collector picks. */
+    otherSet?: true;
 }
 /** One front photo: what the card is, the printings that fit, and the condition or slab grade to open on. */
 export function saveScanChoice(id: string, index: number) {
