@@ -1651,6 +1651,26 @@ test("one lookup in four goes to the copy most likely to be clean, however many 
     assert.ok(outcome.evaluation!.evaluatedListingIds.includes(clean.id));
 });
 
+test("dearer copies without a delivery cost are fully checked one for every three that could still beat the fifth pick", async () => {
+    // Scyther 10/64, December 26: 210 of these checks were paid for, and at most twenty copies could be looked up.
+    const f = harness(Array.from({ length: 90 }, () => card())), criteria = exact(card()), review = f.services.review, cheap = new Set(f.rows.slice(0, 30).map(row => row.id));
+    f.rows.forEach((row, i) => { row.price = row.total = i < 30 ? 50 + i / 10 : 150 + i; });
+    undelivered(f);
+    const checked = new Set<string>();
+    f.services.review = async (...args) => {
+        const value = await review(...args);
+        if (args[2] !== "deep") return value;
+        checked.add(args[0].id);
+        const clean = args[0].id === f.rows[0]!.id;
+        return { ...value, conditionAssessment: { ...value.conditionAssessment!, condition: clean ? "near-mint" : "moderately-played", grade: clean ? 8 : 4, cgcGrade: clean ? 8.5 : 4.5 } };
+    };
+    regraded(f, f.rows.map((_, i) => i ? null : ["near-mint", 8]), criteria);
+    await runDealWorkflow(f.data, criteria, f.services, f.events, new AbortController().signal);
+    const dearer = [...checked].filter(id => !cheap.has(id)).length;
+    assert.equal(checked.size - dearer, 30);
+    assert.ok(dearer > 0 && dearer <= 10, `${dearer} dearer ones`);
+});
+
 test("a lookup eBay's limit refuses is recorded as such, and no more are asked for", async () => {
     // Scyther 10/64, December 26: six result pages left calls for fourteen lookups. The last six copies were recorded as gone.
     const f = harness(Array.from({ length: 12 }, () => card())), criteria = exact(card()), lookups = undelivered(f), recover = f.services.recover!, gradeSteps = new Map<string, GradeStep>();
@@ -1868,8 +1888,8 @@ test("no delivery is looked up once the money for grades is spent, unless no cop
         assert.equal(outcome.status, "limited");
         // Six refusals in a row show that the money is spent. Until then a copy still gets its lookup and its try, and a few lookups are already under way.
         if (paid) assert.ok(lookups.length <= paid + 2 * STRONG_GRADE_WORKERS, `${lookups.length} lookups`);
-        else assert.equal(lookups.length, DELIVERY_LOOKUP_CAP);
-        assert.equal(outcome.evaluation!.evaluatedListingIds.length, paid || DELIVERY_LOOKUP_CAP);
+        else assert.deepEqual([...lookups].sort(), f.calls.filter(call => call.stage === "deep").map(call => call.id).filter((id, i, ids) => ids.indexOf(id) === i).sort(), "every checked copy");
+        assert.equal(outcome.evaluation!.evaluatedListingIds.length, paid || lookups.length);
     }
 });
 

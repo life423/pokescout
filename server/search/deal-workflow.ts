@@ -10,7 +10,7 @@ import { plainText } from "../../shared/text.ts";
 import { claimsFirstEdition, foreignLanguageTitle, numberInTitle, titleNumberConflict } from "./listing-title.ts";
 import { titleNamesOtherCard } from "./title-screen.ts";
 import { DELIVERY_LOOKUP_CAP } from "../ebay/search-budget.ts";
-import { byProspect, expected, expectedGain, cleanChance, fifthValue, onlyOneCondition, PICKS_WANTED, priceForWorth, prospect, rival, settled, whySettled, type GradeStep, type Prospect, type Rival } from "./grade-need.ts";
+import { byProspect, expected, expectedGain, cleanChance, couldGain, fifthValue, onlyOneCondition, PICKS_WANTED, priceForWorth, prospect, rival, settled, whySettled, type GradeStep, type Prospect, type Rival } from "./grade-need.ts";
 import { recommendable } from "./listing-condition.ts";
 import { beforeGrade, confirmedCard, sellerNamesDamage, STRONG_GRADE_WORKERS } from "./strong-grade.ts";
 
@@ -325,13 +325,16 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
     };
     /** Nothing this copy could turn out to be would change the picks. */
     const irrelevant = (listing: SearchListing) => gradesCopies() && settled(outlook(listing), rivals.values());
+    /** What the best clean copy so far is worth for its price. */
+    const cleanValue = (known: Rival[], waiting: Prospect[]) => Math.max(0, ...known.filter(copy => (copy.level ?? 0) >= 2).map(copy => copy.worth! / copy.cents),
+        ...waiting.filter(copy => copy.claimed || copy.promising).map(copy => copy.likely / copy.cents));
     /** The copies most likely to improve the five come first. Brock's Ninetales 3/132, December 26: by what each was probably worth for its
      * price, cheap copies with heavy wear took all fourteen delivery lookups, and the one a careful shopper chose was 28th in line. */
     const byGain = (rows: SearchListing[]): SearchListing[] => {
         if (onlyOneCondition(criteria)) return rows.sort(byPromise);
         const waiting = [...new Set([...ungraded.values(), ...rows])].map(outlook), known = [...rivals.values()];
         const fifth = fifthValue([...known, ...waiting.map(copy => expected(copy, 1, criteria))]);
-        const clean = Math.max(0, ...known.filter(copy => (copy.level ?? 0) >= 2).map(copy => copy.worth! / copy.cents), ...waiting.filter(copy => copy.claimed || copy.promising).map(copy => copy.likely / copy.cents));
+        const clean = cleanValue(known, waiting);
         const gains = new Map(rows.map(row => [row.id, expectedGain(outlook(row), fifth, clean)]));
         return rows.sort((a, b) => gains.get(b.id)! - gains.get(a.id)! || byPromise(a, b));
     };
@@ -344,10 +347,11 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         const known = [...rivals.values(), ...inGrading()], open = [...checking ?? []];
         // While checks are still coming in, only copies that look clean so far are graded. The others wait to see what else there is.
         const next = byGain(waitingGrades().filter(row => !checking || outlook(row).claimed || outlook(row).promising)).find(row => !settled(outlook(row), known, !checking || onlyOneCondition(criteria)));
-        // A better prospect that still needs its delivery cost goes first. Scyther 10/64, December 26: the money for grades went to cheap worn
+        // A better prospect that still needs its full check or its delivery cost goes first. Scyther 10/64, December 26: the money for grades went to cheap worn
         // copies before the lookups began, and the copy a careful shopper chose never got one.
-        const lookup = next && readyForDelivery()[0];
-        if (lookup && byGain([next, lookup])[0] === lookup) return undefined;
+        // One that looks worn waits until every copy that could still gain is checked, because any of those may be the clean one.
+        const unchecked = next ? uncheckedForDelivery().open : [], ahead = next ? [...readyForDelivery().slice(0, 1), ...unchecked.slice(0, 1)] : [];
+        if (next && (unchecked.length && !outlook(next).claimed && !outlook(next).promising || ahead.length && byGain([next, ...ahead])[0] !== next)) return undefined;
         return next && open.filter(row => byPromise(row, next) < 0).length < STRONG_GRADE_WORKERS / 2 ? next : undefined;
     };
     /** Checks wait while the copies ahead of them will probably settle the matter. Each kind of work waits only
@@ -406,28 +410,51 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
                 !irrelevant(row) && confirmedCard(withDelivery(review, { ...terms, shipping: 0, total: terms.price }), criteria);
         }));
     };
+    /** The likeliest clean copy first. Of equally likely ones, the copy whose photos show more of it leaves less to guess. */
+    const byCleanChance = (a: SearchListing, b: SearchListing) => cleanChance(outlook(b)) - cleanChance(outlook(a)) ||
+        (b.images?.length ?? 0) - (a.images?.length ?? 0) || byLowestCost(a, b);
     /** The next copies to look up: the ones most likely to improve the five, and one place for the copy most likely to be clean. Scyther 10/64,
      * December 26: cheap worn copies filled the queue, and both clean copies a careful shopper chose never got a lookup. */
     const nextLookups = () => {
         const ready = readyForDelivery(), room = Math.min(DELIVERY_GROUP, DELIVERY_LOOKUP_CAP - metrics.attempted), next = ready.slice(0, room);
         if (onlyOneCondition(criteria) || ready.length <= room) return next;
-        const chance = (row: SearchListing) => cleanChance(outlook(row)), photos = (row: SearchListing) => row.images?.length ?? 0;
-        // Of equally likely ones, the copy whose photos show more of it leaves less to guess.
-        const cleanest = [...ready].sort((a, b) => chance(b) - chance(a) || photos(b) - photos(a) || byLowestCost(a, b))[0]!;
+        const cleanest = [...ready].sort(byCleanChance)[0]!;
         return next.includes(cleanest) ? next : [...next.slice(0, room - 1), cleanest];
     };
     const checkedForDelivery = new Set<string>();
-    /** The copies without a delivery cost to fully check: every one that could still be a pick. Few can be looked up, and only the check
-     * tells a clean one from the cheaper worn ones. Brock's Ninetales 3/132, December 26: the copy a careful shopper chose cost more
-     * than most, so it was never among the first sixteen checked and never got a lookup. */
-    const takeForDelivery = () => {
-        if (!gradesCopies() || reviewLimited) return [];
+    /** The copies without a delivery cost still to be fully checked: those that could yet beat the fifth pick or the best clean one, going by
+     * what is known so far, and the dearer ones. Few can be looked up, and only the check tells a clean one from the cheaper worn ones. */
+    const uncheckedForDelivery = () => {
+        const open: SearchListing[] = [], dearer: SearchListing[] = [];
+        if (!gradesCopies() || reviewLimited || !canLookUp()) return { open, dearer };
         // A copy fully checked in an earlier search starts this one with its card settled, but its wear and price still need the check.
-        const rows = awaitingDelivery(all).filter(row => reviews[row.id]!.result!.reviewStage !== "condition" &&
-            !checkedForDelivery.has(row.id) && (!selectedCandidates || selectedCandidates.has(row.id)) && !sellerNamesDamage([row.title]) && !irrelevant(row))
-            .sort(byPromise);
-        rows.forEach(row => checkedForDelivery.add(row.id));
-        return rows;
+        const waiting = awaitingDelivery(all).filter(row => reviews[row.id]!.result!.reviewStage !== "condition" &&
+            !checkedForDelivery.has(row.id) && (!selectedCandidates || selectedCandidates.has(row.id)) && !sellerNamesDamage([row.title]) && !irrelevant(row));
+        if (!waiting.length) return { open, dearer };
+        const known = [...rivals.values()], checked = [...waitingGrades(), ...readyForDelivery()].map(outlook);
+        const fifth = fifthValue([...known, ...checked.map(copy => expected(copy, 1, criteria))]), clean = cleanValue(known, checked);
+        for (const row of waiting) (couldGain(outlook(row), fifth, clean) ? open : dearer).push(row);
+        return { open: byGain(open), dearer: dearer.sort(byCleanChance) };
+    };
+    /** Such checks so far, of copies that could still gain and of dearer ones. */
+    const deliveryChecks = { open: 0, dearer: 0 };
+    /** Checks every one of them that could still gain when its turn comes, and one dearer copy for each three, the likeliest clean copy first. Scyther 10/64,
+     * December 26: 210 of these checks were paid for, and at most 20 copies could be looked up. `rest` takes the dearer ones while lookups are to spare. */
+    const checkForDelivery = async (rest = false): Promise<boolean> => {
+        const { open, dearer } = uncheckedForDelivery(), could = new Set(open), each = DELIVERY_GROUP - 1;
+        const due = () => Math.ceil(deliveryChecks.open / each) - deliveryChecks.dearer;
+        const rows = rest ? dearer.slice(0, DELIVERY_LOOKUP_CAP - metrics.attempted) : onlyOneCondition(criteria) ? open
+            : open.length ? interleave(open, dearer.slice(0, Math.ceil(open.length / each)), each) : dearer.slice(0, Math.max(0, due()));
+        let checked = 0;
+        if (rows.length) await assess(rows, true, row => {
+            // Checks finished since may have shown five better ones.
+            if (!rest && !(could.has(row) ? uncheckedForDelivery().open.includes(row) : due() > 0)) return false;
+            checked++;
+            if (!rest) deliveryChecks[could.has(row) ? "open" : "dearer"]++;
+            checkedForDelivery.add(row.id);
+            return true;
+        });
+        return checked > 0;
     };
     const lookUpDelivery = async () => {
         // Once the money for grades is spent, only graded copies are compared, so another delivered price changes nothing.
@@ -438,10 +465,12 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
                 noteStep(row, { delivery: options.gradeSteps?.get(row.id)?.delivery ?? { ready: performance.now() } });
                 noteSkip(row, "delivery");
             }
-            const unchecked = takeForDelivery();
-            if (unchecked.length) { await assess(unchecked, true); continue; }
+            if (await checkForDelivery()) continue;
             const next = nextLookups();
-            if (!next.length) return;
+            if (!next.length) {
+                if (await checkForDelivery(true)) continue;
+                return;
+            }
             await Promise.all(next.map(async row => {
                 const review = reviews[row.id]!.result!;
                 lookedUp.add(row.id); metrics.attempted++;
@@ -473,8 +502,8 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
             await finishGrades();
         }
     };
-    const assess = async (queue: SearchListing[], quiet = false) => {
-        const pending = [...queue].sort(byPromise).filter(listing => {
+    const assess = async (queue: SearchListing[], quiet = false, wanted = (_listing: SearchListing) => true) => {
+        const pending = (quiet ? [...queue] : [...queue].sort(byPromise)).filter(listing => {
             if (failedListings.has(listing.id) || reviews[listing.id]?.unresolvedStage ||
                 options.restored && options.seed?.[listing.id]?.result?.mode === "deep") return false;
             if (attemptedConditions.has(JSON.stringify([listing.id, criteria]))) return false;
@@ -487,6 +516,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         await autoReviewListings(pending, async listing => {
             const before = reviews[listing.id]?.result;
             if (before && irrelevant(listing)) { ceilingSkipped.add(listing.id); noteSkip(listing, "check"); tellSkipped(); return before; }
+            if (before && !wanted(listing)) return before;
             if (ceilingSkipped.delete(listing.id)) { noteStep(listing, { skip: undefined }); tellSkipped(); }
             attemptedConditions.add(JSON.stringify([listing.id, criteria]));
             // Phase 2 is one full-gallery assessment.
@@ -627,7 +657,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
                         events.reviewed(listing.id, reviews[listing.id]!, ++completed);
                         if ((criteria.set && criteria.number || groupIdentifiedPrintings(reviews, criteria).length <= 1))
                         {
-                            conditions.push(...awaitingDelivery([listing]), ...rankOffers({ ...data, verified: [], candidates: [listing] }, reviews, criteria, false).provisional); conditions.sort(byPromise);
+                            conditions.push(...(gradesCopies() ? [] : awaitingDelivery([listing])), ...rankOffers({ ...data, verified: [], candidates: [listing] }, reviews, criteria, false).provisional); conditions.sort(byPromise);
                         }
                     }
                 } catch (error) { try { failed(listing, error, completed); } catch (error) { fatal = error; } }

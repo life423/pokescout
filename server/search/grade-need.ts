@@ -165,6 +165,8 @@ export const expectedGain = (copy: Prospect, fifth: number, clean = Infinity) =>
     return sum + outcome.chance * (Math.max(0, value - fifth) + (outcome.clean ? Math.max(0, value - clean) : 0));
 }, 0);
 
+/** Whether the best this copy could turn out to be would beat the fifth of them, or the best clean one. */
+export const couldGain = (copy: Prospect, fifth: number, clean: number) => copy.most / copy.cents > (copy.best >= 2 ? Math.min(fifth, clean) : fifth);
 /** How likely this copy is to be one of the clean ones. */
 export const cleanChance = (copy: Prospect) => (copy.outcomes ?? []).reduce((sum, { clean, chance }) => sum + (clean ? chance : 0), 0);
 
