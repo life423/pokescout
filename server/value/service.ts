@@ -28,6 +28,7 @@ import type { ListedCard } from "../../shared/movers/types.ts";
 import type { CardPrices, CardPrinting, CardValue, CheckedSale, ConditionEstimate, ConditionPrice, DailyPrice, DailyVolume, DropReason, SoldSale, ValueTarget } from "../../shared/market-value.ts";
 import { CONDITION_CODES, valueConditionForFilter } from "../../shared/photo-grade.ts";
 import { checkSales, needsRead } from "./clean.ts";
+import { finalQuote, type QuoteProjection } from "./final-quote.ts";
 import { READ_BATCH, readTitles } from "./condition.ts";
 import { estimateValue } from "./estimate.ts";
 import { nearbyDays, pokescoutPrice, pokescoutPriceInOrder } from "../../shared/pokescout-price.ts";
@@ -100,11 +101,18 @@ const cardId = (catalogId: string) => {
 };
 
 export interface ValueRequest { onPrimary?: (value: CardValue) => void; catalogId: string; finish?: Finish; firstEdition?: boolean; target: ValueTarget; today?: string;
+    /** The API can project the final price once its response has finished. */
+    onFinalQuote?: (project: QuoteProjection) => void;
     /** Reads further back when the chosen condition has few sales (DEEPER). */ deeper?: boolean;
     /** Reads the next older sales first (OLDER). */ older?: boolean;
     /** Buys no sales: the whole answer when they are saved and current, else TCGplayer's prices alone (`salesWaiting`). */ salesLater?: boolean }
 
-export interface ValueDeps { get: typeof pkmnPricesGet; sales: ReturnType<typeof createSalesStore>; read: typeof readTitles; label: PhotoLabel; log: LogWrongEdition; creditsLeft: typeof pkmnPricesCreditsLeft }
+export interface ValueDeps {
+    get: typeof pkmnPricesGet; sales: ReturnType<typeof createSalesStore>; read: typeof readTitles;
+    label: PhotoLabel; log: LogWrongEdition; creditsLeft: typeof pkmnPricesCreditsLeft;
+    /** A supplied catalog can include a recorded second opinion for offline evaluation. */
+    opinion?: ReturnType<typeof justTcgSource>;
+}
 const LIVE: ValueDeps = { get: pkmnPricesGet, sales: salesStore, read: readTitles, label: labelCatalogPhoto, log: logWrongEdition, creditsLeft: pkmnPricesCreditsLeft };
 
 export async function valueCard(request: ValueRequest, signal?: AbortSignal, deps: Partial<ValueDeps> = {}): Promise<CardValue> {
@@ -137,7 +145,7 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
         const photo = photoForPrinting(printing, printing.edition, { signal, label, log, backup: backupFor(get) });
         photo.catch(() => {});
         const tcgplayer = parseConditionPrices(detail, printing.variant);
-        let opinion = null;
+        let opinion = deps.get ? deps.opinion ?? null : null;
         if (!deps.get && object(detail) && replayMode() === "off") {
             try {
                 requireSpendingLease();
@@ -208,7 +216,7 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
                 }
             };
             priced([]);
-            return { result, unread, usable, conditions, estimate, priced };
+            return { result, unread, usable, conditions, estimate, priced, salesIn };
         };
         let shown = false;
         // A saved list can hold sales from before its cursor, so what is held counts too, and a step that brings nothing new is the last.
@@ -248,7 +256,7 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
         }
         const titlesDone = performance.now();
         printing.image = await photo;
-        const { result, unread, usable, conditions, estimate, priced } = answer();
+        const { result, unread, usable, conditions, estimate, priced, salesIn } = answer();
         if (band) {
             const liveDay = result.checkedAt.slice(0, 10);
             const prior = await history ?? [];
@@ -269,6 +277,7 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
                 price: estimate.price, salesUsed: estimate.salesUsed, conditions, tcgplayer } }));
         const primaryDone = performance.now();
         if (opinion || shown) request.onPrimary?.(result);
+        let market: ConditionPrice[] = [];
         if (opinion) {
             result.sold = await soldSummaries(result, opinion);
             // The same reply prices every condition and grade of this printing, more than the page shows. Already in hand: no wait, no call.
@@ -277,10 +286,17 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
                 if (raw) {
                     const current = currentPrices(quotes, result.checkedAt);
                     result.tcgplayer = onePrice(tcgplayer, current, conditions);
-                    priced(result.tcgplayer.filter(row => current.some(({ condition }) => condition === row.condition)));
+                    market = result.tcgplayer.filter(row => current.some(({ condition }) => condition === row.condition));
+                    priced(market);
                 }
                 observe(() => quoteDayObservation(printing, result.checkedAt, quotes));
             }
+        }
+        // A raw "any" lookup has no headline. A null price for a specific target
+        // is an abstention and must still count towards coverage.
+        if (request.onFinalQuote && standalone && !request.today && result.pokescout !== undefined && replayMode() === "off") {
+            const lookup = getProviderContext().searchId ?? randomUUID();
+            request.onFinalQuote(() => finalQuote(result, { lookup, pricingDay: today, unread, market, salesIn }, new Date().toISOString()));
         }
         console.info("value-timing-ms", JSON.stringify({ detail: Math.round(detailDone - start),
             sales: Math.round(salesDone - detailDone), titles: Math.round(titlesDone - salesDone),
