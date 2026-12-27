@@ -25,6 +25,9 @@ export interface PriceSigns {
     market: number | null;
 }
 
+/** Raise it each time the numbers below are learned again, so a saved range says which ones made it. */
+export const RANGE_VERSION = 1;
+
 type Weights = readonly [saleLow: number, saleHigh: number, marketError: number, saleScatter: number];
 const LEARNED = {
     base: [0.1071, 0.3187, -3.3018, -2.3297],

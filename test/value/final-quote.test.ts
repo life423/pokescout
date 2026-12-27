@@ -61,7 +61,7 @@ test("one final price per successful JSON or streamed answer includes the reconc
     assert.deepEqual([data.kind, data.version, data.formulaVersion], ["value-final-quote", 1, 2]);
     assert.deepEqual([data.price, data.salesOnlyPrice, data.marketUsed, data.basis], [last.pokescout.price, 90, 120, "buy-it-now"]);
     assert.equal(data.preliminary, 100, "the price shown first stays beside the final one");
-    assert.deepEqual([data.newestDays, data.range], [1, null]);
+    assert.deepEqual([data.newestDays, data.range], [1, { version: 1, market: { low: 85.14, high: 125.89 }, sale: { low: 68.43, high: 146.13 }, evidence: "fair" }]);
     assert.ok(data.spread > 0.1 && data.spread < 0.2);
     assert.deepEqual(data.marketInputs.map(m => m.condition), ["NM"], "daily-only LP was not used by the formula");
     assert.deepEqual(data.used.map(s => s.id), [5, 4, 3, 2, 1]);

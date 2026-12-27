@@ -1,5 +1,7 @@
 import type { CardValue, CheckedSale, ConditionPrice } from "../../shared/market-value.ts";
 import type { ConditionCode } from "../../shared/photo-grade.ts";
+import { priceRanges, RANGE_VERSION, type PriceRange } from "../../shared/price-range.ts";
+import { isModernSet } from "../../shared/sets.ts";
 import { salesBehind } from "../../shared/pokescout-price.ts";
 import { daysBetween, salesToPrice } from "../../shared/sale-price.ts";
 import { median } from "../../shared/median.ts";
@@ -26,6 +28,8 @@ function spreadOf(sales: readonly CheckedSale[]): number | null {
     return Math.round(1.4826 * median(logs.map(value => Math.abs(value - middle))) * 10_000) / 10_000;
 }
 
+const inCents = ({ low, high }: PriceRange) => ({ low: Math.round(low * 100) / 100, high: Math.round(high * 100) / 100 });
+
 /** Called after the response finishes. Provider sale IDs link to sold_sales.
  * Never copy titles, URLs, photos, listing IDs, seller or account data here. */
 export function finalQuote(value: CardValue, evidence: Evidence, finalizedAt: string): Observation {
@@ -46,6 +50,9 @@ export function finalQuote(value: CardValue, evidence: Evidence, finalizedAt: st
         (excluded[reason] ??= []).push(sale.id);
     }
     const nearby = quote?.nearby;
+    const condition = target.kind === "raw" && target.condition !== "any" ? target.condition : null;
+    const ranges = condition && quote ? priceRanges({ condition, price: quote.price, modern: isModernSet(value.printing.set), holo: value.printing.finish === "holo", used, day: pricingDay,
+        market: market.find(row => row.condition === condition)?.price ?? null }) : null;
     return { table: "value_snapshots", key: digest(JSON.stringify([kind, version, lookup])),
         data: {
             kind, version, formulaVersion, pricingDay, checkedAt, finalizedAt, currency: "USD", unit: "item",
@@ -53,8 +60,8 @@ export function finalQuote(value: CardValue, evidence: Evidence, finalizedAt: st
             price: quote?.price ?? null, preliminary, salesOnlyPrice: value.estimate.price, basis: quote?.basis ?? null,
             estimated: quote?.estimated ?? null, salesUsed: quote?.salesUsed ?? 0, lastSale: quote?.lastSale ?? null,
             newestDays: quote?.lastSale ? daysBetween(quote.lastSale, pricingDay) : null, spread: spreadOf(used),
-            // Filled once ranges have proved right on new sales.
-            range: null,
+            // Saved to be checked against later sales. The page doesn't show it until it has proved right.
+            range: ranges && { version: RANGE_VERSION, market: inCents(ranges.market), sale: inCents(ranges.sale), evidence: ranges.evidence },
             beforeOrdering: quote?.alone, marketUsed: quote?.market ?? null,
             marketInputs: market.map(({ condition, price, asOf }) => ({ condition, price, asOf })),
             coverage: { sampled: salesCoverage?.sampled, complete: salesCoverage?.complete, unread: unread.size },
