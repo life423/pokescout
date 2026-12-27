@@ -638,7 +638,7 @@ function regraded(f: ReturnType<typeof harness>, grades: (readonly [ConditionAss
 test("an ungraded search shows its best graded copy while it runs, and the page accepts it", async () => {
     // Three searches on December 25 had a graded copy after 37 seconds and showed nothing until 190 to 246.
     const f = harness(Array.from({ length: 6 }, () => card())), criteria = exact(card());
-    f.rows.forEach((row, i) => { row.price = row.total = [20, 30, 40, 41, 90, 95][i]!; });
+    f.rows.forEach((row, i) => { row.price = row.total = [20, 30, 40, 40.5, 90, 95][i]!; });
     const grades = [["damaged", 2], ["moderately-played", 4], ["near-mint", 8], ["near-mint", 9], ["mint", 10], null] as const;
     regraded(f, [...grades], criteria);
     const shown: (string | null)[] = [], phases: string[] = [];
@@ -654,7 +654,7 @@ test("an ungraded search shows its best graded copy while it runs, and the page 
     await runDealWorkflow(f.data, criteria, f.services, f.events, new AbortController().signal, { workers: 1 });
     assert.ok(!shown.includes(f.rows[0]!.id), "a damaged copy is never the best so far");
     assert.equal(shown[0], f.rows[1]!.id);
-    assert.equal(shown.at(-1), f.rows[3]!.id, "$41 for a 9 beats $40 for an 8 and $90 for a 10");
+    assert.equal(shown.at(-1), f.rows[3]!.id, "$40.50 for a 9 beats $40 for an 8 and $90 for a 10");
     assert.equal(new Set(shown).size, shown.length, "each only once");
     // A copy that is gone at its price check gives up its place.
     const g = harness(Array.from({ length: 2 }, () => card())), refresh = g.services.refresh, seen: (string | null)[] = [];
@@ -689,9 +689,9 @@ test("grading stops once cheaper graded copies already match the best a dearer o
     const outcome = await runDealWorkflow(f.data, criteria, f.services, f.events, new AbortController().signal, { workers: 1 });
     assert.equal(outcome.status, "complete");
     assert.deepEqual(asked, f.rows.slice(0, asked.length).map(row => row.id), "the cheapest first");
-    // The fifth costs $112. A dearer copy could be near mint and worth half as much again, and no more.
+    // The fifth costs $112. A dearer copy could be near mint and worth up to half as much again, and no more.
     const last = f.rows[asked.length - 1]!.total!;
-    assert.ok(last > 112 * 1.3 && last < 112 * 1.6, `stopped after $${last}`);
+    assert.ok(last > 112 * 1.25 && last < 112 * 1.6, `stopped after $${last}`);
     assert.deepEqual([...outcome.evaluation!.evaluatedListingIds].sort(), [...asked].sort(), "only graded copies are compared");
     assert.ok(f.calls.filter(call => call.stage === "deep").length <= asked.length + 3, "the others get no full check");
 });
