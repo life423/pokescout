@@ -15,7 +15,7 @@ const only = <T extends object>(value: T, fields: string[]) => new Proxy(value, 
 });
 
 test("the price can't enter: it is never read, and dollar amounts in the seller's words change nothing", () => {
-    const fields = ["title", "photos", "field", "notes", "titleRead"], field = "Lightly played (Excellent)";
+    const fields = ["title", "names", "photos", "field", "notes", "titleRead"], field = "Lightly played (Excellent)";
     for (const price of [0.5, 40, 9_000]) {
         const sale = only({ title: TITLE, field, price, soldPrice: price, total: price }, fields);
         assert.deepEqual(conditionFromEvidence(sale), conditionFromEvidence({ title: TITLE, field }));
@@ -113,5 +113,17 @@ test("a source that can't tell heavily played from damaged leaves that part unsp
 
 test("nothing known is unknown: no chances, no conflicts", () => {
     assert.deepEqual(conditionFromEvidence({ title: TITLE, field: "Ungraded", titleRead: { condition: "unknown", confidence: 0 } }),
-        { condition: "unknown", rung: "none", chances: null, checked: null, seen: [], conflicts: [] });
+        { condition: "unknown", rung: "none", chances: null, checked: null, seen: [], defects: [], conflicts: [] });
+});
+
+test("every defect the seller names is kept beside the condition, with its source and words", () => {
+    const answer = conditionFromEvidence({ title: `${TITLE} NM small crease`, notes: ["Light scratches and edge wear", "Heavy scratches on the holo"], field: "Near mint or better" });
+    assert.equal(answer.condition, "NM");
+    assert.deepEqual(answer.defects, [{ defect: "crease", words: "small crease", source: "title" }, { defect: "scratches", words: "Light scratches", source: "notes" },
+        { defect: "edge wear", words: "edge wear", source: "notes" }]);
+    // Writing or a missing piece marks a card without naming its condition.
+    for (const note of ["Name written on the back", "Corner missing"]) {
+        const marked = conditionFromEvidence({ title: TITLE, notes: [note] });
+        assert.deepEqual([marked.rung, marked.condition, marked.seen[0]?.signal], ["defects", "unknown", "defects:marked"], note);
+    }
 });

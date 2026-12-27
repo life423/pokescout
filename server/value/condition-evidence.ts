@@ -2,6 +2,7 @@ import { heavyPlayWord, sellerConditionClass, spellOutDamaged } from "../../shar
 import type { ConditionClass } from "../../shared/market-value.ts";
 import { conditionCode, type ConditionCode } from "../../shared/photo-grade.ts";
 import { titleCondition } from "./condition.ts";
+import { defectWords, namedDefects, type NamedDefect } from "./named-defects.ts";
 
 // What condition a past ungraded sale was in, from everything saved about the copy, strongest first:
 //  1. photos    A checked photo grade that saw the front and the back.
@@ -21,6 +22,8 @@ const RUNGS: readonly Rung[] = ["photos", "field", "title", "defects", "wording"
 /** Everything about one sale that may decide its condition. */
 export interface SaleEvidence {
     title: string;
+    /** The card's name and set: the "Tears" of "Misty's Tears" is no damage. */
+    names?: readonly string[];
     /** `verified`: the photos are of this copy and this card, not a stock picture. */
     photos?: { condition: ConditionCode; front: boolean; back: boolean; verified: boolean } | null;
     /** eBay's "Card Condition" in English ("Lightly played (Excellent)"). */
@@ -54,6 +57,9 @@ export interface ConditionAnswer {
     /** The past copies and cards behind the chances, or how many there were when they were too few. */
     checked: { signal: string; sales: number; cards: number } | null;
     seen: Seen[];
+    /** Every defect the seller names, beside the condition and never instead of it. eBay's field adds none: "Fuzzy corners"
+     * under "Lightly played" is its meaning of the level, not a remark on this copy. */
+    defects: (NamedDefect & { source: "title" | "notes" })[];
     conflicts: Conflict[];
 }
 
@@ -76,19 +82,15 @@ export function learnChances(checked: readonly CheckedSignal[]): ChanceTable {
 
 const withoutPrices = (text: string) => text.replace(/(?:US\s*)?\$\s*\d[\d,.]*|\b\d[\d,.]*\s*(?:dollars|usd)\b/gi, " ");
 
-const WORN = String.raw`(?:whiten(?:s|ed|ing)?|scuff(?:s|ed|ing)?|chipp(?:ed|ing)|(?:edge|corner|surface)[\s-]*wear)`;
-const FLAW = String.raw`(?:(?:any|visible|major|real)\s+)*(?:${WORN}|creas(?:es?|ing)|bends?|tears?|dents?|dings?|stains?|scratch(?:es)?|marks?)`;
-const WEAR = new RegExp(String.raw`\b${WORN}\b`, "i");
-/** "No whitening or dents": the whole list is denied. The title rules only know this for the flaws they look for themselves. */
-const DENIED = new RegExp(String.raw`\b(?:no|not|without|zero|never|free of)\s+${FLAW}\b(?:\s*(?:,\s*(?:or|and|nor)?|\bor\b|\band\b|\bnor\b|/|&)\s*(?:no\s+)?${FLAW}\b)*`, "gi");
-/** Damage a seller describes. The title rules already know that a dent or a stain takes back "Near Mint", so they are asked
- * what is left of a Near Mint claim beside these words. */
-function defect(words: string): "broken" | "marked" | "worn" | null {
-    const text = words.replace(DENIED, " "), left = titleCondition(`NM. ${text}`);
-    if (left === "DMG") return "broken";
-    if (left === null) return "marked";
-    return WEAR.test(text) ? "worn" : null;
+/** How bad the defects a seller names are. The title rules say which ones make a card Damaged. */
+function defect(words: string, names: readonly string[]): "broken" | "marked" | "worn" | null {
+    const found = namedDefects(words, names);
+    if (titleCondition(`NM. ${defectWords(words, names)}`) === "DMG") return "broken";
+    if (!found.length) return null;
+    return found.every(item => WEAR.has(item.defect)) ? "worn" : "marked";
 }
+/** Ordinary play wear. Anything else is a mark of its own. */
+const WEAR: ReadonlySet<string> = new Set(["whitening", "scuffs", "edge wear", "corner wear", "surface wear"]);
 
 /** Words that lean one way without naming a condition. */
 const WORDS: readonly [name: string, words: RegExp][] = [
@@ -99,7 +101,7 @@ const WORDS: readonly [name: string, words: RegExp][] = [
 ];
 
 /** Every piece of evidence, strongest first. */
-function gather({ title, photos, field, notes, titleRead }: SaleEvidence): Seen[] {
+function gather({ title, names = [], photos, field, notes, titleRead }: SaleEvidence): Seen[] {
     const seen: Seen[] = [], words = withoutPrices(title);
     const add = (rung: Seen["rung"], what: string, says: ConditionCode | null, counts = true) => {
         const signal = `${rung}:${what}`;
@@ -111,10 +113,10 @@ function gather({ title, photos, field, notes, titleRead }: SaleEvidence): Seen[
     }
     const listed = conditionCode(sellerConditionClass(field));
     if (listed) add("field", listed, listed);
-    const stated = titleCondition(words) ?? titleCondition(spellOutDamaged(words)) ?? (heavyPlayWord(words) ? "HP" : null);
+    const stated = titleCondition(words, names) ?? titleCondition(spellOutDamaged(words), names) ?? (heavyPlayWord(words) ? "HP" : null);
     if (stated) add("title", stated, stated);
     for (const text of [...notes ?? [], ...stated ? [] : [words]].map(withoutPrices)) {
-        const found = defect(text);
+        const found = defect(text, names);
         if (found) add("defects", found, found === "broken" ? "DMG" : null);
     }
     if (!stated) {
@@ -122,6 +124,15 @@ function gather({ title, photos, field, notes, titleRead }: SaleEvidence): Seen[
         for (const [name, pattern] of WORDS) if (pattern.test(words)) add("wording", name, null);
     }
     return seen.sort((a, b) => RUNGS.indexOf(a.rung) - RUNGS.indexOf(b.rung));
+}
+
+/** Every defect named anywhere, once per source. */
+function defectsIn({ title, names = [], notes }: SaleEvidence): ConditionAnswer["defects"] {
+    const from = (source: "title" | "notes", texts: readonly string[]) => {
+        const found = texts.flatMap(text => namedDefects(withoutPrices(text), names));
+        return found.filter((item, index) => found.findIndex(other => other.defect === item.defect) === index).map(item => ({ ...item, source }));
+    };
+    return [...from("title", [title]), ...from("notes", notes ?? [])];
 }
 
 /** eBay's lowest choice covers Damaged too, so "Heavily played (Poor)" and a damaged copy agree. */
@@ -140,12 +151,13 @@ function conflictsIn(seen: readonly Seen[]): Conflict[] {
 /** The condition of one past sale from what was saved about the copy. `table` holds the chances learned from checked sales. */
 export function conditionFromEvidence(evidence: SaleEvidence, table: ChanceTable = new Map()): ConditionAnswer {
     const seen = gather(evidence), usable = seen.filter(item => item.counts), top = usable[0];
-    if (!top) return { condition: "unknown", rung: "none", chances: null, checked: null, seen, conflicts: conflictsIn(seen) };
+    const defects = defectsIn(evidence);
+    if (!top) return { condition: "unknown", rung: "none", chances: null, checked: null, seen, defects, conflicts: conflictsIn(seen) };
     // Several hints on one rung: the one checked on the most sales speaks. A hint that states a condition comes before one that doesn't.
     const same = usable.filter(item => item.rung === top.rung), known = (item: Seen) => table.get(item.signal)?.sales ?? 0;
     const best = same.sort((a, b) => Number(Boolean(b.says)) - Number(Boolean(a.says)) || known(b) - known(a))[0]!;
     const learned = table.get(best.signal), enough = learned && learned.sales >= ENOUGH_CHECKED.sales && learned.cards >= ENOUGH_CHECKED.cards;
     return { condition: best.says ?? "unknown", rung: best.rung, chances: enough ? learned.chances : null,
-        checked: { signal: best.signal, sales: learned?.sales ?? 0, cards: learned?.cards ?? 0 }, seen, conflicts: conflictsIn(seen) };
+        checked: { signal: best.signal, sales: learned?.sales ?? 0, cards: learned?.cards ?? 0 }, seen, defects, conflicts: conflictsIn(seen) };
 }
 
