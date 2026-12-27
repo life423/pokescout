@@ -608,18 +608,19 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
     </div>;
     const asks = onAsk && <CardQuestions key="asks" graded={report?.conditionStatus === "not-required"} editions={isTwoEditionSet(identifiedSet ?? "")} onAsk={onAsk} disabled={!canAsk} disabledReason={review?.loading ? "This copy's photos are being checked." : chatDisabledReason}
                         chats={chats ?? ownChats} chatKey={`${listing.id}:${listing.sourceFingerprint ?? report?.sourceFingerprint ?? ""}:${report?.checkedAt ?? ""}:${report?.mode ?? ""}`} renderPhotos={evidencePhotos} field={questionField} />;
+    const outcomeLine = outcome && !shownBadge && !explained && !leading && <div className={`${styles.outcome} ${styles[outcome.tone]}`} role="status" aria-atomic="true">
+        {review?.loading ? <span className={styles.spinner} aria-hidden="true" /> : showBest && outcome.tone === "positive" ? <StatusIcon tone="deal" /> : null}
+        <span>{outcome.label}</span>
+    </div>;
     return <article ref={cardElement} id={onClose ? undefined : listingDomId(listing.id)} tabIndex={-1} onKeyDown={event => {
         // An enlarged photo and a panel around the card close themselves.
         if (event.key !== "Escape" || !expanded || framed || event.defaultPrevented || (event.target as Element).closest("dialog")) return;
         event.preventDefault(); toggle();
     }} className={`${styles.card} ${topPick ? styles.best : leading ? styles.leading : ""} ${foil.sheen}`} data-reveal={reveal || undefined} data-play={reveal || undefined} data-expanded={expanded} data-framed={framed || undefined} data-why={explained ? true : undefined}
         data-pick={asPick || undefined} aria-labelledby={explained || leading ? `${headlineId} ${titleId} ${totalId}` : shownBadge ? `${badgeId} ${titleId} ${totalId}` : titleId}>
-        {outcome && !shownBadge && !explained && !leading && <div className={`${styles.outcome} ${styles[outcome.tone]}`} role="status" aria-atomic="true">
-            {review?.loading ? <span className={styles.spinner} aria-hidden="true" /> : showBest && outcome.tone === "positive" ? <StatusIcon tone="deal" /> : null}
-            <span>{outcome.label}</span>
-        </div>}
+        {!framed && outcomeLine}
         <div ref={layout} className={styles.layout}>
-        {expanded && <div className={styles.openHead}>{badge}{!framed && <button type="button" className={styles.closeButton} onClick={toggle}>Close<span className={styles.visuallyHidden}> listing details</span>
+        {expanded && <div className={styles.openHead}>{framed && outcomeLine}{badge}{!framed && <button type="button" className={styles.closeButton} onClick={toggle}>Close<span className={styles.visuallyHidden}> listing details</span>
             <svg aria-hidden="true" width="14" height="14" viewBox="0 0 20 20"><path d="m5 12 5-5 5 5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" fill="none" /></svg></button>}</div>}
         {asPick ? <div className={styles.pick} data-slab={slab ? true : undefined}>
             <div className={styles.pickBadge}>{dealBadgeMark || badge}</div>
