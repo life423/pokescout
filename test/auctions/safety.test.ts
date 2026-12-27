@@ -386,6 +386,33 @@ test("a right copy whose photos leave its grade unsure gets the stronger look, a
     assert.equal((done(events) as { shown: number }).shown, 1);
 });
 
+test("flow quotes preserve auction bids and forecasts and only record the final grade", async () => {
+    const { deps } = checkedAuction();
+    const checkedAt = NOW.toISOString();
+    deps.value = async () => ({ ...value(), checkedAt, sales: [], conditions: [
+        { condition: "NM", price: 318, estimated: false, salesUsed: 41, windowDays: 30 },
+        { condition: "MP", price: 179.25, estimated: false, salesUsed: 10, windowDays: 90 },
+    ] });
+    deps.strongGrade = async review => graded(review, "moderately-played", 5);
+    const searchId = randomUUID(), saved: any[] = [];
+    const before = await run({ ...deps, saveQuotes: () => {} }, request, searchId);
+    const after = await run({ ...deps, saveQuotes: project => { saved.push(...project()); throw Error("offline"); } }, request, searchId);
+    assert.deepEqual(after, before);
+    assert.deepEqual(shown(after).map(card => card.grade), ["NM", "MP"]);
+    assert.equal(saved.length, 0);
+    await new Promise(setImmediate);
+    assert.deepEqual(saved.map(({ data: q }) => [q.flow, q.role, q.target.condition, q.price]),
+        [["auctions", "market", "NM", 318], ["auctions", "worth", "MP", 179.25]]);
+    const { forecast, cost } = saved[1].data;
+    assert.deepEqual([forecast.worth, forecast.factor, forecast.price, cost.nextBid],
+        [179.25, 0.91, shown(after).at(-1)!.predicted, shown(after).at(-1)!.nextBid]);
+    assert.doesNotMatch(JSON.stringify(saved), /seller|https:|itemId|listingId|images|title|v1\|/i);
+    saved.length = 0;
+    await run({ ...deps, saveQuotes: project => saved.push(...project()) }, filtered({ condition: "near-mint" }));
+    await new Promise(setImmediate);
+    assert.deepEqual(saved.map(row => row.data.role), ["market"]);
+});
+
 test("the stronger grade replaces the first one, and takes an auction off the page when it is outside the condition asked", async () => {
     const { deps } = checkedAuction();
     deps.strongGrade = async review => graded(review, "moderately-played", 5);

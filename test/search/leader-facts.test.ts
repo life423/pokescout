@@ -4,6 +4,7 @@ import test from "node:test";
 import { againstUsual, arrivalText, copyTerms, pinnedCopies, salesScale } from "../../client/src/components/find/leader-facts.ts";
 import type { Copy } from "../../client/src/components/find/cards-to-beat.ts";
 import { recentSales } from "../../server/search/recent-sales.ts";
+import { recordFindPrices } from "../../server/search/final-prices.ts";
 import { deliveryTerms } from "../../server/ebay/listings.ts";
 import type { ListingReview } from "../../shared/listing-review.ts";
 
@@ -69,6 +70,22 @@ test("recent sales are the ones behind Check value's price for the same slab, ne
     const old = sources([...[1, 2, 3, 4, 5].map(day => ({ ...sale(2400, day), soldOn: `2026-09-0${day}` })), ...[7, 8].map(day => sale(1450, day, "auction"))]);
     assert.equal((await recentSales(criteria, review, new AbortController().signal, old.deps))?.count, 7);
     assert.deepEqual(asked, [{ catalogId: "pkmnprices-7", finish: "non-holo", firstEdition: false, target: { kind: "graded", grader: "PSA", grade: "9", qualifier: null } }]);
+});
+
+test("flow quotes use only an emitted slab price and the sales behind that preview", async () => {
+    const history = [1, 2, 3, 4, 5].map(id => ({ ...sale(465, id), id, title: "private", itemId: "hidden" }));
+    const { deps } = sources(history);
+    const sales = await recentSales(criteria, review, new AbortController().signal, { ...deps!,
+        value: async () => ({ printing: { ...card, finish: "non-holo", edition: "unlimited" }, sales: history,
+            pokescout: { price: 465, basis: "buy-it-now" }, checkedAt: "2026-12-10T18:00:00Z" }) as never });
+    const saved: any[] = [], data = { verified: [], candidates: [] } as never;
+    const outcome = { criteria, reviews: {}, evaluation: null } as never;
+    recordFindPrices(data, outcome, [{ type: "sales", sales }], project => saved.push(...project()));
+    recordFindPrices(data, outcome, [], project => saved.push(...project()));
+    await new Promise(setImmediate);
+    assert.deepEqual(saved.map(({ data }) => [data.price, data.basis, data.target.grade]), [[465, "buy-it-now", "9"], [null, null, "9"]]);
+    assert.deepEqual(saved[0].data.used.map((s: any) => s.id), [5, 4, 3, 2, 1]);
+    assert.doesNotMatch(JSON.stringify(saved), /private|hidden|itemId|seller|url|photo/i);
 });
 
 test("too few sales, no price, or an ungraded search show nothing", async () => {

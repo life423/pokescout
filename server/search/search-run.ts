@@ -30,6 +30,8 @@ import { saveAskingPrices } from "./asking-prices.ts";
 import { admitSearchReview, loadSearchInventory, saveSearchInventory, saveSearchWorkPlan } from "./search-work-plan.ts";
 import { selectGradedOffers } from "./graded/run.ts";
 import { recentSales } from "./recent-sales.ts";
+import { recordFindPrices } from "./final-prices.ts";
+import type { QuoteWriter } from "../value/flow-quote.ts";
 import { runDealWorkflow, SEARCH_REVIEW_WORKERS, type WorkflowServices } from "./deal-workflow.ts";
 
 // The server runs the whole search: eBay retrieval, every AI review, the
@@ -92,6 +94,7 @@ export interface SearchRunDependencies {
     inventory: typeof loadSearchInventory;
     asks: typeof saveAskingPrices;
     sales: typeof recentSales;
+    saveQuotes?: QuoteWriter;
     workers?: number;
     /** Internal benchmark dependency only. Never accept a window from a request. */
     reviewTimeMs?: number;
@@ -451,8 +454,10 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
                 // One that already had an answer keeps it.
                 if (reason && run.criteria && !run.replaySource && previous?.events.at(-1)?.type !== "outcome") deps.failed?.(searchId, run.criteria, reason);
                 // However the search ended, its checked copies are real asking prices. A stopped one checked too few.
-                if (!run.replaySource && deps.replay!() === "off" && last?.type === "outcome" && run.data)
+                if (!run.replaySource && deps.replay!() === "off" && last?.type === "outcome" && run.data) {
+                    recordFindPrices(run.data, last.outcome, run.events, deps.saveQuotes);
                     void deps.asks(searchId, last.outcome, run.data).catch(() => console.error("The day's asking prices weren't saved"));
+                }
                 if (recording) void keep(recording, run, job).catch(() => console.warn("This search could not be recorded for replay.", { searchId }));
                 shutdownSignal?.removeEventListener("abort", stop);
                 setTimeout(() => { if (runs.get(searchId) === run) runs.delete(searchId); }, KEEP_FINISHED_MS).unref?.();

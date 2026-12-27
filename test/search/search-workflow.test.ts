@@ -1,4 +1,8 @@
 import { clearStampArea } from "./printing-fixture.ts";
+import { recordFindPrices } from "../../server/search/final-prices.ts";
+import { loadDealMarketComparisons } from "../../server/search/deal-evaluation.ts";
+import { parseCardSearch } from "../../server/search/card-search.ts";
+import { pickedPrinting, salesLikePick } from "../../shared/pick-price.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { listingChatReady, sellerFeedbackNote, selectedReference, interpretationText, cardTitle, splitTitle } from "../../client/src/components/find/search-workflow.ts";
@@ -259,6 +263,36 @@ test("ranking forwards buyer wording only for the verified result", () => {
     assert.deepEqual(rank()[0]!.points, words.points);
     final.recommendations[0]!.total++;
     assert.deepEqual(rank(), []);
+});
+
+test("flow quotes keep Find's delivered pick, title-matched median and absent raw valuation separate", async () => {
+    const data = result([row(1)]), reviews = { "1": checked("1", 29) };
+    const criteria = { ...referenceFields, grader: "raw", edition: "unlimited", finish: "holo" } as const;
+    const evaluation = decision(reviews, ["1"], criteria), outcome = { criteria, reviews, evaluation } as WorkflowOutcome;
+    evaluation.marketComparisons = await loadDealMarketComparisons(parseCardSearch(criteria), [reviews["1"].result], undefined, {
+        catalog: async () => ({ status: "matched", truncated: false, candidates: referencePlan.choices }),
+        now: () => new Date(data.checkedAt),
+        get: async () => ({ data: [44, 3, 56, 51].map((price, id) => ({
+            id: id + 1, price, title: "Mewtwo 10/102 Base Set Unlimited Holo " + (id === 1 ? "LP" : "NM"),
+            currency: "USD", sale_type: "auction", grader: null, grade: null, grade_qualifier: null, variant: "Holofoil",
+            attribution: "exact", sold_at: data.checkedAt, listing_url: "https://www.ebay.com/itm/12000000000" + id,
+        })) }),
+    });
+    const answer = () => {
+        const ranked = rankOffers(data, reviews, criteria, true, evaluation);
+        const pick = ranked.best && pickedPrinting(reviews["1"].result);
+        return structuredClone({ picks: ranked.recommendations, comparison: salesLikePick(evaluation.marketComparisons, pick) });
+    };
+    const before = answer(), saved: any[] = [];
+    recordFindPrices(data, outcome, [], project => { saved.push(...project()); return new Promise(() => {}); });
+    assert.equal(saved.length, 0);
+    await new Promise(setImmediate);
+    assert.deepEqual(answer(), before);
+    assert.deepEqual(saved.map(({ data: q }) => [q.flow, q.role, q.price, q.used.map((s: any) => s.id)]),
+        [["find", "cost", 29, []], ["find", "comparison", 51, [1, 3, 4]], ["find", "worth", null, []]]);
+    assert.equal(saved[2].data.reason, "no-raw-valuation");
+    assert.ok(saved.every(row => row.data.printing?.catalogId === "pkmnprices-123"));
+    assert.doesNotMatch(JSON.stringify(saved), /private|fixture|ebay|listingId|seller|10001|same-evidence|https:/i);
 });
 
 test("one reviewed current offer qualifies without a below-market valuation", () => {

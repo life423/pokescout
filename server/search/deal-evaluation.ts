@@ -1076,6 +1076,9 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
 }
 
 type SaleGroup = { grader: "raw" | "PSA" | "CGC" | "BGS"; grade: string | null };
+// Bind the catalog row privately. The displayed comparison's name and set
+// come from the search form and must not be copied into observations.
+export const comparisonPrintings = new WeakMap<readonly MarketComparison[], Map<string, PricedPrinting>>();
 
 /** Official contract: https://www.pkmnprices.com/docs/ebay-listings. A recorded
  * sale is not a shipped asking total; uncertain attribution/price/tier is excluded. */
@@ -1165,6 +1168,8 @@ export async function loadDealMarketComparisons(criteria: Required<CardSearchReq
             for (const group of groups) plan.groups.set(`${group.grader}:${group.grade}`, group);
         }
         const results: MarketComparison[] = [];
+        const bindings = new Map<string, PricedPrinting>();
+        comparisonPrintings.set(results, bindings);
         const pages = new Map<string, Promise<unknown>>();
         const preserveFatalFailure = (error: unknown) => {
             if (error instanceof StorageUnavailableError || error instanceof PriceResearchBudgetError) throw error;
@@ -1177,6 +1182,7 @@ export async function loadDealMarketComparisons(criteria: Required<CardSearchReq
             catch (error) { preserveFatalFailure(error); continue; }
             if (signal?.aborted) break;
             if (!priced || exact.finish === "any" || exact.edition === "any") continue;
+            bindings.set(`${exact.edition}:${exact.finish}`, priced);
             const { card, variant } = priced;
             for (const group of plan.groups.values()) {
                 if (signal?.aborted) break;
