@@ -95,8 +95,15 @@ test("Value scan shows no condition and lets the edition be switched", async t =
     await page.setViewportSize({ width: 390, height: 844 });
     const graph = page.locator("figure").first();
     const y = () => graph.evaluate(el => el.getBoundingClientRect().top + scrollY);
+    // A new edition remounts the chart. Compare settled phone layouts, never the loading placeholder.
+    const ready = async () => {
+        await page.locator('[aria-label="Card value"][aria-busy="false"]').waitFor();
+        await graph.getByRole("slider").waitFor();
+        await page.waitForFunction(() => document.body.innerText.includes("$451.08"));
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))));
+    };
     await condition.waitFor();
-    await graph.waitFor();
+    await ready();
     const before = await y();
     await condition.tap();
     const picker = page.locator('[data-option="condition"]');
@@ -114,7 +121,9 @@ test("Value scan shows no condition and lets the edition be switched", async t =
     await picker.getByRole("button", { name: /Any condition/ }).click();
     await condition.waitFor();
     await picker.waitFor({ state: "hidden" });
-    assert.ok(Math.abs(await y() - before) < 3);
+    await ready();
+    const after = await y();
+    assert.ok(Math.abs(after - before) < 3, `Chart moved from ${before} to ${after}`);
     await page.setViewportSize({ width: 1440, height: 900 });
 
     // A typed card opens on the condition typed. The condition buttons already say so, so there is no row repeating it.
