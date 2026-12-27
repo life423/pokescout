@@ -152,14 +152,15 @@ function comparisonFailure(error: unknown): Error {
     return new Error(aiSpendingFailure(error) ? "Analysis is paused by the app’s spending controls. Your saved results are retained."
         : "The deal comparison could not finish. Your reviewed listings remain available.");
 }
-/** An eBay read the search can do without. A failed one gives nothing, so it cannot turn a missing delivery cost into zero. */
-async function optionalLookup<T>(signal: AbortSignal, read: () => Promise<T>): Promise<T | null> {
+/** An eBay read the search can do without. A failed one gives nothing, so it cannot turn a missing delivery cost into zero.
+ * With `evenRefused`, a refusal by eBay gives nothing too: the search still finishes with the picks it has. */
+export async function optionalLookup<T>(signal: AbortSignal, read: () => Promise<T>, evenRefused = false): Promise<T | null> {
     try {
         return await read();
     } catch (error) {
         signal.throwIfAborted();
         if (error instanceof SpendingLeaseError || error instanceof StorageUnavailableError || ebayBudgetFailure(error)?.reason === "ACCOUNTING" ||
-            error instanceof EbayAuthenticationError || ebayRateLimited(error)) throw offerFailure(error);
+            !evenRefused && (error instanceof EbayAuthenticationError || ebayRateLimited(error))) throw offerFailure(error);
         return null;
     }
 }
@@ -176,8 +177,8 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
                     const detail = await recoverFinalistQuote(id, fingerprint, signal);
                     return detail ? currentTerms(detail, new Date().toISOString(), configuredShippingZip()) : null;
                 }),
-                sellerCondition: (id: string, fingerprint: string, signal: AbortSignal) => optionalLookup(signal, async () =>
-                    (await readSellerPage(id, fingerprint, signal))?.details.cardCondition ?? null),
+                sellerPage: (id: string, fingerprint: string, signal: AbortSignal) => optionalLookup(signal, async () =>
+                    (await readSellerPage(id, fingerprint, signal))?.details ?? null, true),
             }),
             graded: (_data, emit, signal) => deps.graded(searchId, emit, signal),
             review: async (listing, criteria, mode, signal, receiptOnly) => {

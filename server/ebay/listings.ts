@@ -621,7 +621,7 @@ export function sellerWords(description: string | undefined): string {
         .replace(/<[^>]*>/g, " ").replace(/&(?:nbsp|amp|quot|apos|#39|#160);/gi, " ").replace(/\s+/g, " ")).slice(0, 1500);
 }
 /** The full eBay page of a copy a raw search left open: its item specifics and description. Null when this search has no
- * call left for it, or the page now shows other photos. A delivery cost on the page is kept for the search. */
+ * call left for it, or the page now shows other photos. A page that agrees with the search result is kept for the search, delivery cost included. */
 export async function readSellerPage(id: string, fingerprint: string, signal?: AbortSignal): Promise<{ details: ListingDetails; words: string } | null> {
     const scope = summaryScope(), zip = configuredShippingZip();
     if (!scope || replayIgnoresCacheAge()) return null;
@@ -637,9 +637,11 @@ export async function readSellerPage(id: string, fingerprint: string, signal?: A
     const live = toListingDetails(item);
     signal?.throwIfAborted();
     if (listingSourceFingerprint(live) !== fingerprint) return null;
-    if (held.shipping == null && validRecovery(held, live, zip)) await updateSummaries(scope, async save => {
+    // The final price check reuses a page that agrees with the search result, instead of reading it again.
+    const agrees = (row: ListingDetails) => row.fromSearchSummary && (row.shipping == null || row.shipping === live.shipping) && validRecovery(row, live, zip);
+    if (agrees(held)) await updateSummaries(scope, async save => {
         const rows = await readCache<SummaryPage>(summaryCacheKey(scope), 1), latest = rows?.[id]?.details;
-        if (!rows || !latest || latest.shipping != null || !validRecovery(latest, live, zip)) return;
+        if (!rows || !latest || !agrees(latest)) return;
         rows[id] = { details: live, at: Date.now() };
         await save(rows);
         searchSummaries.set(summaryKey(scope, id), rows[id]);

@@ -11,7 +11,8 @@ import { claimsFirstEdition, foreignLanguageTitle, numberInTitle, titleNumberCon
 import { titleNamesOtherCard } from "./title-screen.ts";
 import { DELIVERY_LOOKUP_CAP, LEADER_LOOKUPS } from "../ebay/search-budget.ts";
 import { byProspect, couldLead, expected, missed, onlyOneCondition, PICKS_WANTED, priceForGrade, prospect, rival, settled, whySettled, type GradeStep, type Prospect, type Rival } from "./grade-need.ts";
-import { withinSellerCeiling } from "../../shared/condition-wording.ts";
+import type { ListingDetails } from "../ebay/listings.ts";
+import { withinSellerCeiling, withinSeveralCopies } from "../../shared/condition-wording.ts";
 import { recommendable } from "./listing-condition.ts";
 import { beforeGrade, confirmedCard, sellerNamesDamage, STRONG_GRADE_WORKERS } from "./strong-grade.ts";
 
@@ -122,10 +123,11 @@ export const RAW_REVIEW_WORKERS = 16;
 export const RAW_FIRST_LOOK_WORKERS = 24;
 /** First looks finished before a crowded or misleading focused page opens the broader search. */
 const BROADEN_AFTER = 22;
+type SellerPage = Pick<ListingDetails, "cardCondition" | "copies">;
 export interface WorkflowServices {
     recover?(id: string, fingerprint: string, signal: AbortSignal): Promise<ListingReview["refreshedTerms"] | null>;
-    /** The condition the seller chose on the listing's own page, which search results leave out. Null when it names none or couldn't be read. */
-    sellerCondition?(id: string, fingerprint: string, signal: AbortSignal): Promise<string | null>;
+    /** The seller's condition and how many copies are for sale, from the listing's own page. Search results leave both out. Null when it couldn't be read. */
+    sellerPage?(id: string, fingerprint: string, signal: AbortSignal): Promise<SellerPage | null>;
     graded?(data: CardSearchResponse, emit: (event: GradedEvent) => void, signal: AbortSignal): Promise<GradedOutcome>;
     review(listing: SearchListing, criteria: CardSearchRequest, mode: ListingReviewMode, signal: AbortSignal, receiptOnly?: boolean): Promise<ListingReview>;
     refresh(listing: SearchListing, criteria: CardSearchRequest, signal: AbortSignal): Promise<ListingOfferRefresh>;
@@ -297,11 +299,15 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         const { cents, best, claimed, promising, held, lastResort } = outlook(listing);
         return { cents, best, claimed, promising, held, lastResort, first: reviews[listing.id]?.result?.conditionAssessment?.grade ?? null };
     };
-    /** What the pages of leading copies gave as their seller's condition. */
-    const sellerConditions = new Map<string, string | null>();
+    /** The pages read of leading copies. After one that couldn't be read, the search reads no more of them. */
+    const sellerPages = new Map<string, SellerPage>();
+    let sellerPagesOpen = true;
     /** The copy as its seller's page allows it to be shown, to weigh it against the others. The final price check lowers the grade that is shown. */
-    const asSold = (listing: SearchListing, review: ListingReview): ListingReview => review.conditionAssessment && sellerConditions.get(listing.id)
-        ? { ...review, conditionAssessment: withinSellerCeiling(review.conditionAssessment, listing.title, sellerConditions.get(listing.id)) } : review;
+    const asSold = (listing: SearchListing, review: ListingReview): ListingReview => {
+        const page = sellerPages.get(listing.id), seen = review.conditionAssessment;
+        return !page || !seen ? review : { ...review, conditionAssessment:
+            withinSeveralCopies(withinSellerCeiling(seen, listing.title, page.cardCondition), page.copies, listing.title, page.cardCondition) };
+    };
     const record = (listing: SearchListing) => {
         rivals.delete(listing.id); ungraded.delete(listing.id);
         if (graded || !readyToGrade(listing)) return;
@@ -670,21 +676,23 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         }
         return all.filter(row => rivals.has(row.id)).sort(byLowestCost);
     };
-    /** Whether the leading copy turned out worse than its photos once its seller's condition was read. Only the leader is read, and only while
+    /** Whether the leading copy turned out worse than its photos once its seller's page was read. Only the leader is read, and only while
      * other copies are left alone because of it. Scyther 10/64, December 27: a $34.98 copy graded 9 kept a clean $40.83 one from being
      * graded, then fell to 5 at the final price check because its seller calls it moderately played. */
     const leaderFell = async (rows: SearchListing[]): Promise<boolean> => {
-        if (!services.sellerCondition || !gradesCopies() || gradesLimited || reviewLimited || reviewTimedOut) return false;
+        if (!services.sellerPage || !sellerPagesOpen || !gradesCopies() || gradesLimited || reviewLimited || reviewTimedOut) return false;
         const value = (row: SearchListing) => priceForGrade(rivals.get(row.id)!.cents, asSold(row, reviews[row.id]!.result!).conditionAssessment!.grade!);
         const leader = all.filter(row => rivals.get(row.id)?.level && !failedListings.has(row.id)).sort((a, b) => value(a) - value(b) || byLowestCost(a, b))[0];
         const known = leader && rivals.get(leader.id)!, fingerprint = leader && reviews[leader.id]!.result!.sourceFingerprint;
         // A delivery lookup already read the leader's page.
-        if (!known || !fingerprint || known.level! < 2 || lookedUp.has(leader.id) || sellerConditions.has(leader.id)) return false;
+        if (!known || !fingerprint || known.level! < 2 || lookedUp.has(leader.id) || sellerPages.has(leader.id)) return false;
         const others = [...rivals].filter(([id]) => id !== leader.id).map(([, other]) => other);
         const played = [...others, { ...known, level: onlyOneCondition(criteria) ? null : 1 as const }];
         if (![...rows, ...awaitingDelivery(all)].some(row => !rivals.has(row.id) && !gradeTried.has(row.id) && irrelevant(row) && !settled(outlook(row), played, dry))) return false;
-        sellerConditions.set(leader.id, await services.sellerCondition(leader.id, fingerprint, signal));
+        const page = await services.sellerPage(leader.id, fingerprint, signal);
         signal.throwIfAborted();
+        if (!page) return sellerPagesOpen = false;
+        sellerPages.set(leader.id, page);
         record(leader);
         return rivals.get(leader.id)?.level !== known.level;
     };

@@ -1,7 +1,7 @@
 import { SpendingLeaseError } from "../../server/lib/spending-lease.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createSearchRuns, reviewFailure } from "../../server/search/search-run.ts";
+import { createSearchRuns, optionalLookup, reviewFailure } from "../../server/search/search-run.ts";
 import { SearchInputError } from "../../server/search/card-search.ts";
 import { AiSpendingError, SearchCostLimitError } from "../../server/ai/spending.ts";
 import { StorageUnavailableError } from "../../server/storage/config.ts";
@@ -25,6 +25,16 @@ test("flow quotes run after the final Find outcome without blocking on storage",
     await new Promise(setImmediate);
     assert.deepEqual(saved.map(row => [row.data.flow, row.data.price, row.data.reason]), [["find", null, "no-final-pick"]]);
     assert.doesNotMatch(JSON.stringify(saved), /private|example|listing|seller|https:/i);
+});
+
+test("eBay refusing an optional page costs only that page, while a refused delivery lookup still stops the search", async () => {
+    const { signal } = new AbortController(), refused = async () => { throw new EbayError("Too many requests", 429); };
+    assert.equal(await optionalLookup(signal, refused, true), null);
+    await assert.rejects(optionalLookup(signal, refused), { scope: "search" });
+    for (const evenRefused of [false, true]) {
+        assert.equal(await optionalLookup(signal, async () => { throw new Error("offline"); }, evenRefused), null);
+        await assert.rejects(optionalLookup(signal, async () => { throw new StorageUnavailableError(); }, evenRefused), { scope: "search" });
+    }
 });
 
 test("review failures keep the listing-or-search scope and never expose provider text", () => {
