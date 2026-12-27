@@ -9,8 +9,8 @@ import { replaySavedAiOnly } from "../lib/dev-replay.ts";
 import { plainText } from "../../shared/text.ts";
 import { claimsFirstEdition, foreignLanguageTitle, numberInTitle, titleNumberConflict } from "./listing-title.ts";
 import { titleNamesOtherCard } from "./title-screen.ts";
-import { DELIVERY_LOOKUP_CAP, LEADER_LOOKUPS } from "../ebay/search-budget.ts";
-import { byProspect, expected, expectedGain, fifthValue, onlyOneCondition, PICKS_WANTED, priceForWorth, prospect, rival, settled, whySettled, type GradeStep, type Prospect, type Rival } from "./grade-need.ts";
+import { DELIVERY_LOOKUP_CAP } from "../ebay/search-budget.ts";
+import { byProspect, expected, expectedGain, cleanChance, fifthValue, onlyOneCondition, PICKS_WANTED, priceForWorth, prospect, rival, settled, whySettled, type GradeStep, type Prospect, type Rival } from "./grade-need.ts";
 import { recommendable } from "./listing-condition.ts";
 import { beforeGrade, confirmedCard, sellerNamesDamage, STRONG_GRADE_WORKERS } from "./strong-grade.ts";
 
@@ -120,7 +120,8 @@ export const RAW_FIRST_LOOK_WORKERS = 24;
 /** First looks finished before a crowded or misleading focused page opens the broader search. */
 const BROADEN_AFTER = 22;
 export interface WorkflowServices {
-    recover?(id: string, fingerprint: string, signal: AbortSignal): Promise<ListingReview["refreshedTerms"] | null>;
+    /** The copy's offer with its delivery cost, null when eBay has none, or "no-calls" when the search may not ask eBay again. */
+    recover?(id: string, fingerprint: string, signal: AbortSignal): Promise<ListingReview["refreshedTerms"] | null | "no-calls">;
     graded?(data: CardSearchResponse, emit: (event: GradedEvent) => void, signal: AbortSignal): Promise<GradedOutcome>;
     review(listing: SearchListing, criteria: CardSearchRequest, mode: ListingReviewMode, signal: AbortSignal, receiptOnly?: boolean): Promise<ListingReview>;
     refresh(listing: SearchListing, criteria: CardSearchRequest, signal: AbortSignal): Promise<ListingOfferRefresh>;
@@ -163,6 +164,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
     const attemptedConditions = new Set<string>();
     /** Copies whose missing delivery cost was asked for. */
     const lookedUp = new Set<string>();
+    let lookupsLeft = true;
     const ceilingSkipped = new Set<string>(), ceilingSkippedFirstLook = new Set<string>();
     let undeliverableCount = 0;
     const tellSkipped = () => given.skipped?.(ceilingSkippedFirstLook.size + undeliverableCount, ceilingSkipped.size);
@@ -393,16 +395,25 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
             terms.price != null && terms.price > 0 && (criteria.maxPrice == null || terms.price <= criteria.maxPrice) &&
             (review.availablePhotoCount ?? 0) >= 2 && (review.awaitingDelivery || plausibleIdentity(review)));
     });
-    /** The checked copies that may have a delivery lookup now, the best prospect first. The last few lookups are only for copies that look clean. */
+    const canLookUp = () => lookupsLeft && metrics.attempted < DELIVERY_LOOKUP_CAP && !reviewTimedOut;
+    /** The checked copies that may have a delivery lookup now, the best prospect first. */
     const readyForDelivery = () => {
-        const leadersOnly = metrics.attempted >= DELIVERY_LOOKUP_CAP;
-        if (metrics.attempted >= DELIVERY_LOOKUP_CAP + LEADER_LOOKUPS || reviewTimedOut) return [];
+        if (!canLookUp()) return [];
         // The first grade can't say which copies are clean, so any copy that could be one of the graded ones is looked up.
         return byGain(awaitingDelivery(all).filter(row => {
             const review = reviews[row.id]!.result!, terms = review.refreshedTerms!;
             return review.awaitingDelivery && !lookedUp.has(row.id) && (!selectedCandidates || selectedCandidates.has(row.id)) && !sellerNamesDamage([row.title]) &&
-                !irrelevant(row) && (!leadersOnly || outlook(row).claimed || outlook(row).promising) && confirmedCard(withDelivery(review, { ...terms, shipping: 0, total: terms.price }), criteria);
+                !irrelevant(row) && confirmedCard(withDelivery(review, { ...terms, shipping: 0, total: terms.price }), criteria);
         }));
+    };
+    /** The next copies to look up: the ones most likely to improve the five, and one place for the copy most likely to be clean. Scyther 10/64,
+     * December 26: cheap worn copies filled the queue, and both clean copies a careful shopper chose never got a lookup. */
+    const nextLookups = () => {
+        const ready = readyForDelivery(), room = Math.min(DELIVERY_GROUP, DELIVERY_LOOKUP_CAP - metrics.attempted), next = ready.slice(0, room);
+        if (onlyOneCondition(criteria) || ready.length <= room) return next;
+        const chance = (row: SearchListing) => cleanChance(outlook(row));
+        const cleanest = [...ready].sort((a, b) => chance(b) - chance(a) || byLowestCost(a, b))[0]!;
+        return next.includes(cleanest) ? next : [...next.slice(0, room - 1), cleanest];
     };
     const checkedForDelivery = new Set<string>();
     /** The copies without a delivery cost to fully check: every one that could still be a pick. Few can be looked up, and only the check
@@ -420,18 +431,15 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
     const lookUpDelivery = async () => {
         // Once the money for grades is spent, only graded copies are compared, so another delivered price changes nothing.
         // With no grade at all the first ones stand in, and those still need delivered prices.
-        while (metrics.attempted < DELIVERY_LOOKUP_CAP + LEADER_LOOKUPS && !reviewTimedOut && !(gradesLimited && rivals.size)) {
+        while (canLookUp() && !(gradesLimited && rivals.size)) {
             signal.throwIfAborted();
-            // Erika's Clefable, December 25: a clean $34.99 copy never had its delivery looked up, and the best deal cost $55.33.
-            const leadersOnly = metrics.attempted >= DELIVERY_LOOKUP_CAP, limit = DELIVERY_LOOKUP_CAP + (leadersOnly ? LEADER_LOOKUPS : 0);
             for (const row of awaitingDelivery(all)) if (reviews[row.id]!.result!.awaitingDelivery && !lookedUp.has(row.id)) {
                 noteStep(row, { delivery: options.gradeSteps?.get(row.id)?.delivery ?? { ready: performance.now() } });
                 noteSkip(row, "delivery");
             }
-            const ready = readyForDelivery();
-            const unchecked = leadersOnly ? [] : takeForDelivery();
+            const unchecked = takeForDelivery();
             if (unchecked.length) { await assess(unchecked, true); continue; }
-            const next = ready.slice(0, Math.min(DELIVERY_GROUP, limit - metrics.attempted));
+            const next = nextLookups();
             if (!next.length) return;
             await Promise.all(next.map(async row => {
                 const review = reviews[row.id]!.result!;
@@ -442,6 +450,8 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
                 try {
                     const live = await services.recover!(row.id, review.sourceFingerprint!, signal);
                     signal.throwIfAborted();
+                    // Nothing was asked, so this isn't the copy's fault, and asking for the others would be refused too.
+                    if (live === "no-calls") { lookupsLeft = false; metrics.attempted--; lookedUp.delete(row.id); answered("no-calls"); return; }
                     answered(!live || live.availability !== "ACTIVE" ? "gone" : live.price !== review.refreshedTerms!.price ? "price-changed" :
                         live.shippingDestination !== data.shippingDestination || live.shipping == null || live.total == null ? "no-quote" : "quoted");
                     if (!live || live.availability !== "ACTIVE" || live.price !== review.refreshedTerms!.price ||

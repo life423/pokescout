@@ -75,8 +75,8 @@ export interface GradeStep extends Partial<Pick<Prospect, "best" | "claimed" | "
     level?: Level | null;
     /** Why it was left alone, and since when. Gone once it matters again. */
     skip?: { at: number; stage: "look" | "check" | "delivery" | "grade"; why: Settled };
-    /** The lookup of a missing delivery cost. No start means it was never asked for. */
-    delivery?: { ready: number; start?: number; end?: number; result?: "quoted" | "no-quote" | "price-changed" | "gone" | "failed" };
+    /** The lookup of a missing delivery cost. No start means it was never asked for, "no-calls" that eBay was never reached. */
+    delivery?: { ready: number; start?: number; end?: number; result?: "quoted" | "no-quote" | "price-changed" | "gone" | "failed" | "no-calls" };
 }
 /** Its seller's words, or five graded copies worth more for their price than it could be. */
 export type Settled = "ruled-out" | "beaten";
@@ -164,6 +164,9 @@ export const expectedGain = (copy: Prospect, fifth: number, clean = Infinity) =>
     const value = outcome.worth / copy.cents;
     return sum + outcome.chance * (Math.max(0, value - fifth) + (outcome.clean ? Math.max(0, value - clean) : 0));
 }, 0);
+
+/** How likely this copy is to be one of the clean ones. */
+export const cleanChance = (copy: Prospect) => (copy.outcomes ?? []).reduce((sum, { clean, chance }) => sum + (clean ? chance : 0), 0);
 
 /** A graded copy's price for what it is worth, to name the best one while a search still runs. */
 export const priceForWorth = ({ cents, worth }: Rival) => worth ? cents / worth : Infinity;

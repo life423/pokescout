@@ -19,12 +19,14 @@ export class EbaySearchBudgetError extends EbayBudgetError {}
  * decision). A raw search needs about 3 result pages plus finalist re-reads. Nothing exceeds
  * it: the call that would be the 31st is refused before it is sent. */
 export const EBAY_SEARCH_CALL_CAP = 30;
-/** Delivery lookups one search may spend on graded copies that eBay returned without a delivery cost. */
-export const DELIVERY_LOOKUP_CAP = 14;
-/** Further lookups, only for copies cheap and clean enough to be the best deal. Searches that ran out of lookups still had about ten calls left. */
-export const LEADER_LOOKUPS = 6;
+/** Delivery lookups one search may spend on copies that eBay returned without a delivery cost. */
+export const DELIVERY_LOOKUP_CAP = 20;
 /** Calls kept for final checks and replacements. Searches have used three or fewer. */
 const FINAL_CALLS = 6;
+/** A delivery lookup refused before it was sent, because the search has no eBay calls left for one. It says nothing about the listing. */
+export class NoLookupsLeftError extends EbaySearchBudgetError {
+    constructor() { super("Optional shipping lookup unavailable.", "QUOTA"); }
+}
 export class EbaySearchCapError extends EbaySearchBudgetError {
     constructor() {
         super(`This search reached its limit of ${EBAY_SEARCH_CALL_CAP} eBay calls. It finished with the listings it already has.`, "QUOTA");
@@ -57,7 +59,7 @@ export function createSearchBrowseBudget({ directory }: { directory: string }) {
             throw new EbaySearchBudgetError("The eBay per-search request accounting is invalid. No Browse request was sent.");
         }
         const attempts = ledger.recoveries;
-        if (attempts !== undefined && (!Array.isArray(attempts) || attempts.length > Math.min(DELIVERY_LOOKUP_CAP + LEADER_LOOKUPS, Number(ledger.used)) ||
+        if (attempts !== undefined && (!Array.isArray(attempts) || attempts.length > Math.min(DELIVERY_LOOKUP_CAP, Number(ledger.used)) ||
             attempts.some(key => typeof key !== "string" || !/^[a-f0-9]{64}$/.test(key))))
             throw new EbaySearchBudgetError("Invalid quote accounting. No request was sent.");
         return { version: 3, searchId: id, used: ledger.used as number, ...(Array.isArray(attempts) && { recoveries: attempts as string[] }) };
@@ -85,8 +87,8 @@ export function createSearchBrowseBudget({ directory }: { directory: string }) {
                         if (recoveryId !== undefined) {
                             const key = createHash("sha256").update(recoveryId).digest("hex");
                             const attempts = ledger.recoveries ?? [];
-                            if (!capped || attempts.includes(key) || attempts.length >= DELIVERY_LOOKUP_CAP + LEADER_LOOKUPS || ledger.used >= EBAY_SEARCH_CALL_CAP - FINAL_CALLS)
-                                throw new EbaySearchBudgetError("Optional shipping lookup unavailable.", "QUOTA");
+                            if (!capped || attempts.includes(key) || attempts.length >= DELIVERY_LOOKUP_CAP || ledger.used >= EBAY_SEARCH_CALL_CAP - FINAL_CALLS)
+                                throw new NoLookupsLeftError();
                             ledger.recoveries = [...attempts, key];
                         }
                         await reserveDaily();

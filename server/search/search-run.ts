@@ -10,7 +10,7 @@ import type { DealEvaluation } from "../../shared/deals.ts";
 import { SearchRequestFailure } from "../../shared/search-failure.ts";
 import { EbayAuthenticationError, ebayRateLimited, rateLimitMessage } from "../ebay/api.ts";
 import { ebayBudgetFailure } from "../ebay/daily-budget.ts";
-import { searchCapReached } from "../ebay/search-budget.ts";
+import { NoLookupsLeftError, searchCapReached } from "../ebay/search-budget.ts";
 import { StorageUnavailableError } from "../storage/config.ts";
 import { aiSpendingFailure, SearchCostLimitError } from "../ai/spending.ts";
 import { withAiUsageContext } from "../ai/usage-context.ts";
@@ -168,6 +168,7 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
                     signal.throwIfAborted();
                     if (error instanceof SpendingLeaseError || error instanceof StorageUnavailableError || ebayBudgetFailure(error)?.reason === "ACCOUNTING" ||
                         error instanceof EbayAuthenticationError || ebayRateLimited(error)) throw offerFailure(error);
+                    if (ebayBudgetFailure(error) instanceof NoLookupsLeftError) return "no-calls";
                     // Optional quote failure cannot turn missing delivery into zero.
                     return null;
                 }
