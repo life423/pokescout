@@ -4,7 +4,7 @@ import type { ConditionCode } from "../../shared/photo-grade.ts";
 import { daysBetween } from "../../shared/sale-price.ts";
 import { digest, observe, printing, type Observation } from "../db/observations.ts";
 import { replayMode } from "../lib/dev-replay.ts";
-import { formulaVersion, quoteSchema, spreadOf } from "./final-quote.ts";
+import { build, formulaVersion, quoteSchema, spreadOf } from "./final-quote.ts";
 
 // A change to one flow's pricing rules leaves the other series comparable. Every flow also reads the shared
 // sale checks, so each row says which version of those it used (salesVersion).
@@ -54,7 +54,7 @@ export function saveFlowQuotes(flow: Flow, project: () => Record<string, unknown
                 return project().map((row, index) => ({
                     table: "value_snapshots" as const,
                     key: digest(JSON.stringify([quoteSchema.kind, flow, group, row.slot ?? index])),
-                    data: { ...quoteSchema, flow, formulaVersion: versions[flow], salesVersion: formulaVersion, batch: group, finalizedAt,
+                    data: { ...quoteSchema, flow, formulaVersion: versions[flow], salesVersion: formulaVersion, build: build(), batch: group, finalizedAt,
                         currency: "USD", unit: "item", ...row },
                 }));
             });

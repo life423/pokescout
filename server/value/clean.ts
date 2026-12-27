@@ -135,7 +135,7 @@ export function checkSales(input: readonly SoldSale[], printing: CardPrinting, t
         return stated.get(sale.id) ?? inferred ?? "unknown";
     };
     const problems = new Map(items.map(sale => [sale.id, findProblem(sale, printing, target, reads.get(sale.id), records.get(sale.id))]));
-    const printings = decidePrintings(items, printing, sale => reads.get(sale.id)?.edition ?? null, records);
+    const printings = decidePrintings(items, printing, sale => reads.get(sale.id)?.edition ?? null, records, conditionOf);
     const seenItems = new Set<string>();
     const checked: CheckedSale[] = items.map(sale => {
         const condition = conditionOf(sale);

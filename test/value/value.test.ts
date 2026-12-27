@@ -177,11 +177,16 @@ test("printing layer: unlabeled sales with a silent title are Unlimited, titles 
     assert.deepEqual(read.get(sales[0]!.id), { ok: false, reason: "wrong-card", mismatch: "another-edition" });
 });
 
-test("printing layer: a sale isn't left out for its price alone, however close to a 1st Edition's", () => {
+test("printing layer: a silent sale that costs like a 1st Edition waits for its record, then counts or not on what that says", () => {
     const sales = [dark(180, "Unlimited"), dark(190, "Unlimited"), dark(200, "Unlimited"), dark(500, "1st Edition"), dark(520, "1st Ed"), dark(540, "First Edition"),
         dark(210, "Holo"), dark(480, "Holo"), dark(480, "Holo 1st Edition")];
-    const checked = checkSales(sales, darkCharizard, raw("any"));
-    assert.deepEqual([6, 7, 8].map(index => checked.find(row => row.id === sales[index]!.id)!.reason), [null, null, "wrong-card"]);
+    const dear = sales[7]!, call = (edition?: SaleRecord["edition"]) => checkSales(sales, darkCharizard, raw("any"),
+        new Map(), edition === undefined ? undefined : new Map([[dear.id, { edition, graded: false }]])).find(row => row.id === dear.id)!;
+    assert.deepEqual([call().reason, call().mismatch], ["unclear-printing", "edition-to-look-up"], "waiting, and it says why");
+    assert.equal(call(null).reason, null, "a record that names no edition leaves it Unlimited, whatever it cost");
+    assert.equal(call("unlimited").reason, null);
+    assert.equal(call("first-edition").reason, "wrong-card");
+    assert.equal(checkSales(sales, darkCharizard, raw("any")).find(row => row.id === sales[6]!.id)!.reason, null, "an ordinary price never waits");
 });
 
 test("printing layer: eBay's record settles an edition the title and label leave out, and never overrules them", () => {
