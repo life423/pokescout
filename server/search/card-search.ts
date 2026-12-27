@@ -448,7 +448,8 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
     const summariesMs = Math.round(performance.now() - started);
     const at = dependencies.now(), checkedAt = at.toISOString();
     const all = [...unique.values()];
-    const shared = request.grader === "raw" ? sharedGalleries(all.map(item => ({ id: item.itemId, images: photosIn(item) }))) : null;
+    const shared = request.grader === "raw" ? sharedGalleries(all.map(item => ({ id: item.itemId, images: photosIn(item), title: item.title, condition: item.condition ?? null,
+        seller: item.seller?.username ?? null, buyingOption: item.buyingOptions?.includes("AUCTION") ? "AUCTION" as const : "FIXED_PRICE" as const, price: amount(item.price), shipping: safePrice(dependencies.quoteShipping(item)) }))) : null;
     const excluded = (item: SearchItem) => summaryExclusion(item, at.getTime(), request.grader === "raw") ?? (shared?.has(item.itemId) ? "photos-of-another-copy" : null);
     const summaries = all.filter(item => !excluded(item))
         .map(item => fromSummary(item, checkedAt, dependencies.quoteShipping));
