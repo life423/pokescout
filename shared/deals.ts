@@ -1,5 +1,6 @@
 import { matchesRawCondition, labelGrades, type CardSearchRequest } from "./card-search.ts";
 import { CONDITION_OUTSIDE_SEARCH, variantStampState, type ListingOfferRefresh, type ListingReview } from "./listing-review.ts";
+import { setKey } from "./sets.ts";
 import { cents } from "./money.ts";
 import type { ConditionCode } from "./photo-grade.ts";
 
@@ -103,10 +104,19 @@ export function dealCriteriaKey(criteria: CardSearchRequest | null): string {
 }
 
 export const conditionOrder = { damaged: 0, "heavily-played": 1, "moderately-played": 2, "lightly-played": 3, "near-mint": 4, mint: 5 };
+// On these CGC slabs a finish observation can be glare on an ordinary e-Reader card.
+// Check the actual transcript both when reading the slab and when ranking saved reviews.
+const readerSets = new Set(["Expedition Base Set", "Aquapolis", "Skyridge"].map(setKey));
+export function needsReverseLabel(set: string, label: Slab): boolean {
+    return label.grader === "CGC" && label.finish === "reverse-holo" && readerSets.has(setKey(set)) &&
+        !/\b(?:reverse|rev\.?)[\s-]*(?:holo(?:foil|graphic)?|foil)\b/i.test(label.text ?? "");
+}
+
 export function supportedQuality(review: ListingReview, criteria: CardSearchRequest | null): number | null {
     if (criteria?.grader && criteria.grader !== "raw") {
         const label = review.slabLabel;
-        if (review.certificate?.status === "conflict" || !label || label.grader !== criteria.grader || label.grade !== criteria.grade || !labelGrades(label.grader).includes(label.grade) ||
+        if (review.certificate?.status === "conflict" || !label || needsReverseLabel(criteria.set || review.identifiedCard?.set || "", label) ||
+            label.grader !== criteria.grader || label.grade !== criteria.grade || !labelGrades(label.grader).includes(label.grade) ||
             review.conditionStatus !== "not-required" || review.identityTriage === "rejected" ||
             criteria.finish && criteria.finish !== "any" && label.finish !== criteria.finish ||
             criteria.edition && criteria.edition !== "any" && label.edition !== criteria.edition ||

@@ -1,3 +1,4 @@
+import { needsReverseLabel } from "../../../shared/deals.ts";
 import type { CardSearchRequest } from "../../../shared/card-search.ts";
 import type { IdentityField, ListingReview } from "../../../shared/listing-review.ts";
 import { compareCardNumbers } from "../../../shared/card-number.ts";
@@ -72,6 +73,8 @@ export function checkSlab(review: ListingReview, status: SlabStatus, criteria: R
         ...(view && { text: view.text, editionLine: view.editionLine }) } satisfies NonNullable<ListingReview["slabLabel"]>;
     const conflict = labelConflict(label, views);
     if (conflict) return problem(conflict);
+    if (needsReverseLabel(criteria.set || field("set")!.value, label))
+        return problem("The CGC label does not confirm a reverse holo finish.", "label");
     review.slabLabel = label;
     // A label whose card number went unread hasn't named another card.
     if (criteria.number && !number && !review.eligibleForComparison) review.labelUnsure = "label";

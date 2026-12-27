@@ -1306,6 +1306,30 @@ function fossilReading(stamp: "present" | "absent" | "unreadable", line: "printe
             .map(([field, value]) => ({ field, value, photoIndex: 1, evidence: "Photo shows " + value, source: "photo" })),
         labelViews: [{ photoIndex: 1, certificate: null, text: "1999 POKEMON FOSSIL / GENGAR-HOLO / " + extra + " #5 MINT 9", editionLine: line }] };
 }
+test("Expedition CGC 9 needs a reverse designation on the label before a reverse holo can rank", async () => {
+    const { supportedReview } = await import("../../shared/deals.ts");
+    const card = { name: "Charmander", number: "97/165", set: "Expedition Base Set", grader: "CGC", grade: "9" };
+    const criteria = parseCardSearch({ ...card, finish: "reverse-holo" });
+    const check = (designation: string, finish = "reverse-holo") => {
+        const reading = fossilReading("absent", "unreadable");
+        reading.unreadableFields = ["year"];
+        reading.labelViews[0]!.text = "CGC Charmander Pokémon (2002) Expedition - 97/165 " + designation + " MINT 9";
+        reading.observations = Object.entries({ ...card, finish, language: "English", edition: "unlimited" })
+            .map(([field, value]) => ({ field, value, photoIndex: 1, evidence: "Photo shows " + value, source: "photo" }));
+        const copy = { ...details, title: "Charmander Expedition 97/165 CGC 9 Reverse Holo", condition: "Graded", aspects: {} };
+        return createListingReviewer({ ...base, details: async () => copy, read: async () => reading })
+            ({ ...input, criteria: parseCardSearch({ ...card, finish }) });
+    };
+    const good = await check("Reverse Holo");
+    assert.ok(supportedReview(good, criteria, true), good.summary);
+    const unclear = await check("");
+    assert.equal(unclear.eligibleForComparison, false);
+    assert.equal(unclear.labelUnsure, "label");
+    assert.equal(supportedReview({ ...good, slabLabel: { ...good.slabLabel!, text: "CGC Charmander Expedition 97/165 MINT 9" } }, criteria, true), false);
+    assert.equal((await check("", "non-holo")).eligibleForComparison, true);
+});
+
+
 const fossil = parseCardSearch({ name: "Gengar", number: "5/62", set: "Fossil", finish: "holo", grader: "PSA", grade: "9", edition: "unlimited" });
 const fossilOffer = async () => ({ ...details, title: "Gengar Fossil PSA 9", condition: "Graded", aspects: {} });
 
