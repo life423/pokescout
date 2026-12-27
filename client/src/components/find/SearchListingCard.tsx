@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
+import { useEffect, useId, useLayoutEffect, useReducer, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
 import type { SearchListing } from "../../../../shared/card-search.ts";
 import type { DealRecommendation } from "../../../../shared/deals.ts";
 import type { IdentityField, IdentityObservation, ListingReview, ListingReviewMode } from "../../../../shared/listing-review.ts";
@@ -70,6 +70,8 @@ interface Props {
     openRequest?: number;
     /** Shared by the listings on one page: how to close the one that is open. */
     openOne?: RefObject<OpenListing | null>;
+    /** Shared the same way: what was asked about each of them. */
+    chats?: Chats;
 }
 
 const money = (value: number | null) => value === null ? "Not quoted" : new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(value);
@@ -179,39 +181,38 @@ function Photo({ url, alt, className }: { url: string | null; alt: string; class
 
 const STARTERS = ["How are the back corners?", PHOTO_GRADES_SHOWN ? "What holds the grade back?" : "Where is the wear?"], EDITION_STARTER = "Is this the 1st Edition?";
 const SLAB_STARTERS = ["What does the label say?", "Which printing is this?", "Any concerns about the holder?"];
-function CardQuestions({ onAsk, graded, editions, disabled, disabledReason, resetKey, renderPhotos, field }: { graded: boolean; /** The card's set was printed in more than one edition. */ editions: boolean; onAsk: AskCardQuestion; disabled: boolean;
-    disabledReason?: string; resetKey: string; renderPhotos: (indices: number[], context: string) => ReactNode; field: RefObject<HTMLTextAreaElement | null> }) {
-    const [question, setQuestion] = useState("");
-    const [messages, setMessages] = useState<(CardQuestionMessage & { photoIndices?: number[] })[]>([]);
-    const [pending, setPending] = useState(false);
-    const [error, setError] = useState("");
-    const sequence = useRef(0), form = useRef<HTMLFormElement>(null);
+/** What was asked about one copy, and what came back. It outlives the opened listing, which closes when another one opens. */
+interface Chat { question: string; messages: (CardQuestionMessage & { photoIndices?: number[] })[]; pending: boolean; error: string; shown: Set<() => void> }
+export type Chats = Map<string, Chat>;
+function CardQuestions({ onAsk, graded, editions, disabled, disabledReason, chatKey, chats, renderPhotos, field }: { graded: boolean; /** The card's set was printed in more than one edition. */ editions: boolean; onAsk: AskCardQuestion; disabled: boolean;
+    disabledReason?: string; /** Changes when the listing or what its photos showed does: that starts over. */ chatKey: string; chats: Chats; renderPhotos: (indices: number[], context: string) => ReactNode; field: RefObject<HTMLTextAreaElement | null> }) {
+    const [, draw] = useReducer((count: number) => count + 1, 0);
+    if (!chats.has(chatKey)) chats.set(chatKey, { question: "", messages: [], pending: false, error: "", shown: new Set() });
+    const chat = chats.get(chatKey)!, { question, messages, pending, error } = chat;
+    useLayoutEffect(() => { chat.shown.add(draw); return () => { chat.shown.delete(draw); }; }, [chat]);
+    const change = (next: Partial<Chat>) => { Object.assign(chat, next); chat.shown.forEach(redraw => redraw()); };
+    const form = useRef<HTMLFormElement>(null), seen = useRef({ messages, error });
     const fieldId = useId();
     // A question, its answer or an error pushes the box down; the page follows, so the newest words and the box stay in view.
-    useEffect(() => { if (messages.length || error) form.current?.scrollIntoView({ behavior: "smooth", block: "nearest" }); }, [messages, error]);
     useEffect(() => {
-        sequence.current++; setMessages([]); setQuestion(""); setPending(false); setError("");
-        return () => { sequence.current++; };
-    }, [resetKey]);
+        if (seen.current.messages !== messages || seen.current.error !== error) if (messages.length || error) form.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        seen.current = { messages, error };
+    }, [messages, error]);
     async function ask(event?: FormEvent, asked?: string) {
         event?.preventDefault();
         const text = (asked ?? question).trim();
         if (!text || disabled || pending) return;
-        const current = ++sequence.current;
         const history = messages.slice(-8).map(({ role, text: message }) => ({ role, text: message }));
-        setMessages(previous => [...previous, { role: "user", text }].slice(-12) as typeof previous);
-        setQuestion(""); setError(""); setPending(true);
+        change({ messages: [...messages, { role: "user" as const, text }].slice(-12), question: "", error: "", pending: true });
         try {
             const reply = await onAsk(text, history);
-            if (current !== sequence.current) return;
             if (typeof reply.answer !== "string" || !reply.answer.trim()) throw new Error("The answer was empty. Try asking again.");
             const photoIndices = Array.isArray(reply.photoIndices) ? [...new Set(reply.photoIndices.filter(index => Number.isInteger(index) && index > 0))] : [];
-            setMessages(previous => [...previous, { role: "assistant", text: reply.answer, photoIndices }].slice(-12) as typeof previous);
+            change({ messages: [...chat.messages, { role: "assistant" as const, text: reply.answer, photoIndices }].slice(-12), pending: false });
         } catch (cause) {
-            if (current !== sequence.current) return;
-            setMessages(previous => previous.slice(0, -1)); setQuestion(typed => typed.trim() ? typed : text);
-            setError(cause instanceof Error ? cause.message : "The answer could not load. Please try again.");
-        } finally { if (current === sequence.current) setPending(false); }
+            change({ messages: chat.messages.slice(0, -1), question: chat.question.trim() ? chat.question : text, pending: false,
+                error: cause instanceof Error ? cause.message : "The answer could not load. Please try again." });
+        }
     }
     return <section className={styles.askPanel} data-part="ask" aria-labelledby={`${fieldId}-title`}>
         <div className={styles.askHeading}><h4 id={`${fieldId}-title`}>Ask about this copy</h4><p className={styles.visuallyHidden}>Answers come from this listing's own photos.</p></div>
@@ -225,7 +226,7 @@ function CardQuestions({ onAsk, graded, editions, disabled, disabledReason, rese
             {disabled && <p className={styles.caption}>{disabledReason || "You can ask once this copy's photos are checked."}</p>}
             <form ref={form} className={styles.questionForm} onSubmit={event => void ask(event)} aria-busy={pending}>
                 <label htmlFor={fieldId} className={styles.visuallyHidden}>Your question about this copy</label>
-                <textarea ref={field} id={fieldId} value={question} onChange={event => setQuestion(event.target.value)} rows={1} maxLength={500}
+                <textarea ref={field} id={fieldId} value={question} onChange={event => change({ question: event.target.value })} rows={1} maxLength={500}
                     placeholder={graded ? "Ask about the label or holder" : "Any creases on the back?"} disabled={disabled}
                     onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void ask(); } }} />
                 {/* A tap leaves the cursor in the box, so a phone's keyboard stays up. */}
@@ -258,7 +259,7 @@ function Certificate({ label, cert }: { label: NonNullable<ListingReview["slabLa
     </p>;
 }
 
-export function SearchListingCard({ listing, discovery = false, review, recommendation = null, alternative, provisional, reveal = false, whyThisPick, explanation, onAsk, chatDisabled = false, chatDisabledReason, onRefineSearch, compact = false, rank, pickTotal = null, pickAssessment, leading = false, pickEdition = null, onClose, framed = false, openRequest, openOne }: Props) {
+export function SearchListingCard({ listing, discovery = false, review, recommendation = null, alternative, provisional, reveal = false, whyThisPick, explanation, onAsk, chatDisabled = false, chatDisabledReason, onRefineSearch, compact = false, rank, pickTotal = null, pickAssessment, leading = false, pickEdition = null, onClose, framed = false, openRequest, openOne, chats }: Props) {
     const [expanded, setExpanded] = useState(Boolean(onClose));
     const rowToggle = useRef<HTMLButtonElement>(null);
     const restoreFocus = useRef(false);
@@ -272,6 +273,8 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
     const askFirst = useOpenedLayout(cardElement, layout, expanded);
     // Where the card stood when it was opened: another one closing above it must not carry it away.
     const stoodAt = useRef<number | null>(null);
+    const [ownChats] = useState<Chats>(() => new Map());
+    const arrivalFrame = useRef(0), opening = useRef<Animation | null>(null);
     const closeForAnother = useRef(() => {});
     closeForAnother.current = () => { if (onClose) onClose(true); else setExpanded(false); };
     const heightBefore = useRef<number | null>(null);
@@ -408,6 +411,9 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
         const element = cardElement.current, before = heightBefore.current, stood = stoodAt.current;
         heightBefore.current = stoodAt.current = null;
         if (element && stood !== null) window.scrollBy({ top: element.getBoundingClientRect().top - stood, behavior: "instant" });
+        // One that closes while it is still opening stops at once.
+        opening.current?.cancel();
+        if (!expanded) cancelAnimationFrame(arrivalFrame.current);
         if (!element || before === null) return;
         if (expanded) {
             // The button that opened it is gone. The card takes the focus, so Escape and Tab carry on from here.
@@ -416,7 +422,7 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
             if (element.getBoundingClientRect().top > innerHeight / 2) { flightStart.current = null; setArrivals(count => count + 1); return; }
         }
         if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-        element.animate([{ height: `${before}px`, overflow: "clip" }, { height: `${element.offsetHeight}px`, overflow: "clip" }], { duration: 380, easing: "cubic-bezier(.2,.7,.2,1)" });
+        opening.current = element.animate([{ height: `${before}px`, overflow: "clip" }, { height: `${element.offsetHeight}px`, overflow: "clip" }], { duration: 380, easing: "cubic-bezier(.2,.7,.2,1)" });
     }, [expanded]);
     // Asked for from elsewhere on the page, it opens at its full size at once, so the page can go straight to it.
     useEffect(() => {
@@ -430,15 +436,16 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
         if (!arrivals) return;
         cardElement.current?.focus({ preventScroll: true });
         // A smooth scroll can't go past the end the page had at the last paint, so it waits for the open card's.
-        let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(() =>
+        arrivalFrame.current = requestAnimationFrame(() => { arrivalFrame.current = requestAnimationFrame(() =>
             cardElement.current?.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" })); });
-        return () => cancelAnimationFrame(frame);
+        return () => cancelAnimationFrame(arrivalFrame.current);
     }, [arrivals]);
     // Opening the details flies the listing photo from the card into the gallery.
     useEffect(() => {
         if (!expanded || !thumbnail || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
         const from = flightStart.current;
         flightStart.current = null;
+        let flying: HTMLElement | undefined;
         let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(() => {
             const stage = galleryBox.current?.querySelector<HTMLElement>("[data-photo-stage]");
             const to = stage?.getBoundingClientRect();
@@ -446,13 +453,14 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
             const ghost = Object.assign(document.createElement("img"), { src: thumbnail, alt: "", className: styles.flight });
             Object.assign(ghost.style, { left: `${to.left}px`, top: `${to.top}px`, width: `${to.width}px`, height: `${to.height}px` });
             document.body.append(ghost);
+            flying = ghost;
             const timing = { duration: 560, easing: "cubic-bezier(.2,.7,.2,1)" };
             stage.animate([{ opacity: 0 }, { opacity: 0, offset: .7 }, { opacity: 1 }], timing);
             const flight = ghost.animate([{ transform: `translate(${from.left - to.left}px, ${from.top - to.top}px) scale(${from.width / to.width}, ${from.height / to.height})` },
                 { transform: "none", opacity: 1, offset: .72 }, { transform: "none", opacity: 0 }], timing);
             flight.onfinish = flight.oncancel = () => ghost.remove();
         }); });
-        return () => cancelAnimationFrame(frame);
+        return () => { cancelAnimationFrame(frame); flying?.remove(); };
     }, [expanded, thumbnail]);
     // The button shows only when a question can be answered; the opened listing says why it can't be yet.
     const canAsk = Boolean(onAsk && report?.sourceFingerprint) && !chatDisabled && review?.loading !== true;
@@ -599,7 +607,7 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
             photos={({ area, photoIndices }) => evidencePhotos(photoIndices, `${area} finding`, area)} />}
     </div>;
     const asks = onAsk && <CardQuestions key="asks" graded={report?.conditionStatus === "not-required"} editions={isTwoEditionSet(identifiedSet ?? "")} onAsk={onAsk} disabled={!canAsk} disabledReason={review?.loading ? "This copy's photos are being checked." : chatDisabledReason}
-                        resetKey={`${listing.id}:${listing.sourceFingerprint ?? report?.sourceFingerprint ?? ""}:${report?.checkedAt ?? ""}:${report?.mode ?? ""}`} renderPhotos={evidencePhotos} field={questionField} />;
+                        chats={chats ?? ownChats} chatKey={`${listing.id}:${listing.sourceFingerprint ?? report?.sourceFingerprint ?? ""}:${report?.checkedAt ?? ""}:${report?.mode ?? ""}`} renderPhotos={evidencePhotos} field={questionField} />;
     return <article ref={cardElement} id={onClose ? undefined : listingDomId(listing.id)} tabIndex={-1} onKeyDown={event => {
         // An enlarged photo and a panel around the card close themselves.
         if (event.key !== "Escape" || !expanded || framed || event.defaultPrevented || (event.target as Element).closest("dialog")) return;

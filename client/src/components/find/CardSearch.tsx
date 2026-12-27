@@ -47,7 +47,7 @@ import { reducedMotion } from "../../motion";
 import { AnyCardValue } from "../value/CardValue";
 import { CardValueLookup } from "../value/ScanValue";
 import { pickedPrinting, salesLikePick, type PickedPrinting } from "./pick-price.ts";
-import { editionOf, SearchListingCard as ListingCard, type OpenListing, type ReviewState, type ReviewControls } from "./SearchListingCard";
+import { editionOf, SearchListingCard as ListingCard, type Chats, type OpenListing, type ReviewState, type ReviewControls } from "./SearchListingCard";
 import { explainPicks, type PickExplanation } from "./pick-explanation.ts";
 import { listingChatReady, selectedReference, interpretationText, photoCheckNote, checkCounts, cardTitle, splitTitle } from "./search-workflow";
 import { applyListingSnapshot, excludedReview, rankOffers, type PrintingGroup, type RecentSales, type ReviewEntry, type WorkflowStatus } from "../../../../shared/search-pipeline.ts";
@@ -274,7 +274,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
     useEffect(() => () => { chatRequests.current.forEach(request => request.abort()); }, []);
     // Coming back from sign-in: fill in the search the visitor typed and run it once.
     const resumed = useRef(false);
-    const openOne = useRef<OpenListing | null>(null);
+    const openOne = useRef<OpenListing | null>(null), chats = useRef<Chats>(new Map());
     useEffect(() => {
         const query = start?.criteria.name || startQuery || gate?.resumeQuery;
         if (!query || gate?.signedOut || resumed.current) return;
@@ -370,7 +370,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
         auctions.reset(); setError(""); setOpenId(null); setOpenInList(null); setValueOpen(false); setFavoriteValue(null);
         setSearchCost(null); setSearchBuild(undefined);
         rememberSearch(null); setResumeId(null);
-        chatRequests.current.forEach(request => request.abort()); chatRequests.current.clear(); setDealEvaluation(null); setRecentSales(undefined);
+        chatRequests.current.forEach(request => request.abort()); chatRequests.current.clear(); chats.current = new Map(); setDealEvaluation(null); setRecentSales(undefined);
         setReviewBusyIds([]); setReviewStates({}); setResultCriteria(null); workflow.current = null; setPrintingGroups([]);
         galleryRequests.current.forEach(request => request.abort()); galleryRequests.current.clear(); setGalleryStates({});
     }
@@ -882,7 +882,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
     // On a phone the request needs that room, and the card shows under the box once the search starts.
     const covers = phone || busy || result ? [] : anyEdition ? coverImages(cardSets.picks, coverSet, shown.number) : (peek.card?.photos[shown.edition as "unlimited"] ?? []).slice(0, 1);
     // What a listing's card shows, in the results and when it is opened from Cards to beat.
-    const copyCard = (listing: Listing) => ({ listing, openOne, review: reviewControls(listing), onRefineSearch: refineSearch,
+    const copyCard = (listing: Listing) => ({ listing, openOne, chats: chats.current, review: reviewControls(listing), onRefineSearch: refineSearch,
         onAsk: (question: string, history: ListingChatMessage[]) => askAboutListing(listing, question, history),
         chatDisabled: !freshResults || !listingChatReady(listing, reviewStates[listing.id], busy) });
     const askWhen = !freshResults ? "You changed the search. Search again to ask about this copy." : busy ? "You can ask when the search is done." : "This copy's photos weren't checked, so there's nothing to answer from.";

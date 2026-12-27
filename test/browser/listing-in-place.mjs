@@ -163,14 +163,17 @@ test("opening a listing closes the one that was open, and stays where it was on 
             const url = new URL(route.request().url());
             if (url.hostname === "i.ebayimg.com") return route.fulfill({ contentType: "image/svg+xml", body: photo(950, 1600) });
             if (url.origin !== new URL(origin).origin) return route.abort();
-            return url.pathname === "/" ? route.fulfill({ contentType: "text/html", body: '<meta name="viewport" content="width=device-width"><main id="root"></main>' }) : route.continue();
+            return url.pathname === "/" ? route.fulfill({ contentType: "text/html", body: '<meta name="viewport" content="width=device-width"><main id="root" style="padding: 900px 0"></main>' }) : route.continue();
         });
         await page.goto(origin);
         await page.evaluate(async () => {
             const { React, createRoot, flushSync, SearchListingCard } = await import("/test/browser/raw-fixture.jsx");
-            const openOne = { current: null }, h = React.createElement;
+            const openOne = { current: null }, chats = new Map(), h = React.createElement, at = "2026-12-24T12:00:00Z";
+            const review = id => ({ onStop() {}, state: { screened: true, result: { listingId: id, sourceFingerprint: "f", checkedAt: at, verdict: "likely-match", identityStatus: "confirmed", analysisOutcome: "assessed", mode: "deep", reviewStage: "condition", reviewStatus: "complete", conditionStatus: "complete", printingStatus: "not-required", summary: "", limitations: "",
+                observations: [], warnings: [], remainingQuestions: [], unresolvedFields: [], resolvedIdentity: [], photos: [], reviewedPhotoCount: 1, availablePhotoCount: 1, photoCoverage: { attempted: 1, failed: 0, omitted: 0, duplicates: 0 }, eligibleForComparison: false } } });
             const listing = number => ({ id: `v1|${number}23456789012|0`, title: `Copy ${number}`, url: "https://www.ebay.com/itm/123456789012", price: 40, shipping: 0, total: 40, condition: "Ungraded", images: [`https://i.ebayimg.com/images/g/${number}/s-l1600.jpg`], reasons: [], match: "candidate", seller: null });
-            flushSync(() => createRoot(document.getElementById("root")).render([1, 2, 3, 4].map(number => h(SearchListingCard, { key: number, listing: listing(number), openOne, onAsk: async () => ({}), onShowListing() {} }))));
+            flushSync(() => createRoot(document.getElementById("root")).render([1, 2, 3, 4].map(number => h(SearchListingCard, { key: number, listing: listing(number), review: review(listing(number).id), openOne, chats, compact: number > 2, rank: number,
+                onAsk: () => new Promise(done => { window.answer = () => done({ answer: "The corners are clean.", photoIndices: [] }); }), onShowListing() {} }))));
         });
         const card = number => page.locator("article").nth(number - 1), opener = number => card(number).getByRole("button", { name: `Copy ${number}`, exact: true });
         const open = page.locator('article[data-expanded="true"]');
@@ -194,6 +197,26 @@ test("opening a listing closes the one that was open, and stays where it was on 
         await page.keyboard.press("Escape");
         await open.waitFor({ state: "detached" });
         assert.ok(await opener(1).evaluate(el => el === document.activeElement), `${width}: closing gives the keyboard back its place`);
+        // What was asked, and what was being typed, is still there after another one opened in between. So is an answer that came meanwhile.
+        const row = number => card(number).getByRole("button", { name: new RegExp(`^Copy ${number}: `) }), box = open.getByLabel("Your question about this copy");
+        await row(3).press("Enter");
+        await box.fill("How are the corners?");
+        await box.press("Enter");
+        await box.fill("And the back?");
+        await row(4).press("Enter");
+        // Switched away from in the middle of opening, the last one leaves nothing on the page.
+        await row(3).press("Enter");
+        await row(4).press("Enter");
+        await page.waitForTimeout(60);
+        assert.ok(await page.evaluate(() => document.querySelectorAll("body > img").length <= 1), `${width}: only the open one's photo is on its way`);
+        assert.equal(await card(3).evaluate(el => el.getAnimations().filter(each => each.effect.getKeyframes().some(frame => frame.height)).length), 0, `${width}: the closed one is still`);
+        await page.evaluate(() => window.answer());
+        await row(3).press("Enter");
+        await card(3).getByText("The corners are clean.").waitFor();
+        assert.equal(await box.inputValue(), "And the back?", `${width}: the words being typed`);
+        // Turned to another width after a question, it is arranged for that width.
+        await page.setViewportSize({ width: width === 390 ? 1200 : 390, height: 900 });
+        await page.waitForFunction(wide => Boolean(document.querySelector('article[data-expanded="true"] [data-fit]')) === wide, width === 390);
         await page.close();
     }));
 });
