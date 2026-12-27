@@ -3,6 +3,7 @@ import test from "node:test";
 import { conditionPrices, pricesFromSales } from "../../server/search/condition-prices.ts";
 import { fillPrices, finalOrder, mostItCanBe, scoreCopy, shownOf, sound, type Offer } from "../../server/search/final-order.ts";
 import { chances } from "../../server/search/likely-worth.ts";
+import { CONDITION_STEP } from "../../shared/pokescout-price.ts";
 import { parseCardSearch } from "../../server/search/card-search.ts";
 
 type Finding = { area: string; detail: string; severity: string; photoIndices: number[] };
@@ -66,10 +67,20 @@ test("the same facts give the same order, whatever order they arrive in", () => 
     assert.deepEqual(order([...rows].reverse()), ["a", "b", "c", "d"]);
 });
 
-test("one copy without a price puts every copy on the usual gaps, so none is judged on another scale", () => {
-    const rows = [offer("a", 40, 5), offer("b", 70, 8)];
-    const mixed = finalOrder(rows, row => row.details.id === "a" ? usual : null, false), none = finalOrder(rows, () => null, false);
-    assert.deepEqual(mixed.map(row => [row.row.details.id, row.score]), none.map(row => [row.row.details.id, row.score]));
+test("a copy without a price never moves the others or changes their scores", () => {
+    // On this card's own prices the clean one leads. The usual gaps alone would put the $30 one first.
+    const own = fillPrices({ NM: 100, LP: 95, MP: 90, HP: 20 }, false)!, rows = [offer("a", 44.99, 5), offer("b", 30, 3), offer("c", 70, 8)], unknown = offer("unknown", 33, 6);
+    const priced = finalOrder(rows, () => own, false), mixed = finalOrder([...rows, unknown], row => row === unknown ? null : own, false);
+    assert.notDeepEqual(order(rows), priced.map(({ row }) => row.details.id));
+    assert.deepEqual(mixed.filter(({ row }) => row !== unknown), priced);
+});
+
+test("a copy without a price counts as the least valuable printing in the search, and the usual gaps stand in only when no copy has one", () => {
+    const first = fillPrices({ NM: 300 }, false)!, rows = [offer("first", 90, 8), offer("unlimited", 60, 8), offer("unknown", 60, 8)];
+    const scored = Object.fromEntries(finalOrder(rows, ({ details: { id } }) => id === "first" ? first : id === "unlimited" ? usual : null, false).map(({ row, score }) => [row.details.id, score]));
+    assert.equal(scored.unknown, scored.unlimited);
+    assert.deepEqual(finalOrder(rows, () => null, false).map(({ downside, row, score }) => [row.details.id, score, downside > 0]),
+        order(rows).map(id => [id, scoreCopy(rows.find(row => row.details.id === id)!, CONDITION_STEP, 0).score, true]));
 });
 
 test("the five hold the best clean copy and the best worn one that costs less, in the order of all", () => {
