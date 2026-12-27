@@ -90,9 +90,15 @@ export function salesBehind(target: ValueTarget, sales: readonly CheckedSale[], 
  * to it (salesToPrice). Null when there is nothing, and for "any condition": a worn and a clean copy have no price in common. */
 export function pokescoutPrice(target: ValueTarget, sales: readonly CheckedSale[], day: string, market: number | null, nearby: NearbyPrice | null = null): PokescoutPrice | null {
     if (target.kind === "raw" && target.condition === "any") return null;
+    return valueChartPrice(target, sales, day, market, nearby);
+}
+
+/** Only Value can show a mixed-condition estimate. Its market input is already weighted
+ * by the sales mix, so no single condition's adjustment applies. */
+export function valueChartPrice(target: ValueTarget, sales: readonly CheckedSale[], day: string, market: number | null, nearby: NearbyPrice | null = null): PokescoutPrice | null {
     const own = salesBehind(target, sales, day).used, sold = priceOn(own, day);
     const kinds = salesByType(sales.filter(sale => sale.soldOn <= day)), auction = pickSales(kinds.auction, day).used, fixed = pickSales(kinds.fixed, day).used;
-    const quoted = target.kind === "raw" && market !== null && Number.isFinite(market) && market > 0 ? market * MARKET_LEVEL[target.condition as ConditionCode] : null;
+    const quoted = target.kind === "raw" && market !== null && Number.isFinite(market) && market > 0 ? market * (target.condition === "any" ? 1 : MARKET_LEVEL[target.condition]) : null;
     const far = (from: { price: number } | null) => quoted !== null && from !== null && Math.max(quoted / from.price, from.price / quoted) > SALES_WRONG;
     // Cheap auctions alone can't show it's wrong: where auctions count too, the few Buy It Now sales have to disagree as well.
     const listed = sold && sold.count >= KIND_SALES && far(sold) && !(fixed.length >= 2 && !far(priceOn(fixed, day))) ? null : quoted;

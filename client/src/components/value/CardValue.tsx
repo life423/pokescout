@@ -4,7 +4,7 @@ import { mixedPrice, targetLabel, type CheckedSale, type ConditionSales, type Sa
 import { centralDay } from "../../central-day.ts";
 import { pickSales, priceLine, salesToPrice } from "../../../../shared/sale-price.ts";
 import { CONDITION_CODES, CONDITION_NAMES, type ConditionCode } from "../../../../shared/photo-grade.ts";
-import { ESTIMATED_BELOW, KIND_SALES, salesBehind, salesByType } from "../../../../shared/pokescout-price.ts";
+import { valueChartPrice, ESTIMATED_BELOW, KIND_SALES, salesBehind, salesByType } from "../../../../shared/pokescout-price.ts";
 import { endOn, basisText, nearbyText, pokescoutLine, spreadLabels } from "./pokescout-estimate.ts";
 import { rollingMedian, WINDOW_SALES, type LinePoint } from "./sale-line.ts";
 import { axisMoney, dollars, paceSentence, saleSample, dotSentence, typeSentence } from "./sale-sentences.ts";
@@ -26,14 +26,14 @@ import type { RawConditionFilter } from "../../../../shared/card-search.ts";
 
 // One card's value, laid out by Andrew's rules for this page:
 // - Pokescout's own price leads, in violet: what a copy sells for with Buy It Now, and what it goes for at auction beside it
-//   (shared/pokescout-price.ts). It needs one condition or grade, so Any asks for one. Mint says there is no price yet: it
+//   (shared/pokescout-price.ts). Any uses the observed condition mix. Mint says there is no price yet: it
 //   may only come from sold copies whose photos we graded Mint.
-// - Below it two smaller prices, each labeled with its source: sold listings first, then TCGplayer. Any shows these alone.
+// - Below it two smaller prices, each labeled with its source: sold listings first, then TCGplayer.
 //   A graded card has only ours; the TCGplayer side says plainly that TCGplayer doesn't price graded cards.
 // - Condition chips (Any, NM, LP, MP, HP, DMG) and graded chips with a grade menu sit together under the prices.
 // - The chart has one TCGplayer line (cyan) and one eBay line (gold), both solid and unbroken, over the same stretch of
 //   days, with dates along the bottom and a readout that follows the pointer. No dots, no dashes. Only real data is drawn:
-//   when a card's history starts later than the range, the chart starts there and says so.
+//   raw price lines carry the first available level back to the beginning of the range.
 // - Our price is the chart's third line: one solid, unbroken violet line in a single style (Andrew, Dec 22). What backs a
 //   day is said in the tooltip only.
 // - One choice, All (the default), Buy It Now or Auction, sets the chart and the eBay list together (Andrew, Dec 25: "Market price"
@@ -202,7 +202,13 @@ export function CardValuePanel({ catalogId, finish, expectedEdition, firstEditio
         return () => controller.abort();
     }, [catalogId, finish, firstEdition, targetKey(target), attempt, salesAsked]);
 
-    const current = answers.current.get(targetKey(target)) ?? null;
+    const answer = answers.current.get(targetKey(target)) ?? null;
+    const current = useMemo(() => {
+        if (!answer || answer.salesWaiting || !sameTarget(answer.target, ANY)) return answer;
+        const market = mixedPrice(answer.tcgplayer ?? [], answer.mix);
+        const quote = valueChartPrice(answer.target, salesToPrice(answer.sales), answer.checkedAt.slice(0, 10), market);
+        return { ...answer, pokescout: quote && { ...quote, auction: null } };
+    }, [answer]);
     // Older sales join the price, the chart and the list together. The other selections are worked out again when they're next picked.
     const [olderFor, setOlderFor] = useState<string | null>(null);
     const [olderFailed, setOlderFailed] = useState(false);
@@ -236,7 +242,6 @@ export function CardValuePanel({ catalogId, finish, expectedEdition, firstEditio
     const loading = !current && !error;
     const salesHeld = current?.salesWaiting ? null : current;
     const estimates = !mint && !(current?.salesWaiting && !salesAsked) && <Estimates edition={edition} target={target} current={salesHeld} rawAnswer={rawAnswer} tcgplayer={tcgplayer} error={error} onRetry={() => setAttempt(n => n + 1)} />;
-    // Any condition has no price of ours, so there the two source prices keep the lead on a phone too.
     const estimatesLead = !phone || sameTarget(target, ANY);
     const fromScan = suggestions.length > 0 && <div className={styles.chips} role="group" aria-label="From your scan">
         <span className={styles.fieldLabel}>From your scan</span>
@@ -352,14 +357,13 @@ function OurPrice({ phone, edition, target, mint, current, settling, error, onRe
     // What counts as one more sale can move a price with few of them past them all, so it's named beside them.
     const beside = !ours || ours.salesUsed >= ESTIMATED_BELOW.raw ? "" : ours.nearby ? "nearby conditions" : ours.market !== null ? "TCGplayer's price" : "";
     const priced = !mint && !any && !error && ours;
-    const estimated = !mint && !error && ours?.estimated && <span className={styles.badge}>Estimated</span>;
+    const estimated = !any && !mint && !error && ours?.estimated && <span className={styles.badge}>Estimated</span>;
     const store = priced && (target.kind === "raw" || target.qualifier === null) && <button type="button" className={styles.inStore} aria-expanded={inStore} onClick={onInStore}>In a store?</button>;
     const body = mint ? <>
             <p className={styles.wait}>No Mint price yet</p>
             <p className={styles.basis}>It will come only from sold copies whose photos we graded Mint.</p>
             <button type="button" className={styles.near} onClick={() => onPick(NEAR_MINT)}>See Near Mint{ours ? ` · ${money(ours.price)}` : ""}</button>
         </>
-        : any ? <p className={styles.basis}>Choose a condition to see our price. Worn and clean copies sell for very different amounts.</p>
         : error ? <div className={styles.problem} role="alert"><p>{error}</p><button type="button" className={styles.retry} onClick={onRetry}>Try again</button></div>
         : !current || settling ? <><div className={styles.placeholder} aria-hidden="true" /><SalesLoading soFar={current?.estimate.price} /></>
         : !ours ? <>
@@ -373,10 +377,10 @@ function OurPrice({ phone, edition, target, mint, current, settling, error, onRe
         </>
         : <>
             <div className={styles.prices}>
-                <div><p className={`${styles.price} ${styles.big}`} data-long={ours.price >= 100 || undefined} key={targetKey(target) + current.checkedAt} data-reveal>{money(ours.price)}</p><p className={styles.kind}>{PRICE_WHAT[ours.basis]}</p></div>
+                <div><p className={`${styles.price} ${styles.big}`} data-long={ours.price >= 100 || undefined} key={targetKey(target) + current.checkedAt} data-reveal>{money(ours.price)}</p><p className={styles.kind}>{any ? "Across all conditions" : PRICE_WHAT[ours.basis]}</p></div>
                 {ours.auction && <div className={styles.auction}><p className={styles.auctionPrice}>{money(ours.auction.price)}</p><p className={styles.kind}><span className={styles.keyAuction} />At auction</p></div>}
             </div>
-            {ours.basis === "nearby" ? <p className={styles.basis}>{phone && estimated && <>{estimated} </>}No recent {targetLabel(target)} sales. Worked out from {nearbyText(ours.nearby!)}, newest {dayLabel(ours.nearby!.lastSale).replace(" ", "\u00a0")}.</p>
+            {any ? null : ours.basis === "nearby" ? <p className={styles.basis}>{phone && estimated && <>{estimated} </>}No recent {targetLabel(target)} sales. Worked out from {nearbyText(ours.nearby!)}, newest {dayLabel(ours.nearby!.lastSale).replace(" ", "\u00a0")}.</p>
                 : <p className={styles.basis} title={ours.nearby ? `Counting as one more sale: a price worked out from ${nearbyText(ours.nearby)}` : ours.market === null ? undefined : "TCGplayer's market price counts as one more sale"}>{phone && estimated && <>{estimated} </>}{ours.lastSale ? "From " : ""}{basisText(ours, dayLabel, beside)}</p>}
             {!phone && store}
         </>;
@@ -467,7 +471,7 @@ function ValueSentence({ card, target, mint, editions, price, sticks, open, onOp
     return <SmartSentence onClose={onClose} brief={sticks && <><button type="button" className={styles.briefName} aria-label={`Back up to ${card.name}`} onClick={onUp}>{card.name}</button>{condition}{price && <span className={styles.briefPrice}>{price}</span>}</>}
         choices={open && <SearchChoices kind={open} panelRef={null} onClose={onClose} shown={shown} card={peek.card} settled={peek.settled} choose={(_, changes) => choose(changes)}
             sets={{ name: card.name, picks: [], loading: false, chosen: card.set, onPick: () => {} }} priced={{ editions: editions?.choices ?? [] }} />}>
-        {any ? <>Pick a {condition} to price {edition ? <>this {edition} copy</> : "this copy"}</> : <>{article} {condition} {edition}{edition && " "}copy <span className={styles.sells} data-own-line={!edition || undefined}>{price === "" ? "has no price yet" : <>sells for <b>{price ?? "…"}</b></>}</span></>}
+        {any ? <>Any {condition} {edition} <span className={styles.sells}>{price === "" ? "Price unavailable" : <b>{price ?? "..."}</b>}</span></> : <>{article} {condition} {edition}{edition && " "}copy <span className={styles.sells} data-own-line={!edition || undefined}>{price === "" ? "has no price yet" : <>sells for <b>{price ?? "…"}</b></>}</span></>}
     </SmartSentence>;
 }
 
@@ -492,6 +496,13 @@ function Choices({ target, mint, onPick, onMint }: { target: ValueTarget; mint: 
                     {gradesFor(graded.grader).map(item => <option key={item} value={item}>Grade {item}</option>)}</select></label>}
         </div>
     </div>;
+}
+
+/** Extend the first available price to the left edge without adding sales to the history. */
+function extendHistory<T extends DailyPrice>(line: T[], start: string): T[] {
+    const first = line[0];
+    if (!first || first.date <= start) return line;
+    return [...daysFrom(start, first.date).slice(0, -1).map(date => ({ ...first, date })), ...line];
 }
 
 const RANGES = [30, 90, 180, 365] as const;
@@ -550,20 +561,17 @@ function TrendGraph({ phone, value, settling, filter, onFilter, mix, tcgplayer, 
     const priceable = useMemo(() => salesToPrice(value.sales), [value]);
     // Every day with sales, before the range too (for the median window).
     const allDays = useMemo(() => {
-        if (!specific) return Array.isArray(volume) ? volume.filter(day => day.sales > 0) : [];
+        if (!specific) return Array.isArray(volume) ? volume.filter(day => day.sales > 0).sort((a, b) => a.date.localeCompare(b.date)) : [];
         const counts = new Map<string, number>();
         for (const sale of priceable) if (sale.counted || sale.reason === "outside-window") counts.set(sale.soldOn, (counts.get(sale.soldOn) ?? 0) + 1);
         return [...counts.entries()].map(([date, sales]) => ({ date, sales, median: null })).sort((a, b) => a.date.localeCompare(b.date));
     }, [volume, specific, priceable]);
-    // Each line starts as far back in the selected range as its own history goes: a busy card's saved sales can reach back only
-    // weeks, and TCGplayer's daily prices months. Pokescout's line covers both. The eBay side starts on the first day with ten sales behind it (before PKMNPrices had gathered
-    // that many, a day's median would rest on one or two; a slab with fewer in all starts on its first sale), and the
-    // TCGplayer side on its first recorded price.
+    // Raw cards use every available sale. Graded cards retain their sample threshold.
     let running = 0;
     const firstSales = allDays.find(day => (running += day.sales) >= WINDOW_SALES)?.date ?? allDays[0]?.date;
     const tcgFirst = histories && histories !== "failed" ? (Object.keys(shares) as ConditionCode[]).map(code => histories[code]?.map(day => day.date).sort()[0]).filter((day): day is string => !!day).sort().at(-1) : undefined;
     const from = (first: string | undefined) => first && first > rangeStart && first <= today ? first : rangeStart;
-    const earliest = from(firstSales);
+    const earliest = from(graded ? firstSales : allDays[0]?.date);
     const fullEbay = useMemo(() => specific ? priceLine(priceable, daysFrom(earliest, today), pricedOn)
         : rollingMedian(allDays.flatMap(day => day.median ? [{ date: day.date, price: day.median, count: day.sales }] : []), earliest, today).line, [specific, priceable, allDays, earliest, today, pricedOn]);
     // While PKMNPrices was still starting to collect a card's sales, it caught only a few a day and their medians swing: the
@@ -572,14 +580,29 @@ function TrendGraph({ phone, value, settling, filter, onFilter, mix, tcgplayer, 
     const salesIn14 = (day: string) => allDays.filter(item => item.date <= day && item.date > isoDay(Date.parse(day) - 14 * DAY_MS)).reduce((sum, item) => sum + item.sales, 0);
     const recentDays = Array.from({ length: 30 }, (_, back) => isoDay(Date.parse(today) - back * DAY_MS)).map(salesIn14).sort((a, b) => a - b);
     const usual = recentDays[15] ?? 0;
-    const sourceStart = usual >= WINDOW_SALES ? fullEbay.find(point => salesIn14(point.date) * 2 >= usual)?.date ?? earliest : earliest;
-    const ebayLine = fullEbay.filter(point => point.date >= sourceStart);
+    const sourceStart = graded && usual >= WINDOW_SALES ? fullEbay.find(point => salesIn14(point.date) * 2 >= usual)?.date ?? earliest : earliest;
+    const ebayLine = useMemo(() => {
+        if (graded) return fullEbay.filter(point => point.date >= sourceStart);
+        const line = [...fullEbay];
+        if (value.estimate.price !== null) {
+            if (line.at(-1)?.date === today) line.pop();
+            line.push({ date: today, price: value.estimate.price, count: value.estimate.salesUsed });
+        }
+        return extendHistory(line, rangeStart);
+    }, [fullEbay, graded, value, today, sourceStart, rangeStart]);
     // The line ends on the price in the tile above it.
     const tcgStart = from(tcgFirst), lineStart = tcgFirst && tcgStart < sourceStart ? tcgStart : sourceStart;
-    const tcgLine = useMemo(() => histories && histories !== "failed" ? combineHistories(endOn(histories, tcgplayer ?? [], today), shares, tcgStart, today) : [], [histories, tcgplayer, shares, tcgStart, today]);
+    const tcgLine = useMemo(() => {
+        if (!histories || histories === "failed") return [];
+        const line = combineHistories(endOn(histories, tcgplayer ?? [], today), shares, tcgStart, today);
+        const mixed = !specific && tcgplayer ? mixedPrice(tcgplayer, value.mix) : null;
+        if (mixed && line.at(-1)?.date === today) line[line.length - 1] = { date: today, price: mixed };
+        return graded ? line : extendHistory(line, rangeStart);
+    }, [histories, tcgplayer, shares, tcgStart, today, specific, value.mix, graded, rangeStart]);
     // Drawn with the price above it, once the market price that counts with it is in.
     const ours = settling ? null : value.pokescout;
-    const oursLine = useMemo(() => ours ? pokescoutLine(value.target, priceable, ours, tcgLine, daysFrom(lineStart, today), allDays.length ? sourceStart : undefined) : [], [value, priceable, ours, tcgLine, lineStart, sourceStart, allDays, today]);
+    const computed = useMemo(() => ours ? pokescoutLine(value.target, priceable, ours, tcgLine, daysFrom(lineStart, today), allDays.length ? sourceStart : undefined) : [], [value, priceable, ours, tcgLine, lineStart, sourceStart, allDays, today]);
+    const oursLine = useMemo(() => graded ? computed : extendHistory(computed, rangeStart), [computed, graded, rangeStart]);
     // How far this condition's own market price moved. A price that looks wrong says nothing about the card.
     const changes = useMemo(() => {
         if (graded || condition === "any" || histories === "failed") return [];
@@ -641,7 +664,7 @@ function TrendGraph({ phone, value, settling, filter, onFilter, mix, tcgplayer, 
         : noVolume ? "Sales volume unavailable" : specific ? paceSentence(allDays, paceStart, today, dayLabel)
         : volume ? paceSentence(allDays, isoDay(Date.parse(today) - 30 * DAY_MS), today, dayLabel) : "";
     // Said so the eBay line's later start doesn't read as "no sales until then". The other view keeps its place, so nothing below moves.
-    const late = ebayLine.length > 0 && !!lineStart && (Date.parse(sourceStart) - Date.parse(lineStart)) > (Date.parse(today) - Date.parse(lineStart)) * LATE_SHARE;
+    const late = graded && ebayLine.length > 0 && !!lineStart && (Date.parse(sourceStart) - Date.parse(lineStart)) > (Date.parse(today) - Date.parse(lineStart)) * LATE_SHARE;
     // With no Near Mint price to follow, a slab's graph is its own sales, so a range past the first of them would draw the same chart again.
     const offered = graded && histories && !tcgFirst ? RANGES.filter((days, index) => !index || days === range || isoDay(Date.parse(today) - RANGES[index - 1]! * DAY_MS) > (allDays[0]?.date ?? today)) : RANGES;
     const views = !value.salesWaiting && <SaleSwitch label="Sales on the chart" shown={chosen} kinds={kinds} onFilter={next => { onFilter(next); setHover(null); }} chart />;
@@ -715,8 +738,8 @@ function TrendGraph({ phone, value, settling, filter, onFilter, mix, tcgplayer, 
     const tcgOn = graded ? undefined : on(tcgLine), ebayOn = on(ebayLine), oursOn = on(oursLine), fixedOn = on(typeLines.fixed), auctionOn = on(typeLines.auction);
     const dotsOn = shownDots.filter(dot => dot.sale.soldOn === hover);
     const soldOn = allDays.find(day => day.date === hover)?.sales ?? 0;
-    const soldText = noVolume || (hover && hover < sourceStart) ? noVolume ? "Sales volume unavailable" : `The eBay line starts ${dayLabel(sourceStart)}` : `${soldOn} sold ${specific ? `as ${what}` : "raw, every condition"}`;
-    const behind = (point: LinePoint) => point.latest ? `last ${point.count.toLocaleString("en-US")} sales` : `${point.count.toLocaleString("en-US")} ${point.count === 1 ? "sale" : "sales"}${point.window ? ` over ${point.window} days` : " so far"}`;
+    const soldText = noVolume || (graded && hover && hover < sourceStart) ? noVolume ? "Sales volume unavailable" : `The eBay line starts ${dayLabel(sourceStart)}` : `${soldOn} sold ${specific ? `as ${what}` : "raw, every condition"}`;
+    const behind = (point: LinePoint) => !graded && point.date < (fullEbay[0]?.date ?? today) ? "nearest available price" : point.latest ? `last ${point.count.toLocaleString("en-US")} sales` : `${point.count.toLocaleString("en-US")} ${point.count === 1 ? "sale" : "sales"}${point.window ? ` over ${point.window} days` : " so far"}`;
     const reading = hover && [`${dayLabel(hover)}, ${what}`, ...comparing
         ? [fixedOn && `Buy It Now ${money(fixedOn.price)}, ${behind(fixedOn)}`, auctionOn && `Auction ${money(auctionOn.price)}, ${behind(auctionOn)}`, ...dotsOn.map(dot => `${KIND_NAMES[dot.kind]} ${money(dot.sale.price)}, one sale`)]
         : [oursOn && `Pokescout ${money(oursOn.price)}, ${basisText(oursOn, dayLabel, "", graded)}`,

@@ -1,6 +1,6 @@
 import { CONDITION_NAMES, type ConditionCode } from "../../../../shared/photo-grade.ts";
 import type { CheckedSale, DailyPrice, NearbyPrice, PokescoutPrice, ValueTarget } from "../../../../shared/market-value.ts";
-import { pokescoutPrice, salesBehind } from "../../../../shared/pokescout-price.ts";
+import { valueChartPrice, salesBehind } from "../../../../shared/pokescout-price.ts";
 
 // Pokescout's line on the Value graph and the words for what each day rests on. The price itself is shared with the
 // server (shared/pokescout-price.ts).
@@ -40,7 +40,7 @@ export function pokescoutLine(target: ValueTarget, sales: readonly CheckedSale[]
         if (index === days.length - 1) { line.push(point(date, today)); return; }
         const move = moves.get(date), known = move !== undefined;
         const beside = nearby.get(date), market = today.market === null ? null : today.market * (move ?? 1);
-        const price = pokescoutPrice(target, rest, date, market, beside === undefined ? null : { ...today.nearby!, price: beside });
+        const price = valueChartPrice(target, rest, date, market, beside === undefined ? null : { ...today.nearby!, price: beside });
         // Nothing sold yet and no price on record for the day: today's says nothing about it.
         if (price && (price.salesUsed > 0 || price.nearby || known)) line.push(point(date, { ...price, price: Math.round(price.price * inOrder * 100) / 100 }));
     });
