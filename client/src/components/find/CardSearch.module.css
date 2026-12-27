@@ -1,4 +1,4 @@
-.root { max-width: 70rem; margin: 0 auto; }
+.root { color: var(--text); max-width: 70rem; margin: 0 auto; }
 @media (min-width: 73.75rem) { .root { max-width: none; } }
 
 /* Search: hero, one search box and a single sliding panel of choices. */
@@ -268,3 +268,18 @@
 .summaryAdmin em { font-style: normal; color: var(--text-muted); font-weight: 500; }
 .summaryAdmin p { margin-top: 2px; }
 .summaryActions { display: flex; flex-wrap: wrap; gap: 0 var(--space-4); }
+
+.searchCoverage summary.estimate {
+    flex-wrap: wrap;
+    column-gap: var(--space-3);
+    row-gap: var(--space-1);
+    padding-block: var(--space-2);
+    line-height: 1.45;
+}
+.searchCoverage summary.estimate::before { order: 1; padding: 0; font-size: var(--text-lg); }
+.estimate span:first-child { color: var(--text); }
+.estimate strong { font-size: var(--text-lg); font-variant-numeric: tabular-nums; margin-left: var(--space-1); }
+@media (max-width: 40rem) {
+    .estimate span:first-child { flex-basis: 100%; }
+    .estimate span:last-child { flex: 1; }
+}

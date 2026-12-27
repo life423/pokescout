@@ -44,7 +44,7 @@ test("an ungraded search shows its best copy so far, keeps it when stopped, and 
     t.after(() => browser.close());
     const picture = '<svg xmlns="http://www.w3.org/2000/svg" width="250" height="350"><rect width="250" height="350" fill="#b8522e"/></svg>';
     // `stays`: the copy that led while it ran is still the best pick at the end.
-    await Promise.all([[360], [390], [820], [1440], [2560], [390, true], [1440, true]].map(async ([width, stays = false]) => {
+    await Promise.all([[360], [390], [820], [834], [1440], [2560], [390, true], [1440, true]].map(async ([width, stays = false]) => {
         const page = await browser.newPage({ viewport: { width, height: 1000 }, hasTouch: width < 1000, isMobile: width < 640, reducedMotion: "reduce" }), errors = [];
         page.setDefaultTimeout(8000);
         page.on("pageerror", error => errors.push(error.message));
@@ -165,6 +165,7 @@ test("an ungraded search shows its best copy so far, keeps it when stopped, and 
         if (width === 820) {
             await page.getByRole("button", { name: "Stop checking" }).click();
             await page.getByText("Search stopped.").waitFor();
+            assert.equal(await results.getByText("Estimated sale price", { exact: false }).count(), 0);
             await card.getByText("$55.33", { exact: true }).first().waitFor();
             assert.equal(await heading.count(), 0);
             assert.equal(await page.getByText(/rechecked these prices/).count(), 0, "its price wasn't checked again");
@@ -242,7 +243,17 @@ test("an ungraded search shows its best copy so far, keeps it when stopped, and 
             // A 100% seller comes with how few buyers that is, on the closed card.
             await card.getByText("newer · 100% positive · 5 feedback").waitFor();
             // Sales in other conditions don't set the price shown for a Near Mint pick.
-            await results.getByText("Recent Near Mint sales for this printing").click();
+            const estimate = results.locator("summary").filter({ hasText: "Estimated sale price" });
+            await estimate.getByText("$84.00", { exact: true }).waitFor();
+            assert.equal(await estimate.evaluate(el => el.scrollWidth <= el.clientWidth + 1), true);
+            if (process.env.ESTIMATE_SHOTS) {
+                await estimate.evaluate(node => node.scrollIntoView({ block: "center" }));
+                await page.screenshot({ path: process.env.ESTIMATE_SHOTS + "/context-" + width + ".png" });
+            }
+            await estimate.getByText("3 Near Mint sales", { exact: true }).waitFor();
+            await estimate.focus();
+            await page.keyboard.press("Enter");
+            assert.equal(await estimate.evaluate(el => el.parentElement.open), true);
             await results.getByRole("heading", { name: "Near Mint · $84.00 median" }).waitFor();
             await results.getByText("3 recorded sales").waitFor();
             // Feraligatr, December 25: a $656.85 1st Edition sat above cheaper, cleaner Unlimited copies with no word why.

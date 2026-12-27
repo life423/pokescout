@@ -1,3 +1,4 @@
+import { readRecords } from "../value/sale-records.ts";
 import { rankRaw, type RawOffer, type SaleBand } from "./raw-rank.ts";
 import { titleCondition } from "../value/condition.ts";
 import { trackMarket } from "../value/market-calibration.ts";
@@ -1198,7 +1199,17 @@ export async function loadDealMarketComparisons(criteria: Required<CardSearchReq
                     const value = await page;
                     const now = dependencies.now().toISOString();
                     const parsed = parseDealSales(value, group, exact, now, variant);
-                    if (parsed) results.push(parsed);
+                    if (parsed && group.grader === "raw" && card.catalogId === "pkmnprices-15587") {
+                        const records = await readRecords(parsed.sales.map(sale => sale.id));
+                        const originals = new Set(parsed.sales.filter(sale => {
+                            const record = records.get(sale.id);
+                            return record?.shows === "this card" && !record.graded;
+                        }).map(sale => sale.id));
+                        if (object(value) && Array.isArray(value.data)) {
+                            const confirmed = parseDealSales({ data: value.data.filter(row => object(row) && originals.has(row.id)) }, group, exact, now, variant);
+                            if (confirmed) results.push({ ...confirmed, originalPhotosChecked: true });
+                        }
+                    } else if (parsed) results.push(parsed);
                     if (group.grader === "raw") {
                         rememberPaidPage(results, { catalogId: card.catalogId, name: exact.name, set: exact.set, number: exact.number,
                             edition: exact.edition, finish: exact.finish, variant }, value, now, dependencies.saveSales);

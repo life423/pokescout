@@ -48,6 +48,7 @@ export interface MarketSale {
     condition?: ConditionCode | null;
 }
 export interface MarketComparison {
+    originalPhotosChecked?: true;
     source: "PKMNPrices";
     basis: "recorded-sales";
     identity: { name: string; number: string; set: string; finish: Exclude<CardSearchRequest["finish"], "any" | undefined>;

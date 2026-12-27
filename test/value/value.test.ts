@@ -484,3 +484,12 @@ test("foreign copies, numbered CGC labels and cosmos foils are told from the car
     assert.equal(problem("Charmander 4/102 Cosmos Holo", { finish: "reverse-holo" }), "special-printing");
     assert.equal(problem("Charizard 4/102 Cosmos Holo"), null);
 });
+
+test("Aquapolis Lugia requires an original photo even when the record store is unavailable", () => {
+    const lugia = { ...printing, name: "Lugia", cardId: 15587, catalogId: "pkmnprices-15587", number: "149/147", set: "Aquapolis" };
+    const rows = [120, 1800, 120].map(price => sale(price, TODAY, { title: "2003 Aquapolis Crystal Lugia 149/147 NM" }));
+    assert.ok(checkSales(rows, lugia, raw("any")).every(row => !row.counted && !row.graph));
+    const records = new Map<number, SaleRecord>([[rows[0]!.id, { edition: null, graded: false, shows: "reprint" }],
+        [rows[2]!.id, { edition: null, graded: false, shows: "this card" }]]);
+    assert.deepEqual(checkSales(rows, lugia, raw("any"), new Map(), records).filter(row => row.counted).map(row => row.id), [rows[2]!.id]);
+});

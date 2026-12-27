@@ -32,3 +32,24 @@ test("another printing's sales never stand beside the pick, and a slab keeps its
     const slab = comparison([[465, null]], { grader: "PSA", grade: "9" });
     assert.deepEqual(salesLikePick([slab], pickedPrinting({ slabLabel: { edition: "unlimited", finish: "holo" } } as ListingReview)), [slab]);
 });
+
+test("old Find comparisons cannot bring reprints back into the Aquapolis Lugia estimate", () => {
+    const mixed = comparison([[115, "NM"], [120, "NM"], [125, "NM"]], {
+        identity: { name: "Lugia", number: "149/147", set: "Aquapolis", edition: "unlimited", finish: "holo" }
+    });
+    const pick = pickedPrinting(raw("near-mint"));
+    assert.deepEqual(salesLikePick([mixed], pick), []);
+    assert.equal(salesLikePick([{ ...mixed, originalPhotosChecked: true }], pick).length, 1);
+});
+
+test("the estimate uses distinct matching sales and never combines competing printings", async () => {
+    const { searchEstimate } = await import("../../client/src/components/find/search-estimate.ts");
+    const pick = pickedPrinting(raw("near-mint"));
+    const group = comparison([[80, "NM"], [84, "NM"], [90, "NM"], [5, "DMG"]]);
+    group.checkedAt = "2026-12-27T10:00:00Z";
+    for (const sale of group.sales) Object.assign(sale, { soldAt: group.checkedAt, saleType: "fixed_price", url: "https://www.ebay.com/itm/12345678900" + sale.id });
+    assert.equal(searchEstimate([group], pick)?.price, 84);
+    assert.equal(searchEstimate([group, group], pick), null);
+    group.sales[1]!.url = group.sales[0]!.url;
+    assert.equal(searchEstimate([group], pick), null);
+});
