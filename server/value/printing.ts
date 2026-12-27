@@ -10,9 +10,9 @@ import { namesNumber } from "./clean.ts";
 //  - otherwise PKMNPrices' label, when it has one;
 //  - otherwise what eBay's own record of the listing says, when we hold it (sale-records.ts);
 //  - otherwise (unlabeled, title silent) Unlimited, since sellers name the premium printing.
-// A price never decides an edition. It only says which silent sales to look up first: one that costs nearly as much as a
-// 1st Edition waits until we hold its record, and then counts or not on what that says. A record that names no edition
-// leaves it Unlimited. Prices are compared as if every copy were Near Mint: otherwise a clean Unlimited copy looks as dear
+// A price never decides an edition. It only says which silent sales are in doubt: one that costs nearly as much as a 1st Edition
+// waits until its record names an edition, and then counts or not on what that says. A third of those named so far were 1st
+// Editions, so a record that names none leaves the sale waiting. Prices are compared as if every copy were Near Mint: otherwise a clean Unlimited copy looks as dear
 // as a worn 1st Edition.
 
 export type Edition = "first-edition" | "shadowless" | "unlimited";
@@ -105,7 +105,7 @@ export function decidePrintings(sales: readonly SoldSale[], printing: CardPrinti
                 const midpoint = (mine + theirs) / 2;
                 for (const sale of sales) {
                     const call = calls.get(sale.id);
-                    if (call?.ok && call.from === "default" && !records.has(sale.id) && Math.log(clean(sale)) > midpoint) calls.set(sale.id, { ok: false, reason: "unclear-printing", mismatch: "edition-to-look-up" });
+                    if (call?.ok && call.from === "default" && Math.log(clean(sale)) > midpoint) calls.set(sale.id, { ok: false, reason: "unclear-printing", mismatch: "edition-unconfirmed" });
                 }
             }
         }

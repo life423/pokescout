@@ -182,8 +182,8 @@ test("printing layer: a silent sale that costs like a 1st Edition waits for its 
         dark(210, "Holo"), dark(480, "Holo"), dark(480, "Holo 1st Edition")];
     const dear = sales[7]!, call = (edition?: SaleRecord["edition"]) => checkSales(sales, darkCharizard, raw("any"),
         new Map(), edition === undefined ? undefined : new Map([[dear.id, { edition, graded: false }]])).find(row => row.id === dear.id)!;
-    assert.deepEqual([call().reason, call().mismatch], ["unclear-printing", "edition-to-look-up"], "waiting, and it says why");
-    assert.equal(call(null).reason, null, "a record that names no edition leaves it Unlimited, whatever it cost");
+    assert.deepEqual([call().reason, call().mismatch], ["unclear-printing", "edition-unconfirmed"], "waiting, and it says why");
+    assert.equal(call(null).mismatch, "edition-unconfirmed", "a record that names no edition settles nothing");
     assert.equal(call("unlimited").reason, null);
     assert.equal(call("first-edition").reason, "wrong-card");
     assert.equal(checkSales(sales, darkCharizard, raw("any")).find(row => row.id === sales[6]!.id)!.reason, null, "an ordinary price never waits");
