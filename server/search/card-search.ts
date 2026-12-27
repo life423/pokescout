@@ -26,7 +26,7 @@ import { saveSearchInventory, saveSearchWorkPlan } from "./search-work-plan.ts";
 import { loadListingImages, FULL_LISTING_PHOTO_LIMIT } from "./listing-images.ts";
 import { sellerImageUrls as sellerImages } from "../ebay/image-urls.ts";
 import { benchmarkEvidence } from "./benchmark-evidence.ts";
-import { unprovenCopy } from "./exact-copy.ts";
+import { sharedGalleries, unprovenCopy } from "./exact-copy.ts";
 
 // Three Browse pages (600 listings) form the retrieval pool: one call per 200 listings.
 // Every request also counts toward the search's hard cap (EBAY_SEARCH_CALL_CAP).
@@ -448,7 +448,12 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
     const summariesMs = Math.round(performance.now() - started);
     const at = dependencies.now(), checkedAt = at.toISOString();
     const all = [...unique.values()];
-    const excluded = (item: SearchItem) => summaryExclusion(item, at.getTime(), request.grader === "raw");
+    // An ended listing must never take the place of its seller's active one. Any other refused listing, such as one with stock photos,
+    // still shows that the photos it shares prove nothing.
+    const unfit = new Map(all.map(item => [item.itemId, summaryExclusion(item, at.getTime(), request.grader === "raw")]));
+    const shared = request.grader === "raw" ? sharedGalleries(all.filter(item => unfit.get(item.itemId) !== "ended-or-invalid-end-time" && validId(item.itemId) && typeof item.title === "string").map(item => ({ id: item.itemId, refused: Boolean(unfit.get(item.itemId)), images: photosIn(item), title: item.title, condition: item.condition ?? null,
+        seller: item.seller?.username ?? null, buyingOption: item.buyingOptions?.includes("AUCTION") ? "AUCTION" as const : "FIXED_PRICE" as const, price: amount(item.price), shipping: safePrice(dependencies.quoteShipping(item)) }))) : null;
+    const excluded = (item: SearchItem) => unfit.get(item.itemId) ?? (shared?.has(item.itemId) ? "photos-of-another-copy" : null);
     const summaries = all.filter(item => !excluded(item))
         .map(item => fromSummary(item, checkedAt, dependencies.quoteShipping));
     const ids = identityCandidateIds(summaries, summaries.map(listing => listing.id), request);

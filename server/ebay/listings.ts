@@ -1,6 +1,6 @@
 import { listingSourceFingerprint } from "../search/listing-source.ts";
 import { benchmarkEvidence } from "../search/benchmark-evidence.ts";
-import { saysOtherCopy } from "../search/exact-copy.ts";
+import { saysOtherCopy, sharedGalleries } from "../search/exact-copy.ts";
 
 import { structuralDamage } from "../search/structural-damage.ts";
 import { stripInspectionAdvice, sellerDisclosesCardTape, sellerDisclosesCardInk, sellerDisclosesCardCrease, sellerDisclosesCardPeel, sellerDisclosesDamagedCondition, sellerDisclosesSevereDamage } from "./card-damage.ts";
@@ -12,7 +12,7 @@ import { readCache, writeCache } from "../lib/cache.ts";
 import { replayIgnoresCacheAge } from "../lib/dev-replay.ts";
 import { ebayUsage, EbayBudgetError } from "./usage.ts";
 import { createSharedWork } from "../lib/shared-work.ts";
-import { normalizedPhoto, photoEvidenceKey, searchPhotosFitDetails } from "../../shared/listing-evidence.ts";
+import { photoEvidenceKey, searchPhotosFitDetails } from "../../shared/listing-evidence.ts";
 import type { BuyingOption, Seller } from "../../shared/types.ts";
 import { money } from "../../shared/money.ts";
 import { SELLER_NOTE, englishCondition, sellerNotes } from "../../shared/ebay-condition-notes.ts";
@@ -575,22 +575,13 @@ export async function searchSummaryDetails(itemId: string): Promise<ListingDetai
 
 /** Search summaries include copies that never reached condition review.
  * A whole gallery reused for different offers cannot identify the physical
- * copy. Neither price nor a more favorable grade can resolve that ambiguity. */
+ * copy. Neither price nor a more favorable grade can resolve that ambiguity. One card its seller listed twice is no ambiguity. */
 export function ambiguousGalleryIds(): Set<string> {
-    const scope = summaryScope(), excluded = new Set<string>();
-    if (!scope) return excluded;
-    const prefix = summaryKey(scope, ""), now = Date.now();
-    const first = new Map<string, string>();
-    for (const [key, { at, details }] of searchSummaries) {
-        if (!key.startsWith(prefix) || now - at > SUMMARY_MAX_AGE_MS || details.availability === "UNAVAILABLE") continue;
-        const photos = [...new Set(details.images.map(normalizedPhoto))];
-        if (photos.length < 2) continue;
-        const gallery = JSON.stringify(photos.sort());
-        const previous = first.get(gallery);
-        if (previous) { excluded.add(previous); excluded.add(details.id); }
-        else first.set(gallery, details.id);
-    }
-    return excluded;
+    const scope = summaryScope(), now = Date.now();
+    if (!scope) return new Set();
+    const prefix = summaryKey(scope, "");
+    return sharedGalleries([...searchSummaries].flatMap(([key, { at, details }]) =>
+        key.startsWith(prefix) && now - at <= SUMMARY_MAX_AGE_MS && details.availability !== "UNAVAILABLE" ? [{ ...details, seller: details.seller?.username ?? null }] : []), true);
 }
 
 export async function getFinalistDetails(id: string, signal: AbortSignal) {
