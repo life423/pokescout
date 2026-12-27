@@ -11,15 +11,15 @@ import { moversKey } from "../server/movers/schedule.ts";
 // Saves JustTCG's prices, ungraded by condition and graded by company and grade, in the database on this computer only.
 //   npm run justtcg-prices -- --pages 1        one page of the next part, then stops
 //   npm run justtcg-prices                     carries on where it stopped, up to DAY_CALLS a day, and stops at the first refusal
-//   npm run justtcg-prices -- pictures         looks again for a picture of each card that has none
+//   npm run justtcg-prices -- pictures         links the pictures again
 //   npm run justtcg-prices -- count            shows what is saved, calling nothing
 // work.card_prices has one row per printing and condition (or grade), with its newest price and the card's picture where we have that
 // exact printing. work.card_price_history has the past prices: a day is there only when the price changed.
 
 /** Calls a day and a month this import may use. JustTCG allows 1,000 and 10,000, and the daily Movers scan and Check value share them. */
 const DAY_CALLS = 700, MONTH_CALLS = 6000;
-/** Stops when JustTCG says fewer calls than this are left. */
-const LEFT = 250;
+/** Stops when JustTCG says fewer calls than this are left of the month's 10,000: a month of Movers scans, and Check value. */
+const LEFT = 3000;
 const SPACING_MS = 2000;
 const URL_CARDS = "https://api.justtcg.com/v2/cards";
 const BASE = "game=pokemon&language=English&limit=100&include=periods.7d,periods.30d,periods.90d,price_history.1y";
@@ -32,7 +32,7 @@ export const PARTS = [
 ] as const;
 
 interface Period { sales_count?: number | null }
-interface Market { price?: number | null; price_status?: string | null; last_price?: number | null; updated_at?: number | null; last_sale_at?: number | null;
+interface Market { currency?: string | null; price?: number | null; price_status?: string | null; last_price?: number | null; updated_at?: number | null; last_sale_at?: number | null;
     periods?: Record<string, Period | null> | null; price_history?: { t: number; p: number }[] | Record<string, { t: number; p: number }[]> | null }
 interface Variant { id?: string; condition?: string | null; printing?: string | null; language?: string | null; markets?: Market[] | null;
     grading?: { company?: string | null; grade?: number | null; grade_label?: string | null; qualifier?: string | null } | null }
@@ -55,7 +55,7 @@ export function changes(points: readonly { t: number; p: number }[]): [day: stri
 /** One row for each English printing in each condition or grade that has, or once had, a price. */
 export function priceRows(cards: readonly Card[]) {
     return cards.flatMap(card => (card.variants ?? []).flatMap(variant => {
-        const market = variant.markets?.[0], { grading } = variant, id = text(variant.id, 100);
+        const market = variant.markets?.find(({ currency }) => (currency ?? "USD").toUpperCase() === "USD"), { grading } = variant, id = text(variant.id, 100);
         if (!id || !market || (variant.language ?? "English") !== "English" || !(grading ? grading.company : variant.condition)) return [];
         const series = market.price_history, history = changes(Array.isArray(series) ? series : Object.values(series ?? {}).flat());
         const now = price(market.price), last = price(market.last_price);
@@ -154,27 +154,31 @@ export async function importPrices(pool: sql.ConnectionPool, { pages = Infinity,
     return "everything is in";
 }
 
-/** Links each card that has no picture to ours, or to a saved one, when it shows that exact printing. */
+/** Links each card to our picture, or to a saved one, when it shows that exact printing. A saved picture doesn't say its finish,
+ *  so it counts only for a card with one finish besides reverse holo, and never for the reverse holo. Every link is made anew each time. */
 export async function matchPictures(pool: sql.ConnectionPool) {
     const library = createCatalogLibrary(async () => (await pool.request().query<CatalogFront>(`SELECT catalog_id catalogId, lang language, card_name name, set_name [set], collector_number number,
         edition, finish, image_sha digest, width, height, origin, CAST(IIF(revoked_at IS NULL,0,1) AS bit) retired FROM catalog.reference_images WHERE lang='en'`)).recordset, async () => null);
     await Promise.all([library.refresh(), savedPictures.refresh()]);
     const { recordset } = await pool.request().query<{ name: string; set: string; number: string; printing: string }>(`SELECT DISTINCT card_name name, set_name [set], collector_number number, printing
-        FROM work.card_prices WHERE picture_sha IS NULL AND picture_id IS NULL AND card_name IS NOT NULL AND set_name IS NOT NULL AND collector_number IS NOT NULL`);
-    const found = recordset.flatMap(card => {
-        const shown = moverPhotoPrinting({ ...card, tcgplayerId: "" });
+        FROM work.card_prices WHERE card_name IS NOT NULL AND set_name IS NOT NULL AND collector_number IS NOT NULL`);
+    const cards = recordset.map(card => ({ card, shown: moverPhotoPrinting({ ...card, tcgplayerId: "" }), key: [card.name, card.set, card.number].join("|") }));
+    const finishes = new Map<string, Set<string | null>>();
+    for (const { shown, key } of cards) if (shown.finish !== "reverse-holo") finishes.set(key, (finishes.get(key) ?? new Set()).add(shown.finish));
+    const found = cards.flatMap(({ card, shown, key }) => {
         const sha = library.lookupPrinting(shown)?.match(/[a-f0-9]{64}/)?.[0];
-        const id = sha ? undefined : savedPictures.lookup(shown, rowEdition(card))?.match(/\d+$/)?.[0];
+        const id = sha || !shown.finish || shown.finish === "reverse-holo" || finishes.get(key)!.size > 1 ? undefined : savedPictures.lookup(shown, rowEdition(card))?.match(/\d+$/)?.[0];
         return sha || id ? [{ ...card, sha, id: id && Number(id) }] : [];
     });
-    for (let at = 0; at < found.length; at += 2000)
-        await pool.request().input("found", sql.NVarChar(sql.MAX), JSON.stringify(found.slice(at, at + 2000))).query(`UPDATE p SET picture_sha=f.sha, picture_id=f.id FROM work.card_prices p
-            JOIN OPENJSON(@found) WITH (name nvarchar(200), [set] nvarchar(200), number nvarchar(40), printing nvarchar(60), sha char(64), id int) f
-            ON f.name=p.card_name AND f.[set]=p.set_name AND f.number=p.collector_number AND f.printing=p.printing WHERE p.picture_sha IS NULL AND p.picture_id IS NULL`);
+    await pool.request().input("found", sql.NVarChar(sql.MAX), JSON.stringify(found)).query(`
+        SELECT * INTO #found FROM OPENJSON(@found) WITH (name nvarchar(200), [set] nvarchar(200), number nvarchar(40), printing nvarchar(60), sha char(64), id int);
+        UPDATE p SET picture_sha=f.sha, picture_id=f.id FROM work.card_prices p
+            LEFT JOIN #found f ON f.name=p.card_name AND f.[set]=p.set_name AND f.number=p.collector_number AND f.printing=p.printing
+            WHERE ISNULL(p.picture_sha,'')<>ISNULL(f.sha,'') OR ISNULL(p.picture_id,0)<>ISNULL(f.id,0);`);
     return { printings: recordset.length, matched: found.length };
 }
 
-const COUNT = `SELECT (SELECT COUNT(*) FROM work.card_prices WHERE condition IS NOT NULL) ungraded, (SELECT COUNT(*) FROM work.card_prices WHERE grading_company IS NOT NULL) graded,
+const COUNT = `SELECT (SELECT COUNT(*) FROM work.card_prices WHERE condition<>'Sealed') ungraded, (SELECT COUNT(*) FROM work.card_prices WHERE condition='Sealed') sealed, (SELECT COUNT(*) FROM work.card_prices WHERE grading_company IS NOT NULL) graded,
     (SELECT COUNT(DISTINCT tcgplayer_id) FROM work.card_prices) cards, (SELECT COUNT(*) FROM work.card_prices WHERE picture_sha IS NOT NULL OR picture_id IS NOT NULL) withPicture,
     (SELECT COUNT_BIG(*) FROM work.card_price_history) pastPrices, (SELECT CONVERT(varchar(10),MIN(day)) FROM work.card_price_history) firstDay, (SELECT CONVERT(varchar(10),MAX(day)) FROM work.card_price_history) lastDay,
     (SELECT COUNT(*) FROM work.card_prices WHERE price_status='expired') expired, (SELECT ISNULL(SUM(calls),0) FROM work.card_price_calls) calls`;

@@ -5,7 +5,7 @@ import { changes, countPrices, importPrices, priceRows } from "../../scripts/jus
 
 const DAY = 86_400, start = Date.UTC(2026, 10, 1) / 1000;
 const raw = (id: string, price: number | null, more = {}) => ({ id, type: "raw", condition: "Near Mint", printing: "Holofoil", language: "English",
-    markets: [{ price, price_status: price ? "current" : "expired", last_price: 40, updated_at: start + 3 * DAY, periods: { "30d": { sales_count: 4 } },
+    markets: [{ currency: "EUR", price: 1 }, { currency: "USD", price, price_status: price ? "current" : "expired", last_price: 40, updated_at: start + 3 * DAY, periods: { "30d": { sales_count: 4 } },
         price_history: [{ t: start, p: 40 }, { t: start + DAY, p: 40 }, { t: start + 2 * DAY, p: 45.5 }] }], ...more });
 const card = (n: number, ...variants: object[]) => ({ id: "card-" + n, name: "Practice Card", number: `${n}/99`, set: { name: "Practice Set" }, external_ids: { tcgplayer: 1000 + n }, variants });
 const slab = (id: string) => raw(id, 300, { type: "graded", condition: null, grading: { company: "PSA", grade: 9, grade_label: "Mint", qualifier: "OC" } });
@@ -31,7 +31,7 @@ test("the import carries on where it stopped, stops at a refusal and saves nothi
     const pool = await open("practice_prices"), asked: URL[] = [];
     let answer: (url: URL) => Response = url => {
         const cursor = url.searchParams.get("cursor"), graded = url.searchParams.get("graded") === "only";
-        return Response.json({ data: [card(cursor ? 2 : 1, graded ? slab("g" + cursor) : raw("r" + cursor, 50))], meta: { has_more: !cursor, cursor: { next: cursor ? null : "two" } } }, { headers: { "ratelimit-remaining": "900" } });
+        return Response.json({ data: [card(cursor ? 2 : 1, graded ? slab("g" + cursor) : raw("r" + cursor, 50))], meta: { has_more: !cursor, cursor: { next: cursor ? null : "two" } } }, { headers: { "ratelimit-remaining": "9000" } });
     };
     const run = (pages?: number) => importPrices(pool, { pages, key: "practice", sleep: async () => {}, log: () => {}, get: (async (url: string) => { asked.push(new URL(url)); return answer(asked.at(-1)!); }) as typeof fetch });
     try {
