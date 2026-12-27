@@ -53,7 +53,9 @@ async function open(t, { width = 390, touch = true, signedOut = false, broken = 
 
 test("words light up as they are typed, and each choice becomes a word in the box", async t => {
     const { page, box, panel, lit, pick, prompt, asked, errors } = await open(t);
-    assert.ok((await page.locator("form").boundingBox()).height <= 120, "the empty search takes little room");
+    const tray = await page.getByRole("button", { name: "Scan a card", exact: true }).boundingBox();
+    assert.ok(tray.height >= 44 && tray.height <= 48, "the scanner adds one touch row");
+    assert.ok((await page.locator("form").boundingBox()).height - tray.height - 12 <= 120, "the rest of the empty search stays compact");
     await box.fill("Raichu 14/102 under $90");
     assert.deepEqual(await lit(), ["14/102", "under $90"]);
     assert.equal(await prompt("any set").count(), 0, "a card with its number isn't asked for a set");

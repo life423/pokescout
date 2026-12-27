@@ -250,7 +250,7 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
             </section>}
             {account && !signedOut && <>
                 {/* Signing in remounts the search so it loads the account's settings. */}
-                <div hidden={page !== "search"}><PageBoundary><CardSearch key={findSearch.id} onShippingSettings={() => setSettingsOpen(true)} gate={gate} startQuery={findSearch.query} start={findSearch.again} onStartTaken={() => findTaken(findSearch.id)}
+                <div hidden={page !== "search"}><PageBoundary><CardSearch active={page === "search"} key={findSearch.id} onShippingSettings={() => setSettingsOpen(true)} gate={gate} startQuery={findSearch.query} start={findSearch.again} onStartTaken={() => findTaken(findSearch.id)}
                     recent={phone ? favorites => <RecentPreview active={page === "search"} flips={canFlip} onOpen={openRecent} onSeeAll={() => openPage("history")}>{favorites}</RecentPreview> : undefined} /></PageBoundary></div>
                 {(page === "grade" || graderOpened) && <div hidden={page !== "grade"}><PageBoundary><PhotoGrader active={page === "grade"} /></PageBoundary></div>}
                 {/* Keyed by page, so leaving a broken page and coming back tries it again. */}

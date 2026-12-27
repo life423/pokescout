@@ -135,7 +135,7 @@ export interface SearchGate {
 /** A past search to run again: every detail as it was asked, and the auction window when it was for auctions. */
 export interface SearchStart { criteria: CardSearchRequest; auctionHours?: number; /** Only fill the box: its words have to change first. */ hold?: true }
 
-export function CardSearch({ onShippingSettings, gate, startQuery, start, onStartTaken, recent = favorites => favorites }: { /** Called as `start` or `startQuery` is sent, so it is never given again. */ onStartTaken?: () => void; start?: SearchStart; /** What the start screen shows in place of the favorites, given them to fall back on. */ recent?: (favorites: ReactNode) => ReactNode; onShippingSettings: () => void; gate?: SearchGate; /** A search asked for by another page (Movers' "Find deals now") or before signing in: filled in and run once. */ startQuery?: string }) {
+export function CardSearch({ active = true, onShippingSettings, gate, startQuery, start, onStartTaken, recent = favorites => favorites }: { active?: boolean; /** Called as `start` or `startQuery` is sent, so it is never given again. */ onStartTaken?: () => void; start?: SearchStart; /** What the start screen shows in place of the favorites, given them to fall back on. */ recent?: (favorites: ReactNode) => ReactNode; onShippingSettings: () => void; gate?: SearchGate; /** A search asked for by another page (Movers' "Find deals now") or before signing in: filled in and run once. */ startQuery?: string }) {
     const [scanner] = useState(canScanCards);
     const [largeScan, setLargeScan] = useState(false);
     const [form, setForm] = useState(initial);
@@ -1045,7 +1045,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, onStar
             <SearchBox topWhenLow boxRef={searchBar} fieldRef={searchField} text={boxText} words={words} prompts={suggesting ? [] : prompts} covers={suggesting ? [] : covers} list={suggesting ? finish.list : undefined} ready={!busy && !result && !suggesting && searchedName.length > 2} open={openOption} onEngage={engage} onOpen={openChoices} onText={text => { finish.start(); update("name", text); }}>
                 <SearchButton graded={graded} busy={busy} stage={phase} work={work}
                     partial={completion === "partial" || completion === "limited"} picks={recommendations.length} onStop={cancel} onShowPicks={() => { resultsHeading.current?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth", block: "start" }); resultsHeading.current?.focus({ preventScroll: true }); }} />
-                {scanner && !gate?.signedOut && !busy && !result && !plan && !boxText && !openOption &&
+                {active && scanner && !gate?.signedOut && !busy && !result && !plan && !boxText && !openOption &&
                     <FindScan large={largeScan} setLarge={setLargeScan} onPick={fillFromCard} />}
             </SearchBox>
             {suggesting && <SuggestionPanel id={finish.id} items={suggestions} typed={boxText.trim()} active={finish.active} onPick={suggest} />}
