@@ -59,6 +59,8 @@ test("only a plain denial of the finish counts, not a seller form's \"Holo Rare\
 
 test("another set counts only when the title doesn't give this card's number or set", () => {
     cases(card("Dragonite", "4/62", "Fossil"), { "Dragonite holo Skyridge": "another-set", "Dragonite 4/62 base set holo": null });
+    // A catalog's name for deck-only cards, printed on none of them, so "Base Set" names no other set there.
+    cases(card("Ninetales", "12/102", "Deck Exclusives"), { "Ninetales 12 Base Set holo": null, "Ninetales 12 Base Set 2 holo": "another-set", "Ninetales 12 Jungle holo": "another-set" });
     cases(card("Espeon & Deoxys GX", "SM240", "SM Promos"), { "Espeon & Deoxys GX SM240 Tag Team Promo": null });
     cases(card("Mew", "XY110", "XY Promos"), { "Mew XY110 Generations Full Art Black Star Promo": null });
     cases(card("Chansey", "3/130", "Base Set 2"), { "2000 Pokemon Game Base Set II #3 Chansey Holo": null });

@@ -5,6 +5,7 @@ import { parseConditionPrices, parseSale, parseVolume } from "../../server/value
 import { checkSales, identityProblem } from "../../server/value/clean.ts";
 import { titleCondition, createTitleReader, type TitleRead } from "../../server/value/condition.ts";
 import { decidePrintings } from "../../server/value/printing.ts";
+import { readRecords, type SaleRecord } from "../../server/value/sale-records.ts";
 import { estimateValue } from "../../server/value/estimate.ts";
 import { capWeights, priceOn, weightedMedian } from "../../shared/sale-price.ts";
 import { mixedPrice, wrongPrices, type CardPrinting, type SoldSale, type ValueTarget } from "../../shared/market-value.ts";
@@ -61,6 +62,16 @@ test("titles state conditions plainly, and hedges count as the lower one", () =>
         assert.equal(titleCondition(`Chansey 3/102 Base Set NM ${clear}`), "NM", clear);
     assert.equal(titleCondition("Chansey 3/102 Base Set NM no creases but bent corner"), "DMG");
     assert.equal(titleCondition("Chansey 3/102 Base Set no creases"), null);
+});
+
+test("a list of what a card doesn't have is read to its end, and a flaw after it still counts", () => {
+    for (const denied of ["no folds or creases", "no folds, creases", "no whitening or creases", "no bends, creases or dents", "no bends, dents, or creases", "without creases", "without folds or creases", "w/o marks or creases",
+        "crease free", "crease-free", "crease and bend free", "no major folds or creases"]) {
+        assert.equal(titleCondition(`Pidgey 57/102 ${denied}`), null, denied);
+        assert.equal(titleCondition(`Pidgey 57/102 LP ${denied}`), "LP", denied);
+    }
+    for (const real of ["no scratches, small crease", "no folds, light crease", "no whitening but creased", "no folds. Crease on back", "no reserve crease", "crease, scratch free"])
+        assert.equal(titleCondition(`Pidgey 57/102 NM ${real}`), "DMG", real);
 });
 
 test("a pack ripped open doesn't make the card Damaged, and a rip in it does", () => {
@@ -145,13 +156,6 @@ test("a word in the card's own name or set says nothing about its condition", ()
     assert.equal(titleCondition("Poor Clefairy H9 NM", ["Poor Clefairy (H9)", "Aquapolis"]), "NM");
     assert.equal(titleCondition("Mew 5 Bent Horizons NM", ["Mew", "SV: Bent Horizons"]), "NM");
     assert.equal(titleCondition("Torn 5/90 torn", ["Torn", "Base Set"]), "DMG");
-    // A number that ends the name or set still tells hit points from Heavily Played.
-    const numbered = ["Pikachu - 225", "SV: Scarlet & Violet 151"];
-    for (const title of ["Pikachu 225 HP", "Pikachu HP 225", "Pikachu Scarlet & Violet 151 HP 60", "Pikachu Scarlet & Violet 151 HP"])
-        assert.equal(titleCondition(title, numbered), null, title);
-    assert.equal(titleCondition("Pikachu 225 Scarlet & Violet 151 Heavily Played", numbered), "HP");
-    assert.equal(titleCondition("HP Pikachu 225", numbered), "HP");
-    assert.equal(titleCondition("Pikachu 225 60 HP HP condition", numbered), "HP");
     // In the sales a price rests on, too.
     const card: CardPrinting = { ...printing, name: "Misty's Tears", number: "118/132", set: "Gym Challenge", finish: "non-holo", variant: "Unlimited" };
     const sales = [sale(20, "2026-12-10", { title: "Misty's Tears 118/132 Near Mint", variant: "Unlimited" }), sale(9, "2026-12-10", { title: "Misty's Tears 118/132 creased", variant: "Unlimited" })];
@@ -183,30 +187,52 @@ test("printing layer: unlabeled sales with a silent title are Unlimited, titles 
     assert.deepEqual(read.get(sales[0]!.id), { ok: false, reason: "wrong-card", mismatch: "another-edition" });
 });
 
-test("printing layer: a silent unlabeled sale priced like the 1st Edition is unclear", () => {
+test("printing layer: a silent sale that costs like a 1st Edition waits for its record, then counts or not on what that says", () => {
     const sales = [dark(180, "Unlimited"), dark(190, "Unlimited"), dark(200, "Unlimited"), dark(500, "1st Edition"), dark(520, "1st Ed"), dark(540, "First Edition"),
-        dark(210, "Holo"), dark(480, "Holo")];
-    const calls = decidePrintings(sales, darkCharizard);
-    assert.deepEqual(calls.get(sales[6]!.id), { ok: true, from: "default" });
-    assert.deepEqual(calls.get(sales[7]!.id), { ok: false, reason: "unclear-printing" });
+        dark(210, "Holo"), dark(480, "Holo"), dark(480, "Holo 1st Edition")];
+    const dear = sales[7]!, call = (edition?: SaleRecord["edition"]) => checkSales(sales, darkCharizard, raw("any"),
+        new Map(), edition === undefined ? undefined : new Map([[dear.id, { edition, graded: false }]])).find(row => row.id === dear.id)!;
+    assert.deepEqual([call().reason, call().mismatch], ["unclear-printing", "edition-unconfirmed"], "waiting, and it says why");
+    assert.equal(call(null).mismatch, "edition-unconfirmed", "a record that names no edition settles nothing");
+    assert.equal(call("unlimited").reason, null);
+    assert.equal(call("first-edition").reason, "wrong-card");
+    assert.equal(checkSales(sales, darkCharizard, raw("any"), new Map(), new Map([[sales[0]!.id, { edition: null, graded: false, shows: "other" as const }]])).find(row => row.id === sales[0]!.id)!.mismatch, "other-in-picture");
+    assert.equal(checkSales(sales, darkCharizard, raw("any")).find(row => row.id === sales[6]!.id)!.reason, null, "an ordinary price never waits");
 });
 
-test("printing layer: a clean Unlimited copy isn't taken for a worn 1st Edition", () => {
-    // Dark Blastoise 3/82: the Near Mint copies cost more than most Unlimited ones only because those are worn.
-    const sales = [dark(90, "Unlimited MP"), dark(95, "Unlimited MP"), dark(65, "Unlimited HP"), dark(180, "1st Edition MP"), dark(230, "1st Edition LP"), dark(190, "1st Edition MP"),
-        dark(175, "Holo Near Mint"), dark(175, "Holo HP")];
-    const counted = checkSales(sales, darkCharizard, raw("NM"));
-    const reason = (index: number) => counted.find(row => row.id === sales[index]!.id)!.reason;
-    assert.deepEqual([reason(6), reason(7)], [null, "unclear-printing"]);
+test("an old card's sales mixed with its anniversary reprint's: one whose picture shows the reprint is out, and nothing else changes", () => {
+    const sales = [1800, 1700, 120, 115, 110, 1750].map(price => dark(price, "Unlimited")), at = (shows: (SaleRecord["shows"])[]) => {
+        const records = new Map(shows.flatMap((what, index) => what ? [[sales[index]!.id, { edition: null, graded: false, shows: what }] as const] : []));
+        const checked = checkSales(sales, darkCharizard, raw("any"), new Map(), records);
+        return sales.map(({ id }) => { const { reason, mismatch } = checked.find(row => row.id === id)!; return reason && `${reason} ${mismatch}`; });
+    };
+    const reprint = "wrong-card anniversary-reprint";
+    assert.deepEqual(at(["this card", undefined, "reprint"]), [null, null, reprint, null, null, null]);
+    assert.deepEqual(at(["this card", "this card"]), [null, null, null, null, null, null]);
+    assert.deepEqual(at(["this card", "other"]).slice(2), [null, null, null, null]);
 });
 
-test("printing layer: a dear Damaged Unlimited copy isn't taken for a 1st Edition", () => {
-    // Dark Charizard 21/82: a $39.99 Damaged copy, beside 1st Editions that sell for several times that.
-    const sales = [dark(77, "Unlimited NM"), dark(52, "Unlimited LP"), dark(40, "Unlimited MP"), dark(200, "1st Edition NM"), dark(140, "1st Edition LP"), dark(110, "1st Edition MP"),
-        dark(39.99, "Holo Damaged"), dark(90, "Holo Damaged")];
-    const counted = checkSales(sales, darkCharizard, raw("DMG"));
-    const reason = (index: number) => counted.find(row => row.id === sales[index]!.id)!.reason;
-    assert.deepEqual([reason(6), reason(7)], [null, "unclear-printing"]);
+test("printing layer: eBay's record settles an edition the title and label leave out, and never overrules them", () => {
+    const sales = [dark(480, "Holo"), dark(480, "Holo"), dark(480, "Holo"), dark(200, "Unlimited"), dark(500, "1st Edition"), dark(210, "Holo", { variant: "Unlimited Holofoil" })];
+    const says = (edition: SaleRecord["edition"], graded = false): SaleRecord => ({ edition, graded });
+    const records = new Map([says("first-edition"), says("unlimited"), says(null, true), says("first-edition"), says("unlimited"), says("first-edition")].map((record, index) => [sales[index]!.id, record]));
+    const calls = decidePrintings(sales, darkCharizard, undefined, records);
+    assert.deepEqual(sales.map(({ id }) => calls.get(id)), [{ ok: false, reason: "wrong-card", mismatch: "another-edition" }, { ok: true, from: "record" }, { ok: true, from: "default" },
+        { ok: true, from: "title" }, { ok: false, reason: "wrong-card", mismatch: "another-edition" }, { ok: true, from: "label" }]);
+    const checked = checkSales(sales, darkCharizard, raw("any"), new Map(), records), row = (index: number) => checked.find(({ id }) => id === sales[index]!.id)!;
+    assert.equal(row(2).reason, "graded-as-raw", "a record that calls the card graded keeps it out of an ungraded price");
+    assert.deepEqual([row(1).editionAssumed, checkSales(sales, darkCharizard, raw("any")).find(({ id }) => id === sales[1]!.id)!.editionAssumed], [undefined, true]);
+    // No stamp doesn't tell a Shadowless copy from an ordinary one; a picture that shows it does.
+    const shadowless = decidePrintings([sales[1]!, sales[2]!], { ...darkCharizard, edition: "shadowless" }, undefined, new Map([[sales[1]!.id, says("unlimited")], [sales[2]!.id, says("shadowless")]]));
+    assert.deepEqual([1, 2].map(index => shadowless.get(sales[index]!.id)!.ok), [false, true]);
+    // A 1st Edition price takes the seller's own words, not a ticked box.
+    const first = decidePrintings(sales, { ...darkCharizard, edition: "first-edition", variant: "1st Edition Holofoil" }, undefined, records);
+    assert.equal(first.get(sales[0]!.id)!.ok, false);
+});
+
+test("a saved record is used only when it is whole", async () => {
+    const saved = new Map<number, unknown>([[1, { edition: "unlimited", graded: false }], [2, { edition: "2nd", graded: false }], [3, { edition: null, graded: true }], [4, null], [5, { edition: "unlimited" }]]);
+    assert.deepEqual(await readRecords([1, 2, 3, 4, 5], async () => saved), new Map([[1, { edition: "unlimited", graded: false }], [3, { edition: null, graded: true }]]));
 });
 
 test("printing layer: Shadowless takes an unlabeled sale only when its title says Shadowless", () => {

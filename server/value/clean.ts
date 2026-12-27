@@ -3,6 +3,7 @@ import { setKey } from "../../shared/sets.ts";
 import type { CardPrinting, CheckedSale, DropReason, SoldSale, ValueTarget } from "../../shared/market-value.ts";
 import { titleCondition, type TitleRead } from "./condition.ts";
 import { decidePrintings } from "./printing.ts";
+import type { SaleRecord } from "./sale-records.ts";
 import { MISMATCH_REASON, printingMismatch } from "./printing-check.ts";
 
 // The checks that decide which eBay sales may price a card. Each sale is judged once, with one reason.
@@ -71,7 +72,7 @@ function nameWords(printing: CardPrinting) { return `${printing.name} ${printing
 type Problem = Pick<CheckedSale, "mismatch"> & { reason: DropReason };
 /** Filter 1, the card itself (its printing aside, which printing.ts decides): null when the sale is this card at this grade. */
 export const identityProblem = (...args: Parameters<typeof findProblem>): DropReason | null => findProblem(...args)?.reason ?? null;
-function findProblem(sale: SoldSale, printing: CardPrinting, target: ValueTarget, read?: TitleRead): Problem | null {
+function findProblem(sale: SoldSale, printing: CardPrinting, target: ValueTarget, read?: TitleRead, record?: SaleRecord): Problem | null {
     if (sale.currency !== "USD") return { reason: "not-usd" };
     const own = nameWords(printing), title = ownWords(sale.title, printing);
     const numbers = title.match(/\b[a-z]*\d+[a-z]*\s*\/\s*[a-z]*\d+[a-z]*\b/ig) ?? [];
@@ -100,7 +101,9 @@ function findProblem(sale: SoldSale, printing: CardPrinting, target: ValueTarget
         // The number may be the card's own ("Blastoise NM 7" for a card numbered 7), so that one proves nothing.
         const label = title.match(PSA_LABEL)?.[0].match(/[\d.]+$/)?.[0];
         if (label && !/\bungraded\b/i.test(title) && label !== printing.number.split("/")[0]!.replace(/^0+/, "")) return { reason: "graded-as-raw" };
-        if (read?.graded) return { reason: "graded-as-raw" };
+        if (record?.shows === "reprint") return { reason: "wrong-card", mismatch: "anniversary-reprint" };
+        if (record?.shows === "other") return { reason: "wrong-card", mismatch: "other-in-picture" };
+        if (read?.graded || record?.graded) return { reason: "graded-as-raw" };
         return null;
     }
     if (sale.grader !== target.grader || sale.grade === null || Number(sale.grade) !== Number(target.grade)) return { reason: "other-grade" };
@@ -120,8 +123,9 @@ export function needsRead(sales: readonly SoldSale[], printing: CardPrinting, ta
     return sales.filter(sale => !titleCondition(sale.title, [printing.name, printing.set]) && identityProblem(sale, printing, target) === null);
 }
 
-/** Filters 1 and 2, the printing call and each raw sale's condition. Sales come back newest first. */
-export function checkSales(input: readonly SoldSale[], printing: CardPrinting, target: ValueTarget, reads: ReadonlyMap<number, TitleRead> = new Map()): CheckedSale[] {
+/** Filters 1 and 2, the printing call and each raw sale's condition. Sales come back newest first. `records`: what a sale's own page says. */
+export function checkSales(input: readonly SoldSale[], printing: CardPrinting, target: ValueTarget, reads: ReadonlyMap<number, TitleRead> = new Map(),
+    records: ReadonlyMap<number, SaleRecord> = new Map()): CheckedSale[] {
     const items = [...input].sort((a, b) => b.soldOn.localeCompare(a.soldOn) || b.id - a.id);
     const stated = new Map(items.map(sale => [sale.id, target.kind === "raw" ? titleCondition(sale.title, [printing.name, printing.set]) : null]));
     const conditionOf = (sale: SoldSale) => {
@@ -132,8 +136,8 @@ export function checkSales(input: readonly SoldSale[], printing: CardPrinting, t
         const inferred = read === "NM" && !/\b(?:pack[ -]?fresh|gem|minty|n\s*\.\s*m\.?)\b/i.test(sale.title) ? "unknown" : read;
         return stated.get(sale.id) ?? inferred ?? "unknown";
     };
-    const problems = new Map(items.map(sale => [sale.id, findProblem(sale, printing, target, reads.get(sale.id))]));
-    const printings = decidePrintings(items, printing, sale => reads.get(sale.id)?.edition ?? null, conditionOf);
+    const problems = new Map(items.map(sale => [sale.id, findProblem(sale, printing, target, reads.get(sale.id), records.get(sale.id))]));
+    const printings = decidePrintings(items, printing, sale => reads.get(sale.id)?.edition ?? null, records, conditionOf);
     const seenItems = new Set<string>();
     const checked: CheckedSale[] = items.map(sale => {
         const condition = conditionOf(sale);
@@ -145,7 +149,7 @@ export function checkSales(input: readonly SoldSale[], printing: CardPrinting, t
         const key = sale.itemId ?? `id:${sale.id}`;
         if (seenItems.has(key)) return { ...base, reason: "duplicate" as const, graph: false };
         seenItems.add(key);
-        return { ...base, reason: null, counted: true, graph: true };
+        return { ...base, reason: null, counted: true, graph: true, ...(call?.ok && call.from === "default" && { editionAssumed: true }) };
     });
     return checked;
 }

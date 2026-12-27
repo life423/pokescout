@@ -1,5 +1,5 @@
 import { getSalesRepository, type SalesRepository, type SoldSale as SaleRow } from "../db/index.ts";
-import { validateSale } from "../db/sales-repository.ts";
+import { validateSale, type SaleCheckKind } from "../db/sales-repository.ts";
 import type { SoldSale } from "../../shared/market-value.ts";
 
 // Check value's sales and title reads in Pokescout's own database (server/db), when one is set up
@@ -58,13 +58,19 @@ function withDeadline<T>(work: Promise<T>, deadline: number): Promise<T> {
 }
 
 /** Title reads the database holds for these sales (an empty map without a database, or when it can't be reached). */
-export async function savedTitleReads(saleIds: readonly number[], repository: Repository = database): Promise<Map<number, unknown>> {
+export const savedTitleReads = (saleIds: readonly number[], repository: Repository = database) => savedChecks(saleIds, "condition", repository);
+
+// The "printing" checks: what a sold listing's own page settles (sale-records.ts).
+export const RECORD_SOURCE = "sale-page-v1";
+export const savedSaleRecords = (saleIds: readonly number[], repository: Repository = database) => savedChecks(saleIds, "printing", repository);
+
+async function savedChecks(saleIds: readonly number[], kind: SaleCheckKind, repository: Repository): Promise<Map<number, unknown>> {
     const db = repository(), found = new Map<number, unknown>();
     if (!db || !saleIds.length) return found;
     // A lookup doesn't wait long for a slow database: it reads the titles itself.
     try {
-        const checks = await withDeadline(db.getSaleChecks(SALE_SOURCE, [...new Set(saleIds)].map(String), "condition"), Date.now() + SAVED_READS_WAIT_MS);
+        const checks = await withDeadline(db.getSaleChecks(SALE_SOURCE, [...new Set(saleIds)].map(String), kind), Date.now() + SAVED_READS_WAIT_MS);
         for (const check of checks) found.set(Number(check.sourceSaleId), check.result);
-    } catch (error) { console.error("Database title reads skipped:", describe(error)); }
+    } catch (error) { console.error(`Database ${kind} checks skipped:`, describe(error)); }
     return found;
 }
