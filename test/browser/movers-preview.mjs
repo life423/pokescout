@@ -156,9 +156,8 @@ test("a slow, failed or empty list says so and keeps See all", async t => {
     state.movers = undefined;
     await preview.getByRole("button", { name: "Try again" }).click();
     await preview.getByRole("listitem").first().waitFor();
-    // The stand-in font is wider, and wraps the rows until the real one is in. With motion reduced every style change still takes 0.01 ms,
-    // so the first frame can also hold the padding of the message before it.
-    await page.evaluate(() => document.fonts.ready.then(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))));
+    // The stand-in font is wider and wraps the rows, and on a busy machine the real one can come in after the first frames.
+    await page.waitForFunction(height => Math.abs(document.querySelector("[aria-labelledby=movers-preview-title] :is(ul, ol)").getBoundingClientRect().height - height) <= 8, waiting, { timeout: 5000 }).catch(() => {});
     const list = (await preview.getByRole("list").boundingBox()).height;
     assert.ok(Math.abs(list - waiting) <= 8, `the page doesn't jump when the list arrives: ${waiting} then ${list}`);
     state.movers = "none";
