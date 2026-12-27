@@ -18,6 +18,8 @@ import { writtenOn } from "./listing-condition.ts";
 export const CAUTION = 1;
 /** Dollars this printing sells for in each condition. */
 export type ConditionPrices = Record<ConditionCode, number>;
+/** The same, with only the conditions we have a price for. */
+export type KnownPrices = Partial<ConditionPrices>;
 export interface Scored { score: number; value: number; downside: number }
 export interface Offer { details: Pick<ListingDetails, "id" | "title" | "cardCondition" | "conditionNotes">; review: Pick<ListingReview, "conditionAssessment" | "photoAssessment" | "refreshedTerms" | "strongGrade" | "cautiousGrade"> }
 
@@ -45,7 +47,7 @@ export function sound(offer: Offer): boolean {
 
 /** A price for every condition, from the ones there are: a missing one follows from the nearest known one, by how far apart those two
  * usually sell. A more worn copy is never priced above a cleaner one. Null without any price. */
-export function fillPrices(known: Partial<Record<ConditionCode, number>>, modern: boolean): ConditionPrices | null {
+export function fillPrices(known: KnownPrices, modern: boolean): ConditionPrices | null {
     const usual = modern ? MODERN_STEP : CONDITION_STEP, has = CONDITION_CODES.filter(code => (known[code] ?? 0) > 0);
     if (!has.length) return null;
     const place = (code: ConditionCode) => CONDITION_CODES.indexOf(code);
@@ -76,19 +78,21 @@ export function scoreCopy(offer: Offer, prices: ConditionPrices, caution = CAUTI
 }
 
 /** What a copy counts as worth when its own printing has no price: the least any priced printing of this card in the search sells for in
- * each condition, so not knowing never raises it. Null when no printing has a price. */
-function leastPrices(prices: readonly (ConditionPrices | null)[]): ConditionPrices | null {
-    const known = prices.filter(price => price !== null);
-    return known.length ? Object.fromEntries(CONDITION_CODES.map(code => [code, Math.min(...known.map(price => price[code]))])) as ConditionPrices : null;
+ * each condition, so not knowing never raises it. A condition one of them has no price for has none here either. */
+function leastPrices(prices: readonly KnownPrices[]): KnownPrices {
+    return Object.fromEntries(CONDITION_CODES.flatMap(code => prices.length && prices.every(price => price[code]) ? [[code, Math.min(...prices.map(price => price[code]!))]] : []));
 }
 
 /** Best buy first. Equal scores go to the lower downside, then the lower cost, then the item number, so the same facts always give
- * the same order. A copy whose printing has no price takes its own place and never moves the others. With no price for any copy, only the
- * usual shares compare them: those still order the copies by value for the money, but say nothing about a loss. */
-export function finalOrder<Row extends Offer>(rows: readonly Row[], pricesOf: (row: Row) => ConditionPrices | null, modern: boolean): (Scored & { row: Row })[] {
-    const prices = rows.map(pricesOf), least = leastPrices(prices), shares = modern ? MODERN_STEP : CONDITION_STEP;
-    return rows.map((row, index) => ({ row, sound: sound(row), ...scoreCopy(row, prices[index] ?? least ?? shares, least ? CAUTION : 0) }))
-        .sort((a, b) => Number(b.sound) - Number(a.sound) || b.score - a.score || a.downside - b.downside || costOf(a.row) - costOf(b.row) ||
+ * the same order. A copy with no price for the condition it most likely is in comes after every sound one that has one: nothing says it is
+ * a good buy, and it never moves the others. Such copies are compared with each other by the usual shares, which order them by value for
+ * the money but say nothing about a loss. */
+export function finalOrder<Row extends Offer>(rows: readonly Row[], pricesOf: (row: Row) => KnownPrices | null, modern: boolean): (Scored & { row: Row })[] {
+    const known = rows.map(pricesOf), least = leastPrices(known.filter(prices => prices !== null)), shares = modern ? MODERN_STEP : CONDITION_STEP;
+    return rows.map((row, index) => {
+        const own = known[index] ?? least, chance = chancesOf(row), priced = Boolean(own[CONDITION_CODES[chance.indexOf(Math.max(...chance))]!]);
+        return { row, sound: sound(row), priced, ...scoreCopy(row, priced ? fillPrices(own, modern)! : shares, priced ? CAUTION : 0) };
+    }).sort((a, b) => Number(b.sound) - Number(a.sound) || Number(b.priced) - Number(a.priced) || b.score - a.score || a.downside - b.downside || costOf(a.row) - costOf(b.row) ||
             (a.row.details.id < b.row.details.id ? -1 : a.row.details.id > b.row.details.id ? 1 : 0))
         .map(({ row, score, value, downside }) => ({ row, score, value, downside }));
 }
