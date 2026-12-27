@@ -40,7 +40,7 @@ test("a clean copy matters at any price until a clean one costs no more", () => 
 });
 
 test("a low first grade limits what an unlabelled copy could be worth, and never what one sold as near mint could", () => {
-    assert.deepEqual([3, 4, 5, 7].map(grade => firstGrade(grade, 60).best), [1, 2, 3, 3]);
+    assert.deepEqual([3, 4, 5, 7].map(grade => firstGrade(grade, 60).best), [1, 1, 3, 3]);
     assert.equal(firstGrade(3, 60, "NM").best, 3);
     assert.equal(settled(firstGrade(3, 110), cheapWorn), true);
     assert.equal(settled(firstGrade(5, 110), cheapWorn), false);

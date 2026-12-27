@@ -14,9 +14,9 @@ import { sellerRulesOut, sellerSaysWithin } from "./strong-grade.ts";
 
 /** The picks shown. Until this many graded copies can be shown, any copy matters. */
 export const PICKS_WANTED = 5;
-/** The best an unlabelled copy can still be after its full check saw this much wear. Of 24 copies with a first grade of 3 or less, none
- * earned a strong grade of 5 or more. */
-const WORN_LIMIT: Record<number, Kind> = { 1: "moderately-played", 2: "moderately-played", 3: "moderately-played", 4: "lightly-played" };
+/** What the strong grade made of each first grade, 1 to 10, in 1,905 copies graded both ways since December 22: its average, and the grade
+ * that 19 of 20 stayed within. The first check rarely misses heavy wear, so a low grade limits a copy. A 5 says little. */
+const AFTER_FIRST = { usual: [1, 1.8, 2.9, 3.6, 4.6, 6.3, 8, 8.2, 8.8, 8.8], highest: [1, 3, 4, 5, 8, 9, 9, 10, 10, 10] };
 /** The strong grade copies usually get, by what their sellers call them: 996 graded copies in 60 searches. */
 const USUAL_GRADE = { older: { claimed: 6, none: 4, "near-mint": 6, "lightly-played": 4.5, "moderately-played": 4, "heavily-played": 2.5, damaged: 1 },
     modern: { claimed: 8, none: 8, "near-mint": 8, "lightly-played": 7, "moderately-played": 4, "heavily-played": 4, damaged: 1 } };
@@ -76,11 +76,13 @@ export function prospect(listing: Pick<SearchListing, "title" | "condition" | "i
     const first = assessment && !(criteria.set && blamesReaderLogo(assessment, criteria.set)) ? assessment.grade : null;
     /** The lowest of these is the most the copy can be. One photo proves a heavily played copy at best, and wear that a holder hides a played one. */
     const limits: (Kind | null)[] = [word, listing.images?.length === 1 ? "heavily-played" : null, sellerDisclosesCardCrease([title]) ? "moderately-played" : null,
-        claimed ? null : review && hiddenInHolder(review) ? "moderately-played" : WORN_LIMIT[first ?? 0] ?? null];
+        !claimed && review && hiddenInHolder(review) ? "moderately-played" : null];
     const limit = limits.reduce<Kind>((low, next) => next && (KIND_ORDER.indexOf(next) > KIND_ORDER.indexOf(low)) ? next : low, "near-mint");
     const usual = USUAL_GRADE[modern ? "modern" : "older"];
-    return { cents, most: likelyWorth(10, limit, modern), likely: likelyWorth(first ?? (claimed ? usual.claimed : usual[word ?? "none"]), limit, modern),
-        best: KIND_LEVEL[limit], claimed, promising: !claimed && gradeLevel(first ?? 0) >= 2 };
+    // A seller who calls the copy near mint may be right where one small photo misled the first check.
+    const highest = first && !claimed ? AFTER_FIRST.highest[Math.round(first) - 1]! : 10;
+    return { cents, most: likelyWorth(highest, limit, modern), likely: likelyWorth(first ? AFTER_FIRST.usual[Math.round(first) - 1]! : claimed ? usual.claimed : usual[word ?? "none"], limit, modern),
+        best: Math.min(KIND_LEVEL[limit], gradeLevel(highest)) as Level, claimed, promising: !claimed && gradeLevel(first ?? 0) >= 2 };
 }
 const KIND_ORDER: Kind[] = ["near-mint", "lightly-played", "moderately-played", "heavily-played", "damaged"];
 
