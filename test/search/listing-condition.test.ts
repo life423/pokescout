@@ -111,7 +111,7 @@ test("negated wear lists do not hide independent damage in the same description"
         "No definite scratch or crease on front. A crease crosses the back.",
         "A clear crease on the card in a sleeve.",
         "A short crease starts at the top edge above the evolution box and breaks the finish of the yellow border.",
-        "A crease crosses the attack box."]) {
+        "A crease crosses the attack box.", "A diagonal crease crosses the lower-right retreat bar and V rule box."]) {
         const a = read(detail);
         assert.deepEqual([a.grade,a.cgcGrade,a.condition],[3,3,"damaged"],detail);
     }
@@ -289,6 +289,8 @@ test("raw condition follows cited wear independently of numerical company estima
     const finding = (area: "edges" | "surface", detail: string) => ({ area, detail, severity: "minor" as const, photoIndices: [1] });
     assert.equal(conditionFromFindings([finding("edges", "Light edge whitening is visible.")]), "lightly-played");
     assert.equal(conditionFromFindings([finding("edges", "Whitening is visible on several edges.")]), "moderately-played");
+    assert.equal(conditionFromFindings([finding("edges", "Light, scattered whitening runs along both long edges.")]), "lightly-played", "minor and light stays light on more than one edge");
+    assert.equal(conditionFromFindings([{ ...finding("edges", "Light whitening runs along both long edges."), severity: "moderate" }]), "moderately-played");
     assert.equal(conditionFromFindings([finding("surface", "The holo has visible scratches.")]), "moderately-played");
     assert.equal(conditionFromFindings([finding("surface", "No holo scratches are visible.")]), "near-mint");
     const clean = { ...assessment(), grade: 6, cgcGrade: 6.5, findings: assessment().findings.map(item => ({ ...item, severity: "none-visible" as const })) };
