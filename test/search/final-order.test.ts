@@ -47,6 +47,13 @@ test("the seller's word, a dent the seller names and writing on the card lower a
     for (const detail of ["No writing is visible.", "A conspicuous white L-shaped abrasion interrupts the printing.", "Black writing may be on the sleeve.", "A scuff breaks the blue ink near the border."]) assert.equal(mostItCanBe(note(detail)), null, detail);
 });
 
+test("a strong grade counts with the wear it names, and a cautious one is not taken for a clean card", () => {
+    const row = (marks: object) => { const copy = offer("a", 20, 4); return { ...copy, review: { ...copy.review, ...marks } } as Offer; };
+    const score = (marks: object) => scoreCopy(row(marks), usual).score;
+    assert.notEqual(score({ strongGrade: true }), score({}));
+    assert.equal(score({ strongGrade: true, cautiousGrade: true }), score({}));
+});
+
 test("a damaged copy comes after every sound one, and a copy with a crease does too", () => {
     const creased = offer("creased", 5, 3, { findings: [{ area: "front", detail: "A crease crosses the front.", severity: "major", photoIndices: [1] }] });
     assert.deepEqual(order([offer("damaged", 1, 1), creased, offer("dear", 200, 7), offer("worn", 60, 3)], usual).slice(0, 2).sort(), ["dear", "worn"]);

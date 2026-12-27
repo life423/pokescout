@@ -19,7 +19,7 @@ export const CAUTION = 1;
 /** Dollars this printing sells for in each condition. */
 export type ConditionPrices = Record<ConditionCode, number>;
 export interface Scored { score: number; value: number; downside: number }
-export interface Offer { details: Pick<ListingDetails, "id" | "title" | "cardCondition" | "conditionNotes">; review: Pick<ListingReview, "conditionAssessment" | "photoAssessment" | "refreshedTerms" | "strongGrade"> }
+export interface Offer { details: Pick<ListingDetails, "id" | "title" | "cardCondition" | "conditionNotes">; review: Pick<ListingReview, "conditionAssessment" | "photoAssessment" | "refreshedTerms" | "strongGrade" | "cautiousGrade"> }
 
 const WORST_FIRST: Kind[] = ["damaged", "heavily-played", "moderately-played", "lightly-played", "near-mint"];
 /** What the photos earned, before the seller's word lowered it. */
@@ -57,10 +57,11 @@ export function fillPrices(known: Partial<Record<ConditionCode, number>>, modern
     })) as ConditionPrices;
 }
 
-/** What the photos leave possible. The first check's grade says less, so it only counts by itself. */
+/** What the photos leave possible. The first check's grade says less, and a cautious one stands for photos nobody could read, so those
+ * only count by themselves: marks nobody wrote down are no sign of a clean card. */
 function chancesOf(offer: Offer): number[] {
     const photos = seen(offer), grade = photos.grade ?? 1;
-    return limited(offer.review.strongGrade ? copyChances({ ...photos, grade }) : chances(grade, null), mostItCanBe(offer));
+    return limited(offer.review.strongGrade && !offer.review.cautiousGrade ? copyChances({ ...photos, grade }) : chances(grade, null), mostItCanBe(offer));
 }
 
 /** The score of one copy. Its photos leave more than one condition possible, up to the most it can be. */
