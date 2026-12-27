@@ -65,7 +65,7 @@ test("Browse quotes shipping by destination and separates unknown shipping from 
     assert.deepEqual(calls, [startingLocation, firstLocation, secondLocation, extendedLocation].map(location => ["details", location]));
 });
 
-import { readSellerPage, sellerWords, SELLER_PAGE_CAP, shippingQuote, getFinalistDetails, rememberSearchSummaries, recoverFinalistQuote, searchSummaryDetails } from "../../server/ebay/listings.ts";
+import { LEADER_PAGE_CAP, OFFER_QUOTE_MAX_AGE_MS, readSellerPage, sellerWords, SELLER_PAGE_CAP, shippingQuote, getFinalistDetails, rememberSearchSummaries, recoverFinalistQuote, searchSummaryDetails } from "../../server/ebay/listings.ts";
 import { listingSourceFingerprint } from "../../server/search/listing-source.ts";
 import { pageQuoteStats } from "../../server/search/card-search.ts";
 
@@ -189,9 +189,9 @@ test("a search opens a few seller pages at most, keeps their delivery cost and l
     });
     const flat = (value: string) => ({ shippingOptions: [{ shippingCostType: "FIXED", shippingCost: { value, currency: "USD" } }] });
     // The second result already gives the page's delivery cost, and the third another one.
-    const items = Array.from({ length: SELLER_PAGE_CAP + 1 }, (_, index) => ({ ...item(index), ...(index === 1 && flat("4")), ...(index === 2 && flat("3")) }));
+    const items = Array.from({ length: SELLER_PAGE_CAP + LEADER_PAGE_CAP + 1 }, (_, index) => ({ ...item(index), ...(index === 1 && flat("4")), ...(index === 2 && flat("3")) }));
     await rememberSearchSummaries(items);
-    const read = async (index: number) => readSellerPage(items[index]!.itemId, listingSourceFingerprint((await searchSummaryDetails(items[index]!.itemId))!));
+    const read = async (index: number, leading = false) => readSellerPage(items[index]!.itemId, listingSourceFingerprint((await searchSummaryDetails(items[index]!.itemId))!), undefined, leading);
     const first = await read(0);
     assert.equal(first?.details.aspects.Set, "Base Set");
     assert.equal(first?.words, "Chansey sleeve");
@@ -203,5 +203,12 @@ test("a search opens a few seller pages at most, keeps their delivery cost and l
     assert.equal((await getFinalistDetails(items[1]!.itemId, new AbortController().signal)).aspects.Set, "Base Set", "the final check reuses a page that agrees");
     assert.equal((await searchSummaryDetails(items[2]!.itemId))?.shipping, 3, "one that disagrees is read again");
     assert.equal(calls, SELLER_PAGE_CAP);
+    // Pages opened to settle cards leave the leading copies theirs, and the other way round.
+    for (let index = 0; index < LEADER_PAGE_CAP; index++) assert.ok(await read(SELLER_PAGE_CAP + index, true));
+    assert.equal(await read(SELLER_PAGE_CAP + LEADER_PAGE_CAP, true), null);
+    assert.equal(calls, SELLER_PAGE_CAP + LEADER_PAGE_CAP);
+    t.mock.timers.enable({ apis: ["Date"], now: Date.now() + OFFER_QUOTE_MAX_AGE_MS + 1000 });
+    await getFinalistDetails(items[1]!.itemId, new AbortController().signal);
+    assert.equal(calls, SELLER_PAGE_CAP + LEADER_PAGE_CAP + 1, "a kept page older than five minutes is read again");
     assert.equal(sellerWords(undefined), "");
 });

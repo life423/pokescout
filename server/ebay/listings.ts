@@ -614,6 +614,8 @@ function validRecovery(held: ListingDetails, live: ListingDetails, zip: string |
 /** Seller pages one search may open to settle copies its photos left open. They share the delivery lookups'
  * allowance, so most of that still goes to delivery costs. */
 export const SELLER_PAGE_CAP = 4;
+/** Leading copies' pages one search may open besides those, so that settling cards never leaves none for them. */
+export const LEADER_PAGE_CAP = 2;
 const sellerPages = new Map<string, number>();
 /** The seller's description as plain text, without markup or condition words. */
 export function sellerWords(description: string | undefined): string {
@@ -622,16 +624,16 @@ export function sellerWords(description: string | undefined): string {
 }
 /** The full eBay page of a copy a raw search left open: its item specifics and description. Null when this search has no
  * call left for it, or the page now shows other photos. A page that agrees with the search result is kept for the search, delivery cost included. */
-export async function readSellerPage(id: string, fingerprint: string, signal?: AbortSignal): Promise<{ details: ListingDetails; words: string } | null> {
+export async function readSellerPage(id: string, fingerprint: string, signal?: AbortSignal, leading = false): Promise<{ details: ListingDetails; words: string } | null> {
     const scope = summaryScope(), zip = configuredShippingZip();
     if (!scope || replayIgnoresCacheAge()) return null;
     const held = await searchSummaryDetails(id);
     if (!held || listingSourceFingerprint(held) !== fingerprint) return null;
     if (!held.fromSearchSummary) return { details: held, words: "" };
-    const opened = sellerPages.get(scope) ?? 0;
-    if (opened >= SELLER_PAGE_CAP) return null;
+    const allowance = leading ? `${scope} leading` : scope, opened = sellerPages.get(allowance) ?? 0;
+    if (opened >= (leading ? LEADER_PAGE_CAP : SELLER_PAGE_CAP)) return null;
     if (sellerPages.size > 200) sellerPages.delete(sellerPages.keys().next().value!);
-    sellerPages.set(scope, opened + 1);
+    sellerPages.set(allowance, opened + 1);
     if ((await ebayUsage())?.braking) return null;
     const item = await ebayGet<EbayItem>("/buy/browse/v1/item/" + encodeURIComponent(id), { signal, recoveryId: id });
     const live = toListingDetails(item);
