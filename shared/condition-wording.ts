@@ -101,13 +101,19 @@ const CEILING_GRADES = { "near-mint": [8, 8.5], "lightly-played": [6, 6.5], "mod
 type SellerCeiling = keyof typeof CEILING_GRADES;
 const WORST_FIRST: (ConditionClass | null)[] = ["damaged", "heavily-played", "moderately-played", "lightly-played", "near-mint"];
 const NO_CLAIM = /\b(?:not|no|non|isn'?t|never)\s+(?:quite\s+)?(?:near[ -]?mint|nm|mint|lp|mp)\b/gi;
+/** "Poor" and "Fair" are conditions below played, and eBay calls heavily played "Poor". Both also describe a price, a photo or the centering,
+ * so "Fair" counts only where it stands as a condition: "Fair-", "Fair condition", "Fair/Poor" or the last word.
+ * Scyther 10/64, December 26: a "Fair-" copy with one photo led the picks. */
+const NOT_THE_CARD = String.raw`(?!\s+(?:cent(?:er|re|ering|ring)|pic|photo|picture|image|light|quality\s+(?:pic|photo|image)|price|deal|offer|value|trade|market|packag))`;
+const POOR_WORD = new RegExp(String.raw`(?<!\b(?:not|no|never|isn'?t)\s+)\bpoor\b${NOT_THE_CARD}`, "i");
+const FAIR_WORD = /(?<!\b(?:not|no|never|isn'?t|a|very|the|card|world|world's|worlds|state|county|toy|book|trade)\s+)(?<!\bgood\s*(?:\/|-|to|or)\s*)\bfair(?:\s*[-+](?!\w)|\s+(?:condition|shape|cond)\b|\s*(?:\/|-|to)\s*poor\b|\s*(?:$|[)\],|]))/i;
 /** The best class one text leaves open. */
 function claimedCeiling(text: string): SellerCeiling | null {
     const claim = text.replace(NO_CLAIM, "");
     if (NEAR_MINT_CLAIM.test(claim)) return ROOM_FOR_MINT.test(claim) ? null : "near-mint";
     if (CLEAN_CLAIM.test(claim) || OPEN_CLAIM.test(claim.replace(/\(excellent\)/i, ""))) return null;
     return LIGHT_CLAIM.test(claim) ? "lightly-played" : MODERATE_CLAIM.test(claim) ? "moderately-played"
-        : heavyPlayWord(text) ? "heavily-played" : listedAsDamaged(text) ? "damaged" : null;
+        : heavyPlayWord(text) || POOR_WORD.test(claim) || FAIR_WORD.test(claim.trim()) ? "heavily-played" : listedAsDamaged(text) ? "damaged" : null;
 }
 /** The best class left open by a seller who calls the copy near mint, played or damaged, in the title or the condition field: the lower of the two,
  * so a kinder word in one never takes back the other. Koga's Beedrill 9/132, December 26: a $22 copy titled "LP" was graded 7

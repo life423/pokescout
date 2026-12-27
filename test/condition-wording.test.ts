@@ -126,3 +126,11 @@ test("DM in a title means damaged, unless it asks for a message", () => {
         "Pichu 12/111 SEND DM", "Pichu 12/111 DM OPEN", "Pichu 12/111 DM: OFFERS WELCOME", "Pichu 12/111 DM-ME FOR PHOTOS", "Pichu Neo Genesis DM Holo",
         "Reshiram GX 11/70 Dragon Majesty | DM", "Reshiram GX DM 11/70"]) assert.equal(listedAsDamaged(title), false, title);
 });
+
+test("a title that calls the copy poor or fair holds it to heavily played, unless the word is about something else", () => {
+    for (const title of ["Scyther 10/64 Jungle Holo Fair-", "Scyther 10/64 (Fair)", "Scyther 10/64 fair condition", "Scyther 10/64 Fair/Poor", "Electrode 18/64 Jungle Rare Poor"])
+        assert.equal(sellerCeiling(title), "heavily-played", title);
+    for (const title of ["Scyther 10/64 fair price", "Scyther 10/64 a fair deal", "Pikachu World's Fair", "Scyther 10/64 poor centering", "Scyther 10/64 poor photos", "Scyther 10/64 not poor", "Scyther 10/64 Good/Fair"])
+        assert.equal(sellerCeiling(title), null, title);
+    assert.equal(sellerCeiling("Scyther 10/64 NM poor centering"), "near-mint");
+});
