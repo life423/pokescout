@@ -160,9 +160,9 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
 
     function services(searchId: string, restored: boolean): WorkflowServices {
         return {
-            ...(deps.replay!() === "off" && { recover: async (id: string, fingerprint: string, signal: AbortSignal) => {
+            ...(deps.replay!() === "off" && { recover: async (id: string, fingerprint: string, signal: AbortSignal, open?: boolean) => {
                 try {
-                    const detail = await recoverFinalistQuote(id, fingerprint, signal);
+                    const detail = await recoverFinalistQuote(id, fingerprint, signal, open);
                     return detail ? currentTerms(detail, new Date().toISOString(), configuredShippingZip()) : null;
                 } catch (error) {
                     signal.throwIfAborted();

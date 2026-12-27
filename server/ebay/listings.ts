@@ -669,14 +669,14 @@ export async function readSellerPage(id: string, fingerprint: string, signal?: A
 }
 
 /** Only invoked by the raw workflow after a copy's condition check. Persist attempts before
- * dispatch so retries, workers and continuations share the same lookups. */
-export async function recoverFinalistQuote(id: string, fingerprint: string, signal: AbortSignal) {
+ * dispatch so retries, workers and continuations share the same lookups. `open` reads the listing even when its delivery cost is known. */
+export async function recoverFinalistQuote(id: string, fingerprint: string, signal: AbortSignal, open = false) {
     const scope = summaryScope(), zip = configuredShippingZip();
     if (!scope || !zip || replayIgnoresCacheAge()) return null;
     const held = await searchSummaryDetails(id);
     if (!held || held.shippingDestination !== zip || held.availability !== "ACTIVE" ||
         held.images.length < 2 || held.buyingOption !== "FIXED_PRICE" || listingSourceFingerprint(held) !== fingerprint) return null;
-    if (held.shipping != null) return held;
+    if (held.shipping != null && !(open && held.fromSearchSummary)) return held;
     if ((await ebayUsage())?.braking) return null;
     const live = toListingDetails(await ebayGet<EbayItem>("/buy/browse/v1/item/" + encodeURIComponent(id), { signal, recoveryId: id }));
     benchmarkEvidence()?.receipt(id, live, "getItem", "quote-recovery");
@@ -685,7 +685,7 @@ export async function recoverFinalistQuote(id: string, fingerprint: string, sign
     return updateSummaries(scope, async save => {
         const rows = await readCache<SummaryPage>(summaryCacheKey(scope), 1);
         const latest = rows?.[id]?.details;
-        if (!rows || !latest || latest.shipping != null || !validRecovery(latest, live, zip)) return null;
+        if (!rows || !latest || latest.shipping != null && !open || !validRecovery(latest, live, zip)) return null;
         signal.throwIfAborted();
         rows[id] = { details: live, at: Date.now() };
         await save(rows);

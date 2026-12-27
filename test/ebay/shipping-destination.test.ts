@@ -104,6 +104,7 @@ async function checkRecovery(t: import("node:test").TestContext, shipping: numbe
             assert.equal(recovered?.copies, 4, "how many are for sale");
             assert.equal(recovered?.otherCopy, true, "the seller's own words");
             assert.equal((await searchSummaryDetails(id))?.shipping, shipping);
+            assert.equal((await recoverFinalistQuote(id, listingSourceFingerprint(held), signal, true))?.shipping, shipping, "a listing already read isn't read again");
             assert.equal((await getFinalistDetails(id, signal)).shipping, shipping);
             const script = `
                 import { withProviderContext } from "./server/lib/provider-context.ts";
@@ -126,6 +127,30 @@ async function checkRecovery(t: import("node:test").TestContext, shipping: numbe
 }
 
 test("unknown totals recover once across duplicate pages and final validation, but changed evidence fails closed", t => checkRecovery(t, 3));
+test("a copy with a known delivery cost is opened only when its condition box is wanted", async t => {
+    offlineEbayCredentials(t);
+    const original = process.env.EBAY_SHIP_TO_ZIP;
+    t.after(() => { if (original == null) delete process.env.EBAY_SHIP_TO_ZIP; else process.env.EBAY_SHIP_TO_ZIP = original; });
+    process.env.EBAY_SHIP_TO_ZIP = "10001";
+    const id = "v1|123456789098|0", usd = (value: string) => ({ value, currency: "USD" }), photo = (key: string) => ({ imageUrl: `https://i.ebayimg.com/images/g/${key}/s-l1600.jpg` });
+    const item = { itemId: id, title: "Fossil Moltres", itemWebUrl: "https://www.ebay.com/itm/123456789098", buyingOptions: ["FIXED_PRICE"], price: usd("12"), image: photo("front"), additionalImages: [photo("back")],
+        shippingOptions: [{ shippingCost: usd("3") }], condition: "Ungraded", conditionId: "4000" };
+    let calls = 0;
+    t.mock.method(globalThis, "fetch", async (input: unknown) => {
+        if (String(input).includes("oauth2/token")) return Response.json({ access_token: "offline", expires_in: 3600 });
+        if (String(input).includes("rate_limit")) return offlineBrowseLimits();
+        calls++;
+        return Response.json({ ...item, estimatedAvailabilities: [{ estimatedAvailabilityStatus: "IN_STOCK", estimatedAvailableQuantity: 1 }],
+            conditionDescriptors: [{ name: "Card Condition", values: [{ content: "Lightly played (Excellent)" }] }] });
+    });
+    await rememberSearchSummaries([item]);
+    const held = (await searchSummaryDetails(id))!, signal = new AbortController().signal;
+    assert.equal((await recoverFinalistQuote(id, listingSourceFingerprint(held), signal))?.shipping, 3);
+    assert.equal(calls, 0);
+    assert.match((await recoverFinalistQuote(id, listingSourceFingerprint(held), signal, true))!.cardCondition!, /Lightly played/);
+    assert.match((await searchSummaryDetails(id))!.cardCondition!, /Lightly played/);
+    assert.equal(calls, 1);
+});
 test("confirmed free shipping replaces unknown delivery and survives duplicate pages, final validation and restart", t => checkRecovery(t, 0));
 
 test("the observed finalist reuses the genuine recovery receipt and its original time", async t => {

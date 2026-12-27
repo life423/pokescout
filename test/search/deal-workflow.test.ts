@@ -1671,6 +1671,32 @@ test("dearer copies without a delivery cost are fully checked one for every thre
     assert.ok(dearer > 0 && dearer <= 10, `${dearer} dearer ones`);
 });
 
+test("a search for one worn condition reads the seller's box of a copy whose photos look better, before a grade is paid for", async () => {
+    // eBay's search page says only "Ungraded", and the one copy that fits was dropped before its listing was read.
+    for (const calls of [20, 0]) {
+        const f = harness(Array.from({ length: 4 }, () => card())), criteria = { ...exact(card()), condition: "lightly-played" as const }, fits = f.rows[2]!, review = f.services.review;
+        f.rows.forEach((row, i) => { row.condition = "Ungraded"; row.price = row.total = 100 + i; });
+        const read: string[] = [], boxes = new Map([[fits.id, "Lightly played (Excellent)"]]), gradeSteps = new Map<string, GradeStep>();
+        f.services.recover = async (id, _fingerprint, _signal, open) => {
+            if (read.length >= calls) return "no-calls";
+            read.push(id);
+            assert.equal(open, true, "its delivery cost is known");
+            const row = f.rows.find(item => item.id === id)!;
+            return { price: row.price, shipping: 0, total: row.price, shippingDestination: zip, checkedAt: at, availability: "ACTIVE" };
+        };
+        f.services.review = async (...args) => {
+            const value = await review(...args), box = read.includes(args[0].id) && boxes.get(args[0].id);
+            return box && value.conditionAssessment ? { ...value, listingSnapshot: { ...args[0], condition: box, checkedAt: new Date(Date.parse(at) + 60_000).toISOString() }, conditionAssessment: { ...value.conditionAssessment, condition: "lightly-played" } } : value;
+        };
+        const asked = regraded(f, f.rows.map(row => [calls && row === fits ? "lightly-played" : "near-mint", 8]), criteria);
+        const outcome = await runDealWorkflow(f.data, criteria, f.services, f.events, new AbortController().signal, { gradeSteps });
+        assert.deepEqual(outcome.evaluation?.recommendations.map(pick => pick.listingId) ?? [], calls ? [fits.id] : []);
+        assert.deepEqual([...read].sort(), calls ? f.rows.map(row => row.id).sort() : []);
+        if (calls) assert.equal(asked[0], fits.id);
+        else assert.ok([...gradeSteps.values()].some(step => step.delivery?.result === "no-calls"), "the record says its box was never read");
+    }
+});
+
 test("a lookup eBay's limit refuses is recorded as such, and no more are asked for", async () => {
     // Scyther 10/64, December 26: six result pages left calls for fourteen lookups. The last six copies were recorded as gone.
     const f = harness(Array.from({ length: 12 }, () => card())), criteria = exact(card()), lookups = undelivered(f), recover = f.services.recover!, gradeSteps = new Map<string, GradeStep>();

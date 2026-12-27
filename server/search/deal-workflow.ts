@@ -1,5 +1,5 @@
 import type { CardSearchRequest, CardSearchResponse, SearchListing } from "../../shared/card-search.ts";
-import type { ListingReview, ListingReviewMode, ListingOfferRefresh } from "../../shared/listing-review.ts";
+import type { AiCardCondition, ListingReview, ListingReviewMode, ListingOfferRefresh } from "../../shared/listing-review.ts";
 import { dealCriteriaKey, dealEvidenceKey, supportedReview, withDelivery, type DealEvaluation } from "../../shared/deals.ts";
 import { SearchRequestFailure, UnresolvedPhotoCheck } from "../../shared/search-failure.ts";
 import { applyListingSnapshot, applyOfferRefresh, autoReviewListings, groupIdentifiedPrintings, plausibleIdentity, rankOffers, reviewCandidates,
@@ -7,6 +7,8 @@ import { applyListingSnapshot, applyOfferRefresh, autoReviewListings, groupIdent
 import { usesGradedQueue, type GradedEvent, type GradedOutcome } from "../../shared/graded-queue.ts";
 import { replaySavedAiOnly } from "../lib/dev-replay.ts";
 import { plainText } from "../../shared/text.ts";
+import { worseThan } from "../../shared/condition-decision.ts";
+import { knownBox } from "../../shared/condition-wording.ts";
 import { claimsFirstEdition, foreignLanguageTitle, numberInTitle, titleNumberConflict } from "./listing-title.ts";
 import { titleNamesOtherCard } from "./title-screen.ts";
 import { DELIVERY_LOOKUP_CAP } from "../ebay/search-budget.ts";
@@ -105,6 +107,8 @@ function orderByPrinting(rows: SearchListing[], criteria: CardSearchRequest): Se
     return interleave(relevant, other, 3);
 }
 
+/** Conditions a copy can be too clean for. */
+const WORN = new Set<string>(["lightly-played", "moderately-played", "heavily-played", "damaged"]);
 /** Copies without a delivery cost are looked up this many at a time. */
 const DELIVERY_GROUP = 4;
 /** Maximum reviews one search can keep in flight. */
@@ -120,8 +124,9 @@ export const RAW_FIRST_LOOK_WORKERS = 24;
 /** First looks finished before a crowded or misleading focused page opens the broader search. */
 const BROADEN_AFTER = 22;
 export interface WorkflowServices {
-    /** The copy's offer with its delivery cost, null when eBay has none, or "no-calls" when the search may not ask eBay again. */
-    recover?(id: string, fingerprint: string, signal: AbortSignal): Promise<ListingReview["refreshedTerms"] | null | "no-calls">;
+    /** The copy's offer with its delivery cost, null when eBay has none, or "no-calls" when the search may not ask eBay again.
+     * With `open` the listing itself is read even when its delivery cost is known, for what its seller chose in the condition box. */
+    recover?(id: string, fingerprint: string, signal: AbortSignal, open?: boolean): Promise<ListingReview["refreshedTerms"] | null | "no-calls">;
     graded?(data: CardSearchResponse, emit: (event: GradedEvent) => void, signal: AbortSignal): Promise<GradedOutcome>;
     review(listing: SearchListing, criteria: CardSearchRequest, mode: ListingReviewMode, signal: AbortSignal, receiptOnly?: boolean): Promise<ListingReview>;
     refresh(listing: SearchListing, criteria: CardSearchRequest, signal: AbortSignal): Promise<ListingOfferRefresh>;
@@ -346,7 +351,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         if (!gradesCopies() || gradesLimited || grading.size >= STRONG_GRADE_WORKERS) return undefined;
         const known = [...rivals.values(), ...inGrading()], open = [...checking ?? []];
         // While checks are still coming in, only copies that look clean so far are graded. The others wait to see what else there is.
-        const next = byGain(waitingGrades().filter(row => !checking || outlook(row).claimed || outlook(row).promising)).find(row => !settled(outlook(row), known, !checking || onlyOneCondition(criteria)));
+        const next = byGain(waitingGrades().filter(row => !(canLookUp() && needsBox(row)) && (!checking || outlook(row).claimed || outlook(row).promising))).find(row => !settled(outlook(row), known, !checking || onlyOneCondition(criteria)));
         // A better prospect that still needs its full check or its delivery cost goes first. Scyther 10/64, December 26: the money for grades went to cheap worn
         // copies before the lookups began, and the copy a careful shopper chose never got one.
         // One that looks worn waits until every copy that could still gain is checked, because any of those may be the clean one.
@@ -400,15 +405,23 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
             (review.availablePhotoCount ?? 0) >= 2 && (review.awaitingDelivery || plausibleIdentity(review)));
     });
     const canLookUp = () => lookupsLeft && metrics.attempted < DELIVERY_LOOKUP_CAP && !reviewTimedOut;
+    /** In a search for one worn condition, a checked copy whose photos look better fits only if its seller's box says so, and a search page often
+     * says just "Ungraded". So the listing is read before a grade is paid for. When no call is left, its record shows that the box was never read. */
+    const needsBox = (row: SearchListing) => {
+        const review = reviews[row.id]?.result, seen = review?.conditionAssessment;
+        return Boolean(onlyOneCondition(criteria) && gradesCopies() && services.recover && seen?.condition && ungraded.has(row.id) && !lookedUp.has(row.id) &&
+            WORN.has(criteria.condition!) && worseThan(criteria.condition as AiCardCondition, seen.condition) &&
+            !knownBox([row.condition, review!.listingSnapshot?.condition], seen.summary));
+    };
     /** The checked copies that may have a delivery lookup now, the best prospect first. */
     const readyForDelivery = () => {
         if (!canLookUp()) return [];
         // The first grade can't say which copies are clean, so any copy that could be one of the graded ones is looked up.
-        return byGain(awaitingDelivery(all).filter(row => {
+        return byGain([...waitingGrades().filter(needsBox), ...awaitingDelivery(all).filter(row => {
             const review = reviews[row.id]!.result!, terms = review.refreshedTerms!;
             return review.awaitingDelivery && !lookedUp.has(row.id) && (!selectedCandidates || selectedCandidates.has(row.id)) && !sellerNamesDamage([row.title]) &&
                 !irrelevant(row) && confirmedCard(withDelivery(review, { ...terms, shipping: 0, total: terms.price }), criteria);
-        }));
+        })]);
     };
     /** The likeliest clean copy first. Of equally likely ones, the copy whose photos show more of it leaves less to guess. */
     const byCleanChance = (a: SearchListing, b: SearchListing) => cleanChance(outlook(b)) - cleanChance(outlook(a)) ||
@@ -478,7 +491,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
                 const answered = (result: NonNullable<GradeStep["delivery"]>["result"]) => noteStep(row, { delivery: { ...delivery, end: performance.now(), result } });
                 noteStep(row, { delivery, skip: undefined });
                 try {
-                    const live = await services.recover!(row.id, review.sourceFingerprint!, signal);
+                    const live = await services.recover!(row.id, review.sourceFingerprint!, signal, !review.awaitingDelivery);
                     signal.throwIfAborted();
                     // Nothing was asked, so this isn't the copy's fault, and asking for the others would be refused too.
                     if (live === "no-calls") { lookupsLeft = false; metrics.attempted--; lookedUp.delete(row.id); answered("no-calls"); return; }
@@ -491,7 +504,8 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
                     const report = trackAssessmentOutcome(await reviewPhoto({ ...row, price: live.price, shipping: live.shipping, total: live.total }, "deep"));
                     reviews[row.id] = { result: report };
                     if (report.listingSnapshot) { data = applyListingSnapshot(data, report.listingSnapshot); all = [...data.verified, ...data.candidates]; }
-                    record(row);
+                    // The listing may name a condition that its search result left out.
+                    record(all.find(item => item.id === row.id) ?? row);
                     events.reviewed(row.id, reviews[row.id]!, metrics.recovered);
                 } catch (error) {
                     if (!options.gradeSteps?.get(row.id)?.delivery?.result) answered("failed");
