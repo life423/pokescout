@@ -97,11 +97,11 @@ test("Value scan shows no condition and lets the edition be switched", async t =
 
     // A typed card opens on the condition typed. The condition buttons already say so, so there is no row repeating it.
     await page.getByRole("textbox", { name: "Card", exact: true }).fill("charizard base set nm");
+    const nearMint = page.waitForRequest(req => new URL(req.url()).pathname === "/api/value" && req.postDataJSON()?.target?.condition === "NM");
     await page.getByRole("textbox", { name: "Card", exact: true }).press("Enter");
     await page.getByRole("button", { name: "Near Mint", exact: true, pressed: true }).waitFor();
     // The button is pressed a moment before the lookup is sent.
-    for (let tries = 0; valued.length < 4 && tries < 40; tries++) await page.waitForTimeout(50);
-    assert.deepEqual(valued.at(-1).target, { kind: "raw", condition: "NM" });
+    assert.deepEqual((await nearMint).postDataJSON().target, { kind: "raw", condition: "NM" });
     assert.equal(await page.getByText(/You typed|From your scan/).count(), 0);
     await audit("typed");
     // The box stops asking what the page below already chose, and a phone gives the title's room to the price.
