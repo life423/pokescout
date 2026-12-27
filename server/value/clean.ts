@@ -3,6 +3,7 @@ import { setKey } from "../../shared/sets.ts";
 import type { CardPrinting, CheckedSale, DropReason, SoldSale, ValueTarget } from "../../shared/market-value.ts";
 import { titleCondition, type TitleRead } from "./condition.ts";
 import { decidePrintings } from "./printing.ts";
+import { MISMATCH_REASON, printingMismatch } from "./printing-check.ts";
 
 // The checks that decide which eBay sales may price a card. Each sale is judged once, with one reason.
 // PKMNPrices matches each sale to a card and drops unpriced Best Offers, but it doesn't remove lots,
@@ -52,8 +53,11 @@ function isCrystalCard({ number }: CardPrinting): boolean {
 
 /** The title without the words that only look like a problem: the harmless ones, the card's own ("Metal Energy", "Charizard X"),
  * and "1999-2000", which marks a late printing of the first set alone. */
-function ownWords(title: string, { name, set }: CardPrinting): string {
+export function ownWords(title: string, { name, set }: CardPrinting): string {
     let rest = title.replace(HARMLESS, " ");
+    // "Reverse Valley", "Reverse World's Giratina": the word after it tells the name from the finish.
+    const reversed = /\breverse\s+([a-z]+)/i.exec(name)?.[1];
+    if (reversed) rest = rest.replace(new RegExp(`\\breverse\\s+${reversed}\\b`, "gi"), ` ${reversed} `);
     if (/\bmetal\b/i.test(name)) rest = rest.replace(/\bmetal\b/gi, " ");
     // Only the X after the word it belongs to: "LV.X x2" is still two cards.
     const before = /([a-z]+)[\s.-]*\bx\b/i.exec(name)?.[1];
@@ -63,43 +67,49 @@ function ownWords(title: string, { name, set }: CardPrinting): string {
 
 function nameWords(printing: CardPrinting) { return `${printing.name} ${printing.set}`.toLowerCase(); }
 
+/** Why a sale isn't this card, and the exact mismatch where one reason covers several. */
+type Problem = Pick<CheckedSale, "mismatch"> & { reason: DropReason };
 /** Filter 1, the card itself (its printing aside, which printing.ts decides): null when the sale is this card at this grade. */
-export function identityProblem(sale: SoldSale, printing: CardPrinting, target: ValueTarget, read?: TitleRead): DropReason | null {
-    if (sale.currency !== "USD") return "not-usd";
+export const identityProblem = (...args: Parameters<typeof findProblem>): DropReason | null => findProblem(...args)?.reason ?? null;
+function findProblem(sale: SoldSale, printing: CardPrinting, target: ValueTarget, read?: TitleRead): Problem | null {
+    if (sale.currency !== "USD") return { reason: "not-usd" };
     const own = nameWords(printing), title = ownWords(sale.title, printing);
     const numbers = title.match(/\b[a-z]*\d+[a-z]*\s*\/\s*[a-z]*\d+[a-z]*\b/ig) ?? [];
-    if (numbers.some(number => compareCardNumbers(number, printing.number) === false)) return "wrong-card";
-    if (printing.finish !== "reverse-holo" && /\breverse\b/i.test(title)) return "wrong-card";
-    if (namesReprint(title, printing.set)) return "wrong-card";
+    if (numbers.some(number => compareCardNumbers(number, printing.number) === false)) return { reason: "wrong-card", mismatch: "another-number" };
+    if (printing.finish !== "reverse-holo" && /\breverse\b/i.test(title)) return { reason: "wrong-card", mismatch: "finish" };
+    if (namesReprint(title, printing.set)) return { reason: "wrong-card", mismatch: "base-set-2" };
     // The reprint and the original share a name and number, and the original is worth far more.
-    if (isCrystalCard(printing) && (/\b30th\b/i.test(printing.set) ? /\b(?:aquapolis|skyridge|2003)\b/i : /\b(?:30th|2026)\b/i).test(title)) return "wrong-card";
-    if (LANGUAGE.test(title) || FOREIGN_SCRIPT.test(title)) return "other-language";
-    if (LOT.test(title) || read?.lot) return "lot";
-    if (ALTERED.test(title) || read?.altered) return "altered";
-    if (SEALED.test(title)) return "lot";
+    if (isCrystalCard(printing) && (/\b30th\b/i.test(printing.set) ? /\b(?:aquapolis|skyridge|2003)\b/i : /\b(?:30th|2026)\b/i).test(title)) return { reason: "wrong-card", mismatch: "anniversary-reprint" };
+    if (LANGUAGE.test(title) || FOREIGN_SCRIPT.test(title)) return { reason: "other-language" };
+    if (LOT.test(title) || read?.lot) return { reason: "lot" };
+    if (ALTERED.test(title) || read?.altered) return { reason: "altered" };
+    if (SEALED.test(title)) return { reason: "lot" };
     // "Cosmos" is the ordinary foil of older holos, but on a reverse holo it is another printing.
-    if (printing.finish === "reverse-holo" && /\bcosmos\b/i.test(title) && !own.includes("cosmos")) return "special-printing";
+    if (printing.finish === "reverse-holo" && /\bcosmos\b/i.test(title) && !own.includes("cosmos")) return { reason: "special-printing" };
     const special = title.match(SPECIAL)?.[0];
-    if (special && !own.includes(special.toLowerCase()) && !(/^crystal$/i.test(special) && isCrystalCard(printing))) return "special-printing";
+    if (special && !own.includes(special.toLowerCase()) && !(/^crystal$/i.test(special) && isCrystalCard(printing))) return { reason: "special-printing" };
+    const mismatch = printingMismatch(title, printing);
+    // A slab's own grader and grade are checked below.
+    if (mismatch && !(mismatch === "small-grader" && target.kind === "graded")) return { reason: MISMATCH_REASON[mismatch], mismatch };
     if (target.kind === "raw") {
-        if (sale.grader || sale.grade) return "other-grade";
+        if (sale.grader || sale.grade) return { reason: "other-grade" };
         // A numbered grading label such as "NM/MT 6" is not evidence that a
         // raw card is Near Mint, even when the company name is absent.
-        if (/\b(?:nm\s*[/\-]\s*mt|ex\s*[/\-]\s*mt|vg\s*[/\-]\s*ex)\s*(?:10|[1-9](?:\.5)?)\b/i.test(title)) return "graded-as-raw";
-        if ((GRADERS.test(title) || /\b(?:graded|slab(?:bed)?|gem mint 10)\b/i.test(title) || NUMBERED_GRADE.test(title)) && !/\bungraded\b/i.test(title)) return "graded-as-raw";
+        if (/\b(?:nm\s*[/\-]\s*mt|ex\s*[/\-]\s*mt|vg\s*[/\-]\s*ex)\s*(?:10|[1-9](?:\.5)?)\b/i.test(title)) return { reason: "graded-as-raw" };
+        if ((GRADERS.test(title) || /\b(?:graded|slab(?:bed)?|gem mint 10)\b/i.test(title) || NUMBERED_GRADE.test(title)) && !/\bungraded\b/i.test(title)) return { reason: "graded-as-raw" };
         // The number may be the card's own ("Blastoise NM 7" for a card numbered 7), so that one proves nothing.
         const label = title.match(PSA_LABEL)?.[0].match(/[\d.]+$/)?.[0];
-        if (label && !/\bungraded\b/i.test(title) && label !== printing.number.split("/")[0]!.replace(/^0+/, "")) return "graded-as-raw";
-        if (read?.graded) return "graded-as-raw";
+        if (label && !/\bungraded\b/i.test(title) && label !== printing.number.split("/")[0]!.replace(/^0+/, "")) return { reason: "graded-as-raw" };
+        if (read?.graded) return { reason: "graded-as-raw" };
         return null;
     }
-    if (sale.grader !== target.grader || sale.grade === null || Number(sale.grade) !== Number(target.grade)) return "other-grade";
-    if ((sale.qualifier ?? null)?.toLowerCase() !== (target.qualifier ?? null)?.toLowerCase()) return "other-grade";
+    if (sale.grader !== target.grader || sale.grade === null || Number(sale.grade) !== Number(target.grade)) return { reason: "other-grade" };
+    if ((sale.qualifier ?? null)?.toLowerCase() !== (target.qualifier ?? null)?.toLowerCase()) return { reason: "other-grade" };
     // PKMNPrices can miss the letters, so the title is read for them too.
-    if (QUALIFIER.test(title)) return "other-grade";
+    if (QUALIFIER.test(title)) return { reason: "other-grade" };
     const named = [...title.matchAll(/\b(PSA|CGC|BGS|SGC|TAG|ACE)\s*(?:gem\s*mint\s*|mint\s*|nm[\s-]?mt\s*|grade\s*)?(\d{1,2}(?:\.5)?)\b/ig)];
-    if (named.some(match => match[1]!.toUpperCase() !== target.grader || Number(match[2]) !== Number(target.grade))) return "other-grade";
-    if (target.grade === "10" && !target.qualifier && /\b(?:pristine|black label)\b/i.test(title)) return "other-grade";
+    if (named.some(match => match[1]!.toUpperCase() !== target.grader || Number(match[2]) !== Number(target.grade))) return { reason: "other-grade" };
+    if (target.grade === "10" && !target.qualifier && /\b(?:pristine|black label)\b/i.test(title)) return { reason: "other-grade" };
     return null;
 }
 
@@ -122,7 +132,7 @@ export function checkSales(input: readonly SoldSale[], printing: CardPrinting, t
         const inferred = read === "NM" && !/\b(?:pack[ -]?fresh|gem|minty|n\s*\.\s*m\.?)\b/i.test(sale.title) ? "unknown" : read;
         return stated.get(sale.id) ?? inferred ?? "unknown";
     };
-    const problems = new Map(items.map(sale => [sale.id, identityProblem(sale, printing, target, reads.get(sale.id))]));
+    const problems = new Map(items.map(sale => [sale.id, findProblem(sale, printing, target, reads.get(sale.id))]));
     const itemKey = (sale: SoldSale) => sale.itemId ?? `id:${sale.id}`;
     // The editions' prices are compared on this card's own sales, each once: a lot, a slab or a repeat would shift where one ends and the next begins.
     const once = new Map(items.filter(sale => !problems.get(sale.id)).reverse().map(sale => [itemKey(sale), sale.id]));
@@ -132,9 +142,9 @@ export function checkSales(input: readonly SoldSale[], printing: CardPrinting, t
         const condition = conditionOf(sale);
         const base = { ...sale, counted: false, note: null, weight: 0, condition, conditionFrom: stated.get(sale.id) ? "title" as const : condition && condition !== "unknown" ? "read" as const : null };
         const call = printings.get(sale.id);
-        if (call && !call.ok) return { ...base, reason: call.reason, graph: false };
+        if (call && !call.ok) return { ...base, reason: call.reason, ...(call.mismatch && { mismatch: call.mismatch }), graph: false };
         const problem = problems.get(sale.id);
-        if (problem) return { ...base, reason: problem, graph: false };
+        if (problem) return { ...base, ...problem, graph: false };
         const key = itemKey(sale);
         if (seenItems.has(key)) return { ...base, reason: "duplicate" as const, graph: false };
         seenItems.add(key);

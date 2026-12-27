@@ -33,10 +33,16 @@ export type DropReason =
     | "wrong-card" | "unclear-printing" | "other-grade" | "lot" | "special-printing" | "other-language" | "altered" | "graded-as-raw"
     | "not-usd" | "duplicate" | "foreign-seller" | "other-condition" | "outlier-high" | "outlier-low" | "outside-window";
 
+/** The words in a title that say it is another product than the printing being priced (printing-check.ts). */
+export type Mismatch = "world-championships" | "anniversary-reprint" | "later-print" | "another-set" | "finish" | "stamped" | "foil-pattern" | "print-error"
+    | "language" | "several-cards" | "small-grader" | "altered";
+
 /** A sale after the checks. `graph` is false only for sales that aren't this card at all. */
 export interface CheckedSale extends SoldSale {
     counted: boolean;
     reason: DropReason | null;
+    /** What exactly makes it another card, where `reason` covers several. */
+    mismatch?: Mismatch | "another-number" | "another-edition" | "base-set-2" | "not-named";
     note: string | null;
     graph: boolean;
     /** A raw sale's condition, and where it came from: the title's own words, or a read of the title. Null on graded cards. */

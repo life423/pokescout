@@ -7,7 +7,7 @@ import { digest, printing, type Observation } from "../db/observations.ts";
 
 // Unlike the daily chart and sales-only snapshot, one row per completed API answer.
 // Bump formulaVersion when the pricing or comparable-selection rules change.
-const kind = "value-final-quote", version = 1, formulaVersion = 1;
+const kind = "value-final-quote", version = 1, formulaVersion = 2;
 export type QuoteProjection = () => Observation;
 
 interface Evidence {
@@ -41,7 +41,7 @@ export function finalQuote(value: CardValue, evidence: Evidence, finalizedAt: st
     if (unread.size) excluded.unread = [...unread];
     for (const sale of sales) {
         if (included.has(sale)) continue;
-        const reason = !candidates.has(sale) ? sale.reason ?? "other"
+        const reason = !candidates.has(sale) ? sale.mismatch ?? sale.reason ?? "other"
             : sale.soldOn > pricingDay ? "future" : held.has(sale) ? "outlier" : "outside-selection";
         (excluded[reason] ??= []).push(sale.id);
     }

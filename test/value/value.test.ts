@@ -159,21 +159,21 @@ test("printing layer: unlabeled sales with a silent title are Unlimited, titles 
     const call = (index: number) => calls.get(sales[index]!.id);
     assert.deepEqual(call(0), { ok: true, from: "default" });
     assert.deepEqual(call(1), { ok: true, from: "default" });
-    assert.deepEqual(call(2), { ok: false, reason: "wrong-card" });
+    assert.deepEqual(call(2), { ok: false, reason: "wrong-card", mismatch: "another-edition" });
     assert.deepEqual(call(3), { ok: true, from: "title" });
     assert.deepEqual(call(4), { ok: true, from: "label" });
-    assert.deepEqual(call(5), { ok: false, reason: "wrong-card" });
+    assert.deepEqual(call(5), { ok: false, reason: "wrong-card", mismatch: "another-edition" });
     // A label that contradicts the title goes to the title's printing.
     assert.deepEqual(call(6), { ok: true, from: "title" });
-    assert.deepEqual(call(7), { ok: false, reason: "wrong-card" });
+    assert.deepEqual(call(7), { ok: false, reason: "wrong-card", mismatch: "finish" });
     // The 1st Edition printing takes only sales that say so.
     const first = decidePrintings(sales, { ...darkCharizard, edition: "first-edition", variant: "1st Edition Holofoil" });
-    assert.deepEqual(first.get(sales[0]!.id), { ok: false, reason: "wrong-card" });
+    assert.deepEqual(first.get(sales[0]!.id), { ok: false, reason: "wrong-card", mismatch: "another-edition" });
     assert.deepEqual(first.get(sales[2]!.id), { ok: true, from: "title" });
-    assert.deepEqual(first.get(sales[5]!.id), { ok: false, reason: "wrong-card" });
+    assert.deepEqual(first.get(sales[5]!.id), { ok: false, reason: "wrong-card", mismatch: "another-edition" });
     // A title read names an edition in wording the rules miss.
     const read = decidePrintings([sales[0]!], darkCharizard, () => "first-edition");
-    assert.deepEqual(read.get(sales[0]!.id), { ok: false, reason: "wrong-card" });
+    assert.deepEqual(read.get(sales[0]!.id), { ok: false, reason: "wrong-card", mismatch: "another-edition" });
 });
 
 test("printing layer: a silent unlabeled sale priced like the 1st Edition is unclear", () => {
@@ -221,7 +221,7 @@ test("printing layer: Shadowless takes an unlabeled sale only when its title say
     const calls = decidePrintings(sales, shadowless);
     assert.deepEqual(calls.get(sales[0]!.id), { ok: true, from: "title" });
     assert.deepEqual(calls.get(sales[1]!.id), { ok: false, reason: "unclear-printing" });
-    assert.deepEqual(calls.get(sales[2]!.id), { ok: false, reason: "wrong-card" });
+    assert.deepEqual(calls.get(sales[2]!.id), { ok: false, reason: "wrong-card", mismatch: "another-edition" });
 });
 
 test("the same title selling again for less still counts (no seller to tell a relist apart); duplicates count once; a sale needs its listing link", () => {
@@ -387,7 +387,7 @@ test("audit fixes: hit points don't hide a condition, another Pokemon under an e
     const venusaur = sale(400, "2026-12-01", { title: "1999 Pokemon 1st Edition Venusaur Holo", variant: null, attribution: "unknown" });
     const charizard = sale(9000, "2026-12-01", { title: "1999 Pokemon 1st Edition Charizard Holo", variant: null, attribution: "unknown" });
     const calls = decidePrintings([venusaur, charizard], first);
-    assert.deepEqual(calls.get(venusaur.id), { ok: false, reason: "wrong-card" });
+    assert.deepEqual(calls.get(venusaur.id), { ok: false, reason: "wrong-card", mismatch: "not-named" });
     assert.equal(calls.get(charizard.id)!.ok, true);
     assert.equal(mixedPrice([{ condition: "NM", price: 100 }], { NM: 0.6, DMG: 0.4 }), null);
     assert.equal(mixedPrice([{ condition: "NM", price: 100 }, { condition: "DMG", price: 40 }], { NM: 0.6, DMG: 0.4 }), 76);
