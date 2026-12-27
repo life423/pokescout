@@ -65,15 +65,16 @@ export function useOpenedLayout(card: RefObject<HTMLElement | null>, layout: Ref
         const sizes = new ResizeObserver(fit), photos = layout.current.querySelector('[data-part="photos"]');
         // Not while a click is on its way to what it was aimed at.
         let later: ReturnType<typeof setTimeout>;
-        const again = () => { clearTimeout(later); later = setTimeout(() => { if (waiting.current) fit(); }, 300); };
+        const again = () => { clearTimeout(later); later = setTimeout(fit, 300); }, left = () => { if (waiting.current) again(); };
         const element = layout.current, answers = new ResizeObserver(again), ask = element.querySelector('[data-part="ask"]');
-        element.addEventListener("focusout", again);
+        element.addEventListener("focusout", left);
+        // A long answer makes the questions taller.
         if (ask) answers.observe(ask);
         // Its height changes all the while it opens; only another width is news.
         const widths = new ResizeObserver(() => { if (card.current && card.current.offsetWidth !== settled.current?.width) fit(); });
         widths.observe(card.current);
         if (photos) sizes.observe(photos);
-        return () => { sizes.disconnect(); widths.disconnect(); answers.disconnect(); clearTimeout(later); element.removeEventListener("focusout", again); settled.current = null; };
+        return () => { sizes.disconnect(); widths.disconnect(); answers.disconnect(); clearTimeout(later); element.removeEventListener("focusout", left); settled.current = null; };
     }, [open]);
     // Trading places takes the keyboard out of a box that is being typed in.
     useLayoutEffect(() => {

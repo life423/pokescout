@@ -175,7 +175,7 @@ test("opening a listing closes the one that was open, and stays where it was on 
                 observations: [], warnings: [], remainingQuestions: [], unresolvedFields: [], resolvedIdentity: [], photos: [], reviewedPhotoCount: 1, availablePhotoCount: 1, photoCoverage: { attempted: 1, failed: 0, omitted: 0, duplicates: 0 }, eligibleForComparison: false } } });
             const listing = number => ({ id: `v1|${number}23456789012|0`, title: `Copy ${number}`, url: "https://www.ebay.com/itm/123456789012", price: 40, shipping: 0, total: 40, condition: "Ungraded", images: [`https://i.ebayimg.com/images/g/${number}/s-l1600.jpg`], reasons: [], match: "candidate", seller: null });
             flushSync(() => createRoot(document.getElementById("root")).render([1, 2, 3, 4].map(number => h(SearchListingCard, { key: number, listing: listing(number), review: review(listing(number).id), openOne, chats, compact: number > 2, rank: number,
-                onAsk: () => new Promise(done => { window.answer = () => done({ answer: "The corners are clean.", photoIndices: [] }); }), onShowListing() {} }))));
+                onAsk: () => new Promise(done => { window.answer = (answer = "The corners are clean.") => done({ answer, photoIndices: [] }); }), onShowListing() {} }))));
         });
         const card = number => page.locator("article").nth(number - 1), opener = number => card(number).getByRole("button", { name: `Copy ${number}`, exact: true });
         const open = page.locator('article[data-expanded="true"]');
@@ -216,6 +216,19 @@ test("opening a listing closes the one that was open, and stays where it was on 
         await row(3).press("Enter");
         await card(3).getByText("The corners are clean.").waitFor();
         assert.equal(await box.inputValue(), "And the back?", `${width}: the words being typed`);
+        // A long answer makes the questions taller than the photo. They go below it, but not while someone is typing there.
+        if (width === 1440) {
+            const side = () => page.evaluate(() => document.querySelector('article[data-expanded="true"] [data-fit]').dataset.side);
+            await box.press("Enter");
+            await box.focus();
+            assert.equal(await side(), "ask");
+            await page.evaluate(() => window.answer("The back is clean. ".repeat(150)));
+            await open.getByText(/^The back is clean/).waitFor();
+            await page.waitForTimeout(500);
+            assert.equal(await side(), "ask", "nothing moves under the typing");
+            await box.evaluate(el => el.blur());
+            await page.waitForFunction(() => document.querySelector('article[data-expanded="true"] [data-fit]').dataset.side === "");
+        }
         // Turned to another width after a question, it is arranged for that width.
         await page.setViewportSize({ width: width === 390 ? 1200 : 390, height: 900 });
         await page.waitForFunction(wide => Boolean(document.querySelector('article[data-expanded="true"] [data-fit]')) === wide, width === 390);
