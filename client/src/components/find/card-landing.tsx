@@ -110,7 +110,7 @@ function launch(section: HTMLElement, copy: Copy, { box, frame, slips, fades }: 
         { offset: .14, transform: pose(from, start ? 1.12 : 1), opacity: 1, easing: slips ? "cubic-bezier(.35,.1,.6,.9)" : "cubic-bezier(.3,.1,.2,1)" },
         ...fades ? [{ offset: .82, opacity: 1 }] : [],
         { transform: pose(box, fades ? .94 : 1), opacity: fades ? 0 : 1 },
-    ], { duration: Math.min(820, 340 + far * .6) * (hurry ? .6 : 1), id: "card-landing", fill: "forwards" });
+    ], { duration: Math.min(820, 340 + far * .6) * (hurry ? .6 : 1), id: "card-landing", /* Its first frame can come just before its clock starts. */ fill: "both" });
     let down = false;
     const clear = () => { flight.onfinish = null; card.remove(); watch.disconnect(); document.removeEventListener("visibilitychange", hide); };
     // Another page or another tab: nothing may fly on over it, and the cards behind it can't wait for a flight nobody sees.
