@@ -46,12 +46,15 @@ test("Find keeps the search explicit when the scanner expands, fails or offers m
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
         if (process.env.POKESCOUT_SHOTS) await page.screenshot({ path: process.env.POKESCOUT_SHOTS + "/find-" + width + ".png" });
     }
-    await expand.press("Enter");
+    assert.equal(await expand.innerText(), "");
+    await expand.tap();
     const minimize = page.getByRole("button", { name: "Minimize Scan" });
     await minimize.waitFor();
     if (process.env.POKESCOUT_SHOTS) await page.screenshot({ path: process.env.POKESCOUT_SHOTS + "/expanded.png" });
     await minimize.tap();
     await expand.waitFor();
+    await expand.press("Enter");
+    await minimize.press("Enter");
     await scan.tap();
     await page.getByRole("dialog").waitFor();
     await page.keyboard.press("Escape");

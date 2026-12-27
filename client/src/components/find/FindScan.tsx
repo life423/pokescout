@@ -4,7 +4,6 @@ import { scanCardForValue, type CardScanResult, type PrintingOption } from "../.
 import { liveCameraAvailable, photoFromFile, type CardPhoto } from "../../photo-capture.ts";
 import { CameraCapture } from "../value/CameraCapture";
 import { ScanButton } from "../value/ScanButton";
-import { SizeIcon } from "../common/SizeIcon.tsx";
 import { editionLabels, finishLabels } from "./search-fields.ts";
 import styles from "./FindScan.module.css";
 
@@ -69,11 +68,16 @@ export function FindScan({ large, setLarge, onPick }: { large: boolean; setLarge
             <button type="button" onClick={() => { active.current?.abort(); setReading(false); focus(); }}>Cancel</button></div>
             : large ? <ScanButton small={false} again={!!choices || !!error} onScan={start} onMinimize={() => { setLarge(false); focus(); }} />
             : <div className={styles.line}>
-                <button type="button" className={styles.scan} onClick={start}>
-                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V4h4m8 0h4v4m0 8v4h-4M8 20H4v-4" /><rect x="8.5" y="7" width="7" height="10" rx="1" /></svg>
-                    {choices || error ? "Scan again" : "Scan a card"}
+                <button type="button" className={styles.expand} aria-label="Expand Scan" title="Expand Scan" onClick={() => { setLarge(true); focus(); }}>
+                    <svg viewBox="0 0 28 28" aria-hidden="true">
+                        <path d="M5 10V5h5m8 18h5v-5M19 9l6-6m-5 0h5v5M9 19l-6 6m5 0H3v-5" />
+                        <rect x="10" y="8.5" width="8" height="11" rx="1" />
+                    </svg>
                 </button>
-                <button type="button" aria-label="Expand Scan" onClick={() => { setLarge(true); focus(); }}><span className={styles.expand}>Expand <SizeIcon to="big" /></span></button>
+                <button type="button" className={styles.scan} onClick={start}>
+                    {choices || error ? "Scan again" : "Scan a card"}
+                    <span aria-hidden="true" className={styles.camera}>Camera ›</span>
+                </button>
             </div>}
     </div>;
 }

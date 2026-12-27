@@ -1,10 +1,11 @@
 .tray { flex: 0 0 100%; min-width: 0; border-top: 1px solid var(--border); padding-top: 4px; }
 .line { display: flex; align-items: center; justify-content: space-between; gap: 4px; font-size: var(--text-sm); }
 .line button, .choices button { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 0 6px; min-height: 44px; border: 0; border-radius: 10px; background: transparent; color: var(--text); font: inherit; font-weight: 650; cursor: pointer; text-align: left; }
-.line .scan { flex: 1; justify-content: flex-start; padding-left: 0; }
+.line .scan { flex: 1; justify-content: flex-start; padding-left: 0; flex-wrap: wrap; }
 .line svg { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.scan svg { width: 26px; height: 26px; border-radius: 7px; padding: 3px; color: var(--section-find); background: color-mix(in oklch, currentColor 10%, transparent); border: 1px solid color-mix(in oklch, currentColor 40%, transparent); }
-.expand { display: flex; align-items: center; gap: 4px; color: var(--text-muted); border: 1px solid var(--border-control); padding: 4px 8px; border-radius: 20px; font-size: var(--text-xs); }
+.line .expand { width: 44px; flex: none; margin-left: -8px; }
+.expand svg { width: 28px; height: 28px; border-radius: 7px; padding: 3px; color: var(--section-find); background: color-mix(in oklch, currentColor 10%, transparent); border: 1px solid color-mix(in oklch, currentColor 40%, transparent); }
+.camera { margin-left: auto; white-space: nowrap; color: var(--text-muted); border: 1px solid var(--border-control); padding: 4px 8px; border-radius: 20px; font-size: var(--text-xs); }
 .line button:hover, .choices button:hover { background: var(--surface-raised); }
 .line button:active, .choices button:active { background: color-mix(in oklch, var(--section-find) 16%, transparent); }
 .tray button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
