@@ -689,9 +689,11 @@ test("grading stops once cheaper graded copies already match the best a dearer o
     const outcome = await runDealWorkflow(f.data, criteria, f.services, f.events, new AbortController().signal, { workers: 1 });
     assert.equal(outcome.status, "complete");
     assert.deepEqual(asked, f.rows.slice(0, asked.length).map(row => row.id), "the cheapest first");
-    // The fifth costs $112. A dearer copy could be near mint and worth up to half as much again, and no more.
-    const last = f.rows[asked.length - 1]!.total!;
-    assert.ok(last > 112 * 1.1 && last < 112 * 1.6, `stopped after $${last}`);
+    // The fifth costs $112. An unopened copy matters only while the most it could be worth for its price beats what that one is worth for its
+    // price, so grading goes on to exactly the last copy under that price, and no further.
+    const best = prospect(f.rows[0]!, 1, criteria).most, found = rival(f.rows[4]!, f.completed[f.rows[4]!.id]!.result!, 11200, criteria).worth!;
+    assert.ok(found < best);
+    assert.deepEqual(asked, f.rows.filter(row => row.total! < 112 * best / found).map(row => row.id));
     assert.deepEqual([...outcome.evaluation!.evaluatedListingIds].sort(), [...asked].sort(), "only graded copies are compared");
     assert.ok(f.calls.filter(call => call.stage === "deep").length <= asked.length + 3, "the others get no full check");
 });
@@ -1841,7 +1843,11 @@ test("a clean copy without a delivery cost gets its lookup before the money for 
     f.services.regrade = async (...args) => { if (left-- <= 0) throw new SearchRequestFailure("The photo review budget has been reached.", "limit"); return grade(...args); };
     const outcome = await runDealWorkflow(f.data, criteria, f.services, f.events, new AbortController().signal);
     assert.deepEqual(lookups, [clean.id]);
-    assert.ok(asked.slice(0, 2).includes(clean.id), "and one of the first grades");
+    // The $100 copy goes first: called moderately played, it is worth more for its price than the clean one at $145. Then the clean one,
+    // because the five always hold the best clean copy, and before every other worn one however cheap.
+    assert.deepEqual(asked.slice(0, 2), [f.rows[0]!.id, clean.id]);
+    const [worn, better] = ([[f.rows[0]!, 10000], [clean, 14500]] as const).map(([row, cents]) => prospect(row, cents, criteria, f.completed[row.id]!.result!));
+    assert.ok(worn!.likely / worn!.cents > better!.likely / better!.cents && better!.clean && !worn!.clean);
     assert.ok(outcome.evaluation!.evaluatedListingIds.includes(clean.id));
 });
 
