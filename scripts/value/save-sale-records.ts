@@ -6,16 +6,16 @@ import { closePool } from "../../server/db/pool.ts";
 import type { SaleRecord } from "../../server/value/sale-records.ts";
 import { RECORD_SOURCE, SALE_SOURCE } from "../../server/value/sales-db.ts";
 
-// Saves what eBay's own records say about sold listings (server/value/sale-records.ts): the sale's number, its edition and whether it
-// is graded. Nothing else in the file is saved. Without --save it only counts.
+// Saves what settles sold listings' editions (server/value/sale-records.ts): the sale's number, its edition, whether it is graded,
+// and whether its picture shows another product. Nothing else in the file is saved. Without --save it only counts.
 //   node --import tsx scripts/value/save-sale-records.ts C:\some\answers.csv [--save]
-// The file's columns: saleId, says (Unlimited, 1st Edition, Shadowless; anything else names no edition), gradedOnEbay (yes, no, or
-// anything else for a listing that is gone). A gone listing told us nothing, so it isn't saved and its sale stays in doubt.
+// The file's columns: saleId, settled (Unlimited, 1st Edition, Shadowless, other product or open), gradedOnEbay (yes; anything else is
+// not graded). An open row that isn't graded tells us nothing, so it isn't saved.
 const EDITIONS: Record<string, SaleRecord["edition"]> = { "Unlimited": "unlimited", "1st Edition": "first-edition", "Shadowless": "shadowless" };
 
 export function readAnswers(text: string): Map<number, SaleRecord> {
     const [head = "", ...lines] = text.replace(/^\uFEFF/, "").split(/\r?\n/).filter(line => line.trim()), columns = head.split(",");
-    const [id, says, graded] = ["saleId", "says", "gradedOnEbay"].map(name => {
+    const [id, settled, graded] = ["saleId", "settled", "gradedOnEbay"].map(name => {
         const index = columns.indexOf(name);
         if (index < 0) throw Error(`The file has no ${name} column.`);
         return index;
@@ -23,8 +23,9 @@ export function readAnswers(text: string): Map<number, SaleRecord> {
     return new Map(lines.flatMap((line, index) => {
         const cells = line.split(","), saleId = Number(cells[id]);
         if (cells.length !== columns.length || !Number.isSafeInteger(saleId) || saleId <= 0) throw Error(`Line ${index + 2} can't be read.`);
-        if (!["yes", "no"].includes(cells[graded]!)) return [];
-        return [[saleId, { edition: EDITIONS[cells[says]!] ?? null, graded: cells[graded] === "yes" }] as const];
+        const answer = cells[settled]!, edition = EDITIONS[answer] ?? null, isGraded = cells[graded] === "yes", other = answer === "other product";
+        if (!edition && !other && answer !== "open") throw Error(`Line ${index + 2} has an answer this script doesn't know.`);
+        return edition || other || isGraded ? [[saleId, { edition, graded: isGraded, ...other ? { other } : {} }] as const] : [];
     }));
 }
 
@@ -32,8 +33,8 @@ export async function saveRecords(records: ReadonlyMap<number, SaleRecord>, db: 
     const ids = [...records.keys()].map(String), held = () => db.getSaleChecks(SALE_SOURCE, ids, "printing");
     const before = await held(), others = before.filter(check => check.model !== RECORD_SOURCE);
     if (others.length) throw Error(`${others.length} of these sales already have a printing check from another source. Nothing was saved.`);
-    if (save) for (const [saleId, { edition, graded }] of records)
-        await db.putSaleCheck({ source: SALE_SOURCE, sourceSaleId: String(saleId), kind: "printing", model: RECORD_SOURCE, result: { edition, graded } });
+    if (save) for (const [saleId, record] of records)
+        await db.putSaleCheck({ source: SALE_SOURCE, sourceSaleId: String(saleId), kind: "printing", model: RECORD_SOURCE, result: record });
     const after = await held(), wrong = save ? after.filter(check => JSON.stringify(check.result) !== JSON.stringify(records.get(Number(check.sourceSaleId)))).length : 0;
     return { inFile: records.size, before: before.length, after: after.length, wrong };
 }

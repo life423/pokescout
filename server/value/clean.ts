@@ -101,6 +101,7 @@ function findProblem(sale: SoldSale, printing: CardPrinting, target: ValueTarget
         // The number may be the card's own ("Blastoise NM 7" for a card numbered 7), so that one proves nothing.
         const label = title.match(PSA_LABEL)?.[0].match(/[\d.]+$/)?.[0];
         if (label && !/\bungraded\b/i.test(title) && label !== printing.number.split("/")[0]!.replace(/^0+/, "")) return { reason: "graded-as-raw" };
+        if (record?.other) return { reason: "wrong-card", mismatch: "other-in-picture" };
         if (read?.graded || record?.graded) return { reason: "graded-as-raw" };
         return null;
     }
@@ -121,7 +122,7 @@ export function needsRead(sales: readonly SoldSale[], printing: CardPrinting, ta
     return sales.filter(sale => !titleCondition(sale.title, [printing.name, printing.set]) && identityProblem(sale, printing, target) === null);
 }
 
-/** Filters 1 and 2, the printing call and each raw sale's condition. Sales come back newest first. `records`: what eBay's own record of a sale says. */
+/** Filters 1 and 2, the printing call and each raw sale's condition. Sales come back newest first. `records`: what a sale's own page says. */
 export function checkSales(input: readonly SoldSale[], printing: CardPrinting, target: ValueTarget, reads: ReadonlyMap<number, TitleRead> = new Map(),
     records: ReadonlyMap<number, SaleRecord> = new Map()): CheckedSale[] {
     const items = [...input].sort((a, b) => b.soldOn.localeCompare(a.soldOn) || b.id - a.id);

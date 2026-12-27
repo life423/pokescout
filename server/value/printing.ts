@@ -8,12 +8,12 @@ import { namesNumber } from "./clean.ts";
 // Dark Charizard rows), and they are overwhelmingly Unlimited copies. Each sale ends with one answer:
 //  - 1st Edition requires an explicit, uncontradicted title. Otherwise follow the title first;
 //  - otherwise PKMNPrices' label, when it has one;
-//  - otherwise what eBay's own record of the listing says, when we hold it (sale-records.ts);
+//  - otherwise what the sale's own page settles, its picture first, when we hold that (sale-records.ts);
 //  - otherwise (unlabeled, title silent) Unlimited, since sellers name the premium printing.
 // A price never decides an edition. It only says which silent sales are in doubt: one that costs nearly as much as a 1st Edition
-// waits until its record names an edition, and then counts or not on what that says. A third of those named so far were 1st
-// Editions, so a record that names none leaves the sale waiting. Prices are compared as if every copy were Near Mint: otherwise a clean Unlimited copy looks as dear
-// as a worn 1st Edition.
+// waits until its record names an edition, and then counts or not on what that says. A record that names none leaves it waiting:
+// pictures of such sales showed a 1st Edition stamp on 23 of 138. Prices are compared as if every copy were Near Mint: otherwise a
+// clean Unlimited copy looks as dear as a worn 1st Edition.
 
 export type Edition = "first-edition" | "shadowless" | "unlimited";
 export type PrintingCall = { ok: true; from: "title" | "label" | "record" | "default" } | { ok: false; reason: "wrong-card" | "unclear-printing"; mismatch?: CheckedSale["mismatch"] };

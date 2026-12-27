@@ -60,8 +60,8 @@ function withDeadline<T>(work: Promise<T>, deadline: number): Promise<T> {
 /** Title reads the database holds for these sales (an empty map without a database, or when it can't be reached). */
 export const savedTitleReads = (saleIds: readonly number[], repository: Repository = database) => savedChecks(saleIds, "condition", repository);
 
-// The "printing" checks: what eBay's own record of the listing says (sale-records.ts).
-export const RECORD_SOURCE = "ebay-record-v1";
+// The "printing" checks: what a sold listing's own page settles (sale-records.ts).
+export const RECORD_SOURCE = "sale-page-v1";
 export const savedSaleRecords = (saleIds: readonly number[], repository: Repository = database) => savedChecks(saleIds, "printing", repository);
 
 async function savedChecks(saleIds: readonly number[], kind: SaleCheckKind, repository: Repository): Promise<Map<number, unknown>> {

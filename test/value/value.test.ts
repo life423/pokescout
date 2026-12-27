@@ -186,6 +186,7 @@ test("printing layer: a silent sale that costs like a 1st Edition waits for its 
     assert.equal(call(null).mismatch, "edition-unconfirmed", "a record that names no edition settles nothing");
     assert.equal(call("unlimited").reason, null);
     assert.equal(call("first-edition").reason, "wrong-card");
+    assert.equal(checkSales(sales, darkCharizard, raw("any"), new Map(), new Map([[sales[0]!.id, { edition: null, graded: false, other: true as const }]])).find(row => row.id === sales[0]!.id)!.mismatch, "other-in-picture");
     assert.equal(checkSales(sales, darkCharizard, raw("any")).find(row => row.id === sales[6]!.id)!.reason, null, "an ordinary price never waits");
 });
 
