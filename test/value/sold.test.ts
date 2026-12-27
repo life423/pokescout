@@ -95,7 +95,7 @@ test("our records keep every English condition and grade of the printing, with 9
     const request = t.mock.method(globalThis, "fetch", async () => Response.json({ data: [{ external_ids: { tcgplayer: "44" }, variants: [
         { ...row, condition: "Near Mint", markets: market(12, { "7d": sold(2, 11), "90d": sold(30, 10) }) },
         { ...row, condition: "Damaged", markets: market(0, {}, "stale") },
-        { ...row, condition: null, type: "graded", grading: { company: "PSA", grade: 9, qualifier: null, grade_label: null }, markets: market(80, { "90d": sold(3, 75) }) },
+        { ...row, language: null, condition: null, type: "graded", grading: { company: "PSA", grade: 9, qualifier: null, grade_label: null }, markets: market(80, { "90d": sold(3, 75) }) },
         { ...row, condition: "Near Mint", language: "Japanese", markets: market(5, {}) },
         { ...row, condition: "Near Mint", printing: "Reverse Holofoil", markets: market(50, {}) },
     ] }] }));

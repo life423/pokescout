@@ -36,6 +36,10 @@ test("keeps only Near Mint, raw, English rows at $20 and up", () => {
     assert.equal(rows[0]!.base.price, 100);
 });
 
+test("a price with no language is English", () => {
+    for (const language of [null, ""]) assert.equal(candidates([card([nm({ price: 100, d7: 10 }, "Holofoil", { language })])]).length, 1);
+});
+
 test("24h and 7d lists need 3 sales in 7 days and 5 in 30; the 30d list needs 8 in 30", () => {
     const [few7] = candidates([card([nm({ price: 50, d24: 5, d7: 5, d30: 5, s7: 2, s30: 20 })])]);
     assert.equal(moverFor(few7!, "24h"), null);
