@@ -90,7 +90,9 @@ export function decidePrintings(sales: readonly SoldSale[], printing: CardPrinti
         }
         // A 1st Edition quote was settled above: it takes the seller's own words, not a ticked box.
         const recorded = records.get(sale.id)?.edition;
-        if (recorded) { calls.set(sale.id, matches(recorded, printing) ? { ok: true, from: "record" } : { ok: false, reason: "wrong-card", mismatch: "another-edition" }); continue; }
+        // "No stamp" doesn't say whether a copy is Shadowless, so on that printing it only rules out a 1st Edition.
+        if (recorded === "unlimited" && own(printing) === "shadowless") { calls.set(sale.id, { ok: false, reason: "unclear-printing", mismatch: "edition-unconfirmed" }); continue; }
+        if (recorded) { calls.set(sale.id, recorded === own(printing) ? { ok: true, from: "record" } : { ok: false, reason: "wrong-card", mismatch: "another-edition" }); continue; }
         // Unlabeled with a silent title: Unlimited by default; never a 1st Edition or a Shadowless copy.
         calls.set(sale.id, own(printing) === "unlimited" ? { ok: true, from: "default" } : own(printing) === "first-edition" ? { ok: false, reason: "wrong-card", mismatch: "another-edition" } : { ok: false, reason: "unclear-printing" });
     }

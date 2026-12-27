@@ -200,6 +200,9 @@ test("printing layer: eBay's record settles an edition the title and label leave
     const checked = checkSales(sales, darkCharizard, raw("any"), new Map(), records), row = (index: number) => checked.find(({ id }) => id === sales[index]!.id)!;
     assert.equal(row(2).reason, "graded-as-raw", "a record that calls the card graded keeps it out of an ungraded price");
     assert.deepEqual([row(1).editionAssumed, checkSales(sales, darkCharizard, raw("any")).find(({ id }) => id === sales[1]!.id)!.editionAssumed], [undefined, true]);
+    // No stamp doesn't tell a Shadowless copy from an ordinary one; a picture that shows it does.
+    const shadowless = decidePrintings([sales[1]!, sales[2]!], { ...darkCharizard, edition: "shadowless" }, undefined, new Map([[sales[1]!.id, says("unlimited")], [sales[2]!.id, says("shadowless")]]));
+    assert.deepEqual([1, 2].map(index => shadowless.get(sales[index]!.id)!.ok), [false, true]);
     // A 1st Edition price takes the seller's own words, not a ticked box.
     const first = decidePrintings(sales, { ...darkCharizard, edition: "first-edition", variant: "1st Edition Holofoil" }, undefined, records);
     assert.equal(first.get(sales[0]!.id)!.ok, false);
