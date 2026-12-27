@@ -176,42 +176,11 @@ test("printing layer: unlabeled sales with a silent title are Unlimited, titles 
     assert.deepEqual(read.get(sales[0]!.id), { ok: false, reason: "wrong-card", mismatch: "another-edition" });
 });
 
-test("printing layer: a silent unlabeled sale priced like the 1st Edition is unclear", () => {
+test("printing layer: a sale isn't left out for its price alone, however close to a 1st Edition's", () => {
     const sales = [dark(180, "Unlimited"), dark(190, "Unlimited"), dark(200, "Unlimited"), dark(500, "1st Edition"), dark(520, "1st Ed"), dark(540, "First Edition"),
-        dark(210, "Holo"), dark(480, "Holo")];
-    const calls = decidePrintings(sales, darkCharizard);
-    assert.deepEqual(calls.get(sales[6]!.id), { ok: true, from: "default" });
-    assert.deepEqual(calls.get(sales[7]!.id), { ok: false, reason: "unclear-printing" });
-});
-
-test("printing layer: a clean Unlimited copy isn't taken for a worn 1st Edition", () => {
-    // Dark Blastoise 3/82: the Near Mint copies cost more than most Unlimited ones only because those are worn.
-    const sales = [dark(90, "Unlimited MP"), dark(95, "Unlimited MP"), dark(65, "Unlimited HP"), dark(180, "1st Edition MP"), dark(230, "1st Edition LP"), dark(190, "1st Edition MP"),
-        dark(175, "Holo Near Mint"), dark(175, "Holo HP")];
-    const counted = checkSales(sales, darkCharizard, raw("NM"));
-    const reason = (index: number) => counted.find(row => row.id === sales[index]!.id)!.reason;
-    assert.deepEqual([reason(6), reason(7)], [null, "unclear-printing"]);
-});
-
-test("printing layer: a dear Damaged Unlimited copy isn't taken for a 1st Edition", () => {
-    // Dark Charizard 21/82: a $39.99 Damaged copy, beside 1st Editions that sell for several times that.
-    const sales = [dark(77, "Unlimited NM"), dark(52, "Unlimited LP"), dark(40, "Unlimited MP"), dark(200, "1st Edition NM"), dark(140, "1st Edition LP"), dark(110, "1st Edition MP"),
-        dark(39.99, "Holo Damaged"), dark(90, "Holo Damaged")];
-    const counted = checkSales(sales, darkCharizard, raw("DMG"));
-    const reason = (index: number) => counted.find(row => row.id === sales[index]!.id)!.reason;
-    assert.deepEqual([reason(6), reason(7)], [null, "unclear-printing"]);
-});
-
-test("printing layer: lots, slabs and repeats don't move the line between Unlimited and 1st Edition", () => {
-    const own = [dark(180, "Unlimited"), dark(190, "Unlimited"), dark(200, "Unlimited"), dark(500, "1st Edition"), dark(520, "1st Edition"), dark(540, "1st Edition"), dark(260, "Holo"), dark(480, "Holo")];
-    const reasons = (extra: SoldSale[]) => { const checked = checkSales([...own, ...extra], darkCharizard, raw("any")); return own.slice(6).map(sale => checked.find(row => row.id === sale.id)!.reason); };
-    assert.deepEqual(reasons([]), [null, "unclear-printing"]);
-    // Bulk lots and slabs at lot and slab prices.
-    assert.deepEqual(reasons([dark(20, "1st Edition lot of 4"), dark(22, "1st Edition lot of 4"), dark(25, "1st Edition bundle"), dark(24, "1st Edition bundle")]), [null, "unclear-printing"]);
-    assert.deepEqual(reasons([dark(3000, "Unlimited PSA 9"), dark(3100, "Unlimited PSA 9"), dark(3200, "Unlimited PSA 9"), dark(3300, "Unlimited PSA 9")]), [null, "unclear-printing"]);
-    // One dear sale repeated under the same item number.
-    const again = dark(900, "Unlimited");
-    assert.deepEqual(reasons([again, dark(900, "Unlimited", { itemId: again.itemId }), dark(900, "Unlimited", { itemId: again.itemId }), dark(900, "Unlimited", { itemId: again.itemId })]), [null, "unclear-printing"]);
+        dark(210, "Holo"), dark(480, "Holo"), dark(480, "Holo 1st Edition")];
+    const checked = checkSales(sales, darkCharizard, raw("any"));
+    assert.deepEqual([6, 7, 8].map(index => checked.find(row => row.id === sales[index]!.id)!.reason), [null, null, "wrong-card"]);
 });
 
 test("printing layer: Shadowless takes an unlabeled sale only when its title says Shadowless", () => {

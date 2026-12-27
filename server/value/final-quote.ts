@@ -7,7 +7,7 @@ import { digest, printing, type Observation } from "../db/observations.ts";
 
 // Unlike the daily chart and sales-only snapshot, one row per completed API answer.
 // Bump formulaVersion when the pricing or comparable-selection rules change.
-const kind = "value-final-quote", version = 1, formulaVersion = 2;
+const kind = "value-final-quote", version = 1, formulaVersion = 3;
 export type QuoteProjection = () => Observation;
 
 interface Evidence {
