@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { ConditionAssessment } from "../../shared/listing-review.ts";
-import { CONDITION_SCHEMA, DUAL_GRADE_CONDITION_SCHEMA, conditionFromFindings, findingsCeiling, validConditionShape, validDualGradeConditionShape, validateConditionAssessment } from "../../server/search/listing-condition.ts";
+import { CONDITION_SCHEMA, DUAL_GRADE_CONDITION_SCHEMA, conditionFromFindings, findingsCeiling, observedCrease, validConditionShape, validDualGradeConditionShape, validateConditionAssessment } from "../../server/search/listing-condition.ts";
 import { normalizeSavedCondition } from "../../server/search/review-context.ts";
 import { matchesRawCondition, rawConditionFilters } from "../../shared/card-search.ts";
 
@@ -598,4 +598,16 @@ test("a denied scratch, chip or whitening is not wear, and damage in the same se
     assert.equal(read("back", "Neither photo shows paper loss or heavy whitening."), 10);
     assert.equal(read("surface", "Scratches cross the holo, while neither view shows paper loss."), 6);
     assert.equal(read("back", "Large paper loss across the logo, but neither photo shows a definite crease."), 4);
+});
+
+test("[critical:photoCrease] a crease that stops at the card's edge is still a crease", () => {
+    const crease = (detail: string) => observedCrease({ area: "back", detail, severity: "major", photoIndices: [2] });
+    for (const detail of ["A short crease runs inward from the right yellow edge and stops without continuing into the background.",
+        "A shallow diagonal crease breaks the back printing from the left edge inward and does not extend into the background.",
+        "A long diagonal crease breaks the blue printing at the left border without visibly continuing into the background.",
+        "A curved crease crosses the upper-left corner and reaches both borders, with no visible continuation into the background."])
+        assert.equal(crease(detail), true, detail);
+    for (const detail of ["No crease continuing into the background is visible.", "A pale line does not continue into the background, but it is not confirmed as a crease.",
+        "A possible crease near the edge does not continue into the background.", "A hairline ends at the border without continuing into the background."])
+        assert.equal(crease(detail), false, detail);
 });

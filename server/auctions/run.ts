@@ -12,12 +12,13 @@ import { replayIgnoresCacheAge } from "../lib/dev-replay.ts";
 import { withProviderContext } from "../lib/provider-context.ts";
 import { withPriceResearchSignal } from "../pricing/research-budget.ts";
 import { CREDIT_CAPS, valueCard } from "../value/service.ts";
+import { estimateFacts, saveFlowQuotes, type QuoteWriter } from "../value/flow-quote.ts";
 import { aiSpendingFailure, SearchCostLimitError } from "../ai/spending.ts";
 import { recommendable } from "../search/listing-condition.ts";
 import { confirmedCard, createStrongGrader, gradeFromReserve, sellerWordsAllow, withCautiousGrade } from "../search/strong-grade.ts";
 import { mostRoomFirst } from "../../shared/auctions/room.ts";
 import { withDelivery } from "../../shared/deals.ts";
-import { CONDITION_NAMES, valueConditionForFilter, type ConditionCode } from "../../shared/photo-grade.ts";
+import { CONDITION_NAMES, CONDITION_CODES, valueConditionForFilter, type ConditionCode } from "../../shared/photo-grade.ts";
 import type { CardSearchRequest } from "../../shared/card-search.ts";
 import type { ListingReview } from "../../shared/listing-review.ts";
 import type { CardValue } from "../../shared/market-value.ts";
@@ -29,7 +30,7 @@ import { AUCTION_FACTOR, conditionCode, likelyRange, nextBid, predictEnd } from 
 import { CURRENT_METHOD, legacyItemId, type AuctionSighting, type SoldResult } from "./snapshots.ts";
 import { learnedModel } from "./learned-model.ts";
 import { predictLearned } from "../../shared/auctions/learned.ts";
-import { auctionFeatures, type RangeModel } from "../../shared/auctions/model.ts";
+import { auctionFeatures, FEATURE_WINDOW_DAYS, type RangeModel } from "../../shared/auctions/model.ts";
 import { AUCTION_PAGES, AUCTION_PAGE_SIZE, AUCTION_REVIEW_LIMIT, auctionParameters, auctionsInWindow, byTitleHint, checkOrder, titleNamesCard, type AuctionSummary } from "./search.ts";
 
 // One auctions search: Browse for auctions ending in the window, the same photo checks and buyer
@@ -43,6 +44,7 @@ const STRONG_GRADES = 6;
 const STRONG_WORKERS = 2;
 
 export interface AuctionDependencies {
+    saveQuotes?: QuoteWriter;
     browse(parameters: URLSearchParams, signal: AbortSignal): Promise<{ itemSummaries?: (AuctionSummary & Record<string, unknown>)[]; total?: number }>;
     remember(items: readonly unknown[]): Promise<void>;
     summary(id: string): Promise<ListingDetails | null>;
@@ -111,6 +113,35 @@ export function marketOf(value: CardValue | null, criteria: Required<CardSearchR
 }
 
 type ShownCard = AuctionCard & { method: string; features: number[] | null };
+
+/** Keep the forecast apart from the sold value driving it. The learned model
+ * also sees graph sales from the preceding 90 days, including some not counted
+ * in the median. The plain factor only uses the median's sales. */
+function auctionQuotes(value: CardValue | null, criteria: Required<CardSearchRequest>, market: AuctionMarket | null,
+    shown: Iterable<{ card: ShownCard }>, featureDays: WeakMap<ShownCard, string>) {
+    const rows: Record<string, unknown>[] = [];
+    if (market && value) rows.push({ ...estimateFacts(value, value.target.kind === "raw" ? "NM" : null),
+        role: "market", price: market.price, reason: market.price === null ? "no-sales" : undefined });
+    for (const { card } of shown) {
+        const raw = criteria.grader === "raw", code = raw ? CONDITION_CODES.find(c => c === card.grade) ?? null : null;
+        const worth = card.worth ?? null, day = featureDays.get(card);
+        const modelSales = day && value ? value.sales.filter(sale => {
+            const age = (Date.parse(day) - Date.parse(sale.soldOn)) / 86_400_000;
+            return sale.graph && (!raw || sale.condition === code) && sale.price > 0 && age > 0 && age <= FEATURE_WINDOW_DAYS;
+        }).map(sale => sale.id) : undefined;
+        const facts = value && (worth !== null || card.evidence?.forecast !== "printing")
+            ? estimateFacts(value, code)
+            : { printing: null, target: raw ? { kind: "raw", condition: code }
+                : { kind: "graded", grader: criteria.grader, grade: criteria.grade, qualifier: null }, basis: null, used: [], salesUsed: 0 };
+        rows.push({ ...facts, role: "worth", price: worth, reason: worth === null ? card.evidence?.forecast ?? "unavailable" : undefined,
+            forecast: { price: card.predicted, worth, method: card.predicted === null ? null : card.method,
+                factor: card.predicted === null ? null : AUCTION_FACTOR, featureDay: day, featureSaleIds: modelSales,
+                support: card.evidence?.forecast },
+            cost: { nextBid: card.nextBid, shipping: card.shipping } });
+    }
+    return rows;
+}
+
 /**
  * One shown auction. The prediction and range come only from our own data (PKMNPrices sold sales and our
  * photo check), never from the listing's eBay fields: Andrew's rule of Dec 21 2026. eBay's current and next
@@ -318,17 +349,20 @@ export async function findAuctions(request: AuctionRequest, searchId: string, em
         const candidates = checkOrder(byTitleHint(eligible, criteria), row => pastCeiling(row, ceiling) ? 1 : 0)
             .filter(row => !shared.has(row.id));
         stopped ??= valueStop;
-        emit({ type: "market", market: marketOf(value, criteria) });
+        const market = marketOf(value, criteria);
+        emit({ type: "market", market });
         // Earlier searches' predictions for this card settle from the sold sales Value just read (no extra calls).
         if (value && request.catalogId) await deps.snapshots?.settle(request.catalogId, value.sales).catch(() => 0);
         const learned = value ? await deps.learned().catch(() => null) : null;
         /** The right copies found: on the page already, or waiting for a stronger look at photos that left the grade open. */
         const leaders: { details: ListingDetails; review: ListingReview; card: ShownCard; open: boolean }[] = [];
         const onPage = new Map<string, { card: ShownCard; seller: ListingDetails["seller"] }>();
+        const featureDays = new WeakMap<ShownCard, string>();
         const held = (review: ListingReview, details: ListingDetails) => criteria.grader === "raw" ? forListing(review, details) : review;
         const cardFor = (details: ListingDetails, review: ListingReview) => {
             const today = deps.now().toISOString().slice(0, 10);
             const card = auctionCard(details, review, criteria, value, learned && { model: learned, today }, today);
+            if (card?.method === LEARNED_METHOD) featureDays.set(card, today);
             const belowMinimum = card && criteria.minPrice !== null && card.predicted !== null && card.shipping !== null &&
                 cents(card.predicted) + cents(card.shipping) < cents(criteria.minPrice);
             return card && !belowMinimum && Date.parse(card.endTime) > deps.now().getTime() ? card : null;
@@ -489,5 +523,6 @@ export async function findAuctions(request: AuctionRequest, searchId: string, em
         }
         emit({ type: "coverage", checked: taken.filter(id => !unfinished.has(id)), left: candidates.filter(row => !ended(row)).length + unfinished.size });
         emit({ type: "done", shown: onPage.size, checked, nextEndTime, stopped });
+        saveFlowQuotes("auctions", () => auctionQuotes(value, criteria, market, onPage.values(), featureDays), deps.saveQuotes);
     })));
 }

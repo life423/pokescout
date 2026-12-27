@@ -29,6 +29,7 @@ import type { CardPrices, CardPrinting, CardValue, CheckedSale, ConditionEstimat
 import { CONDITION_CODES, valueConditionForFilter } from "../../shared/photo-grade.ts";
 import { checkSales, needsRead } from "./clean.ts";
 import { finalQuote, type QuoteProjection } from "./final-quote.ts";
+import { rememberEstimateSales } from "./flow-quote.ts";
 import { READ_BATCH, readTitles } from "./condition.ts";
 import { estimateValue } from "./estimate.ts";
 import { nearbyDays, pokescoutPrice, pokescoutPriceInOrder } from "../../shared/pokescout-price.ts";
@@ -263,6 +264,7 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
         const titlesDone = performance.now();
         printing.image = await photo;
         const { result, unread, usable, conditions, estimate, priced, salesIn } = answer();
+        if (!standalone) rememberEstimateSales(result, today, salesIn);
         if (band) {
             const liveDay = result.checkedAt.slice(0, 10);
             const prior = await history ?? [];
