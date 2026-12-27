@@ -155,8 +155,8 @@ export function withStrongGrade(review: ListingReview, criteria: CardSearchReque
     return normalizeSavedCondition(criteria, { ...beforeGrade(review), conditionAssessment, cautiousGrade: undefined, photoAssessment: undefined, strongGrade: true });
 }
 /** The same check with the best condition the photos prove, for a copy the strong grader can't settle. */
-export const withCautiousGrade = (review: ListingReview, criteria: CardSearchRequest, strong?: ConditionAssessment | null) =>
-    normalizeSavedCondition(criteria, { ...beforeGrade(review), conditionAssessment: cautiousAssessment(review.photoAssessment ?? review.conditionAssessment!, strong), photoAssessment: undefined, strongGrade: true, cautiousGrade: true });
+export const withCautiousGrade = (review: ListingReview, criteria: CardSearchRequest, strong?: ConditionAssessment | null, problems?: readonly string[]) =>
+    normalizeSavedCondition(criteria, { ...beforeGrade(review), conditionAssessment: cautiousAssessment(review.photoAssessment ?? review.conditionAssessment!, strong, problems), photoAssessment: undefined, strongGrade: true, cautiousGrade: true });
 
 /** Run paid AI work on one copy as part of its search. */
 const charged = <T>(searchId: string, listingId: string, work: () => Promise<T>) =>
@@ -375,7 +375,7 @@ export function createStrongGrader(overrides: Partial<typeof live> = {}, everyPh
             // A grade and condition that contradict each other are no grade.
             if (strong?.conditionAssessment?.grade && recommendable(strong) && !hiddenInHolder(saved.review)) return await deps.save(searchId, saved.criteria, strong);
             if (before && !strong?.conditionAssessment?.grade) return ungraded("contradictory");
-            const review = { ...withCautiousGrade(saved.review, saved.criteria, assessment), strongGradePhotos: [...photos] };
+            const review = { ...withCautiousGrade(saved.review, saved.criteria, assessment, problems), strongGradePhotos: [...photos] };
             console.info("strong-grade-cautious", { searchId, listingId, status, problems, first: saved.review.conditionAssessment?.grade, strong: assessment?.grade, grade: review.conditionAssessment?.grade });
             return await deps.save(searchId, saved.criteria, review);
         } catch (error) {

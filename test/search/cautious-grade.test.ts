@@ -55,14 +55,17 @@ test("the stronger AI's grade stands when the wear could be seen, and never lift
 });
 
 test("a copy the stronger AI refuses counts as the best condition its photos prove", async () => {
-    assert.deepEqual(outcome(await ask(review(seen(7)), refused("cropped"))), [4, "moderately-played", true, true]);
-    assert.deepEqual(outcome(await ask(review(seen(4)), refused("cropped"))), [3, "heavily-played", true, true]);
+    assert.deepEqual(outcome(await ask(review(seen(7)), refused("cropped"))), [4, "moderately-played", true, true], "its corners are cut off");
+    for (const [first, grade, condition] of [[9, 8, "near-mint"], [7, 6, "lightly-played"], [5, 4, "moderately-played"], [4, 3, "heavily-played"]] as const)
+        assert.deepEqual(outcome(await ask(review(seen(first)), refused("glare"))), [grade, condition, true, true], "what a first grade usually turns out to be, when both sides, corners and edges were seen");
+    assert.deepEqual(outcome(await ask(review({ ...seen(7), findings: seen(7).findings.filter(item => item.area !== "corners") }), refused("glare"))), [4, "moderately-played", true, true], "corners nobody saw");
     assert.deepEqual(outcome(await ask(review(holder), refused("in-thick-holder"))), [4, "moderately-played", true, true]);
     assert.deepEqual(outcome(await ask(review(line), refused("glare"))), [2, "damaged", true, true], "a line nobody could settle counts as a crease");
-    assert.deepEqual(outcome(await ask(review(seen(7)), graded({ ...seen(8), confidence: "low" }))), [4, "moderately-played", true, true], "a grade it isn't sure of proves nothing more");
+    assert.deepEqual(outcome(await ask(review(seen(7)), graded({ ...seen(8), confidence: "low" }))), [6, "lightly-played", true, true], "a grade it isn't sure of proves nothing more");
     assert.equal(await ask(review(seen(7)), refused("not-a-card")), null);
     assert.equal(await ask(review(seen(7)), refused("multiple-cards")), null);
-    assert.equal(cautiousAssessment({ ...seen(6), coverage: { front: true, back: false, surface: true }, findings: seen(6).findings.filter(item => item.area !== "back") }).grade, 3, "a side nobody saw");
+    const front = cautiousAssessment({ ...seen(6), coverage: { front: true, back: false, surface: true }, findings: seen(6).findings.filter(item => item.area !== "back") });
+    assert.deepEqual([front.grade, front.coverage], [3, { front: true, back: false, surface: true }], "a side nobody saw is never called seen");
 });
 
 test("a copy with one photo counts as heavily played at best, and costs no strong grade", async () => {
