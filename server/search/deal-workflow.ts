@@ -12,8 +12,8 @@ import { knownBox } from "../../shared/condition-wording.ts";
 import { claimsFirstEdition, foreignLanguageTitle, numberInTitle, titleNumberConflict } from "./listing-title.ts";
 import { titleNamesOtherCard } from "./title-screen.ts";
 import { DELIVERY_LOOKUP_CAP } from "../ebay/search-budget.ts";
-import { byProspect, expected, expectedGain, cleanChance, couldGain, fifthValue, onlyOneCondition, PICKS_WANTED, priceForWorth, prospect, rival, settled, whySettled, type GradeStep, type Prospect, type Rival } from "./grade-need.ts";
-import { recommendable } from "./listing-condition.ts";
+import { byProspect, expected, expectedGain, cleanChance, couldGain, fifthValue, onlyOneCondition, priceForWorth, prospect, rival, settled, whySettled, type GradeStep, type Prospect, type Rival } from "./grade-need.ts";
+import type { ConditionPrices } from "./final-order.ts";
 import { beforeGrade, confirmedCard, sellerNamesDamage, STRONG_GRADE_WORKERS } from "./strong-grade.ts";
 
 /** Title hints affect scheduling only. Copies whose titles name the requested early print go first, at any price in range.
@@ -132,6 +132,8 @@ export interface WorkflowServices {
     refresh(listing: SearchListing, criteria: CardSearchRequest, signal: AbortSignal): Promise<ListingOfferRefresh>;
     /** The stronger AI's grade of a copy the full check confirmed, or null when it gave none. */
     regrade?(listing: SearchListing, signal: AbortSignal): Promise<ListingReview | null>;
+    /** What the card of this checked copy sells for in each condition: null when it has no price, undefined when the check left its printing open. */
+    prices?(criteria: CardSearchRequest, review: ListingReview, signal: AbortSignal): Promise<ConditionPrices | null | undefined>;
     compare(criteria: CardSearchRequest, ids: string[], signal: AbortSignal): Promise<DealEvaluation | null>;
 }
 export interface WorkflowEvents {
@@ -171,6 +173,8 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
     const lookedUp = new Set<string>();
     let lookupsLeft = true;
     const ceilingSkipped = new Set<string>(), ceilingSkippedFirstLook = new Set<string>();
+    /** Copies whose first look still waited when the grades ahead of them had to wait for a delivery cost. */
+    const unopened = new Set<string>();
     let undeliverableCount = 0;
     const tellSkipped = () => given.skipped?.(ceilingSkippedFirstLook.size + undeliverableCount, ceilingSkipped.size);
     let reviewLimited = false, reviewTimedOut = false, gradeRefused = false;
@@ -267,16 +271,32 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
     // The stronger AI's grades, and the confirmed copies still without one. A copy is graded only while its grade could change the picks.
     const rivals = new Map<string, Rival>(), ungraded = new Map<string, SearchListing>(), grading = new Set<string>(), gradeTried = new Set<string>();
     let gradesLimited = false, refusedGrades = 0;
+    // The first confirmed copy whose printing is known says what this card sells for in each condition. That orders the work from then on.
+    // Until it is known, and for a card without sales, the usual steps between conditions do.
+    let prices: ConditionPrices | null = null, asksPrices = Boolean(services.prices) && !graded;
+    const learnPrices = (review: ListingReview) => {
+        if (!asksPrices || onlyOneCondition(criteria)) return;
+        asksPrices = false;
+        services.prices!(criteria, review, signal).then(known => {
+            if (known === undefined) { asksPrices = true; return; }
+            if (!known) return;
+            prices = known;
+            outlooks.clear();
+            for (const row of all) if (rivals.has(row.id)) rivals.set(row.id, rival(row, reviews[row.id]!.result!, outlook(row).cents, criteria, prices));
+        }).catch(error => {
+            if (!signal.aborted) console.warn("condition-prices-missing", { searchId: data.searchId, error: error instanceof Error ? error.name : "unknown" });
+        });
+    };
     // Asked for again and again while a search is scheduled, so each answer is kept until its price, check or search changes.
     const outlooks = new Map<string, { review: ListingReview | undefined; total: number | null; criteria: CardSearchRequest; copy: Prospect }>();
     const outlook = (listing: SearchListing): Prospect => {
         const review = reviews[listing.id]?.result, total = review?.refreshedTerms?.total ?? atLeast(listing).total, known = outlooks.get(listing.id);
         if (known && known.review === review && known.total === total && known.criteria === criteria) return known.copy;
-        const copy = prospect(listing, total == null ? Infinity : Math.round(total * 100), criteria, review);
+        const copy = prospect(listing, total == null ? Infinity : Math.round(total * 100), criteria, review, prices);
         outlooks.set(listing.id, { review, total, criteria, copy });
         return copy;
     };
-    const byPromise = (a: SearchListing, b: SearchListing) => byProspect(outlook(a), outlook(b), criteria) || byLowestCost(a, b);
+    const byPromise = (a: SearchListing, b: SearchListing) => byProspect(outlook(a), outlook(b)) || byLowestCost(a, b);
     const gradesCopies = () => Boolean(services.regrade) && !graded && !replaySavedAiOnly();
     /** The full check confirmed this copy, at a price the search allows. The first grade can't say whether it fits the searched condition. */
     const readyToGrade = (listing: SearchListing) => {
@@ -296,15 +316,15 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
     };
     /** What the choice of the next copy to grade goes by, before the strong grade replaces it. */
     const beforeGrading = (listing: SearchListing): Partial<GradeStep> => {
-        const { cents, best, claimed, promising, most, likely } = outlook(listing);
-        return { cents, best, claimed, promising, most, likely, first: reviews[listing.id]?.result?.conditionAssessment?.grade ?? null };
+        const { cents, best, clean, most, likely } = outlook(listing);
+        return { cents, best, clean, most, likely, first: reviews[listing.id]?.result?.conditionAssessment?.condition ?? null };
     };
     const record = (listing: SearchListing) => {
         rivals.delete(listing.id); ungraded.delete(listing.id);
         if (graded || !readyToGrade(listing)) return;
         const review = reviews[listing.id]!.result!;
-        // A grade the grader wasn't sure of never becomes a pick, so it settles nothing for the other copies either.
-        if (review.strongGrade) { if (recommendable(review)) rivals.set(listing.id, rival(listing, review, outlook(listing).cents, criteria)); }
+        learnPrices(review);
+        if (review.strongGrade) rivals.set(listing.id, rival(listing, review, outlook(listing).cents, criteria, prices));
         else if (!gradeTried.has(listing.id)) ungraded.set(listing.id, listing);
         const ready = options.gradeSteps?.get(listing.id)?.ready ?? performance.now();
         if (!review.strongGrade) { noteStep(listing, { ...beforeGrading(listing), ready }); if (ungraded.has(listing.id)) noteSkip(listing, "grade"); }
@@ -330,9 +350,9 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
     };
     /** Nothing this copy could turn out to be would change the picks. */
     const irrelevant = (listing: SearchListing) => gradesCopies() && settled(outlook(listing), rivals.values());
-    /** What the best clean copy so far is worth for its price. */
-    const cleanValue = (known: Rival[], waiting: Prospect[]) => Math.max(0, ...known.filter(copy => (copy.level ?? 0) >= 2).map(copy => copy.worth! / copy.cents),
-        ...waiting.filter(copy => copy.claimed || copy.promising).map(copy => copy.likely / copy.cents));
+    /** What the best clean copy so far is worth for its price: by this card's own prices, or by the usual steps between conditions. */
+    const cleanValue = (known: Rival[], waiting: Prospect[], by: "value" | "worth" = "value") => Math.max(0, ...known.filter(copy => (copy.level ?? 0) >= 2).map(copy => copy[by]! / copy.cents),
+        ...waiting.filter(copy => copy.clean).map(copy => copy[by === "value" ? "likely" : "usual"] / copy.cents));
     /** The copies most likely to improve the five come first. Brock's Ninetales 3/132, December 26: by what each was probably worth for its
      * price, cheap copies with heavy wear took all fourteen delivery lookups, and the one a careful shopper chose was 28th in line. */
     const byGain = (rows: SearchListing[]): SearchListing[] => {
@@ -351,12 +371,12 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         if (!gradesCopies() || gradesLimited || grading.size >= STRONG_GRADE_WORKERS) return undefined;
         const known = [...rivals.values(), ...inGrading()], open = [...checking ?? []];
         // While checks are still coming in, only copies that look clean so far are graded. The others wait to see what else there is.
-        const next = byGain(waitingGrades().filter(row => !(canLookUp() && needsBox(row)) && (!checking || outlook(row).claimed || outlook(row).promising))).find(row => !settled(outlook(row), known, !checking || onlyOneCondition(criteria)));
+        const next = byGain(waitingGrades().filter(row => !(canLookUp() && needsBox(row)) && (!checking || outlook(row).clean))).find(row => !settled(outlook(row), known, !checking || onlyOneCondition(criteria)));
         // A better prospect that still needs its full check or its delivery cost goes first. Scyther 10/64, December 26: the money for grades went to cheap worn
         // copies before the lookups began, and the copy a careful shopper chose never got one.
         // One that looks worn waits until every copy that could still gain is checked, because any of those may be the clean one.
         const unchecked = next ? uncheckedForDelivery().open : [], ahead = next ? [...readyForDelivery().slice(0, 1), ...unchecked.slice(0, 1)] : [];
-        if (next && (unchecked.length && !outlook(next).claimed && !outlook(next).promising || ahead.length && byGain([next, ...ahead])[0] !== next)) return undefined;
+        if (next && (unchecked.length && !outlook(next).clean || ahead.length && byGain([next, ...ahead])[0] !== next)) return undefined;
         return next && open.filter(row => byPromise(row, next) < 0).length < STRONG_GRADE_WORKERS / 2 ? next : undefined;
     };
     /** Checks wait while the copies ahead of them will probably settle the matter. Each kind of work waits only
@@ -445,7 +465,8 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
             !checkedForDelivery.has(row.id) && (!selectedCandidates || selectedCandidates.has(row.id)) && !sellerNamesDamage([row.title]) && !irrelevant(row));
         if (!waiting.length) return { open, dearer };
         const known = [...rivals.values()], checked = [...waitingGrades(), ...readyForDelivery()].map(outlook);
-        const fifth = fifthValue([...known, ...checked.map(copy => expected(copy, 1, criteria))]), clean = cleanValue(known, checked);
+        // By the usual steps: this card's own prices only order the work, and never leave a copy unchecked.
+        const fifth = fifthValue([...known, ...checked.map(copy => expected(copy, 1, criteria))], "worth"), clean = cleanValue(known, checked, "worth");
         for (const row of waiting) (couldGain(outlook(row), fifth, clean) ? open : dearer).push(row);
         return { open: byGain(open), dearer: dearer.sort(byCleanChance) };
     };
@@ -572,11 +593,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
             }
             // Reorder only waiting work when another page arrives. Keep both title groups in price order.
             if (seen.size > prior && criteria.set && criteria.number) {
-                const queue = prioritizeRawListings(identities, criteria);
-                // Copies sold as what the buyer wants go first: every one in a search for one condition, otherwise
-                // the first few, because a clean copy found early settles the dearer ones.
-                const promising = queue.filter(row => outlook(row).claimed), first = new Set(onlyOneCondition(criteria) ? promising : promising.slice(0, PICKS_WANTED));
-                identities.splice(0, identities.length, ...first, ...queue.filter(row => !first.has(row)));
+                identities.splice(0, identities.length, ...prioritizeRawListings(identities, criteria));
             }
             if (seen.size > prior) {
                 // A copy with no delivery cost needs a usable item price to become a pick.
@@ -685,7 +702,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
                 }
             }
         };
-        try { await Promise.all(Array.from({ length: workers }, worker)); decideBroadening?.(false); await producer; signal.throwIfAborted(); if (fatal) throw fatal; }
+        try { await Promise.all(Array.from({ length: workers }, worker)); decideBroadening?.(false); await producer; signal.throwIfAborted(); if (fatal) throw fatal; if (!reviewLimited && !reviewTimedOut) for (const row of identities) unopened.add(row.id); }
         finally { signal.removeEventListener("abort", wake); wakeForTimeLimit = () => {}; }
     };
     const checkOffers = async (rows: SearchListing[], check: (row: SearchListing) => Promise<void>) => {
@@ -861,6 +878,15 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         for (;;) {
             await lookUpDelivery();
             signal.throwIfAborted();
+            // First looks that waited for those grades, unless the grades settled them.
+            if (unopened.size) {
+                await finishGrades();
+                const waited = all.filter(listing => unopened.has(listing.id)), wanted = waited.filter(listing => !irrelevant(listing));
+                unopened.clear();
+                for (const listing of waited) if (irrelevant(listing)) { ceilingSkippedFirstLook.add(listing.id); noteSkip(listing, "look"); }
+                tellSkipped();
+                if (wanted.length) { await identify(wanted.sort(byPromise)); signal.throwIfAborted(); all = [...data.verified, ...data.candidates]; recordAll(); continue; }
+            }
             // Copies left unopened because of one that is gone now get their look after all.
             const again = dropped ? all.filter(listing => ceilingSkippedFirstLook.has(listing.id) && !irrelevant(listing)) : [];
             if (again.length) {

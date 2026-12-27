@@ -226,7 +226,7 @@ export function unresolvedPhotoFold(assessment: ConditionAssessment): boolean {
 export const possibleFolds = (assessment: ConditionAssessment) =>
     assessment.findings.filter(f => f.photoIndices.length && photoStructure(f.detail) === "unresolved");
 
-/** A raw copy is recommended only when Phase 2 could see what it graded. Others stay among the checked copies. */
+/** Whether a check saw what it graded. One that did not gets a stronger look, and stays in the running either way. */
 export function recommendable(review: Pick<ListingReview, "conditionAssessment" | "cautiousGrade">): boolean {
     const assessment = review.conditionAssessment;
     // It already counts as the worst its photos allow.

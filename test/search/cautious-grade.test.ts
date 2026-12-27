@@ -48,33 +48,33 @@ test("a right card the full check couldn't grade goes to the stronger AI, but is
     assert.equal(confirmedCard(withDelivery(waiting, waiting.refreshedTerms!), criteria), true);
 });
 
-test("the stronger AI's grade stands when the wear could be seen, and never lifts a copy whose holder hides it", async () => {
+test("the stronger AI's grade stands when the wear could be seen, and a holder that hides it lowers the order, not the condition", async () => {
     assert.deepEqual(outcome(await ask(review(line), graded(seen(6)))), [6, "lightly-played", false, true]);
-    assert.deepEqual(outcome(await ask(review(holder), graded(seen(9)))), [4, "moderately-played", true, true]);
+    assert.deepEqual(outcome(await ask(review(holder), graded(seen(9)))), [4, "near-mint", true, true], "no wear was seen, so none is counted. Only its place in the order is lower");
     assert.deepEqual(outcome(await ask(review(holder), graded(seen(3)))), [3, "heavily-played", true, true], "it can still lower it");
 });
 
-test("a copy the stronger AI refuses counts as the best condition its photos prove", async () => {
-    assert.deepEqual(outcome(await ask(review(seen(7)), refused("cropped"))), [4, "moderately-played", true, true], "its corners are cut off");
-    for (const [first, grade, condition] of [[9, 8, "near-mint"], [7, 6, "lightly-played"], [5, 4, "moderately-played"], [4, 3, "heavily-played"]] as const)
-        assert.deepEqual(outcome(await ask(review(seen(first)), refused("glare"))), [grade, condition, true, true], "what a first grade usually turns out to be, when both sides, corners and edges were seen");
-    assert.deepEqual(outcome(await ask(review({ ...seen(7), findings: seen(7).findings.filter(item => item.area !== "corners") }), refused("glare"))), [4, "moderately-played", true, true], "corners nobody saw");
-    assert.deepEqual(outcome(await ask(review(holder), refused("in-thick-holder"))), [4, "moderately-played", true, true]);
+test("a copy the stronger AI refuses keeps the condition its photos show", async () => {
+    assert.deepEqual(outcome(await ask(review(seen(7)), refused("cropped"))), [4, "near-mint", true, true], "its corners are cut off");
+    for (const [first, grade, condition] of [[9, 8, "near-mint"], [7, 6, "near-mint"], [5, 4, "moderately-played"], [4, 3, "moderately-played"]] as const)
+        assert.deepEqual(outcome(await ask(review(seen(first)), refused("glare"))), [grade, condition, true, true], "the order's number is what a first grade usually turns out to be");
+    assert.deepEqual(outcome(await ask(review({ ...seen(7), findings: seen(7).findings.filter(item => item.area !== "corners") }), refused("glare"))), [4, "near-mint", true, true], "corners nobody saw");
+    assert.deepEqual(outcome(await ask(review(holder), refused("in-thick-holder"))), [4, "near-mint", true, true]);
     assert.deepEqual(outcome(await ask(review(line), refused("glare"))), [2, "damaged", true, true], "a line nobody could settle counts as a crease");
-    assert.deepEqual(outcome(await ask(review(seen(7)), graded({ ...seen(8), confidence: "low" }))), [6, "lightly-played", true, true], "a grade it isn't sure of proves nothing more");
+    assert.deepEqual(outcome(await ask(review(seen(7)), graded({ ...seen(8), confidence: "low" }))), [6, "near-mint", true, true], "a grade it isn't sure of proves nothing more");
     assert.equal(await ask(review(seen(7)), refused("not-a-card")), null);
     assert.equal(await ask(review(seen(7)), refused("multiple-cards")), null);
     const front = cautiousAssessment({ ...seen(6), coverage: { front: true, back: false, surface: true }, findings: seen(6).findings.filter(item => item.area !== "back") });
-    assert.deepEqual([front.grade, front.coverage], [3, { front: true, back: false, surface: true }], "a side nobody saw is never called seen");
+    assert.deepEqual([front.condition, front.grade, front.coverage], ["lightly-played", 3, { front: true, back: false, surface: true }], "a side nobody saw is never called seen");
 });
 
-test("a copy with one photo counts as heavily played at best, and costs no strong grade", async () => {
+test("an auction with one photo keeps the condition its front shows, and costs no strong grade", async () => {
     const front = (assessment: ConditionAssessment): ConditionAssessment => ({ ...assessment, coverage: { front: true, back: false, surface: true },
         findings: assessment.findings.filter(item => item.area !== "back") });
     const one = (assessment: ConditionAssessment) => review(assessment, { photos: [{ index: 1, url: "photo1.jpg" }], reviewedPhotoCount: 1 });
-    for (const first of [front(seen(null)), front(seen(7)), { ...front(seen(null)), findings: [] }])
+    for (const [first, condition] of [[front(seen(null)), "near-mint"], [front(seen(7)), "near-mint"], [front(seen(4)), "moderately-played"], [{ ...front(seen(null)), findings: [] }, "moderately-played"]] as const)
         assert.deepEqual(outcome(await createStrongGrader({ read: async () => ({ criteria, review: one(first) }), save: async (_id, _criteria, value) => value,
-            marks: async () => ({ number: "58/102", hp: null }), grade: assert.fail })(searchId, one(first).listingId, signal)), [3, "heavily-played", true, true]);
+            marks: async () => ({ number: "58/102", hp: null }), grade: assert.fail })(searchId, one(first).listingId, signal)), [3, condition, true, true]);
     const creased = front(seen(null, { front: ["major", "A crease crosses the front."] }));
     assert.equal((await ask(one(creased), refused()))!.conditionAssessment!.condition, "damaged");
     assert.equal(await createStrongGrader({ read: async () => ({ criteria, review: review(seen(7)) }), images: async () => [], save: assert.fail, number: assert.fail, grade: assert.fail })(searchId, "x", signal), null,
@@ -89,7 +89,7 @@ test("the cautious condition survives being saved, and the seller's words can st
     assert.equal(await ask(result, assert.fail, true), result, "looking at every photo again buys nothing");
 });
 
-test("wear hidden by a holder holds a copy to played, and a line nobody could name holds it to nothing", () => {
+test("neither wear hidden by a holder nor a line nobody could name limits what a copy may be", () => {
     const best = (assessment: ConditionAssessment) => prospect({ title: "Pikachu 58/102 Base Set", condition: "" }, 2000, criteria, review(assessment)).best;
-    assert.deepEqual([holder, line, seen(null, { surface: ["major", "Heavy scratches and a line."] })].map(best), [1, 3, 3]);
+    assert.deepEqual([holder, line, seen(null, { surface: ["major", "Heavy scratches and a line."] })].map(best), [3, 3, 3]);
 });

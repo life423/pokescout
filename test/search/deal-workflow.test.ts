@@ -730,13 +730,13 @@ test("a search with its best copy fills up the picks without checking the whole 
     assert.ok(deep < 60, `${deep} full checks`);
 });
 
-test("a Near Mint search grades the copies sold as near mint, then the plain ones that cost less", async () => {
+test("a Near Mint search grades the cheapest copies first, whatever their titles say, and never one sold as worn", async () => {
     const f = harness(Array.from({ length: 80 }, () => card())), criteria = { ...exact(card()), condition: "near-mint" as const };
     // Forty plain cheap copies, ten sold as worn, then thirty dearer ones sold as near mint.
     f.rows.forEach((row, i) => { row.price = row.total = 10 + i; row.title += i >= 50 ? " NM" : i >= 40 ? " MP" : ""; });
     const asked = regraded(f, f.rows.map((_, i) => i >= 50 ? ["near-mint", 8] : ["moderately-played", 4]), criteria);
     const outcome = await runDealWorkflow(f.data, criteria, f.services, f.events, new AbortController().signal, { workers: 1 });
-    assert.deepEqual(asked, [...f.rows.slice(50, 55), ...f.rows.slice(0, 40)].map(row => row.id), "never the ones sold as worn, nor a dearer near mint one");
+    assert.deepEqual(asked, [...f.rows.slice(0, 40), ...f.rows.slice(50, 55)].map(row => row.id), "nor a dearer near mint one");
     assert.deepEqual([...outcome.evaluation!.evaluatedListingIds].sort(), f.rows.slice(50, 55).map(row => row.id).sort());
 });
 
@@ -779,7 +779,7 @@ test("a search always finishes, however its grades turn out and however many run
         const rows = f.rows.filter(row => !asked.includes(row.id));
         const rivals = f.rows.flatMap(row => { const value = outcome.reviews[row.id]?.result; return value?.strongGrade ? [rival(row, value, row.total! * 100, criteria)] : []; });
         if (!rows.length) continue;
-        const missedOut = rows.filter(row => { const copy = prospect(row, row.total! * 100, criteria); return copy.claimed && !settled(copy, rivals); });
+        const missedOut = rows.filter(row => { const copy = prospect(row, row.total! * 100, criteria); return !settled(copy, rivals); });
         assert.deepEqual(missedOut.map(row => row.title), [], `${round} ${criteria.condition}`);
     }
 });
@@ -800,7 +800,6 @@ test("a first grade outside the searched condition can't hide a clean copy, and 
 test("a search keeps the order its strong grades ran in and what was known at each start", async () => {
     const f = harness(Array.from({ length: 6 }, () => card())), criteria = exact(card()), steps = new Map<string, GradeStep>();
     f.rows.forEach((row, i) => { row.price = row.total = 20 + 10 * i; });
-    f.rows[1]!.title += " NM";
     const asked = regraded(f, [["moderately-played", 4], ["near-mint", 8], null, ["damaged", 2], ["near-mint", 9], ["near-mint", 9]], criteria);
     await runDealWorkflow(f.data, criteria, f.services, f.events, new AbortController().signal, { workers: 1, gradeSteps: steps });
     const started = [...steps].filter(([, step]) => step.start !== undefined).sort(([, a], [, b]) => a.start! - b.start!);
@@ -809,7 +808,7 @@ test("a search keeps the order its strong grades ran in and what was known at ea
         const i = f.rows.findIndex(row => row.id === id);
         assert.ok(step.ready <= step.start! && step.start! <= step.end!);
         assert.equal(step.cents, 2000 + 1000 * i);
-        assert.equal(step.claimed, i === 1, "read before the strong grade replaced the first");
+        assert.equal(step.clean, true, "read before the strong grade replaced the first");
         assert.ok(step.most! >= step.likely! && step.likely! > 0);
         if (i < 4) assert.equal(step.level, [1, 3, undefined, null][i], `copy ${i}, and a damaged one displaces nothing`);
     }
@@ -1750,7 +1749,9 @@ test("delivery lookups stop once the copies already looked up settle the rest", 
     const f = harness(Array.from({ length: 30 }, () => card())), criteria = exact(card());
     f.rows.forEach((row, i) => { row.price = row.total = 100 + 20 * i; });
     const lookups = undelivered(f);
-    const asked = regraded(f, f.rows.map(() => ["lightly-played", 6]), criteria);
+    const asked = regraded(f, f.rows.map(() => ["lightly-played", 6]), criteria), review = f.services.review;
+    // One that looked clean would still be looked up: it could be the best clean copy.
+    f.services.review = async (...args) => { const value = await review(...args); return args[2] === "deep" ? { ...value, conditionAssessment: { ...value.conditionAssessment!, condition: "moderately-played" } } : value; };
     const outcome = await runDealWorkflow(f.data, criteria, f.services, f.events, new AbortController().signal);
     assert.deepEqual([...lookups].sort(), f.rows.slice(0, 8).map(row => row.id).sort(), "the cheapest, until a near mint one couldn't reach the fifth place");
     assert.ok(f.rows.slice(0, 5).every(row => asked.includes(row.id)));
@@ -1773,7 +1774,7 @@ test("a copy left unopened because of one that is gone at the final check gets o
         const f = harness(Array.from({ length: 9 }, () => card())), criteria = exact(card());
         f.rows.forEach((row, i) => { row.price = row.total = [60, 68, 70, 72, 74, 76][i] ?? 110 + i; });
         const dear = f.rows.slice(6), wrong = f.rows[0]!, { review, refresh } = f.services;
-        const asked = regraded(f, f.rows.map((_, i) => i === 5 ? null : i < 6 ? ["moderately-played", 4] : ["lightly-played", 6]), criteria);
+        const asked = regraded(f, f.rows.map((_, i) => i === 5 ? null : i < 6 ? ["lightly-played", 6] : ["lightly-played", 6]), criteria);
         f.services.review = async (...args) => {
             if (args[0].id === f.rows[5]!.id && args[2] === "initial") while (asked.length < 5) await delay(1);
             return review(...args);
@@ -1829,18 +1830,18 @@ test("a copy the grader finds to be another card is no pick and settles nothing"
     assert.ok(outcome.evaluation!.evaluatedListingIds.length >= 5);
 });
 
-test("a grade the grader wasn't sure of doesn't spare the dearer copies theirs", async () => {
-    // Such a copy can't be a pick. Counted as a match, it hid the dearer copies that can.
+test("copies whose wear nobody could see don't spare the dearer copies their look", async () => {
+    // They can be picks, but five of them are no proof that a clean copy was found.
     const f = harness(Array.from({ length: 20 }, () => card())), criteria = exact(card());
     f.rows.forEach((row, i) => { row.price = row.total = 60 + i; });
     const asked = regraded(f, f.rows.map(() => ["near-mint", 8]), criteria), grade = f.services.regrade!, unsure = new Set(f.rows.slice(0, 5).map(row => row.id));
     f.services.regrade = async (...args) => {
         const review = await grade(...args);
-        return unsure.has(args[0].id) ? { ...review!, conditionAssessment: { ...review!.conditionAssessment!, confidence: "low" } } : review;
+        return unsure.has(args[0].id) ? { ...review!, conditionAssessment: { ...review!.conditionAssessment!, grade: 4, confidence: "low" }, cautiousGrade: true } : review;
     };
     const outcome = await runDealWorkflow(f.data, criteria, f.services, f.events, new AbortController().signal);
     assert.ok(f.rows.slice(0, 5).every(row => asked.includes(row.id)));
-    assert.ok(outcome.evaluation!.evaluatedListingIds.filter(id => !unsure.has(id)).length >= 5, "five copies that can be picks are graded");
+    assert.ok(outcome.evaluation!.evaluatedListingIds.some(id => !unsure.has(id)), "a well shown copy is graded too");
 });
 
 test("a copy fully checked in an earlier search still gets its delivery cost looked up", async () => {

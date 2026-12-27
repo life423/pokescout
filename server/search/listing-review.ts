@@ -1643,7 +1643,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                     identityTriage = "rejected";
                     return finish({ ...priorIdentity, summary: unproven, eligibleForComparison: false }, unknownCondition(unproven), "assessed", "condition");
                 }
-                // An auction's only photo can prove no more than a worn copy (cautious-grade.ts). Photos that failed to load may load next time,
+                // An auction's only photo gives the condition it shows (cautious-grade.ts). Photos that failed to load may load next time,
                 // and a slab's grade is on its label: neither gets a condition check.
                 if (images.length < 2 && (graded || photoCoverage.failed > 0 || photoCoverage.omitted > 0)) return finish({ ...priorIdentity, summary: "Only one seller photo is available, so the back of the card is not shown. No condition check was run.",
                     eligibleForComparison: false }, unknownCondition("Only one seller photo is available; the back of the card is not shown."), "no-usable-photos", "condition");

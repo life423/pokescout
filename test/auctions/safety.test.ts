@@ -379,7 +379,7 @@ const graded = (review: ListingReview, condition: "near-mint" | "lightly-played"
 test("a right copy whose photos leave its grade unsure gets the stronger look, and is shown with its grade", async () => {
     const deps = unsureAuction();
     deps.strongGrade = async review => graded(review, "near-mint", 7);
-    assert.deepEqual(shown(await run(deps)).map(row => [row.grade, row.worth]), [["NM", 318]]);
+    assert.deepEqual(shown(await run(deps)).map(row => [row.grade, row.worth]), [["NM", 318], ["NM", 318]], "from its first look, then from the stronger one");
     // No stronger grade came back: it still gets the condition its photos prove.
     const events = await run(unsureAuction());
     assert.equal(shown(events).length, 1);
