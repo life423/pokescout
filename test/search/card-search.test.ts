@@ -158,6 +158,18 @@ test("unknown, stale and foreign-currency summary quotes remain in the detail pl
     assert.equal(result.best, null);
 });
 
+test("an ended listing never takes the place of its seller's active one with the same photos, whichever is dearer", async () => {
+    const photos = { image: summary(1).image, additionalImages: summary(1).additionalImages, seller: { username: "seller", feedbackPercentage: "100", feedbackScore: 900 }, condition: "Ungraded" };
+    const ended = { itemEndDate: new Date(at.getTime() - 60_000).toISOString() };
+    for (const [active, gone] of [[30, 32], [32, 30]] as const) {
+        const unpriced = { ...summary(0, active), ...photos, shippingOptions: undefined };
+        const result = await runCardSearch(request, deps([unpriced, { ...summary(1, gone), ...photos, ...ended }]).dependencies);
+        assert.deepEqual(result.identityCandidateIds, [id(0)], `active $${active}, ended $${gone}`);
+        const both = await runCardSearch(request, deps([unpriced, { ...summary(1, gone), ...photos }]).dependencies);
+        assert.deepEqual(both.identityCandidateIds, [id(1)], "while both can be bought, the one with a known delivered price stays");
+    }
+});
+
 test("a listing with one photo never enters an ungraded search, however good its title, and one whose photos eBay left out is still opened", async () => {
     const one = (n: number, over = {}) => ({ ...summary(n), additionalImages: undefined, ...over });
     // The same picture in two sizes is one photo.

@@ -448,9 +448,11 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
     const summariesMs = Math.round(performance.now() - started);
     const at = dependencies.now(), checkedAt = at.toISOString();
     const all = [...unique.values()];
-    const shared = request.grader === "raw" ? sharedGalleries(all.map(item => ({ id: item.itemId, images: photosIn(item), title: item.title, condition: item.condition ?? null,
+    // Only listings that could be bought are compared: an ended one must never take the place of its seller's active one.
+    const unfit = new Map(all.map(item => [item.itemId, summaryExclusion(item, at.getTime(), request.grader === "raw")]));
+    const shared = request.grader === "raw" ? sharedGalleries(all.filter(item => !unfit.get(item.itemId)).map(item => ({ id: item.itemId, images: photosIn(item), title: item.title, condition: item.condition ?? null,
         seller: item.seller?.username ?? null, buyingOption: item.buyingOptions?.includes("AUCTION") ? "AUCTION" as const : "FIXED_PRICE" as const, price: amount(item.price), shipping: safePrice(dependencies.quoteShipping(item)) }))) : null;
-    const excluded = (item: SearchItem) => summaryExclusion(item, at.getTime(), request.grader === "raw") ?? (shared?.has(item.itemId) ? "photos-of-another-copy" : null);
+    const excluded = (item: SearchItem) => unfit.get(item.itemId) ?? (shared?.has(item.itemId) ? "photos-of-another-copy" : null);
     const summaries = all.filter(item => !excluded(item))
         .map(item => fromSummary(item, checkedAt, dependencies.quoteShipping));
     const ids = identityCandidateIds(summaries, summaries.map(listing => listing.id), request);
