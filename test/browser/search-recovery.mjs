@@ -103,7 +103,8 @@ test("a page opened again brings its search back by itself, running or finished,
                 return route.fulfill({ json: { input: typed, criteria, year: 1999, source: "ai", notes: [], choices: [card], requiresReview: false, catalogStatus: "matched" } });
             }
             if (url.pathname === "/api/card-search/run/continue") {
-                calls.push(route.request().postDataJSON());
+                const { attempt, ...body } = route.request().postDataJSON();
+                calls.push(body);
                 return held ? route.fulfill({ contentType: "application/x-ndjson", headers: { "X-Search-Id": searchId }, body: stream([batch, reviewEvent(id(1), assessed), outcome]) })
                     : route.fulfill({ status: 409, json: { error: "This search is no longer running." } });
             }
@@ -183,11 +184,12 @@ test("a search is known from its first answer: a reload before any listing finds
                 return route.fulfill({ json: { input: typed, criteria, year: 1999, source: "ai", notes: [], choices: [card], requiresReview: false, catalogStatus: "matched" } });
             }
             if (url.pathname === "/api/card-search/run/continue") {
-                calls.push(route.request().postDataJSON());
+                const { attempt, ...body } = route.request().postDataJSON();
+                calls.push(body);
                 return act.endsWith("lost it") ? route.fulfill({ status: 409, json: { error: "This search is no longer running." } })
                     : route.fulfill({ contentType: "application/x-ndjson", headers: { "X-Search-Id": searchId }, body: stream([batch, reviewEvent(id(1), assessed), outcome]) });
             }
-            if (url.pathname === "/api/card-search/run/stop") { stops.push(route.request().postDataJSON().searchId); return route.fulfill({ status: 204, body: "" }); }
+            if (url.pathname === "/api/card-search/run/stop") { stops.push(route.request().postDataJSON()); return route.fulfill({ status: 204, body: "" }); }
             if (url.pathname.startsWith("/api/")) return route.fulfill({ json: { mode: "off", zip: "12345", signInRequired: false, searches: null, account: null, available: true, costUsd: 0, entries: [] } });
             return route.continue();
         });
@@ -199,7 +201,7 @@ test("a search is known from its first answer: a reload before any listing finds
                 // Taken by the server, but without a listing yet.
                 window.fetch = (input, init) => {
                     if (!String(input).endsWith("/api/card-search/run")) return realFetch(input, init);
-                    window.runs++;
+                    window.runs++; window.attempt = JSON.parse(init.body).attempt;
                     return new Promise((resolve, reject) => {
                         init.signal.addEventListener("abort", () => reject(new Error("aborted")));
                         window.answer = () => resolve(new Response(new ReadableStream({ start(controller) { init.signal.addEventListener("abort", () => controller.error(new Error("aborted"))); } }),
@@ -228,9 +230,10 @@ test("a search is known from its first answer: a reload before any listing finds
             assert.equal(await page.evaluate(() => window.runs), 0, "nothing starts by itself");
         } else {
             await page.getByRole("button", { name: /^Stop/ }).first().click();
-            if (act.includes("before")) { await page.waitForTimeout(150); assert.deepEqual(stops, []); await page.evaluate(() => window.answer()); }
             for (let i = 0; i < 40 && !stops.length; i++) await page.waitForTimeout(50);
-            assert.deepEqual(stops, [searchId], "Stop reaches a search that has no listings yet");
+            assert.equal(stops.length, 1);
+            assert.equal(stops[0].searchId, act.includes("before") ? undefined : searchId, "Stop reaches a search that has no listings yet");
+            assert.equal(stops[0].attempt, await page.evaluate(() => window.attempt), "it is named before the server has answered");
             await mount();
             await box.waitFor(); await page.waitForTimeout(300);
             assert.deepEqual(calls, [], "a stopped search doesn't come back");

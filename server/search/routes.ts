@@ -16,6 +16,7 @@ import { askListingQuestion } from "./listing-chat.ts";
 import { withProviderContext } from "../lib/provider-context.ts";
 import { browseSearchAllowance } from "../ebay/search-budget.ts";
 import { withSearchFinish } from "./finish-choice.ts";
+import { createAttempts } from "./attempts.ts";
 import { createSearchRuns, type SearchRunDependencies } from "./search-run.ts";
 import type { RunPosition, SearchRunEvent, StreamHandover } from "../../shared/search-pipeline.ts";
 import type { SearchAccess } from "../accounts/search-access.ts";
@@ -38,12 +39,12 @@ export function cardSearchRoutes({ shutdownSignal, followMs = FOLLOW_MS, pulseMs
     /** Told what became of the words someone searched: why they weren't read, or null when they were. */
     read?: (owner: string | undefined, words: string, refusal: { reason: string; invalid: boolean } | null) => void } = {}) {
     const router = Router();
-    const runs = createSearchRuns({ search, ...run }, shutdownSignal);
+    const runs = createSearchRuns({ search, ...run }, shutdownSignal), attempts = createAttempts(runs);
     // This server route owns the interactive scope. Client fields/headers never
     // select a quota policy; hard daily admission remains in the transport.
     router.use((_req, _res, next) => withProviderContext({ browseMode: "interactive-card-search" }, next));
     // Work on an existing search belongs to the account that started it.
-    router.use(["/chat", "/details", "/cost", "/run/continue", "/run/stop"], async (req, res, next) => {
+    router.use(["/chat", "/details", "/cost", "/run/continue"], async (req, res, next) => {
         try { if (!access || await access.allowed(res, req.body?.searchId)) { next(); return; } }
         catch { res.status(503).json({ error: "Your account could not be checked. Try again in a moment." }); return; }
         res.status(404).json({ error: "This search isn't available. Start a new search." });
@@ -202,20 +203,29 @@ export function cardSearchRoutes({ shutdownSignal, followMs = FOLLOW_MS, pulseMs
         if (!res.destroyed && !res.writableEnded) res.end();
     }
     const validSearchId = (value: unknown): value is string => typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+    const attemptOf = (value: unknown) => validSearchId(value) ? value : undefined;
     const validPosition = (value: any): value is RunPosition => typeof value?.run === "string" && Number.isSafeInteger(value.after) && value.after >= 0;
     // Only serialize admission through registration. Waiting for the first
     // stream to finish here would keep the other panes from seeing progress.
     const register = createKeyedLock();
     router.post("/run", async (req, res) => {
         res.set("Cache-Control", "no-store");
-        const permit = req.body?.preparationId;
+        const permit = req.body?.preparationId, owner = res.locals.account?.id;
+        const attempt = attemptOf(req.body?.attempt), replaces = attemptOf(req.body?.replaces);
+        if (req.body) { delete req.body.attempt; delete req.body.replaces; }
         try { req.body = await withFinish(req.body, shutdownSignal); }
         catch (error) {
             const asks = error instanceof SearchInputError;
             res.status(asks ? 400 : 503).json({ error: asks ? error.message : "The search could not start. Try again." });
             return;
         }
+        const stopped = () => {
+            if (!attempts.stopped(owner, attempt)) return false;
+            res.status(409).json({ error: "This search was stopped." });
+            return true;
+        };
         const start = async () => {
+            if (stopped()) return null;
             // A second press while the same search works watches it instead of paying for it twice.
             for (const searchId of runs.working(req.body)) {
                 if (access && !await access.allowed(res, searchId).catch(() => false)) continue;
@@ -223,13 +233,18 @@ export function cardSearchRoutes({ shutdownSignal, followMs = FOLLOW_MS, pulseMs
                 if (runs.working(req.body).includes(searchId)) return { searchId };
             }
             const ticket = await admitSearch(req, res, true);
+            // Stop can arrive while the search is being admitted.
+            if (ticket && stopped()) return null;
             if (ticket && !ticket.duplicate) await runs.start(ticket.searchId, {
                 kind: "new", criteria: req.body, prepared: !!access && validSearchId(permit),
             });
             return ticket;
         };
-        const ticket = await register(res.locals.account?.id ?? "local", start);
+        const ticket = await register(owner ?? "local", start);
         if (!ticket) return;
+        attempts.took(owner, attempt, ticket.searchId);
+        // One search at a time: this one takes the place of the page's last, unless both are the same.
+        if (replaces !== undefined) attempts.stop(owner, replaces, attempt);
         if (ticket.duplicate) {
             try {
                 const ready = await runs.prepareDuplicateWatch(ticket.searchId);
@@ -247,21 +262,33 @@ export function cardSearchRoutes({ shutdownSignal, followMs = FOLLOW_MS, pulseMs
         const { searchId, selected, from, follow } = req.body ?? {};
         if (!validSearchId(searchId) || selected !== undefined && typeof selected !== "string" || from !== undefined && !validPosition(from)) { res.status(400).json({ error: "Choose a current search." }); return; }
         await runs.redactSellers(searchId);
+        const attempt = attemptOf(req.body.attempt), owner = res.locals.account?.id;
+        // Stop can arrive while this is still being accepted.
+        if (attempts.stopped(owner, attempt)) { res.status(409).json({ error: "This search was stopped." }); return; }
         // A follower changing connections only reads on. Even a run that ended partial meanwhile must not start again.
         const following = from !== undefined && runs.holds(searchId, from);
         // After a lost connection, or with a place this server doesn't hold, the page asks only to watch again. If the run is gone, the person decides whether to resume it.
         if ((follow === true || from !== undefined) && !following) {
             if (!runs.position(searchId)) { res.status(409).json({ error: "This search is no longer running." }); return; }
+            attempts.took(owner, attempt, searchId);
             await streamRun(req, res, searchId);
             return;
         }
         if (!following && (selected !== undefined || !runs.replayable(searchId))) await runs.start(searchId, { kind: "continue", ...(selected !== undefined && { selected }) });
+        attempts.took(owner, attempt, searchId);
         await streamRun(req, res, searchId, following ? from : undefined);
     });
-    router.post("/run/stop", (req, res) => {
-        const searchId = req.body?.searchId;
-        if (!validSearchId(searchId)) { res.status(400).json({ error: "Choose a current search." }); return; }
-        runs.stop(searchId);
+    router.post("/run/stop", async (req, res) => {
+        const searchId: unknown = req.body?.searchId, attempt = attemptOf(req.body?.attempt);
+        // The page's own name for its request belongs to the account asking, and works before the search has an id.
+        if (attempt !== undefined) attempts.stop(res.locals.account?.id, attempt, attemptOf(req.body.keep));
+        if (searchId !== undefined || attempt === undefined) {
+            try {
+                if (access && !await access.allowed(res, searchId)) { res.status(404).json({ error: "This search isn't available. Start a new search." }); return; }
+            } catch { res.status(503).json({ error: "Your account could not be checked. Try again in a moment." }); return; }
+            if (!validSearchId(searchId)) { res.status(400).json({ error: "Choose a current search." }); return; }
+            runs.stop(searchId);
+        }
         res.status(204).end();
     });
     router.post("/", async (req, res) => {

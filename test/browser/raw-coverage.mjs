@@ -176,7 +176,7 @@ test("Mint search waits for one photographed printing before reporting a result"
                 return stream([{ type: "batch", criteria, data }, { type: "outcome", outcome }]);
             }
             if (url.pathname === "/api/card-search/run/continue") {
-                const body = route.request().postDataJSON();
+                const { attempt, ...body } = route.request().postDataJSON();
                 selections.push(body);
                 // Lost request before the server received a choice. Reattaching
                 // should replay the picker on the same run, never start another.
