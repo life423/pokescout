@@ -6,7 +6,7 @@ import { CONDITION_STEP, MODERN_STEP } from "../../shared/pokescout-price.ts";
 import { isModernSet } from "../../shared/sets.ts";
 import { sellerDisclosesCardCrease } from "../ebay/card-damage.ts";
 import { type ConditionPrices, scoreCopy, sound } from "./final-order.ts";
-import { copyChances } from "./copy-chances.ts";
+import { CHANCES, CLEANEST, usualReading } from "./first-check-chances.ts";
 import { limited, type Kind } from "./likely-worth.ts";
 import { blamesReaderLogo } from "./listing-printing.ts";
 import { sellerRulesOut } from "./strong-grade.ts";
@@ -17,43 +17,17 @@ import { sellerRulesOut } from "./strong-grade.ts";
 
 type Condition = Kind | "mint";
 type Shares = Readonly<ConditionPrices>;
-/** A condition the strong grade can find, read as it usually is: this grade, and this wear on the back, edges and corners. */
-const READ_AS: Record<"older" | "modern", Record<Kind, { grade: number; wear: "none-visible" | "trace" | "minor" | "moderate" }>> = {
-    older: { "near-mint": { grade: 8, wear: "minor" }, "lightly-played": { grade: 6, wear: "minor" }, "moderately-played": { grade: 4, wear: "moderate" }, "heavily-played": { grade: 3, wear: "moderate" }, damaged: { grade: 1, wear: "moderate" } },
-    modern: { "near-mint": { grade: 9, wear: "trace" }, "lightly-played": { grade: 6, wear: "minor" }, "moderately-played": { grade: 4, wear: "moderate" }, "heavily-played": { grade: 3, wear: "moderate" }, damaged: { grade: 1, wear: "moderate" } } };
-/** What such a reading makes a copy worth on the scale of the final order, as a share of a near mint one. */
-const worthOf = ({ grade, wear }: { grade: number; wear: "none-visible" | "trace" | "minor" | "moderate" }, limit: Kind, shares: Shares) => limited(copyChances({ grade, cgcGrade: Math.min(10, grade + 0.5),
-    findings: (["back", "edges", "corners"] as const).map(area => ({ area, severity: wear, detail: "", photoIndices: [1] })) }), limit)
-    .reduce((sum, chance, index) => sum + chance * shares[CONDITION_CODES[index]!] / shares.NM, 0);
+/** What chances like these make a copy worth, as a share of a near mint one. */
+const worthOf = (chance: readonly number[], limit: Kind, shares: Shares) => limited(chance, limit)
+    .reduce((sum, part, index) => sum + part * shares[CONDITION_CODES[index]!] / shares.NM, 0);
 /** What a copy could turn out to be, and how likely each of those is. A damaged one is never shown above a sound copy, so it is worth nothing here. */
 const outcomes = (chance: readonly number[], limit: Kind, modern: boolean, shares: Shares): Outcome[] => KINDS.map((condition, index) => ({ chance: chance[index]!,
-    condition: worse(condition, limit), worth: condition === "damaged" || limit === "damaged" ? 0 : worthOf(READ_AS[modern ? "modern" : "older"][condition], limit, shares) }));
+    condition: worse(condition, limit), worth: condition === "damaged" || limit === "damaged" ? 0 : worthOf(usualReading(condition, modern), limit, shares) }));
 
 /** The picks shown. Until this many graded copies can be shown, any copy matters. */
 export const PICKS_WANTED = 5;
 const KINDS: Kind[] = ["near-mint", "lightly-played", "moderately-played", "heavily-played", "damaged"];
 const worse = (a: Kind, b: Kind) => KINDS.indexOf(a) > KINDS.indexOf(b) ? a : b;
-/** What the strong grade made of each condition the first check named, in 1,892 copies that got both: how many turned out near mint or better,
- * lightly, moderately and heavily played, and damaged. No older copy was called mint, so that row holds the modern ones. */
-const AFTER_FIRST: Record<"older" | "modern", Record<Condition, number[]>> = {
-    older: { mint: [24, 2, 0, 0, 0], "near-mint": [23, 7, 9, 0, 0], "lightly-played": [159, 85, 185, 21, 4], "moderately-played": [61, 59, 675, 97, 42], "heavily-played": [1, 1, 71, 28, 39], damaged: [0, 1, 6, 8, 84] },
-    modern: { mint: [24, 2, 0, 0, 0], "near-mint": [66, 2, 0, 0, 0], "lightly-played": [97, 13, 3, 3, 0], "moderately-played": [8, 0, 2, 1, 0], "heavily-played": [3, 0, 0, 1, 0], damaged: [1, 0, 0, 0, 0] } };
-/** Few modern copies looked worn, so each of their rows also counts as ten older copies. */
-const BORROWED = 10;
-/** What the first check called 3,787 confirmed copies. A copy it hasn't seen is expected to be like them, whatever its title says. */
-const FIRST_LOOKS: Record<"older" | "modern", Record<Condition, number>> = {
-    older: { mint: 2, "near-mint": 76, "lightly-played": 895, "moderately-played": 1670, "heavily-played": 425, damaged: 263 },
-    modern: { mint: 56, "near-mint": 143, "lightly-played": 219, "moderately-played": 30, "heavily-played": 4, damaged: 4 } };
-const sharesOf = (counts: readonly number[]) => { const all = counts.reduce((sum, count) => sum + count, 0); return counts.map(count => count / all); };
-/** The chance of each condition after the first check named this one, or before any check. */
-const CHANCES = Object.fromEntries((["older", "modern"] as const).map(age => {
-    const after = Object.fromEntries(Object.entries(AFTER_FIRST[age]).map(([first, counts]) => {
-        const older = sharesOf(AFTER_FIRST.older[first as Condition]);
-        return [first, sharesOf(age === "modern" ? counts.map((count, index) => count + BORROWED * older[index]!) : counts)];
-    })) as Record<Condition, number[]>;
-    const looks = Object.entries(FIRST_LOOKS[age]) as [Condition, number][];
-    return [age, { ...after, unseen: sharesOf(KINDS.map((_, index) => looks.reduce((sum, [first, count]) => sum + count * after[first][index]!, 0))) }];
-})) as Record<"older" | "modern", Record<Condition | "unseen", number[]>>;
 /** The best condition that 19 of 20 copies stayed within, where the first check called them this and named major wear. It is wrong about one
  * time in twenty, so on its own it only sets the order. */
 const MOST_AFTER: Partial<Record<Condition, Kind>> = { "heavily-played": "moderately-played", damaged: "moderately-played" };
@@ -126,7 +100,7 @@ export function prospect(listing: Pick<SearchListing, "title" | "condition">, ce
     const worn = assessment?.findings?.some(finding => finding.severity === "major" && finding.photoIndices.length > 0);
     const highest = worse(limit, first && worn && MOST_AFTER[first] || "near-mint");
     const worth = (rows: Outcome[]) => rows.reduce((sum, row) => sum + row.chance * row.worth, 0);
-    return { cents, most: worthOf({ grade: 10, wear: "none-visible" }, highest, steps), likely: worth(each), usual: worth(prices ? outcomes(chance, limit, modern, steps) : each), outcomes: each,
+    return { cents, most: worthOf(CLEANEST, highest, steps), likely: worth(each), usual: worth(prices ? outcomes(chance, limit, modern, steps) : each), outcomes: each,
         best: KIND_LEVEL[highest], checked, clean: each.reduce((sum, row) => sum + (isClean(row) ? row.chance : 0), 0) > 0.5, ...(limit === "damaged" && { damaged: true }) };
 }
 /** A strong grade says mint or near mint, and a search for either takes both here: which of them it is can't be told beforehand. */
@@ -139,10 +113,10 @@ export function rival(listing: Pick<SearchListing, "id" | "title" | "condition">
     if (onlyOneCondition(criteria)) return { cents, weight: 1, level: 3, worth: 1, value: 1 };
     const offer = { details: { id: listing.id, title: listing.title, cardCondition: listing.condition, conditionNotes: [] }, review: { ...review, refreshedTerms: { ...review.refreshedTerms!, total: cents / 100 } } };
     if (!sound(offer)) return unshown;
-    const worth = scoreCopy(offer, isModernSet(criteria.set ?? "") ? MODERN_STEP : CONDITION_STEP, 0).value;
+    const modern = isModernSet(criteria.set ?? ""), worth = scoreCopy(offer, modern ? MODERN_STEP : CONDITION_STEP, modern, 0).value;
     // A copy whose corners or back nobody could see is no proof that a clean one was found, so better shown ones still get their look.
     const level = KIND_LEVEL[assessment.condition];
-    return { cents, weight: 1, level: review.cautiousGrade && level > 1 ? 1 : level, worth, value: prices ? scoreCopy(offer, prices, 0).value / prices.NM : worth };
+    return { cents, weight: 1, level: review.cautiousGrade && level > 1 ? 1 : level, worth, value: prices ? scoreCopy(offer, prices, modern, 0).value / prices.NM : worth };
 }
 
 /** What a copy whose grade isn't in yet will probably come to. */

@@ -6,38 +6,36 @@ type Finding = Parameters<typeof copyChances>[0]["findings"][number];
 const mark = (area: Finding["area"], detail: string, severity: Finding["severity"]): Finding => ({ area, detail, severity, photoIndices: [1] });
 const near = (actual: number[], expected: number[]) => actual.forEach((chance, index) => assert.ok(Math.abs(chance - expected[index]!) < 0.005, `${actual.map(value => value.toFixed(3))}`));
 
-test("a better grade, a CGC number that leans up and less wear each make near mint likelier", () => {
-    const nearMint = (grade: number, findings: Finding[] = [], cgcGrade = grade) => {
-        const each = copyChances({ grade, cgcGrade, findings });
+const WORDS = ["damaged", "moderately-played", "lightly-played", "near-mint", "mint"] as const;
+
+test("a better word from the grader and less wear each make near mint likelier", () => {
+    const nearMint = (condition: typeof WORDS[number], findings: Finding[] = []) => {
+        const each = copyChances({ condition, findings });
         assert.ok(Math.abs(each.reduce((sum, chance) => sum + chance, 0) - 1) < 1e-9 && each.every(chance => chance >= 0));
         return each[0]!;
     };
-    for (let grade = 5; grade <= 9; grade++) assert.ok(nearMint(grade) > nearMint(grade - 1), `${grade}`);
-    // Two blind readers found 5 of 52 loose grade 4s near mint. The version before this one said 18%.
-    assert.ok(nearMint(4, [mark("edges", "Whitening on the back edges.", "moderate"), mark("corners", "Worn back corners.", "minor")]) < 0.1);
-    assert.ok(nearMint(8, [], 8.5) > nearMint(8));
+    WORDS.slice(1).forEach((word, index) => assert.ok(nearMint(word) > nearMint(WORDS[index]!), word));
     const wear = ["trace", "minor", "moderate", "major"] as const;
     for (const area of ["edges", "corners"] as const) for (const side of ["front", "back"]) {
-        const chances = wear.map(severity => nearMint(8, [mark(area, `Wear on the ${side}.`, severity)]));
+        const chances = wear.map(severity => nearMint("near-mint", [mark(area, `Wear on the ${side}.`, severity)]));
         assert.deepEqual([...chances].sort((a, b) => b - a), chances, `${side} ${area}`);
-        assert.ok(chances[0]! < nearMint(8));
+        assert.ok(chances[0]! < nearMint("near-mint"));
     }
 });
 
 test("only the worst mark in a place counts, and one that names no side counts on both", () => {
+    const chances = (...findings: Finding[]) => copyChances({ condition: "lightly-played", findings });
     const back = mark("edges", "Whitening on the back edges.", "moderate"), light = mark("edges", "A tiny fleck on a back edge.", "trace");
-    assert.deepEqual(copyChances({ grade: 7, findings: [back, light] }), copyChances({ grade: 7, findings: [back] }));
-    assert.deepEqual(copyChances({ grade: 7, findings: [mark("edges", "Whitening.", "minor")] }),
-        copyChances({ grade: 7, findings: [mark("edges", "Front.", "minor"), mark("edges", "Back.", "minor")] }));
-    assert.deepEqual(copyChances({ grade: 7, findings: [mark("surface", "Scratches.", "major")] }), copyChances({ grade: 7, findings: [] }), "scratches count through the grade");
+    assert.deepEqual(chances(back, light), chances(back));
+    assert.deepEqual(chances(mark("edges", "Whitening.", "minor")), chances(mark("edges", "Front.", "minor"), mark("edges", "Back.", "minor")));
+    assert.deepEqual(chances(mark("surface", "Scratches.", "major")), chances(), "scratches count through the grader's word");
 });
 
-test("a low grade with no wear written down on its back is not taken for a clean one", () => {
-    assert.deepEqual(copyChances({ grade: 4, findings: [] }), copyChances({ grade: 4, findings: [mark("back", "Scuffs.", "moderate")] }));
-    assert.notDeepEqual(copyChances({ grade: 5, findings: [] }), copyChances({ grade: 5, findings: [mark("back", "Scuffs.", "moderate")] }));
+test("too few copies were called heavily played to say what else one could be", () => {
+    assert.deepEqual(copyChances({ condition: "heavily-played", findings: [mark("edges", "Back edges.", "major")] }), [0, 0, 0, 1, 0]);
 });
 
 test("the learned numbers stay as they were tested", () => {
-    near(copyChances({ grade: 8, cgcGrade: 8.5, findings: [mark("corners", "A tiny touch at a back corner.", "trace")] }), [0.888, 0.028, 0.059, 0.014, 0.010]);
-    near(copyChances({ grade: 4, cgcGrade: 4, findings: [mark("edges", "Whitening along the back edges.", "moderate"), mark("corners", "Worn front corners.", "minor")] }), [0.109, 0.510, 0.282, 0.070, 0.030]);
+    near(copyChances({ condition: "near-mint", findings: [mark("corners", "A tiny touch at a back corner.", "trace")] }), [0.870, 0.078, 0.030, 0.013, 0.009]);
+    near(copyChances({ condition: "moderately-played", findings: [mark("edges", "Whitening along the back edges.", "moderate"), mark("corners", "Worn front corners.", "minor")] }), [0.128, 0.556, 0.244, 0.049, 0.023]);
 });

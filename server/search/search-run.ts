@@ -25,6 +25,8 @@ import { searchRecordings, type RecordedJob, type SearchRecording, type SearchRe
 import { currentTerms, reviewListing, refreshListingOffer, ListingReviewError, CONDITION_PHOTO_LIMIT } from "./listing-review.ts";
 import { createRoom } from "../lib/concurrency.ts";
 import { conditionPrices } from "./condition-prices.ts";
+import { fillPrices } from "./final-order.ts";
+import { isModernSet } from "../../shared/sets.ts";
 import { evaluateCurrentDeals, marketPrinting } from "./deal-evaluation.ts";
 import { gradeStrongly } from "./strong-grade.ts";
 import { saveAskingPrices } from "./asking-prices.ts";
@@ -199,7 +201,8 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
                 .catch(error => { signal.throwIfAborted(); throw reviewFailure(error); }),
             prices: async (criteria, review, signal) => {
                 const wanted = parseCardSearch(criteria), exact = marketPrinting(wanted, review);
-                return exact ? deps.prices(exact, wanted, signal) : undefined;
+                const known = exact && await deps.prices(exact, wanted, signal);
+                return known ? fillPrices(known, isModernSet(wanted.set)) : known;
             },
             compare: async (criteria, listingIds, signal) => {
                 if (!listingIds.length) return null;
