@@ -54,7 +54,7 @@ export function useOpenedLayout(card: RefObject<HTMLElement | null>, layout: Ref
         settled.current = { width, above };
         const choices = SIDES.filter(side => side.split(" ").every(name => !name || part(name)));
         const best = choices.map(side => ({ side, off: Math.abs(gap(above, side)) })).sort((a, b) => a.off - b.off)[0]!.side;
-        const extra = gap(above, best), tall = photos.querySelector<HTMLElement>("[data-photo-stage]")?.offsetHeight ?? 0;
+        const extra = gap(above, best), tall = Math.max(0, ...[...photos.querySelectorAll<HTMLElement>("figure > div")].map(photo => photo.offsetHeight));
         if (!above && extra > TALL_BY && tall) photos.style.setProperty("--photo-height", `${Math.round(Math.max(tall * KEEPS, tall - extra))}px`);
         setAskFirst(best === "ask");
     }, []);
@@ -69,9 +69,11 @@ export function useOpenedLayout(card: RefObject<HTMLElement | null>, layout: Ref
         const element = layout.current, answers = new ResizeObserver(again), ask = element.querySelector('[data-part="ask"]');
         element.addEventListener("focusout", again);
         if (ask) answers.observe(ask);
-        sizes.observe(card.current);
+        // Its height changes all the while it opens; only another width is news.
+        const widths = new ResizeObserver(() => { if (card.current && card.current.offsetWidth !== settled.current?.width) fit(); });
+        widths.observe(card.current);
         if (photos) sizes.observe(photos);
-        return () => { sizes.disconnect(); answers.disconnect(); clearTimeout(later); element.removeEventListener("focusout", again); settled.current = null; };
+        return () => { sizes.disconnect(); widths.disconnect(); answers.disconnect(); clearTimeout(later); element.removeEventListener("focusout", again); settled.current = null; };
     }, [open]);
     // Trading places takes the keyboard out of a box that is being typed in.
     useLayoutEffect(() => {

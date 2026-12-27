@@ -41,7 +41,7 @@ test("an open listing shows its photos side by side at every width, and closes b
             };
         });
         const card = page.locator("article"), open = page.locator('article[data-expanded="true"]');
-        for (const [names, slab] of [[["a", "b"], true], [["a"], true], [["a", "wide", "c", "d", "e"], true], [["a", "b", "c", "small"], false]]) {
+        for (const [names, slab] of [...(width === 2560 ? [[["small", "b"], true], [["b", "small"], true]] : []), [["a", "b"], true], [["a"], true], [["a", "wide", "c", "d", "e"], true], [["a", "b", "c", "small"], false]]) {
             const at = `${width}, ${names.length} photos, ${slab ? "slab" : "raw"}`;
             await page.evaluate(([names, slab]) => window.show(names, slab, false), [names, slab]);
             const opener = card.getByRole("button", { name: "Growlithe 28/102", exact: true });
@@ -59,6 +59,8 @@ test("an open listing shows its photos side by side at every width, and closes b
             for (const box of boxes) assert.ok(box.width > 90 && box.height <= height, `${at}: a photo fits the screen: ${JSON.stringify(box)}`);
             assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${at}: no sideways scroll`);
             assert.deepEqual(await open.evaluate(el => [...el.querySelectorAll("dd, h3, p, button, a")].filter(each => each.scrollWidth > each.clientWidth + 1 && each.clientWidth > 1 && getComputedStyle(each).display !== "inline").map(each => each.textContent)), [], `${at}: every word fits`);
+            // A tall photo gives up at most three tenths of its height, also beside a tiny one.
+            if (names.length === 2 && names.includes("small")) assert.ok(Math.max(...boxes.map(box => box.height)) >= 845 * .7 - 1, `${at}: ${JSON.stringify(boxes)}`);
             // Beside each other, neither column ends long before the other, whatever shape the photos have.
             if (width >= 820) {
                 const { gap, order } = await open.evaluate(el => {
