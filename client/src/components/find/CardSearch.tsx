@@ -53,7 +53,8 @@ import { listingChatReady, selectedReference, interpretationText, photoCheckNote
 import { applyListingSnapshot, excludedReview, rankOffers, type PrintingGroup, type RecentSales, type ReviewEntry, type WorkflowStatus } from "../../../../shared/search-pipeline.ts";
 import { PHOTO_GRADES_SHOWN } from "../../../../shared/photo-grades.ts";
 import { usesGradedQueue } from "../../../../shared/graded-queue.ts";
-import { finishedSearch, pendingSearch, rememberSearch, resumeLabel, SearchInterrupted, stopSearchRun, streamSearchRun, type SearchRunHandlers } from "./search-run.ts";
+import { finishedSearch, pendingSearch, rememberSearch, resumeLabel, SearchInterrupted, streamSearchRun, type SearchRunHandlers } from "./search-run.ts";
+import { askedIsOver, askedSearch, finishStops, noteAsked, stopSearch, type AskedSearch } from "./stop-search.ts";
 import { type CardSearchRequest, type CardSearchResponse, type SearchListing } from "../../../../shared/card-search.ts";
 import type { SearchPlan, CatalogChoice } from "../../../../shared/search-plan.ts";
 import { DEFAULT_SHIPPING_PLACE, validShippingZip, type ShippingZip } from "../../../../shared/shipping-zip.ts";
@@ -230,8 +231,9 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, onStar
     const galleryRequests = useRef(new Map<string, AbortController>());
     const [resultCriteria, setResultCriteria] = useState<(SearchInput & { year: number }) | null>(null);
     const controller = useRef<AbortController | null>(null);
-    /** The run being followed, named by the server before its first listing. While one is still on its way there, Stop waits for the name. */
-    const runId = useRef<string>(undefined), sending = useRef<AbortController | null>(null), unwanted = useRef(new WeakSet<AbortController>());
+    /** The search being followed: the page's own name for it from the moment it is sent, and the server's once it answers. */
+    const asked = useRef<AskedSearch>(undefined);
+    const [stopTrouble, setStopTrouble] = useState(false);
     const searchField = useRef<HTMLTextAreaElement>(null);
     const searchForm = useRef<HTMLFormElement>(null);
     const optionPanel = useRef<HTMLDivElement>(null);
@@ -485,7 +487,10 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, onStar
         clearReviews(); setCompletion(null); setCanContinue(true); setPlannedChecks(0); setSkipped({ looks: 0, checks: 0 }); setCheckedPhotos([]); setAutoReviewNote("");
         if (selectedCatalogId || plan?.choices.length === 1) setChoicesOpen(false);
         controller.current?.abort();
-        const request = new AbortController(); controller.current = request; runId.current = undefined;
+        const request = new AbortController(); controller.current = request; asked.current = undefined;
+        // The page has only room for one search, so this one takes the place of the last, wherever that was started.
+        const last = askedSearch(), attempt = crypto.randomUUID();
+        let accepted = false;
         const current = ++seq.current;
         closeKeyboard();
         startClock(Date.now());
@@ -554,7 +559,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, onStar
                     .finally(() => gate?.onSearchSent());
                 return;
             }
-            const started = await executeRun("run", { ...body, preparationId }, body as unknown as CardSearchRequest, request, current,
+            const started = await executeRun("run", { ...body, attempt, preparationId, ...(last?.attempt && { replaces: last.attempt }) }, body as unknown as CardSearchRequest, request, current,
                 (_batch, { finish = body.finish }) => {
                     // The server fills in the finish of a card that was printed in only one.
                     if (finish !== body.finish) {
@@ -562,7 +567,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, onStar
                         setSubmitted(previous => JSON.stringify({ ...JSON.parse(previous), finish }));
                     }
                     setResultCriteria({ ...body, finish }); setCandidatesOpen(false);
-                }, () => gate?.onSearchSent());
+                }, () => gate?.onSearchSent(), () => { accepted = true; });
             // Out of searches for today is a calm note, not an error.
             if (started.kind === "refused") { if (current === seq.current) setLimitNote(started.message); return; }
             // Move focus when the completed results render. A later frame can
@@ -574,14 +579,17 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, onStar
                 if (!workflow.current) setResumeId(pendingSearch());
                 setError(cause instanceof Error ? cause.message : "Could not reach the app. Try again.");
             }
-        } finally { if (current === seq.current) setBusy(false); }
+        } finally {
+            if (current === seq.current) setBusy(false);
+            // The server stops the last one as it takes this one. When it never did, the page has still left it behind.
+            if (last && !accepted) void stopSearch({ attempt: last.attempt }, { keep: attempt });
+        }
     }
     function cancel() {
-        const running = runId.current ?? workflow.current?.data.searchId, request = controller.current;
-        // Hanging up now would leave a search nobody can stop, so this one is stopped as soon as the server names it.
-        if (!running && request && sending.current === request) { unwanted.current.add(request); controller.current = null; }
-        else { stopSearchRun(running); request?.abort(); }
-        seq.current++;
+        controller.current?.abort();
+        const current = ++seq.current, trouble = (value: boolean) => { if (current === seq.current) setStopTrouble(value); };
+        setStopTrouble(false);
+        void stopSearch(asked.current ?? { searchId: workflow.current?.data.searchId }, { onTrouble: () => trouble(true) }).then(() => trouble(false));
         stopPendingListingRequests(galleryRequests.current, chatRequests.current, setGalleryStates);
         setBusy(false); setReviewBusyIds([]); setError(""); setCompletion(null); setSearchStopped(true);
     }
@@ -630,22 +638,19 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, onStar
     }
     /** Follow one server search run and draw its events. The server reviews,
      * prices and ranks; this only updates what the page shows. */
-    async function executeRun(route: "run" | "run/continue", body: object, initialCriteria: CardSearchRequest, request: AbortController, current: number,
-        onFirstBatch?: (data: SearchResult, criteria: CardSearchRequest) => void, onResponse?: () => void) {
+    async function executeRun(route: "run" | "run/continue", body: { attempt?: string; searchId?: string; [detail: string]: unknown }, initialCriteria: CardSearchRequest, request: AbortController, current: number,
+        onFirstBatch?: (data: SearchResult, criteria: CardSearchRequest) => void, onResponse?: () => void, onAccepted?: () => void) {
         const active = () => current === seq.current && !request.signal.aborted;
         let criteria = initialCriteria, first = true;
-        runId.current = undefined; sending.current = request;
+        const { attempt = crypto.randomUUID() } = body, known = (searchId?: string) => noteAsked(asked.current = { attempt, searchId });
+        known(body.searchId);
         const handlers: SearchRunHandlers = {
-            accepted: id => {
-                if (unwanted.current.has(request)) { stopSearchRun(id); request.abort(); return false; }
-                if (!active()) return false;
-                runId.current = id;
-                return true;
-            },
+            accepted: id => { known(id); onAccepted?.(); },
             preview: evaluation => { if (active()) setDealEvaluation(evaluation); },
             sales: sales => { if (active()) setRecentSales(sales); },
             skipped: (looks, checks) => { if (active()) setSkipped({ looks, checks }); },
             batch: (batch, batchCriteria) => { if (active()) {
+                known(batch.searchId);
                 criteria = batchCriteria;
                 const same = workflow.current?.data.searchId === batch.searchId;
                 const retained = same ? workflow.current!.reviews : {};
@@ -697,13 +702,14 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, onStar
             } },
         };
         setInterruptedId(null);
-        const result = await streamSearchRun(route, body, handlers, request.signal, onResponse).catch(cause => {
+        const result = await streamSearchRun(route, { ...body, attempt }, handlers, request.signal, onResponse).catch(cause => {
             if (active() && workflow.current && (cause instanceof SearchInterrupted || pendingSearch() === workflow.current.data.searchId)) {
                 setInterruptedId(workflow.current.data.searchId);
                 setReviewBusyIds([]);
             }
             throw cause;
         });
+        askedIsOver(attempt);
         if (active() && result.kind === "stopped") {
             setReviewBusyIds([]); setCompletion(null); setSearchStopped(true);
         }
@@ -732,7 +738,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, onStar
         setBusy(true); setError(""); setPhase("searching");
         try {
             await executeRun("run/continue", { searchId, ...(watchOnly && { follow: true }) }, { ...initial, year: 0 } as unknown as CardSearchRequest, request, current, (data, criteria) => {
-                if (data.shippingDestination !== knownZip.current) { stopSearchRun(data.searchId); request.abort(); setError("The delivery ZIP changed. Run a new search for current prices."); return; }
+                if (data.shippingDestination !== knownZip.current) { void stopSearch({ searchId: data.searchId }); request.abort(); setError("The delivery ZIP changed. Run a new search for current prices."); return; }
                 const fields = fieldsFor(criteria);
                 setResumeId(null); setForm(fields); setSubmitted(JSON.stringify(fields));
                 if (fields.set && fields.number) setBoxWords({ name: fields.name, set: fields.set, number: fields.number, year: criteria.year });
@@ -747,6 +753,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, onStar
     }
     // A page opened again during a search, or soon after it finished, picks it up by itself, unless it was opened to run another.
     const pickedUp = useRef(false);
+    useEffect(finishStops, []);
     useEffect(() => {
         if (pickedUp.current || zip === undefined || gate?.signedOut) return;
         pickedUp.current = true;
@@ -1088,7 +1095,8 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, onStar
         </section>}
         {!pickFirst && finishedSpots}
         {!busy && freshResults && (completion === "partial" && canContinue && (graded || !dealEvaluation?.recommendations.length) || searchStopped) && workflow.current && <button type="button" className={`${styles.textButton} ${styles.nextStep}`} onClick={() => void continueWorkflow()}>Finish checking</button>}
-        {searchStopped && <p className={styles.notice} role="status">Search stopped. Completed analysis is retained; continue or start a new search.</p>}
+        {searchStopped && <p className={styles.notice} role="status">{stopTrouble ? "The server hasn't confirmed the stop, so this search may still be running. Trying again until it does."
+            : "Search stopped. Completed analysis is retained; continue or start a new search."}</p>}
         {limitNote && <p className={styles.limitNote} role="status">{limitNote}</p>}
         {error && <div className={styles.error} role="alert"><strong><StatusIcon tone="error" />Search update</strong><p>{error}</p>
             {!busy && (canReattach || resumeId || form.name.trim()) && <button type="button" className={`${styles.textButton} ${styles.nextStep}`}

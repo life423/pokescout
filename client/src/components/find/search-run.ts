@@ -41,8 +41,8 @@ export function resumeLabel(): string {
 const nothingToResume = () => { try { return sessionStorage.getItem(emptyKey) !== null; } catch { return false; } };
 
 export interface SearchRunHandlers {
-    /** The server took the search, before its first listing. False when this page no longer wants it. */
-    accepted?(searchId: string): boolean;
+    /** The server took the search, before its first listing. */
+    accepted?(searchId: string): void;
     batch(data: CardSearchResponse, criteria: CardSearchRequest): void;
     phase(phase: WorkflowPhase, total: number): void;
     started(listingId: string): void;
@@ -54,7 +54,7 @@ export interface SearchRunHandlers {
 }
 export type SearchRunResult = { kind: "outcome"; outcome: WorkflowOutcome } | { kind: "refused"; message: string } | { kind: "stopped" };
 
-const headers = { "Content-Type": "application/json", "X-Pokemon-Flipper": "1" };
+export const requestHeaders = { "Content-Type": "application/json", "X-Pokemon-Flipper": "1" };
 
 export class SearchInterrupted extends Error {
     /** `ended`: the server no longer has this run, so watching it again is no use. */
@@ -125,10 +125,11 @@ async function followStream(route: "run" | "run/continue", body: object, handler
 }
 async function readStream(route: "run" | "run/continue", body: object, handlers: SearchRunHandlers, signal: AbortSignal, line: AbortSignal,
     known: (searchId: string | null) => void, heard: () => void, onResponse?: () => void): Promise<SearchRunResult | StreamHandover> {
-    const response = await fetch(`/api/card-search/${route}`, { method: "POST", headers, body: JSON.stringify(body), signal: line }).catch(() => {
+    const response = await fetch(`/api/card-search/${route}`, { method: "POST", headers: requestHeaders, body: JSON.stringify(body), signal: line }).catch(() => {
         signal.throwIfAborted();
         throw new SearchInterrupted();
     });
+    signal.throwIfAborted();
     onResponse?.();
     // Being asked to wait or a restarting server is not the end of the search.
     const passing = response.status >= 500 || response.status === 429;
@@ -144,8 +145,8 @@ async function readStream(route: "run" | "run/continue", body: object, handlers:
     const id = response.headers.get("X-Search-Id");
     known(id);
     // Kept from the first moment, so a page opened again before the first listing still finds its search.
-    if (id && handlers.accepted?.(id) !== false && pendingSearch() !== id) rememberSearch(id, "name" in body ? String(body.name) : pendingCard(), true);
-    signal.throwIfAborted();
+    if (id) handlers.accepted?.(id);
+    if (id && pendingSearch() !== id) rememberSearch(id, "name" in body ? String(body.name) : pendingCard(), true);
     heard();
     const reader = response.body.getReader(), decoder = new TextDecoder();
     let buffer = "";
@@ -189,19 +190,4 @@ async function readStream(route: "run" | "run/continue", body: object, handlers:
             if (done) throw new SearchInterrupted();
         }
     } finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
-}
-
-/** Stop a search on the server. Closing the page alone lets it finish. */
-export function stopSearchRun(searchId: string | undefined) {
-    if (!searchId) return;
-    if (pendingSearch() === searchId) rememberSearch(null);
-    void sendStop(searchId);
-}
-/** Keeps trying until the server has answered, since a search nobody stopped goes on spending. */
-async function sendStop(searchId: string) {
-    for (const wait of [0, ...RETRY_AFTER.slice(1), 30]) {
-        if (wait) await readyToRetry(wait);
-        const response = await fetch("/api/card-search/run/stop", { method: "POST", headers, body: JSON.stringify({ searchId }), keepalive: true }).catch(() => null);
-        if (response && response.status < 500) return;
-    }
 }
