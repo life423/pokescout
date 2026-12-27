@@ -7,18 +7,16 @@ const hold = (id: string) => new Promise<boolean>(resolve => {
     void navigator.locks.request(`${key}.${id}`, { signal: AbortSignal.timeout(RELOAD_MS) }, () => { resolve(true); return new Promise<never>(() => {}); }).catch(() => resolve(false));
 });
 
-const reloaded = () => (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)?.type === "reload";
-
 /** An id for this open page. A reload keeps it. A duplicated tab starts with a copy of it, sees that the first tab still holds it,
- * takes one of its own and calls `copied`. An old browser without locks only keeps it when it says the page was reloaded. */
+ * takes one of its own and calls `copied`. An old browser can't tell the two apart, so there both tabs keep it:
+ * a Stop in one may end the other's search, which is better than one left spending. */
 export async function claimPage(copied: () => void): Promise<string> {
     try {
-        const kept = sessionStorage.getItem(key);
-        if (kept && !navigator.locks && reloaded()) return kept;
-        if (kept && navigator.locks) { if (await hold(kept)) return kept; copied(); }
+        const kept = sessionStorage.getItem(key), tells = Boolean(navigator.locks) && "timeout" in AbortSignal;
+        if (kept) { if (!tells || await hold(kept)) return kept; copied(); }
         const id = crypto.randomUUID();
         sessionStorage.setItem(key, id);
-        if (navigator.locks) await hold(id);
+        if (tells) await hold(id);
         return id;
     } catch { return crypto.randomUUID(); }
 }

@@ -210,15 +210,25 @@ test("Stop reaches a search whose words are still being read", async t => {
     assert.deepEqual(state.errors, []);
 });
 
-test("without locks, as in an old browser, a reload still keeps the page's id", async t => {
-    const { page, state, press, runs, mount } = await open(t);
-    await page.addInitScript(() => Object.defineProperty(navigator, "locks", { value: undefined }));
-    await mount();
-    await press("Jirachi");
-    const [first] = await runs(1);
-    await page.reload(); await mount(null);
-    for (let i = 0; i < 80 && !state.watches.length; i++) await page.waitForTimeout(50);
-    assert.deepEqual(state.watches[0], { page: first.page, turn: first.turn, searchId: cards.Jirachi, follow: true });
+test("an old browser, without locks or timed signals, keeps the page's id through a reload and a visit elsewhere, and Stop still works", async t => {
+    for (const missing of ["locks", "timeout"]) for (const how of ["reload", "leave"]) {
+        const { page, state, press, runs, stopped, mount } = await open(t);
+        await page.addInitScript(missing => { if (missing === "locks") Object.defineProperty(navigator, "locks", { value: undefined }); else delete AbortSignal.timeout; }, missing);
+        await mount();
+        await press("Jirachi");
+        const [first] = await runs(1);
+        if (how === "reload") { await page.reload(); await mount(null); }
+        else { await page.goto("about:blank"); await mount(""); }
+        for (let i = 0; i < 80 && !state.watches.length; i++) await page.waitForTimeout(50);
+        assert.deepEqual(state.watches[0], { page: first.page, turn: first.turn, searchId: cards.Jirachi, follow: true }, `${missing}, ${how}`);
+        await page.getByText("There were no copies to compare.").first().waitFor();
+        await press("Claydol");
+        const [second] = await runs(1);
+        await page.getByRole("button", { name: /^Stop/ }).first().click();
+        assert.deepEqual(await stopped(1), [{ page: first.page, turn: second.turn }], `${missing}, ${how}`);
+        assert.deepEqual(state.errors, []);
+        await page.close();
+    }
 });
 
 test("a reload keeps the page's id and turn, and a duplicated tab gets its own and leaves the first one's search alone", async t => {
