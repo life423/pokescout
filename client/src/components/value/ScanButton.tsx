@@ -4,12 +4,11 @@ import { reducedMotion } from "../../motion.ts";
 import { SizeIcon } from "../common/SizeIcon.tsx";
 import styles from "./ScanButton.module.css";
 
-// The way into the camera on phones and tablets. It starts as a big box; the person can fold it into a small button inside
-// the search field, and it stays that way on this device. Either size opens the camera in one tap.
+// Start inside the search field. Remember an explicit expansion on this device.
 
 const KEY = "pokescout.scan-small";
-const load = () => { try { return localStorage.getItem(KEY) === "1"; } catch { return false; } };
-const save = (small: boolean) => { try { if (small) localStorage.setItem(KEY, "1"); else localStorage.removeItem(KEY); } catch { /* storage is off: the choice lasts until the page closes */ } };
+const load = () => { try { return localStorage.getItem(KEY) !== "0"; } catch { return true; } };
+const save = (small: boolean) => { try { localStorage.setItem(KEY, small ? "1" : "0"); } catch { /* storage is off: the choice lasts until the page closes */ } };
 
 let turns = 0;
 /** Changes the page so the scan button glides between its two sizes. Browsers without view transitions switch at once. */

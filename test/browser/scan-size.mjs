@@ -38,7 +38,13 @@ test("The scan button folds, is remembered, and still scans in one tap", async t
     };
 
     await open();
-    assert.equal(await inside(), false);
+    assert.equal(await inside(), true, "Scan starts inside the search field");
+    await page.getByRole("button", { name: "Expand Scan" }).press("Enter");
+    await fold.waitFor();
+    await settled();
+    await open();
+    await fold.waitFor();
+    assert.equal(await inside(), false, "explicit expansion survives reload");
     await fold.click();
     await fold.waitFor({ state: "detached" });
     await settled();
@@ -58,7 +64,7 @@ test("The scan button folds, is remembered, and still scans in one tap", async t
     await page.getByRole("textbox", { name: "Card", exact: true }).fill("");
     assert.deepEqual([await check.isVisible(), await scan.isVisible()], [false, true]);
     const camera = page.waitForEvent("filechooser").catch(() => null);
-    await scan.click();
+    await scan.tap();
     assert.ok(await Promise.race([camera, page.getByRole("dialog").waitFor().then(() => true)]));
     await open();
     await page.getByRole("button", { name: "Expand Scan" }).click();
