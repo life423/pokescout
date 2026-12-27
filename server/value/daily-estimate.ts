@@ -6,6 +6,7 @@ import { digest, type Observation } from "../db/observations.ts";
 import { getPool } from "../db/pool.ts";
 import { checkSales } from "./clean.ts";
 import type { TitleRead } from "./condition.ts";
+import type { SaleRecord } from "./sale-records.ts";
 import { estimateValue } from "./estimate.ts";
 
 // A point is a contemporaneous observation, never a replay of today's full cache
@@ -24,13 +25,13 @@ export function dayObservation(card: CardPrinting, band: ConditionCode, date: st
 }
 
 export function closedDayEstimate(sales: readonly SoldSale[], card: CardPrinting, condition: ConditionCode,
-    date: string, reads: ReadonlyMap<number, TitleRead>) {
+    date: string, reads: ReadonlyMap<number, TitleRead>, records?: ReadonlyMap<number, SaleRecord>) {
     // Exclude today before identity resolution and relist deduplication. A newer
     // copy of an item must not suppress a sale already known at this cutoff.
     const target = { kind: "raw", condition } as const;
     const eligible = sales.filter(s => Date.parse(s.soldOn) < Date.parse(date) &&
         new Date(s.soldOn).toISOString().slice(0, 10) === s.soldOn);
-    const checked = checkSales(eligible, card, target, reads);
+    const checked = checkSales(eligible, card, target, reads, records);
     const { price, salesUsed } = estimateValue(checked, target, date, reads);
     const lastSale = checked.find(s => s.counted)?.soldOn; // checkSales sorts newest first
     if (!lastSale || !price || !Number.isFinite(price) || price <= 0) return null;

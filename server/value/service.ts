@@ -31,6 +31,7 @@ import { checkSales, needsRead } from "./clean.ts";
 import { finalQuote, type QuoteProjection } from "./final-quote.ts";
 import { rememberEstimateSales } from "./flow-quote.ts";
 import { READ_BATCH, readTitles } from "./condition.ts";
+import { readRecords, type SaleRecord } from "./sale-records.ts";
 import { estimateValue } from "./estimate.ts";
 import { nearbyDays, pokescoutPrice, pokescoutPriceInOrder } from "../../shared/pokescout-price.ts";
 import { salesToPrice } from "../../shared/sale-price.ts";
@@ -109,15 +110,15 @@ export interface ValueRequest { onPrimary?: (value: CardValue) => void; catalogI
     /** Buys no sales: the whole answer when they are saved and current, else TCGplayer's prices alone (`salesWaiting`). */ salesLater?: boolean }
 
 export interface ValueDeps {
-    get: typeof pkmnPricesGet; sales: ReturnType<typeof createSalesStore>; read: typeof readTitles;
+    get: typeof pkmnPricesGet; sales: ReturnType<typeof createSalesStore>; read: typeof readTitles; records: (saleIds: readonly number[]) => Promise<Map<number, SaleRecord>>;
     label: PhotoLabel; log: LogWrongEdition; creditsLeft: typeof pkmnPricesCreditsLeft;
     /** A supplied catalog can include a recorded second opinion for offline evaluation. */
     opinion?: ReturnType<typeof justTcgSource>;
 }
-const LIVE: ValueDeps = { get: pkmnPricesGet, sales: salesStore, read: readTitles, label: labelCatalogPhoto, log: logWrongEdition, creditsLeft: pkmnPricesCreditsLeft };
+const LIVE: ValueDeps = { get: pkmnPricesGet, sales: salesStore, read: readTitles, records: readRecords, label: labelCatalogPhoto, log: logWrongEdition, creditsLeft: pkmnPricesCreditsLeft };
 
 export async function valueCard(request: ValueRequest, signal?: AbortSignal, deps: Partial<ValueDeps> = {}): Promise<CardValue> {
-    const { get, sales: store, read, label, log, creditsLeft } = { ...LIVE, ...deps };
+    const { get, sales: store, read, records: recall, label, log, creditsLeft } = { ...LIVE, ...deps };
     // A nested lookup (e.g. auctions) never reads or records the public graph.
     const standalone = getProviderContext().creditCap === undefined;
     const id = cardId(request.catalogId);
@@ -178,14 +179,20 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
         signal?.throwIfAborted();
         const salesDone = performance.now();
         let asked = needsRead(sales, printing, request.target);
-        const answers = await newest.finish(asked, first === true);
+        const records = new Map<number, SaleRecord>(), recalled = new Set<number>();
+        const recallRecords = async () => {
+            const fresh = sales.filter(sale => !recalled.has(sale.id)).map(sale => sale.id);
+            for (const saleId of fresh) recalled.add(saleId);
+            for (const [saleId, record] of await recall(fresh)) records.set(saleId, record);
+        };
+        const [answers] = await Promise.all([newest.finish(asked, first === true), recallRecords()]);
         const reads = new Map(answers.flatMap(answer => [...answer.reads]));
         signal?.throwIfAborted();
         const today = request.today ?? new Date().toISOString().slice(0, 10);
         const judged = () => {
             const unread = new Set(asked.filter(sale => !reads.has(sale.id)).map(sale => sale.id));
             const usable = sales.filter(sale => !unread.has(sale.id));
-            return { unread, usable, checked: checkSales(usable, printing, request.target, reads) };
+            return { unread, usable, checked: checkSales(usable, printing, request.target, reads, records) };
         };
         const raw = request.target.kind === "raw";
         /** The whole answer from the sales in hand. TCGplayer's current prices join later. */
@@ -236,7 +243,7 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
             if (!older) return false;
             ({ sales, complete, rows } = older);
             asked = needsRead(sales, printing, request.target);
-            const answers = await next.finish(asked.filter(sale => !reads.has(sale.id)), true);
+            const [answers] = await Promise.all([next.finish(asked.filter(sale => !reads.has(sale.id)), true), recallRecords()]);
             for (const answer of answers) for (const [saleId, value] of answer.reads) reads.set(saleId, value);
             signal?.throwIfAborted();
             failed = answers.some(answer => answer.failed);
@@ -263,7 +270,7 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
         if (band) {
             const liveDay = result.checkedAt.slice(0, 10);
             const prior = await history ?? [];
-            const observation = closedDayEstimate(usable, printing, band, today, reads);
+            const observation = closedDayEstimate(usable, printing, band, today, reads, records);
             const limited = !complete || unread.size > 0;
             // A shorter sample cannot overwrite a complete same-day observation.
             if (observation && (!limited || prior.at(-1)?.date !== today)) {
@@ -299,7 +306,7 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
         // is an abstention and must still count towards coverage.
         if (request.onFinalQuote && standalone && !request.today && result.pokescout !== undefined && replayMode() === "off") {
             const lookup = getProviderContext().searchId ?? randomUUID();
-            request.onFinalQuote(() => finalQuote(result, { lookup, pricingDay: today, unread, market, salesIn, preliminary }, new Date().toISOString()));
+            request.onFinalQuote(() => finalQuote(result, { lookup, pricingDay: today, unread, market, salesIn, preliminary, twoEditions: query.variant === null }, new Date().toISOString()));
         }
         console.info("value-timing-ms", JSON.stringify({ detail: Math.round(detailDone - start),
             sales: Math.round(salesDone - detailDone), titles: Math.round(titlesDone - salesDone),

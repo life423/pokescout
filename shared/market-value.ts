@@ -48,6 +48,8 @@ export interface CheckedSale extends SoldSale {
     /** A raw sale's condition, and where it came from: the title's own words, or a read of the title. Null on graded cards. */
     condition: ConditionClass | null;
     conditionFrom: "title" | "read" | null;
+    /** Neither its title, its label nor eBay's record names an edition, so it counts as the ordinary one. */
+    editionAssumed?: true;
     /** The sale's share of the value, 0 to 1; 0 when it was not counted. */
     weight: number;
     /** How much a counted sale counts before its age (sale-price.ts). */

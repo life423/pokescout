@@ -9,7 +9,7 @@ import { digest, printing, type Observation } from "../db/observations.ts";
 // Bump formulaVersion when the pricing or comparable-selection rules change.
 export const quoteSchema = { kind: "value-final-quote", version: 1 } as const;
 const { kind, version } = quoteSchema;
-export const formulaVersion = 2;
+export const formulaVersion = 3;
 export type QuoteProjection = () => Observation;
 
 interface Evidence {
@@ -18,6 +18,8 @@ interface Evidence {
     unread: ReadonlySet<number>;
     market: readonly ConditionPrice[];
     salesIn: ReadonlyMap<ConditionCode, readonly CheckedSale[]>;
+    /** Whether the card also has a 1st Edition. */
+    twoEditions?: boolean;
     /** Our price in the first answer the page showed, before this one. Undefined when nothing was shown first. */
     preliminary?: number | null;
 }
@@ -62,6 +64,8 @@ export function finalQuote(value: CardValue, evidence: Evidence, finalizedAt: st
             coverage: { sampled: salesCoverage?.sampled, complete: salesCoverage?.complete, unread: unread.size },
             windowDays: days, used: used.map(({ id, price, soldOn, saleType, conditionFrom }) => ({ id, price, soldOn, saleType, conditionFrom })),
             excluded,
+            // On a card with two editions: used sales nothing names an edition for. The ones worth looking up.
+            ...(evidence.twoEditions && { editionAssumed: used.flatMap(sale => sale.editionAssumed ? [sale.id] : []) }),
             nearby: nearby && { price: nearby.price, lastSale: nearby.lastSale,
                 from: nearby.from.map(({ condition, sales }) => ({
                     condition, sales, ids: salesBehind({ kind: "raw", condition }, salesIn.get(condition) ?? [], pricingDay).used.map(s => s.id)

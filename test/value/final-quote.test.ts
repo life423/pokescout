@@ -59,7 +59,7 @@ test("one final price per successful JSON or streamed answer includes the reconc
     assert.equal(rows.length, 1);
     const { data, table } = rows[0]!;
     assert.equal(table, "value_snapshots");
-    assert.deepEqual([data.kind, data.version, data.formulaVersion], ["value-final-quote", 1, 2]);
+    assert.deepEqual([data.kind, data.version, data.formulaVersion], ["value-final-quote", 1, 3]);
     assert.deepEqual([data.price, data.salesOnlyPrice, data.marketUsed, data.basis], [last.pokescout.price, 90, 120, "buy-it-now"]);
     assert.equal(data.preliminary, 100, "the price shown first stays beside the final one");
     assert.deepEqual([data.newestDays, data.range], [1, null]);
@@ -158,7 +158,7 @@ test("every flow's row says which version of the shared sale checks it used", as
     const rows: Observation[] = [];
     saveFlowQuotes("find", () => [{ role: "worth", price: 1 }], project => rows.push(...project()));
     await new Promise(setImmediate);
-    assert.deepEqual(rows.map(({ data }) => [data.flow, data.formulaVersion, data.salesVersion]), [["find", 1, 2]]);
+    assert.deepEqual(rows.map(({ data }) => [data.flow, data.formulaVersion, data.salesVersion]), [["find", 1, 3]]);
 });
 
 test("an optional market outage leaves the final quote on its actual sales basis", async () => {

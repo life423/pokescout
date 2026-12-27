@@ -1,5 +1,5 @@
-import type { CardPrinting, CheckedSale, ConditionClass, SoldSale } from "../../shared/market-value.ts";
-import { CONDITION_STEP } from "../../shared/pokescout-price.ts";
+import type { CardPrinting, CheckedSale, SoldSale } from "../../shared/market-value.ts";
+import type { SaleRecord } from "./sale-records.ts";
 import { namesNumber } from "./clean.ts";
 
 // Which printing each sale is: our own call, because PKMNPrices labels a sale's printing only when its
@@ -7,12 +7,12 @@ import { namesNumber } from "./clean.ts";
 // Dark Charizard rows), and they are overwhelmingly Unlimited copies. Each sale ends with one answer:
 //  - 1st Edition requires an explicit, uncontradicted title. Otherwise follow the title first;
 //  - otherwise PKMNPrices' label, when it has one;
-//  - otherwise (unlabeled, title silent) Unlimited, since sellers name the premium printing; unless its price
-//    sits nearer the 1st Edition's (or Shadowless) sales than Unlimited's, which makes it unclear. Prices are compared
-//    as if every copy were Near Mint: otherwise a clean Unlimited copy looks as dear as a worn 1st Edition.
+//  - otherwise what eBay's own record of the listing says, when we hold it (sale-records.ts);
+//  - otherwise (unlabeled, title silent) Unlimited, since sellers name the premium printing. Its price
+//    is no evidence: leaving out the dear ones would only make our own price look right.
 
 export type Edition = "first-edition" | "shadowless" | "unlimited";
-export type PrintingCall = { ok: true; from: "title" | "label" | "default" } | { ok: false; reason: "wrong-card" | "unclear-printing"; mismatch?: CheckedSale["mismatch"] };
+export type PrintingCall = { ok: true; from: "title" | "label" | "record" | "default" } | { ok: false; reason: "wrong-card" | "unclear-printing"; mismatch?: CheckedSale["mismatch"] };
 
 export function titleEdition(title: string): Edition | null {
     if (/\b(?:1st|first)[\s-]*ed(?:ition|\.)?\b/i.test(title)) return "first-edition";
@@ -42,21 +42,9 @@ export function isThisCard(sale: SoldSale, printing: CardPrinting) {
 function matches(edition: Edition, printing: CardPrinting) {
     return edition === own(printing) || (printing.edition === "shadowless" && edition === "unlimited");
 }
-const premium = (printing: CardPrinting) => own(printing) === "unlimited";
-const logMedian = (prices: number[]) => {
-    const sorted = prices.map(Math.log).sort((a, b) => a - b), middle = Math.floor(sorted.length / 2);
-    return sorted.length % 2 ? sorted[middle]! : (sorted[middle - 1]! + sorted[middle]!) / 2;
-};
-
-/** What a copy of unknown condition counts as: about Lightly to Moderately Played, as most are. */
-const UNKNOWN_STEP = 0.6;
-/** Heavily Played and Damaged copies count as Moderately Played here. Their prices vary too much to scale up further: a dear
- * Damaged Unlimited copy would look like a 1st Edition. */
-const LEAST_STEP = CONDITION_STEP.MP;
-
-/** Each sale's printing call. `edition` gives a title read's edition, for wording the rules miss; `condition` a raw sale's condition. */
+/** Each sale's printing call. `edition` gives a title read's edition, for wording the rules miss; `records` what eBay's record says. */
 export function decidePrintings(sales: readonly SoldSale[], printing: CardPrinting, edition: (sale: SoldSale) => Edition | null = () => null,
-    condition: (sale: SoldSale) => ConditionClass | null = () => null): Map<number, PrintingCall> {
+    records: ReadonlyMap<number, SaleRecord> = new Map()): Map<number, PrintingCall> {
     const calls = new Map<number, PrintingCall>();
     const named = (sale: SoldSale) => titleEdition(sale.title) ?? edition(sale);
     for (const sale of sales) {
@@ -82,24 +70,11 @@ export function decidePrintings(sales: readonly SoldSale[], printing: CardPrinti
             calls.set(sale.id, { ok: true, from: "label" });
             continue;
         }
+        // A 1st Edition quote was settled above: it takes the seller's own words, not a ticked box.
+        const recorded = records.get(sale.id)?.edition;
+        if (recorded) { calls.set(sale.id, matches(recorded, printing) ? { ok: true, from: "record" } : { ok: false, reason: "wrong-card", mismatch: "another-edition" }); continue; }
         // Unlabeled with a silent title: Unlimited by default; never a 1st Edition or a Shadowless copy.
         calls.set(sale.id, own(printing) === "unlimited" ? { ok: true, from: "default" } : own(printing) === "first-edition" ? { ok: false, reason: "wrong-card", mismatch: "another-edition" } : { ok: false, reason: "unclear-printing" });
-    }
-    // The price check on that default: the premium printing's sales and this printing's confirmed ones, three of each at least.
-    if (premium(printing)) {
-        const clean = (sale: SoldSale) => { const code = condition(sale); return code === null ? sale.price : sale.price / (code === "unknown" ? UNKNOWN_STEP : Math.max(CONDITION_STEP[code], LEAST_STEP)); };
-        const confirmed = sales.filter(sale => { const call = calls.get(sale.id); return call?.ok && call.from !== "default"; }).map(clean);
-        const other = sales.filter(sale => { const said = named(sale) ?? (sale.variant ? labelEdition(sale.variant, printing) : null); return said === "first-edition" || said === "shadowless"; }).map(clean);
-        if (confirmed.length >= 3 && other.length >= 3) {
-            const mine = logMedian(confirmed), theirs = logMedian(other);
-            if (theirs > mine) {
-                const midpoint = (mine + theirs) / 2;
-                for (const sale of sales) {
-                    const call = calls.get(sale.id);
-                    if (call?.ok && call.from === "default" && Math.log(clean(sale)) > midpoint) calls.set(sale.id, { ok: false, reason: "unclear-printing" });
-                }
-            }
-        }
     }
     return calls;
 }
