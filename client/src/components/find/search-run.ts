@@ -5,13 +5,15 @@ import type { PrintingGroup, RecentSales, ReviewEntry, SearchRunEvent, StreamHan
 // The server runs every search stage. The browser starts or reattaches to a
 // run and draws its events; it never reviews, ranks or prices listings itself.
 
-const key = "pokescout.pendingSearch", cardKey = "pokescout.pendingSearchCard", finishedKey = "pokescout.finishedSearch";
+const key = "pokescout.pendingSearch", cardKey = "pokescout.pendingSearchCard", finishedKey = "pokescout.finishedSearch", emptyKey = "pokescout.pendingSearchEmpty";
 /** How long a finished search comes back when its page is opened again. The server holds it for an hour. */
 const FINISHED_MS = 30 * 60_000;
 /** The search to reattach to after a refresh, until it finishes. */
-export function rememberSearch(id: string | null, card = "") {
+export function rememberSearch(id: string | null, card = "", empty = false) {
     try {
         sessionStorage.removeItem(finishedKey);
+        // It has no listings yet, so if the server loses it there is nothing to resume.
+        if (id && empty) sessionStorage.setItem(emptyKey, id); else sessionStorage.removeItem(emptyKey);
         if (id) { sessionStorage.setItem(key, id); sessionStorage.setItem(cardKey, card); }
         else { sessionStorage.removeItem(key); sessionStorage.removeItem(cardKey); }
     } catch { /* Searches still run with browser storage disabled. */ }
@@ -29,14 +31,18 @@ export function finishedSearch(): string | null {
         return saved && Date.now() - saved.at < FINISHED_MS ? saved.id : null;
     } catch { return null; }
 }
+const pendingCard = () => { try { return sessionStorage.getItem(cardKey) ?? ""; } catch { return ""; } };
 /** The button that reattaches to it. After a refresh nothing else on the page says which card it was for. */
 export function resumeLabel(): string {
-    let card: string | null = null;
-    try { card = sessionStorage.getItem(cardKey); } catch { /* the button still works without a name */ }
+    const card = pendingCard();
     return card ? `Resume ${card} search` : "Resume search";
 }
 
+const nothingToResume = () => { try { return sessionStorage.getItem(emptyKey) !== null; } catch { return false; } };
+
 export interface SearchRunHandlers {
+    /** The server took the search, before its first listing. */
+    accepted?(searchId: string): void;
     batch(data: CardSearchResponse, criteria: CardSearchRequest): void;
     phase(phase: WorkflowPhase, total: number): void;
     started(listingId: string): void;
@@ -48,7 +54,7 @@ export interface SearchRunHandlers {
 }
 export type SearchRunResult = { kind: "outcome"; outcome: WorkflowOutcome } | { kind: "refused"; message: string } | { kind: "stopped" };
 
-const headers = { "Content-Type": "application/json", "X-Pokemon-Flipper": "1" };
+export const requestHeaders = { "Content-Type": "application/json", "X-Pokemon-Flipper": "1" };
 
 export class SearchInterrupted extends Error {
     /** `ended`: the server no longer has this run, so watching it again is no use. */
@@ -80,7 +86,8 @@ async function readyToRetry(seconds: number, signal = new AbortController().sign
  * A lost connection is picked up again by watching the same run, which never starts new checks. */
 export async function streamSearchRun(route: "run" | "run/continue", body: object, handlers: SearchRunHandlers, signal: AbortSignal,
     onResponse?: () => void): Promise<SearchRunResult> {
-    let searchId: string | undefined, tries = 0;
+    const named = "turn" in body && "page" in body ? { page: body.page, turn: body.turn } : null;
+    let searchId = named && "searchId" in body ? String(body.searchId) : undefined, tries = 0;
     const known = (id: string | null) => { if (id) searchId = id; };
     for (;;) {
         let opened = 0, last = 0;
@@ -91,12 +98,18 @@ export async function streamSearchRun(route: "run" | "run/continue", body: objec
                 if (result.kind === "outcome" && !pendingSearch()) rememberFinished(searchId);
                 return result;
             }
-            route = "run/continue"; body = { searchId: result.searchId, from: result.from };
+            route = "run/continue"; body = { searchId: result.searchId, from: result.from, follow: true, ...named };
         } catch (error) {
             if (last - opened > STEADY_MS) tries = 0;
-            if (!(error instanceof SearchInterrupted) || error.ended || !searchId || tries >= RETRY_AFTER.length) throw error;
+            if (!signal.aborted && nothingToResume() && (!(error instanceof SearchInterrupted) || error.ended)) {
+                rememberSearch(null);
+                throw error instanceof SearchInterrupted ? new Error("This search was cut off before it found any listings. Run it again.") : error;
+            }
+            // The server never took it, or lost it before saying so. It has also promised not to start it any more.
+            if (error instanceof SearchInterrupted && error.ended && !searchId && named) throw new Error("The connection was lost before this search started. Run it again.");
+            if (!(error instanceof SearchInterrupted) || error.ended || !searchId && !named || tries >= RETRY_AFTER.length) throw error;
             await readyToRetry(RETRY_AFTER[tries++], signal);
-            route = "run/continue"; body = { searchId, follow: true };
+            route = "run/continue"; body = { ...(searchId && { searchId }), follow: true, ...named };
         }
         onResponse = undefined;
     }
@@ -115,14 +128,16 @@ async function followStream(route: "run" | "run/continue", body: object, handler
 }
 async function readStream(route: "run" | "run/continue", body: object, handlers: SearchRunHandlers, signal: AbortSignal, line: AbortSignal,
     known: (searchId: string | null) => void, heard: () => void, onResponse?: () => void): Promise<SearchRunResult | StreamHandover> {
-    const response = await fetch(`/api/card-search/${route}`, { method: "POST", headers, body: JSON.stringify(body), signal: line }).catch(() => {
+    const response = await fetch(`/api/card-search/${route}`, { method: "POST", headers: requestHeaders, body: JSON.stringify(body), signal: line }).catch(() => {
         signal.throwIfAborted();
         throw new SearchInterrupted();
     });
+    signal.throwIfAborted();
     onResponse?.();
     // Being asked to wait or a restarting server is not the end of the search.
     const passing = response.status >= 500 || response.status === 429;
-    if (!response.ok && ("follow" in body || "from" in body && passing)) throw new SearchInterrupted(!passing);
+    // A gateway that gave up says nothing about the search behind it.
+    if (!response.ok && ("follow" in body || "turn" in body && (response.status === 502 || response.status === 504))) throw new SearchInterrupted(!passing);
     if (!response.ok) {
         const refusal = await response.json().catch(() => null) as { error?: string } | null;
         // Out of searches for today is a calm note, not an error.
@@ -131,7 +146,11 @@ async function readStream(route: "run" | "run/continue", body: object, handlers:
         throw new Error(refusal?.error || "The search could not start. Try again.");
     }
     if (!response.body) throw new Error("No search updates were received.");
-    known(response.headers.get("X-Search-Id"));
+    const id = response.headers.get("X-Search-Id");
+    known(id);
+    // Kept from the first moment, so a page opened again before the first listing still finds its search.
+    if (id) handlers.accepted?.(id);
+    if (id && pendingSearch() !== id) rememberSearch(id, "name" in body ? String(body.name) : pendingCard(), true);
     heard();
     const reader = response.body.getReader(), decoder = new TextDecoder();
     let buffer = "";
@@ -175,19 +194,4 @@ async function readStream(route: "run" | "run/continue", body: object, handlers:
             if (done) throw new SearchInterrupted();
         }
     } finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
-}
-
-/** Stop a search on the server. Closing the page alone lets it finish. */
-export function stopSearchRun(searchId: string | undefined) {
-    if (!searchId) return;
-    rememberSearch(null);
-    void sendStop(searchId);
-}
-/** Keeps trying until the server has answered, since a search nobody stopped goes on spending. */
-async function sendStop(searchId: string) {
-    for (const wait of [0, ...RETRY_AFTER.slice(1), 30]) {
-        if (wait) await readyToRetry(wait);
-        const response = await fetch("/api/card-search/run/stop", { method: "POST", headers, body: JSON.stringify({ searchId }), keepalive: true }).catch(() => null);
-        if (response && response.status < 500) return;
-    }
 }

@@ -5,14 +5,14 @@ import { fixtureServer } from "./fixture-server.mjs";
 
 // The whole trip in the real app: an opened mover's "Check value" lands on Check value with that exact card
 // already looked up, and Back returns to the same card, still open, in the same list.
-test("Check value and Buy on eBay leave Movers for the right page, and Back returns to the opened card", async t => {
+test("Check value and Find deals now leave Movers for the right page, and Back returns to the opened card", async t => {
     const server = await fixtureServer(t);
     const browser = await chromium.launch({ channel: "chrome" });
     t.after(() => browser.close());
     const origin = server.resolvedUrls.local[0];
     const page = await browser.newPage({ viewport: { width: 390, height: 844 }, reducedMotion: "reduce" });
     page.setDefaultTimeout(7000);
-    const errors = [], finds = [], valued = [], lists = [];
+    const errors = [], finds = [], valued = [], lists = [], asked = [];
     page.on("pageerror", error => errors.push(error.message));
     const printing = { catalogId: "pkmnprices-8", name: "Jirachi", set: "EX Hidden Legends", number: "8/101", finish: "holo", firstEdition: false, edition: null, image: null };
     await page.route("**/*", route => {
@@ -34,6 +34,7 @@ test("Check value and Buy on eBay leave Movers for the right page, and Back retu
             return route.fulfill({ contentType: "application/x-ndjson", body: JSON.stringify({ value: { printing, tcgplayer: [{ condition: "NM", price: 57.59 }], target: body().target, sales: [], salesCoverage: { sampled: 0, complete: true },
                 otherSaleIds: [], mix: {}, estimate: { price: 55, salesUsed: 3, inCondition: 3, windowDays: 30, basis: "" }, checkedAt: "2026-12-23T14:00:00Z" } }) + "\n" });
         }
+        if (url.pathname === "/api/card-search/interpret") { asked.push(body().input); return route.fulfill({ status: 503, json: { error: "Not in this test." } }); }
         if (url.pathname.startsWith("/api/value/")) return route.fulfill({ json: { days: [] } });
         if (url.pathname.startsWith("/api/")) return route.fulfill({ json: { mode: "off", zip: "12345", signInRequired: true, isAdmin: true, searches: null, available: true,
             account: { email: "tester@example.com", name: "Tester", picture: null }, unlimited: true } });
@@ -84,8 +85,10 @@ test("Check value and Buy on eBay leave Movers for the right page, and Back retu
     await page.waitForFunction(() => document.querySelector("section[aria-labelledby=value-title] textarea")?.value === "");
 
     await page.goBack(); await stays("Movers");
-    await details.getByRole("button", { name: "Buy on eBay" }).click();
+    await details.getByRole("button", { name: "Find deals now" }).click();
     await stays("Find");
+    // One press, one search, for the very printing the price is for.
+    assert.deepEqual(asked, ["Jirachi EX Hidden Legends 8/101 holo"]);
     await page.goBack(); await stays("Movers");
     await details.waitFor();
     // Opened afresh, Movers shows the list last chosen, with no card open.

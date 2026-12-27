@@ -3,7 +3,7 @@
    actions, then the chart. Green and coral only on the figures that move, as in the list. */
 .expand { display: grid; grid-template-rows: 1fr; animation: open var(--dur-base) var(--ease-out); }
 @keyframes open { from { grid-template-rows: 0fr; opacity: 0; } }
-.inner { position: relative; overflow: hidden; display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(20.5rem, .8fr); grid-template-areas: "picture chart facts" "picture chart actions" "picture chart .";
+.inner { position: relative; overflow: hidden; display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(22rem, .8fr); grid-template-areas: "picture chart facts" "picture chart actions" "picture chart .";
     grid-template-rows: auto auto 1fr;
     align-items: start; gap: var(--space-4) var(--space-6); padding: 4px var(--space-5) var(--space-5) calc(var(--space-3) + 52px); }
 .expand * { min-width: 0; }
@@ -38,13 +38,21 @@
 .stats dd[data-up="true"] { color: var(--up); }
 .stats dd[data-up="false"] { color: var(--down); }
 
-/* Two slim actions: 38px pills inside 44px tap targets. */
-.actions { display: flex; flex-wrap: wrap; gap: 0 6px; margin: -3px 0; }
+/* Finding a copy is the main action: the one filled button, first and a little bigger. Check value is a 38px outline inside a 44px tap target. */
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: -3px 0; }
 .actions { grid-area: actions; isolation: isolate; }
 .actions button { position: relative; display: inline-flex; align-items: center; gap: 5px; min-height: 44px; padding: 3px 8px 3px 12px; border: 0; background: transparent; font-size: .875rem; font-weight: 700; white-space: nowrap; }
+.actions svg { flex: none; }
 .actions button > svg:last-child { color: var(--text-muted); }
-.actions button::after { content: ""; position: absolute; inset: 3px 0; z-index: -1; border-radius: var(--radius-pill); background: var(--surface-panel); box-shadow: inset 0 0 0 1px var(--border-control); }
-.actions button:hover::after { background: var(--surface-hover); }
+.actions button::after { content: ""; position: absolute; inset: 3px 0; z-index: -1; border-radius: 22px; background: var(--surface-panel); box-shadow: inset 0 0 0 1px var(--border-control); }
+.actions button:hover::after { background-color: var(--surface-hover); }
+.actions .deals { min-height: 48px; padding: 2px 12px 2px 16px; border-radius: 22px; color: var(--on-primary); font-size: 1rem; font-weight: 750; }
+/* One soft light crosses the fill, under the words, after the card has opened; then it stays still. The button mounts once per opening, so changing the period never plays it again. */
+.actions .deals::after { inset: 2px 0; background: linear-gradient(105deg, transparent 40%, color-mix(in oklab, var(--sheen-strong) 82%, transparent) 50%, transparent 60%) 0 0 / 300% 100% no-repeat var(--primary); box-shadow: none; animation: shine 900ms ease-in-out 450ms backwards; }
+.actions .deals:hover::after { background-color: var(--primary-hover); }
+.actions .deals > svg:last-child { color: inherit; transition: translate var(--dur-fast) var(--ease-out); }
+.actions .deals:hover > svg:last-child { translate: 3px 0; }
+@keyframes shine { from { background-position: 100% 0; } }
 
 .chartCol { grid-area: chart; display: flex; flex-direction: column; gap: var(--space-3); }
 .segment { display: flex; align-self: flex-start; gap: 2px; padding: 3px; border-radius: var(--radius-pill); background: var(--surface-panel); box-shadow: inset 0 0 0 1px var(--border-control); }
@@ -73,15 +81,16 @@
 .dot { position: absolute; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%; background: var(--line); box-shadow: 0 0 0 3px var(--surface-panel), 0 0 0 5px color-mix(in oklch, var(--line) 35%, transparent); }
 .dates { display: flex; justify-content: space-between; margin: 8px 0 0 46px; font-size: .6875rem; color: var(--text-muted); }
 
-@container movers (min-width: 1700px) {
+/* In rem, so large text gets the roomier layout sooner. */
+@container movers (min-width: 106.25rem) {
     .picture { width: 200px; height: 280px; }
     .inner { padding-left: calc(var(--space-3) + 60px); }
 }
-@container movers (max-width: 900px) {
+@container movers (max-width: 56.25rem) {
     .inner { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "picture facts" "picture actions" "chart chart"; grid-template-rows: auto 1fr auto; padding-left: var(--space-5); }
 }
 /* Phones: picture beside the move and sales, the actions, then the chart; no figures grid. */
-@container movers (max-width: 600px) {
+@container movers (max-width: 37.5rem) {
     .inner { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "picture facts" "actions actions" "chart chart"; grid-template-rows: auto; gap: var(--space-3); padding: 2px var(--space-3) var(--space-4); }
     .picture { width: 96px; height: 134px; padding: 5px; border-radius: 8px; }
     .hint { display: none; }
@@ -91,10 +100,18 @@
     .was { margin-top: -2px; }
     .sales { display: block; }
     .stats { display: none; }
-    .actions { flex-wrap: nowrap; }
-    .segment { align-self: stretch; }
-    .segment button { flex: 1; min-height: var(--tap); }
+    /* Side by side, filling the row. In large text each takes a row of its own, its words wrap, and its rounded ends get more room. */
+    .actions { column-gap: 6px; margin-bottom: 4px; }
+    .actions button, .actions .deals { flex: 1 1 auto; justify-content: center; padding: 10px clamp(8px, (1rem * var(--text-zoom, 1) - 16px) * 1.25, 20px); line-height: 1.25; text-align: center; text-wrap: balance; white-space: normal; }
+    .actions button:not(.deals) > svg:last-child { display: none; }
+    .segment { align-self: stretch; flex-wrap: wrap; border-radius: 25px; }
+    .segment button { flex: 1 0 auto; min-height: var(--tap); }
     .plot { height: 120px; margin-left: 40px; }
     .dates { margin-left: 40px; }
 }
-@media (prefers-reduced-motion: reduce) { .expand { animation: none; } }
+@media (prefers-reduced-motion: reduce) {
+    .expand { animation: none; }
+    .actions .deals::after { animation: none; }
+    .actions .deals > svg:last-child { transition: none; }
+    .actions .deals:hover > svg:last-child { translate: none; }
+}

@@ -42,7 +42,14 @@ test("a phone's listing panel scrolls to its end by touch, from edge to edge, al
         const row = await card.getByRole("button", { name: "Next seller photo" }).evaluateHandle(el => el.parentElement);
         assert.deepEqual(await page.evaluate(`(${cutText})([...document.querySelectorAll("article")])`), [], `${at}: every word fits`);
         const [first, count, last] = await row.evaluate(el => [...el.children].map(each => each.getBoundingClientRect().toJSON()));
-        assert.ok(first.right <= count.left && count.right <= last.left && last.right <= width, `${at}: Previous, the count and Next stand apart`);
+        assert.ok(first.right <= last.left && last.right <= width && (zoom > 1 ? count.bottom <= first.top + 1 : first.right <= count.left && count.right <= last.left), `${at}: Previous, the count and Next stand apart`);
+        if (zoom === 1) {
+            const price = await card.getByText("$865.00", { exact: true }).boundingBox();
+            if (height === 800) assert.ok(price.y + price.height <= height, `${at}: the whole price shows before scrolling: ${JSON.stringify(price)}`);
+            const [checks, kind] = await card.evaluate(el => [el.querySelector('[role="status"]'), [...el.querySelectorAll("p")].find(each => each.textContent === "BUY IT NOW")].map(each => each.getBoundingClientRect().toJSON()));
+            assert.ok(checks.right <= kind.left && checks.top < kind.bottom && kind.top < checks.bottom, `${at}: what was checked and how it sells share a line`);
+        }
+        if (process.env.POKESCOUT_UI_AUDIT === "1") await page.screenshot({ path: `output/panel-${width}-${zoom}x${best ? "-best" : ""}.png` });
         // A finger, not a script: the panel moves and the page behind it doesn't.
         const touch = await page.context().newCDPSession(page);
         const finger = (type, y) => touch.send("Input.dispatchTouchEvent", { type, touchPoints: y === undefined ? [] : [{ x: width / 2, y }] });
