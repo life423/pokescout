@@ -107,13 +107,13 @@ export function identityProblem(sale: SoldSale, printing: CardPrinting, target: 
 /** The raw sales whose condition the title rules can't settle, and that may still be this card: the ones worth a title read. */
 export function needsRead(sales: readonly SoldSale[], printing: CardPrinting, target: ValueTarget): SoldSale[] {
     if (target.kind !== "raw") return [];
-    return sales.filter(sale => !titleCondition(sale.title) && identityProblem(sale, printing, target) === null);
+    return sales.filter(sale => !titleCondition(sale.title, [printing.name, printing.set]) && identityProblem(sale, printing, target) === null);
 }
 
 /** Filters 1 and 2, the printing call and each raw sale's condition. Sales come back newest first. */
 export function checkSales(input: readonly SoldSale[], printing: CardPrinting, target: ValueTarget, reads: ReadonlyMap<number, TitleRead> = new Map()): CheckedSale[] {
     const items = [...input].sort((a, b) => b.soldOn.localeCompare(a.soldOn) || b.id - a.id);
-    const stated = new Map(items.map(sale => [sale.id, target.kind === "raw" ? titleCondition(sale.title) : null]));
+    const stated = new Map(items.map(sale => [sale.id, target.kind === "raw" ? titleCondition(sale.title, [printing.name, printing.set]) : null]));
     const conditionOf = (sale: SoldSale) => {
         if (target.kind !== "raw") return null;
         const read = reads.get(sale.id)?.condition;

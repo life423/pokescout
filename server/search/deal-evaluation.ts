@@ -1116,7 +1116,7 @@ export function parseDealSales(value: unknown, group: SaleGroup, criteria: Requi
         if (identity.excluded || identity.reasons.some(reason => /disagree|special printing|qualifier|premium grading/i.test(reason))) continue;
         seen.add(row.id);
         sales.push({ id: row.id, title: row.title, price: row.price, currency: "USD", soldAt: row.sold_at, url: url.href, saleType: row.sale_type,
-            ...(group.grader === "raw" && { condition: titleCondition(row.title) }) });
+            ...(group.grader === "raw" && { condition: titleCondition(row.title, [criteria.name, criteria.set]) }) });
     }
     if (!sales.length) return null;
     const sorted = sales.map(row => row.price).sort((a, b) => a - b), middle = Math.floor(sorted.length / 2);

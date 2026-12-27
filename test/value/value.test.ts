@@ -131,6 +131,26 @@ const darkCharizard: CardPrinting = { catalogId: "pkmnprices-26320", cardId: 263
     edition: null, variant: "Unlimited Holofoil", image: null };
 const dark = (price: number, title: string, extra: Partial<SoldSale> = {}) => sale(price, "2026-12-10", { title: `Dark Charizard 4/82 ${title}`, variant: null, attribution: "unknown", ...extra });
 
+test("a word in the card's own name or set says nothing about its condition", () => {
+    const tears = ["Misty's Tears", "Gym Challenge"];
+    for (const title of ["Misty's Tears 118/132 Gym Challenge", "MISTY\u2019S TEARS 118/132 1st Edition", "Mistys Tears 118/132", "Misty Tears - Gym Challenge", "Misty's Tears Pok\u00e9mon Misty's Tears"])
+        assert.equal(titleCondition(title, tears), null, title);
+    assert.equal(titleCondition("Misty's Tears 118/132 Near Mint", tears), "NM");
+    assert.equal(titleCondition("Misty's Tears 118/132 LP", tears), "LP");
+    // The same word outside the name is still a flaw.
+    assert.equal(titleCondition("Misty's Tears 118/132 NM small tear", tears), "DMG");
+    assert.equal(titleCondition("Misty's Tears 118/132 has tears", tears), "DMG");
+    assert.equal(titleCondition("Charizard 4/102 Base Set corner tear", ["Charizard", "Base Set"]), "DMG");
+    // The catalog's additions to a name aren't in titles, a set's words go too, and a one-word name goes once.
+    assert.equal(titleCondition("Poor Clefairy H9 NM", ["Poor Clefairy (H9)", "Aquapolis"]), "NM");
+    assert.equal(titleCondition("Mew 5 Bent Horizons NM", ["Mew", "SV: Bent Horizons"]), "NM");
+    assert.equal(titleCondition("Torn 5/90 torn", ["Torn", "Base Set"]), "DMG");
+    // In the sales a price rests on, too.
+    const card: CardPrinting = { ...printing, name: "Misty's Tears", number: "118/132", set: "Gym Challenge", finish: "non-holo", variant: "Unlimited" };
+    const sales = [sale(20, "2026-12-10", { title: "Misty's Tears 118/132 Near Mint", variant: "Unlimited" }), sale(9, "2026-12-10", { title: "Misty's Tears 118/132 creased", variant: "Unlimited" })];
+    assert.deepEqual(checkSales(sales, card, raw("any")).map(row => row.condition).sort(), ["DMG", "NM"]);
+});
+
 test("printing layer: unlabeled sales with a silent title are Unlimited, titles settle the rest both ways", () => {
     const sales = [dark(180, "Holo"), dark(190, "Holo LP"), dark(520, "1st Edition Holo"), dark(200, "Unlimited Holo"), dark(185, "Holo", { variant: "Unlimited Holofoil", attribution: "exact" }),
         dark(500, "Holo", { variant: "1st Edition Holofoil", attribution: "exact" }), dark(210, "Unlimited Holo", { variant: "1st Edition Holofoil", attribution: "exact" }),
