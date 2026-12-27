@@ -6,7 +6,7 @@ import { once } from "node:events";
 import os from "node:os";
 import path from "node:path";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
-import { CLEAR_AHEAD_MS, cleanupYield, sellerPrivacy as openPrivacy } from "../../server/ebay/seller-privacy.ts";
+import { CLEAR_AHEAD_MS, SAVED_SELLER_MIN_MS, cleanupYield, sellerPrivacy as openPrivacy } from "../../server/ebay/seller-privacy.ts";
 import { createCacheStore } from "../../server/lib/cache.ts";
 import { deletionPath, deletionReceiver } from "../../server/ebay/account-deletion.ts";
 
@@ -261,17 +261,36 @@ test("the only app saving here skips the listing without deleting anything late"
     at += hour;
     assert.deepEqual(await first.pass(), { files: 2, listing: false, read: 0, removed: 0, processed: 0, skipped: 0 });
 
-    // The next version trusts that record for an hour, then finds what the old one saved after it.
-    at += 10 * minute;
-    const second = version();
-    assert.equal((await second.pass()).listing, false);
+    // Updates go by the same record, so none of them starts a listing of its own.
+    let second = version();
+    for (let i = 0; i < 5; i++) {
+        at += 10 * minute;
+        second = version();
+        assert.equal((await second.pass()).listing, false);
+    }
+    // What the replaced version still saves is found by the daily listing, a day after the last one.
     await first.write(file("handover"), entry("handover"));
-    await fs.writeFile(file("elsewhere"), JSON.stringify(entry("elsewhere", at + 60 * minute)));
-    assert.ok(second.nextListing() - at <= hour);
-    at = second.nextListing();
+    const due = at + SAVED_SELLER_MIN_MS;
+    await first.write(file("enough"), entry("enough", due));
+    await first.write(file("too little"), entry("too little", due - 1));
+    assert.equal((await seller("enough")).username, "enough");
+    assert.equal(await seller("too little"), null, "a seller the listing could miss is never saved");
+    assert.ok(second.nextListing() - at <= day);
+    at = second.nextListing() - 1;
+    assert.equal((await second.pass()).listing, false);
+    // One cut off by an update starts again with the next version.
+    at++;
+    const cutOff = new AbortController();
+    await assert.rejects(sellerPrivacy(directory, clock).sweep(hour, cutOff.signal, () => { cutOff.abort(); return undefined; }, true), { name: "AbortError" });
+    second = version();
     const found = await second.pass();
-    assert.deepEqual([found.listing, found.read, found.removed], [true, 3, 1]);
-    assert.equal(await seller("elsewhere"), null);
+    assert.deepEqual([found.listing, found.removed], [true, 0]);
+    while (at + hour < due) {
+        assert.equal((await seller("enough")).username, "enough");
+        at += hour;
+        await second.pass();
+    }
+    assert.equal(await seller("enough"), null);
 
     // Every seller still goes on the last pass before its seven days, with a listing once a day.
     let listings = 0;
@@ -284,6 +303,14 @@ test("the only app saving here skips the listing without deleting anything late"
         }
     }
     assert.equal(listings, 7);
+
+    // One save can hold sellers read at different times. Only the one with little time left goes.
+    const older = entry("older", at + SAVED_SELLER_MIN_MS - 1), newer = entry("newer");
+    await second.read(older);
+    await second.write(file("mixed"), { savedAt: newer.savedAt, data: [older.data, newer.data] } as never);
+    const mixed = JSON.parse(await fs.readFile(file("mixed"), "utf8"));
+    assert.deepEqual([mixed.data, mixed.sellerExpiresAt], [[{ seller: null }, { seller: { username: "newer" } }], at + 7 * day]);
+    assert.equal(older.data.seller.username, "older", "the caller's own copy is left alone");
 
     // A deletion notice still goes through everything, and a removed file is no trouble.
     await second.write(file("named"), entry("named"));
@@ -326,15 +353,16 @@ test("waiting for searches as long as allowed, with updates restarting the scan,
     at += hour;
     await live.pass();
     const complete = at;
+    // Versions before the daily listing kept no time for it, and could save a seller with minutes left.
+    const record = path.join(directory, ".seller-scan"), { listedAt, ...before } = JSON.parse(await fs.readFile(record, "utf8"));
+    assert.ok(listedAt <= complete);
+    await fs.writeFile(record, JSON.stringify(before));
 
     // An update. The version it replaces saves a seller with little time left, after the last complete record.
-    const old = live;
     at += 5 * minute;
     live = version();
-    // A saved copy keeps the time its seller was first read.
-    const nearlyDue = async () => { const saved = entry(complete + CLEAR_AHEAD_MS + 1); await live.read(saved); return saved; };
-    await live.write(file("on record"), await nearlyDue());
-    await old.write(file("missed"), await nearlyDue());
+    await live.write(file("own"), entry());
+    await fs.writeFile(file("missed"), JSON.stringify(entry(complete + CLEAR_AHEAD_MS + 1)));
     // The first save starts reading the record without waiting for it.
     while (live.nextListing() === -Infinity) await new Promise(resolve => setImmediate(resolve));
     assert.equal(live.nextListing(), complete + 30 * minute);
@@ -348,7 +376,8 @@ test("waiting for searches as long as allowed, with updates restarting the scan,
     const found = await live.pass();
     assert.deepEqual([found.listing, paused], [true, 15 * minute]);
     assert.ok(at + scan <= complete + CLEAR_AHEAD_MS, "even a slow scan ends before the seller was due");
-    for (const key of ["on record", "missed"]) assert.deepEqual((await read(key)).data, { price: 65, seller: null }, "only the seller goes");
+    assert.deepEqual((await read("missed")).data, { price: 65, seller: null }, "only the seller goes");
+    assert.equal((await read("own")).data.seller.username, "someone");
 
     // Hourly passes with a search always running: every seller goes in time, though the daily listing waits its full half hour.
     let longest = 0;
@@ -453,7 +482,8 @@ test("seven-day cleanup also covers legacy cache entries, expired copies and fai
     await cache.write("copy", await cache.read("expiry", 168));
     advance(86400_000);
     assert.deepEqual(await cache.read("expiry", 500), { seller: null, photo: "retain" });
-    assert.equal((await privacy.sweep()).removed, 3);
+    // The late copy was saved without its seller, so only the legacy entry and the first save are left to clear.
+    assert.equal((await privacy.sweep()).removed, 2);
     assert.equal(JSON.parse(await fs.readFile(legacy, "utf8")).data.seller, null);
     // An unreadable file is retried; a corrupt one is skipped and logged so
     // it cannot stall cleanup of everything else.

@@ -28,6 +28,10 @@ const hour = 3600_000;
 // During an update the old version keeps saving for a few minutes. A listing
 // made after this long has seen everything another version wrote.
 const HANDOVER_MS = 15 * 60_000;
+// Going through every file is a lot of work for hosted storage, so it happens once a day.
+const LISTING_MS = 24 * hour;
+/** A save keeps no seller with less time left than this, so the daily listing finds a file missing from the record before its seller is due, with half a day to spare for a long or interrupted one. */
+export const SAVED_SELLER_MIN_MS = LISTING_MS + 12 * hour;
 const expiry = new WeakMap<object, number>();
 const writes = queuedWrites<{ file: string; entry: Entry; clock: () => number; failure?: { error: unknown } }>(16);
 
@@ -92,7 +96,8 @@ export function sellerPrivacy(directory: string, now = Date.now, saveEvery = 5_0
     // starts a new pass. It holds file facts only, never anything about a seller.
     // Going through a large network directory is itself slow, so this version's
     // own saves are added as they happen, and the record says when it last
-    // covered every file.
+    // covered every file and when the last full listing began. A new version goes
+    // by both, so an update never starts another listing of its own.
     const checkedFile = path.join(directory, ".seller-scan");
     const began = now();
     // Notices whose cache files are all clean, so a retry for the database alone
@@ -106,17 +111,18 @@ export function sellerPrivacy(directory: string, now = Date.now, saveEvery = 5_0
                 const files = new Map(Object.entries<Checked>(saved.files));
                 if (![...files.values()].every(Array.isArray)) throw new Error();
                 if (saved.completeAt <= now()) completeAt = saved.completeAt;
+                if (saved.listedAt <= now()) listedAt = saved.listedAt;
                 return files;
             }
         } catch { /* Missing or unreadable: read every file again. */ }
         return new Map<string, Checked>();
     }
-    // Only a listing finds another version's files. Make one within an hour of
-    // the record last being complete, as every pass used to, until this version
-    // has listed once after the handover. Then its own saves keep the record
-    // complete, and a daily listing is a safeguard.
-    const settled = () => listedAt >= began + HANDOVER_MS;
-    const nextListing = () => settled() ? listedAt + 24 * hour : completeAt + hour / 2;
+    // Only a listing finds what a replaced version saved after this one read the
+    // record. Every save leaves enough time for the daily listing to do that. A
+    // record without a listing time comes from a version whose saves didn't, so list
+    // within an hour of it last being complete, until one starts after the handover.
+    const settled = () => listedAt > -Infinity;
+    const nextListing = () => settled() ? listedAt + LISTING_MS : completeAt + hour / 2;
     // Call only once the file is in place. A time of zero never matches the file
     // itself, so the next listing reads it.
     async function saved(file: string, entry: Entry) {
@@ -155,9 +161,13 @@ export function sellerPrivacy(directory: string, now = Date.now, saveEvery = 5_0
             if (!parents.length) return entry;
             // Reusing a previously read seller in a fresh cache wrapper must
             // not extend its retention. Do not mutate the caller's objects.
-            const sellerExpiresAt = parents.reduce((end, parent) =>
-                Math.min(end, expiry.get(parent.seller as object) ?? end), Math.min(entry.sellerExpiresAt ?? Infinity, now() + week));
-            return { ...entry, sellerExpiresAt, data: structuredClone(entry.data) };
+            const most = Math.min(entry.sellerExpiresAt ?? Infinity, now() + week), soon = now() + SAVED_SELLER_MIN_MS;
+            const ends = parents.map(parent => Math.min(most, expiry.get(parent.seller as object) ?? most));
+            const data = structuredClone(entry.data);
+            // The copy has the same shape, so its sellers come in the same order.
+            sellerParents(data).forEach((parent, i) => { if (ends[i] < soon) parent.seller = null; });
+            const kept = ends.filter(end => end >= soon);
+            return { ...entry, sellerExpiresAt: kept.length ? Math.min(...kept) : most, data };
         },
         async write(file: string, entry: Entry) {
             const copy = this.stamp(entry);
@@ -267,7 +277,7 @@ export function sellerPrivacy(directory: string, now = Date.now, saveEvery = 5_0
             // Losing the record only costs a slower pass, so a failed save never fails one.
             async function save() {
                 learned = 0;
-                await writeJsonAtomic(checkedFile, { version: CHECKED_VERSION, completeAt, files: Object.fromEntries(known) })
+                await writeJsonAtomic(checkedFile, { version: CHECKED_VERSION, completeAt, ...settled() && { listedAt }, files: Object.fromEntries(known) })
                     .catch(() => console.warn("Seller cleanup could not save its record of checked files."));
             }
             // Routine expiry leaves filesystem capacity for live searches.
@@ -311,7 +321,7 @@ export function sellerPrivacy(directory: string, now = Date.now, saveEvery = 5_0
             // Save the rest even when interrupted.
             const finished = !signal?.aborted && !failures;
             if (listing && finished) {
-                listedAt = start;
+                if (settled() || start >= began + HANDOVER_MS) listedAt = start;
                 // Anything saved since the listing began is not in it, so keep those.
                 const present = new Set(files);
                 for (const [name, [mtimeMs]] of known) if (mtimeMs && !present.has(name)) known.delete(name);
