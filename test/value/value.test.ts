@@ -145,6 +145,13 @@ test("a word in the card's own name or set says nothing about its condition", ()
     assert.equal(titleCondition("Poor Clefairy H9 NM", ["Poor Clefairy (H9)", "Aquapolis"]), "NM");
     assert.equal(titleCondition("Mew 5 Bent Horizons NM", ["Mew", "SV: Bent Horizons"]), "NM");
     assert.equal(titleCondition("Torn 5/90 torn", ["Torn", "Base Set"]), "DMG");
+    // A number that ends the name or set still tells hit points from Heavily Played.
+    const numbered = ["Pikachu - 225", "SV: Scarlet & Violet 151"];
+    for (const title of ["Pikachu 225 HP", "Pikachu HP 225", "Pikachu Scarlet & Violet 151 HP 60", "Pikachu Scarlet & Violet 151 HP"])
+        assert.equal(titleCondition(title, numbered), null, title);
+    assert.equal(titleCondition("Pikachu 225 Scarlet & Violet 151 Heavily Played", numbered), "HP");
+    assert.equal(titleCondition("HP Pikachu 225", numbered), "HP");
+    assert.equal(titleCondition("Pikachu 225 60 HP HP condition", numbered), "HP");
     // In the sales a price rests on, too.
     const card: CardPrinting = { ...printing, name: "Misty's Tears", number: "118/132", set: "Gym Challenge", finish: "non-holo", variant: "Unlimited" };
     const sales = [sale(20, "2026-12-10", { title: "Misty's Tears 118/132 Near Mint", variant: "Unlimited" }), sale(9, "2026-12-10", { title: "Misty's Tears 118/132 creased", variant: "Unlimited" })];
