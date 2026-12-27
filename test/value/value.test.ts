@@ -186,8 +186,20 @@ test("printing layer: a silent sale that costs like a 1st Edition waits for its 
     assert.equal(call(null).mismatch, "edition-unconfirmed", "a record that names no edition settles nothing");
     assert.equal(call("unlimited").reason, null);
     assert.equal(call("first-edition").reason, "wrong-card");
-    assert.equal(checkSales(sales, darkCharizard, raw("any"), new Map(), new Map([[sales[0]!.id, { edition: null, graded: false, other: true as const }]])).find(row => row.id === sales[0]!.id)!.mismatch, "other-in-picture");
+    assert.equal(checkSales(sales, darkCharizard, raw("any"), new Map(), new Map([[sales[0]!.id, { edition: null, graded: false, shows: "other" as const }]])).find(row => row.id === sales[0]!.id)!.mismatch, "other-in-picture");
     assert.equal(checkSales(sales, darkCharizard, raw("any")).find(row => row.id === sales[6]!.id)!.reason, null, "an ordinary price never waits");
+});
+
+test("an old card's sales mixed with its anniversary reprint's: an unchecked one waits, and only pictures decide", () => {
+    const sales = [1800, 1700, 120, 115, 110, 1750].map(price => dark(price, "Unlimited")), at = (shows: (SaleRecord["shows"])[]) => {
+        const records = new Map(shows.flatMap((what, index) => what ? [[sales[index]!.id, { edition: null, graded: false, shows: what }] as const] : []));
+        const checked = checkSales(sales, darkCharizard, raw("any"), new Map(), records);
+        return sales.map(({ id }) => { const { reason, mismatch } = checked.find(row => row.id === id)!; return reason && `${reason} ${mismatch}`; });
+    };
+    const waits = "unclear-printing reprint-unconfirmed", reprint = "wrong-card anniversary-reprint";
+    assert.deepEqual(at(["this card", undefined, "reprint"]), [null, waits, reprint, waits, waits, waits]);
+    assert.deepEqual(at(["this card", "this card"]), [null, null, null, null, null, null], "no reprint seen, nothing waits");
+    assert.deepEqual(at(["this card", "other"]).slice(2), [null, null, null, null], "another product alone doesn't make it mixed");
 });
 
 test("printing layer: eBay's record settles an edition the title and label leave out, and never overrules them", () => {

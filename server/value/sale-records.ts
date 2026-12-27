@@ -10,15 +10,15 @@ export interface SaleRecord {
     edition: Edition | null;
     /** True when the record calls the card graded, whatever its title says. */
     graded: boolean;
-    /** Its picture shows another product, or several cards. */
-    other?: true;
+    /** What its picture shows, when someone looked: this card, its anniversary reprint, or something else (another product, several cards). */
+    shows?: "this card" | "reprint" | "other";
 }
 
 export function parseRecord(value: unknown): SaleRecord | null {
     if (!value || typeof value !== "object") return null;
-    const { edition, graded, other } = value as Record<string, unknown>;
-    if (edition !== null && edition !== "first-edition" && edition !== "shadowless" && edition !== "unlimited" || typeof graded !== "boolean" || other !== undefined && other !== true) return null;
-    return { edition, graded, ...other ? { other } : {} };
+    const { edition, graded, shows } = value as Record<string, unknown>;
+    if (edition !== null && edition !== "first-edition" && edition !== "shadowless" && edition !== "unlimited" || typeof graded !== "boolean" || shows !== undefined && shows !== "this card" && shows !== "reprint" && shows !== "other") return null;
+    return { edition, graded, ...shows ? { shows } : {} };
 }
 
 /** The records we hold for these sales. None without a database, or when it doesn't answer in time. */
