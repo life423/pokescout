@@ -73,6 +73,16 @@ test("a list of what a card doesn't have is read to its end, and a flaw after it
         assert.equal(titleCondition(`Pidgey 57/102 NM ${real}`), "DMG", real);
 });
 
+test("EX beside NM is a hedge, unless EX belongs to the card", () => {
+    for (const hedge of ["EX-NM", "EX/NM", "EX+/NM", "EX / NM-", "EX+ NM-", "ungraded ex-nm", "Ex-Mint", "EX/Near Mint"]) assert.equal(titleCondition(`Pidgey 57/102 Base Set ${hedge}`, ["Pidgey", "Base Set"]), "LP", hedge);
+    assert.equal(titleCondition("Pidgey 57/102 EX-NM creased", ["Pidgey"]), "DMG");
+    for (const [title, ...names] of [["Charizard ex NM", "Charizard ex"], ["Charizard-EX NM 12/106", "Charizard EX"], ["Charizard-EX-NM", "Charizard EX"], ["Mewtwo EX NM 54/99", "Mewtwo EX"], ["Mewtwo EX/NM 54/99", "Mewtwo EX"],
+        ["Mega Mewtwo EX-NM 160/162", "M Mewtwo EX (160 Full Art)"], ["Pidgey ex NM 164/165", "Pidgey ex", "151"], ["Pidgey 57/97 EX Dragon NM", "Pidgey", "EX Dragon"], ["Pidgey EX Dragon/NM", "Pidgey", "EX Dragon"],
+        // Unclear: a bare "EX NM" beside a plain name, a dash after the name, or no name to go by.
+        ["Pidgey EX NM", "Pidgey"], ["Pidgey-EX/NM", "Pidgey"], ["Pidgey EX - NM", "Pidgey"], ["Charizard EX-NM"]] as [string, ...string[]][])
+        assert.equal(titleCondition(title, names), "NM", title);
+});
+
 test("DM means Damaged only as a grade of its own, never a message or Dragon Majesty", () => {
     for (const title of ["Pidgey 57/102 Base Set DM", "Pidgey 57/102 DM Base Set", "Pidgey Common [BS - 57/102] DM", "Pidgey Common [BS - 57/102]DM", "Pidgey (57) - Unlimited - DM - EN", "Pidgey 57/102 (HP/DM)", "Pidgey 57/102 NM/DM"])
         assert.equal(titleCondition(title), "DMG", title);

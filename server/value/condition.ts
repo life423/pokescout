@@ -57,6 +57,13 @@ function saysDM(title: string, names: readonly string[]): boolean {
         !/^(?:\s*[-:#|]*\s*\d|\s+(?:me|us|for|to|if|with|before|your|any|offers?|questions?)\b)/i.test(title.slice(index + 2)));
 }
 
+/** "EX-NM", "EX+/NM": between Excellent and Near Mint. Only where EX can't be the card's: its name is known and has no "ex", and a
+ * slash, plus or closed dash ties the two together. "Charizard EX NM" is left as it was. */
+function hedgesExcellent(title: string, names: readonly string[]): boolean {
+    if (!names[0] || /(?<![a-z0-9])ex(?![a-z0-9])/i.test(names[0])) return false;
+    return /(?<![\w-])ex(?:\+?\s*\/\s*|\+?-|\+\s*)(?:nm|near[\s-]?mint|mint)\b/i.test(withoutOwnNames(title, names));
+}
+
 /** The condition a title states in plain words. Hedges ("LP/NM") count as the lower one. `names`: the card's name and set. */
 export function titleCondition(title: string, names: readonly string[] = []): ConditionCode | null {
     // A card's hit points ("120 HP", "HP 120") aren't its condition: removed first, so they can't hide a real "HP" or "heavily played".
@@ -67,7 +74,7 @@ export function titleCondition(title: string, names: readonly string[] = []): Co
     if (DAMAGED.test(t) || saysDM(title, names)) found.add("DMG");
     if (/\b(?:hp|heavily[\s-]played|heavy play)\b/i.test(t)) found.add("HP");
     if (/\b(?:mp|moderately[\s-]played|moderate play|very good|vg)\b/i.test(t)) found.add("MP");
-    if (/\b(?:lp|lightly[\s-]played|light play|excellent)\b/i.test(t)) found.add("LP");
+    if (/\b(?:lp|lightly[\s-]played|light play|excellent)\b/i.test(t) || hedgesExcellent(title, names)) found.add("LP");
     if (/\b(?:nm|near[\s-]?mint|mint)\b/i.test(t) && !/\bnm[\s-]?mt\b/i.test(t) && !FLAWED.test(t)) found.add("NM");
     for (const condition of ["DMG", "HP", "MP", "LP", "NM"] as ConditionCode[]) if (found.has(condition)) return condition;
     return null;
