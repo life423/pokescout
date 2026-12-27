@@ -1,0 +1,11 @@
+{
+    "learnedFrom": "sold copies",
+    "through": "2026-12-22",
+    "listings": 451,
+    "cards": 56,
+    "curve": [
+        { "price": 11.99, "shipping": 0.44 },
+        { "price": 51, "shipping": 4.88 },
+        { "price": 260, "shipping": 5.33 }
+    ]
+}
