@@ -68,7 +68,7 @@ async function deliver(stop: Stop, onTrouble?: () => void) {
     const { until, ...body } = stop;
     try {
         for (let tries = 0; Date.now() < until; tries++) {
-            const response = await fetch("/api/card-search/run/stop", { method: "POST", headers: requestHeaders, body: JSON.stringify(body), keepalive: true, signal: AbortSignal.timeout(10_000) }).catch(() => null);
+            const response = await fetch("/api/card-search/run/stop", { method: "POST", headers: requestHeaders, body: JSON.stringify(body), keepalive: true, signal: AbortSignal.timeout?.(10_000) }).catch(() => null);
             // Being told to wait, or to sign in again, stopped nothing.
             if (response && (response.ok || response.status === 400)) return;
             onTrouble?.();
