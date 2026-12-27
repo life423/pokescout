@@ -61,21 +61,21 @@ test("a seller's \"near mint\" holds a copy to that, and words that leave room f
     for (const [title, label] of [["Pichu NM", nearMint], ["Near Mint Pichu 12/111", null], ["Pichu NM/LP", null], ["Pichu LP-NM", null], ["Pichu, pick NM LP MP HP", null], ["Pichu NM+", null], ["Pichu 12/111", "Near mint"]] as const) assert.equal(sellerCeiling(title, label), "near-mint", `${title} | ${label}`);
     for (const [title, label] of [["Pichu Mint", null], ["Pichu NM/M", null], ["Pichu NM-MT", null], ["Pichu NM or better", null], ["Pichu 12/111", nearMint], ["Pichu pack fresh NM", null], ["Pichu 12/111", null], ["Pichu not NM", null]] as const) assert.equal(sellerCeiling(title, label), null, `${title} | ${label}`);
     const mint = { condition: "mint" as const, grade: 9, cgcGrade: 9.5, summary: "Clean corners." }, capped = withinSellerCeiling(mint, "Pichu NM");
-    assert.deepEqual([capped.condition, capped.grade, capped.cgcGrade], ["near-mint", 8, 8.5]);
+    assert.equal(capped.condition, "near-mint");
     assert.equal(withinSellerCeiling(mint, "Pichu Mint"), mint);
     const played = { ...mint, condition: "lightly-played" as const, grade: 6, cgcGrade: 6.5 };
     assert.equal(withinSellerCeiling(played, "Pichu NM"), played, "never raised");
 });
 
-test("the seller's ceiling lowers a grade, never raises one, and applies once", () => {
+test("the seller's ceiling lowers a condition, never raises one, leaves the numbers alone, and applies once", () => {
     const grade = (condition: "near-mint" | "heavily-played" | "damaged" | null, psa: number | null) => ({ condition, grade: psa, cgcGrade: psa && psa + 0.5, summary: "Clean corners." });
     const lowered = withinSellerCeiling(grade("near-mint", 7), "Pichu HP");
-    assert.deepEqual(lowered, { condition: "heavily-played", grade: 4, cgcGrade: 4.5, summary: "Clean corners. The seller calls it heavily played, so it isn’t shown as better than that." });
+    assert.deepEqual(lowered, { condition: "heavily-played", grade: 7, cgcGrade: 7.5, summary: "Clean corners. The seller calls it heavily played, so it isn’t shown as better than that." });
     assert.equal(withinSellerCeiling(lowered, "Pichu HP"), lowered);
-    assert.deepEqual([withinSellerCeiling(grade("near-mint", 7), "Pichu Damaged")].map(row => [row.condition, row.grade, row.cgcGrade]), [["damaged", 3, 3]]);
-    assert.deepEqual([withinSellerCeiling(grade("near-mint", 9), "Pichu LP")].map(row => [row.condition, row.grade, row.cgcGrade]), [["lightly-played", 6, 6.5]]);
+    assert.equal(withinSellerCeiling(grade("near-mint", 7), "Pichu Damaged").condition, "damaged");
+    assert.equal(withinSellerCeiling(grade("near-mint", 9), "Pichu LP").condition, "lightly-played");
     const mixed = withinSellerCeiling(grade("near-mint", 8), "Dark Charizard 4/82 MP/HP");
-    assert.deepEqual(mixed, { condition: "moderately-played", grade: 5, cgcGrade: 5.5, summary: "Clean corners. The seller calls it moderately played at best, so it isn’t shown as better than that." });
+    assert.deepEqual(mixed, { condition: "moderately-played", grade: 8, cgcGrade: 8.5, summary: "Clean corners. The seller calls it moderately played at best, so it isn’t shown as better than that." });
     assert.equal(withinSellerCeiling(mixed, "Dark Charizard 4/82 MP/HP"), mixed);
     for (const [assessment, title] of [[grade("heavily-played", 4), "Pichu MP/HP"], [grade("damaged", 2), "Pichu MP/HP"], [grade("moderately-played", 5), "Pichu MP/HP"], [grade("damaged", 2), "Pichu HP"], [grade("heavily-played", 3), "Pichu NM"], [grade("lightly-played", 6), "Pichu LP"], [grade("moderately-played", 5), "Pichu LP"], [grade("near-mint", 7), "Pichu NM/LP"], [grade(null, null), "Pichu HP"]] as const)
         assert.equal(withinSellerCeiling(assessment, title), assessment, title);

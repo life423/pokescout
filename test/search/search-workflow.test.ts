@@ -359,9 +359,9 @@ test("terms must be active, in-range, destination matched and arithmetically val
     assert.equal(rankOffers(response, { "1": entry }, null).rows.find(row => row.id === "1")!.total, null);
 });
 
-test("raw recommendations require both numerical grade and supported condition evidence", () => {
+test("raw recommendations require supported condition evidence", () => {
     for (const edit of [ { reviewStatus: "insufficient-evidence" }, { eligibleForComparison: false }, { verdict: "conflicting-evidence" }, { conditionAssessment: undefined },
-        { conditionAssessment: { ...review("1").conditionAssessment!, grade: null } }, { unresolvedFields: ["edition"] },
+        { conditionAssessment: { ...review("1").conditionAssessment!, condition: null } }, { unresolvedFields: ["edition"] },
         { printingStatus: "unresolved" }, { printingStatus: "conflicting" }, { analysisOutcome: "invalid-response" } ]) {
         const entry = checked("1", 29); Object.assign(entry.result, edit);
         const criteria = { name: "Mewtwo", grader: "raw" as const }, reports = { "1": entry };
@@ -378,9 +378,9 @@ test("final refresh preserves analysis for unchanged photos and invalidates chan
     assert.equal(applyOfferRefresh(original, { ...update, offerAvailable: false }).result!.eligibleForComparison, false);
 });
 
-test("a missing numerical grade is not invented or recommended", () => {
+test("a missing number is not invented, and the copy still counts", () => {
  const entry=checked("1",29); entry.result.conditionAssessment!.grade=null;
- assert.equal(rankOffers(result(),{"1":entry},{name:"Mewtwo",grader:"raw"}).provisional.length,0);
+ assert.equal(rankOffers(result(),{"1":entry},{name:"Mewtwo",grader:"raw"}).provisional.length,1);
  assert.equal(entry.result.conditionAssessment!.grade,null);
 });
 test("an initial unresolved assessment can be queued for fuller evidence without becoming a recommendation", () => {

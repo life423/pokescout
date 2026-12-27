@@ -95,14 +95,14 @@ export async function checkPhotos(printing: FoilPrinting, target: FlipKind, list
     // other photos, keeps the first check's condition: being unsure doesn't rule a copy out.
     let shows = seen, stronger: string | undefined;
     if (seen && seen !== "DMG" && said !== "DMG") {
-        const { assessment: graded, photos, status } = await strong(known, searchId, signal ?? new AbortController().signal).catch(error => {
+        const { assessment: graded, read, cropped, photos, status } = await strong(known, searchId, signal ?? new AbortController().signal).catch(error => {
             signal?.throwIfAborted();
             // Running out of budget has to stop the search, and leaves this copy for later.
             if (auctionStop(error)) throw error;
-            return { assessment: undefined, photos: [], status: "failed" };
+            return { assessment: undefined, read: undefined, cropped: false, photos: [], status: "failed" };
         });
-        const settled = graded && withStrongGrade(known, criteria, graded, photos).conditionAssessment;
-        const settledCode = settled?.grade ? conditionCode(settled.condition) : null;
+        const settled = graded && withStrongGrade(known, criteria, graded, photos, read, cropped).conditionAssessment;
+        const settledCode = settled ? conditionCode(settled.condition) : null;
         shows = settledCode ?? seen;
         stronger = settledCode ? status : graded ? "contradictory" : status;
     }

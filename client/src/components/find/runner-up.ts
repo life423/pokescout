@@ -17,12 +17,12 @@ export const conditionGap = (a: string | null | undefined, b: string | null | un
 function wearDifference(copy: ConditionAssessment, best: ConditionAssessment): string {
     const gap = conditionGap(copy.condition, best.condition);
     if (gap) return gap < 0 ? "Better condition than the best pick" : "More wear than the best pick";
-    const direction = Math.sign((best.grade ?? 0) - (copy.grade ?? 0)), others = conditionAreas(best);
-    const area = direction && copy.grade !== null && best.grade !== null ? conditionAreas(copy).find(({ area, severity }) => {
+    const others = conditionAreas(best), apart = conditionAreas(copy).flatMap(({ area, severity }) => {
         const other = others.find(note => note.area === area), here = WEAR.indexOf(severity), there = other ? WEAR.indexOf(other.severity) : -1;
-        return here >= 0 && there >= 0 && Math.sign(here - there) === direction;
-    })?.area : undefined;
-    return area ? `${AREA_WORDS[area][direction < 0 ? 0 : 1]} than the best pick` : "Same condition as the best pick";
+        return here >= 0 && there >= 0 && here !== there ? { area, more: here > there } : [];
+    });
+    // Less wear in one place and more in another is no difference worth naming.
+    return apart.length && apart.every(({ more }) => more === apart[0]!.more) ? `${AREA_WORDS[apart[0]!.area][Number(apart[0]!.more)]} than the best pick` : "Same condition as the best pick";
 }
 
 /** One sentence: what is different about this copy, and what that costs or saves. */

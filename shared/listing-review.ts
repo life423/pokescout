@@ -20,6 +20,8 @@ export interface ConditionAssessment {
     grade: number | null;
     /** Independently assessed CGC-style estimate in half-point steps. Absent on legacy evidence. */
     cgcGrade?: number | null;
+    /** The neighboring condition the photos fit nearly as well, when they put the copy on the line. */
+    closeTo?: AiCardCondition | null;
     summary: string;
     confidence: "high" | "medium" | "low";
     coverage: { front: boolean; back: boolean; surface: boolean };
@@ -68,8 +70,12 @@ export interface ListingReview {
     strongGrade?: boolean;
     /** The photos behind that grade: the front, the back, then any others. */
     strongGradePhotos?: number[];
-    /** The app's own photo grade, kept when the seller's "Heavily played" or "Damaged" lowered the one shown. */
+    /** What the photos show by our own rules, kept when the listing's words changed the condition shown. */
     photoAssessment?: ConditionAssessment;
+    /** The AI's own answer, exactly as it came. Every condition shown is worked out from it again, so no rule is ever applied to its own result. */
+    readAssessment?: ConditionAssessment;
+    /** The strong grade's photos were cropped inside the card's border, so its corners and edges weren't seen. */
+    cornersCropped?: true;
     /** Internal mark, never shown: what this copy's full check still leaves open, and which extra checks were tried. */
     unsettled?: { question: "answer" | "printing" | "wear"; closerLook: boolean; sellerPage: boolean };
     /** The full check settled the card and its offer but could not grade it, so only the stronger AI's grade can make it a pick. */

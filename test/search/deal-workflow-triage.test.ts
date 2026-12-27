@@ -134,12 +134,12 @@ test("an accepted legacy single-grade assessment advances through the current fu
     assert.equal(f.compared.length, 1);
 });
 
-test("current full assessments require valid separate CGC estimates; legacy evidence remains readable", () => {
+test("a missing or impossible CGC number leaves an ungraded copy as it is", () => {
     const f = harness([neo]), current = f.report(f.rows[0]!, neo, target(neo), true);
     assert.notEqual(supportedQuality(current, target(neo)), null);
     for (const cgcGrade of [undefined, null, 8.25, 0, 10.5]) {
         const changed = { ...current, conditionAssessment: { ...current.conditionAssessment!, cgcGrade } };
-        assert.equal(supportedQuality(changed, target(neo)), null);
+        assert.equal(supportedQuality(changed, target(neo)), supportedQuality(current, target(neo)));
     }
     const legacy = { ...current, identityAnalysis: "full-photo-reasoning" as const, conditionAssessment: { ...current.conditionAssessment!, cgcGrade: undefined } };
     assert.notEqual(supportedQuality(legacy, target(neo)), null);

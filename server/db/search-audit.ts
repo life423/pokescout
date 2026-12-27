@@ -16,7 +16,7 @@ import type { SearchRunEvent, ReviewEntry } from "../../shared/search-pipeline.t
 
 export const droppedFinalists = new WeakMap<DealEvaluation, string[]>();
 /** Each time copies were compared: the copies, and the order they came in. */
-export interface SentComparison { copies: { id: string; total: number | null; psa: number; cgc: number | null }[]; order: string[] }
+export interface SentComparison { copies: { id: string; total: number | null; psa: number | null; cgc: number | null }[]; order: string[] }
 export const sentComparisons = new WeakMap<DealEvaluation, SentComparison[]>();
 export interface RunMetrics {
     timing?: SearchTiming; spend?: SearchSpend; slots?: Record<string, number>; skipped?: string[]; lookedUp?: string[]; timedOut?: boolean; limited?: boolean;

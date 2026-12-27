@@ -19,7 +19,7 @@ const MAX_PENDING_PHOTO_CHARS = 96 * 1024 * 1024;
 
 function assessment(entry: ReviewEntry) {
     const r = entry.result;
-    const state = excludedReview(r) ? "excluded" : r?.conditionAssessment?.grade != null ? "assessed"
+    const state = excludedReview(r) ? "excluded" : r?.conditionAssessment?.condition ? "assessed"
         : entry.error || r?.conditionStatus === "failed" || r?.analysisOutcome === "invalid-response" || r?.analysisOutcome === "no-usable-photos" ? "failed"
         : r ? "identity-only" : "unchecked";
     return { state, checkedAt: r?.checkedAt ?? null, fingerprint: r?.sourceFingerprint ?? null,

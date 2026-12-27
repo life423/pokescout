@@ -1,4 +1,3 @@
-import { NEAR_MINT_FROM } from "../../shared/photo-grade.ts";
 import { separateDamageClaims, structuralDamage } from "./structural-damage.ts";
 import type { ConditionAssessment, ListingReview } from "../../shared/listing-review.ts";
 
@@ -57,9 +56,10 @@ const text = (value: unknown, max: number) => typeof value === "string" && Boole
 
 /** Preserve observed defects, but never turn missing views or seller adjectives into a numerical grade. */
 export function validConditionShape(input: unknown, photoCount: number): input is ConditionAssessment {
-    if (!record(input) || ![6, 7].includes(Object.keys(input).length) || Object.keys(input).some(key => !["condition", "grade", "cgcGrade", "summary", "confidence", "coverage", "findings"].includes(key)) ||
+    if (!record(input) || Object.keys(input).length < 6 || Object.keys(input).some(key => !["condition", "grade", "cgcGrade", "closeTo", "summary", "confidence", "coverage", "findings"].includes(key)) ||
         input.condition !== null && !CONDITION_LABELS.includes(input.condition as any) || input.grade !== null && (!Number.isInteger(input.grade) || Number(input.grade) < 1 || Number(input.grade) > 10) ||
         Object.hasOwn(input, "cgcGrade") && input.cgcGrade !== null && (typeof input.cgcGrade !== "number" || !Number.isInteger(input.cgcGrade * 2) || input.cgcGrade < 1 || input.cgcGrade > 10) ||
+        input.closeTo != null && !CONDITION_LABELS.includes(input.closeTo as any) ||
         !text(input.summary, CONDITION_LIMITS.summary) || !["high", "medium", "low"].includes(input.confidence as string) || !record(input.coverage) ||
         Object.keys(input.coverage).length !== 3 || !["front", "back", "surface"].every(key => typeof (input.coverage as Record<string, unknown>)[key] === "boolean") ||
         !Array.isArray(input.findings) || input.findings.length > CONDITION_LIMITS.findings) return false;
@@ -84,7 +84,7 @@ export function validateConditionAssessment(input: unknown, photoCount: number, 
     for (const area of ["front", "back", "surface"] as const)
         coverage[area] = requested[area] && findings.some(item => item.area === area && item.severity !== "unassessable");
     const reading: ConditionAssessment = { condition: input.condition, grade: input.grade, ...(Object.hasOwn(input, "cgcGrade") ? { cgcGrade: input.cgcGrade } : {}),
-        summary: input.summary, confidence: input.confidence, coverage, findings };
+        ...(input.closeTo && { closeTo: input.closeTo }), summary: input.summary, confidence: input.confidence, coverage, findings };
     const noGrades = { grade: null, ...(Object.hasOwn(reading, "cgcGrade") ? { cgcGrade: null } : {}) };
     if (issues.includes("stock-photo") || issues.includes("multiple-cards")) return { ...reading, ...noGrades, condition: null, confidence: "low",
         summary: issues.includes("stock-photo") ? "The photos do not establish the condition of the actual copy." : "The photos do not establish one consistent copy." };
@@ -300,22 +300,16 @@ export function findingsCeiling(findings: ConditionAssessment["findings"]): numb
     if (centering === 3) ceiling = Math.min(ceiling, 5);
     return ceiling;
 }
-/** Raw marketplace condition is based on reported wear, not a conversion from PSA or CGC. */
+/** The best condition the findings leave open. Only a crease, or wear the grader itself calls major, settles it. Lighter wear is
+ * the grader's own call, which it makes from the whole card: counting worn spots called lightly played cards moderately played. */
 export function conditionFromFindings(findings: ConditionAssessment["findings"]): typeof CONDITION_LABELS[number] {
     const wear = findings.filter(item => (["corners", "edges", "surface"].includes(item.area) || observedHoloScratch(item)) && item.photoIndices.length > 0 &&
         ["minor", "moderate", "major"].includes(item.severity));
     if (findings.some(observedCrease)) return "damaged";
     if (findings.some(severeWear) || wear.some(item => item.severity === "major")) return "heavily-played";
-    // Whitening the reading itself calls light, and rates minor, is light wear however many edges it touches.
-    const light = (item: ConditionAssessment["findings"][number]) => item.severity === "minor" && /\b(?:light|slight|faint|minimal|tiny)(?:,? \w+){0,2} whiten/i.test(item.detail);
-    if (distributedWear(findings) || wear.some(item => item.severity === "moderate" || item.area === "edges" && !light(item) &&
-        affirmative(item.detail, /\b(?:several|multiple|many|both|all)\b.*\bwhiten\w*\b|\bwhiten\w*\b.*\b(?:several|multiple|many|both|all)\b/i) ||
-        observedHoloScratch(item))) return "moderately-played";
-    if (new Set(wear.map(item => item.area)).size > 1 || wear.some(item => item.area === "edges" && affirmative(item.detail, /\bwhiten\w*\b/i))) return "lightly-played";
     return wear.length || findings.some(item => item.severity === "trace") ? "near-mint" : "mint";
 }
 function withinFindings(reading: ConditionAssessment, usage: "grade" | "search"): ConditionAssessment {
-    if (typeof reading.grade !== "number" && reading.condition !== "mint" && !reading.findings.some(observedCrease)) return reading;
     // A face-level wear note may be the only description of a defect. Apply
     // a maximum once, without counting it again as a separate wear area.
     const faceWear = usage === "search" ? reading.findings.filter(f =>
@@ -326,22 +320,12 @@ function withinFindings(reading: ConditionAssessment, usage: "grade" | "search")
     const cgcGrade = typeof reading.cgcGrade === "number" ? Math.min(reading.cgcGrade, ceiling === 3 ? 3 : ceiling + 0.5) : undefined;
     const capped = conditionFromFindings(reading.findings);
     let condition = reading.condition && CONDITION_LABELS.indexOf(reading.condition) > CONDITION_LABELS.indexOf(capped) ? reading.condition : capped;
-    // Find uses estimated PSA bands only after applying wear ceilings. A
-    // contradictory serious finding must never become a premium search result.
-    if (usage === "search" && grade !== null) {
-        if (grade >= NEAR_MINT_FROM && !["mint", "near-mint", "lightly-played"].includes(condition)) {
-            return { ...reading, condition: null, grade: null, confidence: "low",
-                ...(Object.hasOwn(reading, "cgcGrade") && { cgcGrade: null }) };
-        }
-        if (grade >= NEAR_MINT_FROM) condition = grade >= 9 ? "mint" : "near-mint";
-        else if (condition === "near-mint" || condition === "mint") condition = "lightly-played";
-    }
+    // Confirmed damage settles the condition, so the copy isn't on the line any more.
+    const { closeTo, ...rest } = reading, line = closeTo && condition === reading.condition ? { closeTo } : {};
+    // Mint takes a look at every part of the card. Without one, the copy is still as clean as near mint.
     if (condition === "mint" && (!reading.coverage.front || !reading.coverage.back || !reading.coverage.surface ||
         !["corners", "edges"].every(area => reading.findings.some(item => item.area === area && item.severity !== "unassessable")) ||
-        reading.findings.some(item => ["front", "back"].includes(item.area) && ["minor", "moderate", "major"].includes(item.severity)))) {
-        return { ...reading, condition: null, grade: null, confidence: "low",
-            ...(Object.hasOwn(reading, "cgcGrade") && { cgcGrade: null }) };
-    }
+        reading.findings.some(item => ["front", "back"].includes(item.area) && ["minor", "moderate", "major"].includes(item.severity)))) condition = "near-mint";
     // Remove only a conflicting conclusion. Retain the actual wear and
     // disclosure wording, including when reopening an already capped record.
     const summary = reading.summary.replace(
@@ -356,5 +340,5 @@ function withinFindings(reading: ConditionAssessment, usage: "grade" | "search")
         (phrase, label: string) => label.toLowerCase().replace(" ", "-") === condition
             ? phrase : /^\s/.test(phrase) ? "." : "",
     ).trim() || "Photo condition: " + condition.replaceAll("-", " ") + ".";
-    return { ...reading, summary, grade, condition, ...(cgcGrade !== undefined && { cgcGrade }) };
+    return { ...rest, ...line, summary, grade, condition, ...(cgcGrade !== undefined && { cgcGrade }) };
 }

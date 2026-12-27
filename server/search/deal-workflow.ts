@@ -314,7 +314,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         const rows = all.filter(row => rivals.has(row.id) && (rivals.get(row.id)!.level ?? 0) > 0 && !failedListings.has(row.id) && reviews[row.id]?.offerChecked !== false);
         const value = (row: SearchListing) => priceForWorth(rivals.get(row.id)!);
         const best = rankOffers({ ...data, verified: [], candidates: rows }, reviews, criteria, false).provisional
-            .filter(row => reviews[row.id]!.result!.conditionAssessment?.grade && supportedReview(reviews[row.id]!.result!, criteria, true))
+            .filter(row => supportedReview(reviews[row.id]!.result!, criteria, true))
             .sort((a, b) => value(a) - value(b) || byLowestCost(a, b))[0];
         const review = best && reviews[best.id]!.result!, key = review ? dealEvidenceKey(review) : "";
         if (key === shownBest) return;
@@ -480,7 +480,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
             if (attemptedConditions.has(JSON.stringify([listing.id, criteria]))) return false;
             const saved = reviews[listing.id]?.result;
             return !(saved?.mode === "deep" && saved.reviewStatus === "complete" && saved.identityAnalysis === "full-photo-assessment" &&
-                typeof saved.conditionAssessment?.cgcGrade === "number");
+                saved.conditionAssessment?.condition);
         });
         if (!pending.length) return;
         if (!quiet) events.phase("assessing", pending.length);

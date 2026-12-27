@@ -76,7 +76,7 @@ export function finalistForecast(asOf: string, comparisons: readonly MarketCompa
     const valid = (o: VerifiedPeer) => o.eligible && (!o.sellerWarning || o.band === "HP" || o.band === "DMG") &&
         (!o.limitedViews || o.twoViews === true) && o.surface != null && o.corners != null &&
         o.edges != null && o.destination === subject.destination && matches(o.identity,subject.identity) &&
-        o.psa < 9 && Date.parse(asOf) >= Date.parse(o.quotedAt) && Date.parse(asOf) - Date.parse(o.quotedAt) <= 300000;
+        !o.mint && Date.parse(asOf) >= Date.parse(o.quotedAt) && Date.parse(asOf) - Date.parse(o.quotedAt) <= 300000;
     // Sold NM pools 7–10. Do not extrapolate a Mint-specific premium.
     if (!subject.destination || !valid(subject)) return miss?.("no-reliable-subject");
     const sources = pages.get(comparisons)?.filter(s => matches(s.printing,subject.identity));

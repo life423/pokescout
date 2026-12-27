@@ -5,7 +5,7 @@ import { CONDITION_ORDER, type ConditionPrice } from "../../shared/market-value.
 // seller and offer gates. No network, current clock, model calls or mutation.
 export interface RawOffer {
     id: string; seller: string; price: number; shipping: number | null; total: number;
-    band: ConditionCode; psa: number; cgc: number;
+    band: ConditionCode; /** Cleaner than the near mint copies it is sold among. */ mint?: boolean;
     limitedViews?: boolean;
     surface: number | null; corners: number | null; edges: number | null;
 }
@@ -60,7 +60,7 @@ function quality(o: RawOffer) {
 function eligible(o: RawOffer) {
     return !!o.id && !!o.seller && valid(o.price) && valid(o.total) && o.shipping !== null &&
         Number.isFinite(o.shipping) && o.shipping >= 0 && cents(o.price) + cents(o.shipping) === cents(o.total) &&
-        o.psa >= 1 && o.psa <= 10 && o.cgc >= 1 && o.cgc <= 10 && CONDITION_ORDER.includes(o.band);
+        CONDITION_ORDER.includes(o.band);
 }
 const byPrice = (a: Pick<RawOffer, "total" | "id">, b: Pick<RawOffer, "total" | "id">) => cents(a.total) - cents(b.total) || textOrder(a.id, b.id);
 
@@ -93,7 +93,7 @@ export function rankRaw(input: readonly RawOffer[], bands: readonly SaleBand[], 
     // This is a general best-copy comparison. A low price cannot make
     // major wear a clean bargain or a reference price for sound copies.
     const pool = [...unique.values()].filter((o): o is RawOffer => !!o && eligible(o) &&
-        o.band !== "DMG" && o.psa > 3 && o.cgc > 3 &&
+        o.band !== "DMG" &&
         ![o.surface, o.corners, o.edges].includes(3)).sort(byPrice);
     const sold = new Map(bands.map(b => [b.band, b]));
     // A monotonic ladder avoids cycles in pairwise "within one grade" comparisons.
@@ -125,8 +125,7 @@ export function rankRaw(input: readonly RawOffer[], bands: readonly SaleBand[], 
             if (p.limitedViews || p.id === o.id || p.seller === o.seller || independent.has(p.seller) ||
                 CONDITION_ORDER.indexOf(p.band) > CONDITION_ORDER.indexOf(o.band) ||
                 p.corners === null || p.edges === null || p.surface === null ||
-                p.surface > (o.surface ?? 2) || p.corners > (o.corners ?? 2) || p.edges > (o.edges ?? 2) ||
-                p.psa < o.psa - 1 || p.cgc < o.cgc - 1) return false;
+                p.surface > (o.surface ?? 2) || p.corners > (o.corners ?? 2) || p.edges > (o.edges ?? 2)) return false;
             independent.add(p.seller);
             return true;
         }).slice(0, 3);
@@ -147,7 +146,7 @@ export function rankRaw(input: readonly RawOffer[], bands: readonly SaleBand[], 
         const uncertainty = o.limitedViews && o.surface != null ? 1.06 : 1;
         const score = Math.round((cost * (100 + quality(o)) * uncertainty + premium * 100) / weights.get(priceBand)!);
         return { id: o.id, total: o.total, band: o.band, score, sold: sale, replacement, buyCeiling,
-            alternatives: alternatives.map(p => p.id), psa: o.psa, cgc: o.cgc };
-    }).sort((a, b) => a.score - b.score || a.total - b.total || b.psa - a.psa || b.cgc - a.cgc || textOrder(a.id, b.id))
+            alternatives: alternatives.map(p => p.id) };
+    }).sort((a, b) => a.score - b.score || a.total - b.total || textOrder(a.id, b.id))
         .slice(0, limit);
 }

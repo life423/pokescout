@@ -19,7 +19,7 @@ import { userPhotoGradeBody, runUserPhotoGrade } from "../../server/ai/text.ts";
 import { readCache, writeCache } from "../../server/lib/cache.ts";
 import { CONDITION_LIMITS, DUAL_GRADE_CONDITION_INSTRUCTIONS } from "../../server/search/listing-condition.ts";
 import { MAX_NOTES_LENGTH } from "../../shared/scanner/grade-notes.ts";
-import { areaNotes, conditionCode, conditionForGrade, limitingArea, parseCorrection, type AreaSeverity } from "../../shared/photo-grade.ts";
+import { areaNotes, conditionCode, limitingArea, parseCorrection, type AreaSeverity } from "../../shared/photo-grade.ts";
 
 const jpeg = (seed: string) => `data:image/jpeg;base64,${Buffer.from(`photo-${seed}`.padEnd(30, "."), "utf8").toString("base64")}`;
 const assessment = (overrides: Record<string, unknown> = {}) => ({
@@ -232,7 +232,7 @@ test("when the grader cannot assess the back, a missing retake index points to t
 test("a usable photo becomes grades, a condition class and notes for each area", () => {
     const result = photoGradeResult("id", answer(), ["front", "back"]);
     assert.equal(result.status, "graded");
-    assert.equal(result.condition, "MP");
+    assert.equal(result.condition, "NM");
     assert.equal(result.psa, 5);
     assert.equal(result.cgc, 5.5);
     assert.deepEqual(result.card, { name: "Charizard", number: "4/102", set: "Base Set" });
@@ -244,7 +244,7 @@ test("grades never exceed what the reported wear allows", () => {
     const result = photoGradeResult("id", answer({ conditionAssessment: assessment({ grade: 10, cgcGrade: 10, condition: "mint" }) }), ["front", "back"]);
     assert.equal(result.psa, 5, "holo scratching, corner wear and centering limit the estimate");
     assert.equal(result.cgc, 5.5);
-    assert.equal(result.condition, "MP");
+    assert.equal(result.condition, "NM", "wear limits the numbers and never the condition");
 });
 
 test("a claimed grade without back coverage requests a retake and withholds both estimates", () => {
@@ -497,7 +497,7 @@ test("every grade's photos are saved with the result and an index line; the owne
         assert.equal(saved.accountId, "user-1");
         assert.equal(saved.output.conditionAssessment.grade, 7);
         const line = JSON.parse(fs.readFileSync(path.join(app.directory, "training", "index.ndjson"), "utf8").trim());
-        assert.deepEqual([line.id, line.psa, line.condition, line.photos], [graded.body.id, 5, "MP", ["front", "back", "close-up", "close-up"]]);
+        assert.deepEqual([line.id, line.psa, line.condition, line.photos], [graded.body.id, 5, "NM", ["front", "back", "close-up", "close-up"]]);
 
         const correction = { psa: 9, cgc: 9, condition: "NM", note: "Came back a PSA 9" };
         const send = () => app.call(`/${graded.body.id}/correction`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(correction) });
@@ -563,7 +563,7 @@ test("the written summary comes from the ratings shown, so it can't disagree wit
     const faces = [{ area: "front", detail: "The front is clean.", photoIndices: [1], severity: "none-visible" }, { area: "back", detail: "The back is clean.", photoIndices: [2], severity: "none-visible" }];
     const worn = summary([...faces, { area: "corners", detail: "Whitening on all four corners.", photoIndices: [2], severity: "moderate" },
         { area: "edges", detail: "Whitening along both long edges.", photoIndices: [2], severity: "moderate" }, { area: "centering", detail: "About 70/30.", photoIndices: [1], severity: "moderate" }], { grade: 8, cgcGrade: 8 });
-    assert.equal(worn.condition, "MP");
+    assert.equal(worn.condition, "NM");
     assert.equal(worn.summary, "Moderate wear on the corners and edges. No wear seen on the surface. The borders are clearly uneven.");
     const creased = summary([...faces, { area: "back", detail: "A crease crosses the lower left corner.", photoIndices: [2], severity: "major" }]);
     assert.equal(creased.psa, 3);
@@ -577,7 +577,7 @@ test("wear that slabs below PSA 6 share limits the grade, and a possible crease 
     assert.equal(grade("minor", "trace").psa, 8);
     assert.deepEqual([grade("minor", "minor").psa, grade("minor", "minor").cgc], [6, 6.5]);
     const repeated = grade("moderate", "none-visible");
-    assert.deepEqual([repeated.psa, repeated.cgc, repeated.condition], [4, 4.5, "MP"]);
+    assert.deepEqual([repeated.psa, repeated.cgc, repeated.condition], [4, 4.5, "NM"]);
     const unsure = grade("minor", "trace", "A pale line crosses the text, which may be a crease.");
     assert.equal(unsure.psa, null);
     assert.match(unsure.summary, /^One line on the front could be a crease/);
@@ -608,19 +608,15 @@ test("one area holds the grade back only when its wear is the worst and more tha
     assert.equal(limitingArea([]), null);
 });
 
-test("the condition follows the grade, as in Find, on new grades and on ones saved earlier", async () => {
+test("the condition never follows the number, on new grades and on ones saved earlier", async () => {
     const clean = (area: string, photo: number) => ({ area, detail: `Clean ${area}.`, photoIndices: [photo], severity: "none-visible" });
     const graded = (detail: string) => photoGradeResult("id", answer({ conditionAssessment: assessment({ grade: 8, cgcGrade: 8.5, condition: "lightly-played", findings: [clean("front", 1), clean("back", 2), clean("surface", 1),
         clean("corners", 2), { area: "edges", detail, photoIndices: [2], severity: "minor" }] }) }), ["front", "back"]);
-    for (const detail of ["Slight whitening at the back top edge.", "Slight whitening on both back edges."]) assert.deepEqual([graded(detail).psa, graded(detail).condition], [8, "NM"], detail);
-    assert.deepEqual((["NM", "LP", "MP", "DMG"] as const).map(word => [conditionForGrade(word, 7), conditionForGrade(word, 6), conditionForGrade(word, null)]),
-        [["NM", "LP", "NM"], ["NM", "LP", "LP"], ["NM", "MP", "MP"], ["DMG", "DMG", "DMG"]]);
+    for (const detail of ["Slight whitening at the back top edge.", "Slight whitening on both back edges."]) assert.deepEqual([graded(detail).psa, graded(detail).condition], [8, "LP"], detail);
 
     const directory = path.join(isolatedDataDir, "matched-grades"), store = savedGrades(directory, null as never);
     const old = { ...graded("Slight whitening at the back top edge."), condition: "LP" as const, reused: false, savedForTraining: false, costUsd: null, allowance: null };
     await store.save("someone", old, null, jpeg("front"));
     const [row] = await store.list("someone");
-    assert.deepEqual([row!.psa, row!.condition, row!.conditionName, (await store.get("someone", "id"))!.result.condition], [8, "NM", "Near Mint", "NM"]);
-    const [file] = fs.readdirSync(directory).filter(name => name.endsWith(".json"));
-    assert.equal(JSON.parse(fs.readFileSync(path.join(directory, file!), "utf8"))[0].result.condition, "LP", "what was saved is left as it was");
+    assert.deepEqual([row!.psa, row!.condition, row!.conditionName, (await store.get("someone", "id"))!.result.condition], [8, "LP", "Lightly Played", "LP"]);
 });

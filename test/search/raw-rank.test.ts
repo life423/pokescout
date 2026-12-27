@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { rankRaw, saleBands, type RawOffer } from "../../server/search/raw-rank.ts";
 
 const offer = (id: string, price: number, patch: Partial<RawOffer> = {}): RawOffer => ({
-    id, seller: id, price, shipping: 0, total: price, band: "MP", psa: 5, cgc: 5,
+    id, seller: id, price, shipping: 0, total: price, band: "MP",
     surface: 2, edges: 2, corners: 2, ...patch
 });
 const sold = (i: number, price = 40) => ({ id: String(i), price, band: "MP" as const, day: "2026-11-30" });
@@ -21,12 +21,12 @@ test("Pichu: the clearer surface at 96 cents more beats the tied PSA offer in an
 });
 test("a grade point alone cannot justify double the price, and a small improvement can win", () => {
     const base = offer("base", 10);
-    assert.equal(ids([base, offer("over", 20, { psa: 6, cgc: 6 })])[0], "base");
+    assert.equal(ids([base, offer("over", 20, { })])[0], "base");
     assert.equal(ids([base, offer("clean", 11, { band: "LP", surface: 1 })])[0], "clean");
 });
 test("a missing quote, inconsistent total or damage cannot win a sound-copy search", () => {
     const list = [offer("broken", 2, { shipping: null }), offer("sum", 3, { shipping: 5 }),
-        offer("crease", 1, { band: "DMG", psa: 3, cgc: 3 }), offer("ok", 20)];
+        offer("crease", 1, { band: "DMG" }), offer("ok", 20)];
     assert.deepEqual(ids(list), ["ok"]);
     assert.deepEqual(ids([list[0]!, list[1]!]), []);
 });
@@ -57,13 +57,13 @@ test("fixed-date ungraded sales exclude repeats, unknowns, sparse grades, stale 
     assert.equal(pick.buyCeiling,35);
 });
 
-test("Chansey: major surface damage and grade 2 or 3 copies cannot set value or displace sound options", () => {
+test("Chansey: copies with major wear cannot set value or displace sound options", () => {
     const damaged = [
-        offer("worn", 10.82, { band: "HP", psa: 3, cgc: 3.5, surface: 3 }),
-        offer("more-worn", 10.86, { band: "HP", psa: 2, cgc: 2.5 }),
-        offer("surface", 11.99, { band: "HP", psa: 4, cgc: 4.5, surface: 3 }),
+        offer("worn", 10.82, { band: "HP", surface: 3 }),
+        offer("more-worn", 10.86, { band: "HP", edges: 3 }),
+        offer("surface", 11.99, { band: "HP", surface: 3 }),
     ];
-    const sound = offer("clear", 21, { band: "NM", psa: 8, cgc: 8.5, surface: 0, edges: 0, corners: 0 });
+    const sound = offer("clear", 21, { band: "NM", surface: 0, edges: 0, corners: 0 });
     assert.deepEqual(ids([...damaged, sound, offer("played", 15)]), ["clear", "played"]);
     assert.deepEqual(ids([offer("crease", 1, { band: "DMG" })]), []);
 });
@@ -85,7 +85,7 @@ test("a sale cannot predict itself or another sale on the same day", async () =>
 
 test("condition price ratios support cleaner copies without inventing comparable sales", async () => {
     const { conditionCurve } = await import("../../server/search/raw-rank.ts");
-    const items = [offer("played", 5), offer("light", 7, { band: "LP", psa: 6, cgc: 6, surface: 1, edges: 1, corners: 1 })];
+    const items = [offer("played", 5), offer("light", 7, { band: "LP", surface: 1, edges: 1, corners: 1 })];
     const refs = [{ condition: "LP" as const, price: 10, asOf }, { condition: "MP" as const, price: 6, asOf }];
     const ranked = rankRaw(items, [], 5, conditionCurve(refs, asOf));
     assert.equal(ranked[0].id, "light");
@@ -99,7 +99,7 @@ test("condition price ratios support cleaner copies without inventing comparable
 
 test("Pichu: a tentative near-mint grade from two sleeved views cannot justify the full mint premium", () => {
     const played = offer("played", 73.95, { surface: 0, edges: 1, corners: 1 });
-    const clean = offer("sleeve", 117.47, { band: "NM", psa: 8, cgc: 8, surface: 0, corners: 0, edges: 0 });
+    const clean = offer("sleeve", 117.47, { band: "NM", surface: 0, corners: 0, edges: 0 });
     const curve = (["NM", "LP", "MP"] as const).map((condition, i) => ({ condition, price: [136.41,100.11,74.61][i]!, asOf }));
     const cautious = rankRaw([played, { ...clean, limitedViews: true }], [], 5, curve);
     assert.equal(cautious[0].id, "played");
@@ -122,7 +122,7 @@ test("identical frozen evidence yields the same five after a date change and acr
 
 test("Flareon: a sales-supported LP price constrains the premium even without an MP sales band", () => {
     const pool = [offer("clear", 43.99, { surface: 0 }),
-        offer("other", 55.63, { band: "LP", surface: 0, edges: 1, corners: 1, psa: 6, cgc: 6 })];
+        offer("other", 55.63, { band: "LP", surface: 0, edges: 1, corners: 1 })];
     const references = [{ condition: "LP", price: 62.72, asOf }, { condition: "MP", price: 39.11, asOf }];
     const sales = [{ band: "LP", median: 42.25, low: 42, high: 49.75, count: 6 }];
     assert.equal(rankRaw(pool, [], 5, references)[0].id, "other");
@@ -131,7 +131,7 @@ test("Flareon: a sales-supported LP price constrains the premium even without an
 
 test("Ditto: two limited views cannot win the full LP premium over a well photographed MP copy", () => {
     const a = offer("played", 21.36, { surface: 1 });
-    const b = offer("limited", 32.49, { limitedViews: true, band: "LP", psa: 6, surface: 0, corners: 1, edges: 1 });
+    const b = offer("limited", 32.49, { limitedViews: true, band: "LP", surface: 0, corners: 1, edges: 1 });
     const refs = [{condition:"LP",price:37.68,asOf},{condition:"MP",price:25.08,asOf}];
     assert.equal(rankRaw([a,b], [], 5, refs)[0].id, "played");
     assert.equal(rankRaw([a,{...b,limitedViews:false}], [], 5, refs)[0].id, "limited");
@@ -152,14 +152,14 @@ test("inconsistent transaction rows cannot change holdout results by order", asy
 });
 
 test("Kangaskhan: equally limited photos do not justify discounting only the cleaner copy", () => {
-    const cheaper = offer("worn", 4.99, { limitedViews: true, psa: 4, cgc: 4 });
+    const cheaper = offer("worn", 4.99, { limitedViews: true });
     const clearer = offer("cleaner", 7.68, { limitedViews: true, band: "LP", surface: 1, corners: 1, edges: 1 });
     const refs = [{condition:"LP",price:16,asOf},{condition:"MP",price:10,asOf}];
     assert.equal(rankRaw([cheaper, clearer], [], 5, refs)[0].id, "cleaner");
 });
 
 test("a third, losing MP copy cannot flip two equally limited leaders", () => {
-    const pool = [offer("worn", 4.99, { limitedViews: true, psa: 4, cgc: 4 }),
+    const pool = [offer("worn", 4.99, { limitedViews: true }),
         offer("cleaner", 7.68, { limitedViews: true, band: "LP", surface: 1, corners: 1, edges: 1 })];
     const refs = [{condition:"LP",price:16,asOf},{condition:"MP",price:10,asOf}];
     assert.equal(rankRaw([...pool, offer("third", 6.99)], [], 5, refs)[0].id, "cleaner");
