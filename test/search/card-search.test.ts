@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { gradedQuote, inspectDetails, inspectDetailsForReview, inspectListingPreflight, parseCardSearch, runCardSearch, getSearchListingDetails, SearchInputError, SEARCH_PAGE_SIZE, searchListingFromDetails, type SearchDependencies, type SearchItem } from "../../server/search/card-search.ts";
+import { CROWDED_QUERY_LIMIT, gradedQuote, inspectDetails, inspectDetailsForReview, inspectListingPreflight, parseCardSearch, runCardSearch, getSearchListingDetails, SearchInputError, SEARCH_PAGE_SIZE, searchListingFromDetails, type SearchDependencies, type SearchItem } from "../../server/search/card-search.ts";
 import type { ResolvedListingIdentity } from "../../shared/listing-review.ts";
 import { planGradedWork } from "../../shared/graded-queue.ts";
 import { EbayError } from "../../server/ebay/api.ts";
@@ -37,29 +37,55 @@ function deps(items: SearchItem[], overrides: Partial<SearchDependencies> = {}) 
     return { dependencies, searches: () => searches };
 }
 
-test("ungraded discovery mixes relevance and price in at most three Browse calls", async () => {
+test("ungraded discovery mixes relevance and price, then reads further on the precise words of a card with more matches than three pages hold", async () => {
     assert.equal(SEARCH_PAGE_SIZE, 200);
     const offsets: string[] = [], sorts: (string | null)[] = [];
     const f = deps([], { search: async parameters => { offsets.push(parameters.get("offset")!); sorts.push(parameters.get("sort"));
-        const start = parameters.get("sort") === "price" ? 400 : Number(parameters.get("offset"));
+        const start = offsets.length > 3 ? 400 + Number(parameters.get("offset")) : parameters.get("sort") === "price" ? 400 : Number(parameters.get("offset"));
         return { total: 5000, itemSummaries: Array.from({ length: 200 }, (_, n) => summary(start + n, n + 1)) }; } });
     Object.defineProperty(f.dependencies, "details", { get() { throw new Error("Discovery must not access the former eager-detail dependency"); } });
     const result = await runCardSearch(request, f.dependencies);
-    // 5,000 matches: still only three pages.
-    assert.deepEqual(offsets, ["0", "200", "0"]);
-    assert.deepEqual(sorts, [null, null, "price"]);
-    assert.equal(result.searchesCompleted, 3);
-    assert.equal(result.searched, 600);
+    assert.deepEqual(offsets, ["0", "200", "0", "200", "400", "600"]);
+    assert.deepEqual(sorts, [null, null, "price", null, null, null]);
+    assert.equal(result.searchesCompleted, CROWDED_QUERY_LIMIT);
+    assert.equal(result.searched, 1200);
     assert.equal(result.totalFound, 5000);
     assert.equal(result.detailChecks, 0);
     assert.equal(result.detailAttempts, 0);
     assert.equal(result.timings?.detailsMs, 0);
     assert.equal(result.verified.length, 0);
     assert.equal(result.best, null);
-    assert.equal(result.candidates.length, 600);
-    assert.deepEqual(result.identityCandidateIds, Array.from({ length: 600 }, (_, n) => id(n)));
+    assert.equal(result.candidates.length, 1200);
+    assert.deepEqual(result.identityCandidateIds, Array.from({ length: 1200 }, (_, n) => id(n)));
     assert.ok(result.candidates.every(row => row.detailStatus === "summary" && row.detailsCheckedAt === null && !row.sourceFingerprint));
     assert.match(result.notice, /sample of eBay/);
+});
+
+test("a crowded card's extra pages come after the three every search reads, and stop when their words run out", async () => {
+    const play = async (total: number, preciseTotal: number | undefined, criteria = {}, perPage = 200) => {
+        const asked: string[] = [];
+        let next = 0;
+        const f = deps([], { search: async parameters => {
+            const words = parameters.get("q")!, price = parameters.get("sort") === "price", precise = !price && !words.includes(",Base Set)");
+            asked.push(`${price ? "price " : ""}${words} ${parameters.get("offset")}`);
+            return { ...((precise ? preciseTotal : total) !== undefined && { total: precise ? preciseTotal : total }),
+                itemSummaries: Array.from({ length: price ? 3 : perPage }, () => summary(next++)) };
+        } });
+        const result = await runCardSearch(parseCardSearch({ ...input, name: "Chansey", number: "3/102", set: "Base Set", edition: "any", finish: "any", ...criteria }), f.dependencies);
+        assert.equal(result.searched, next, "every listing on every page is kept");
+        return asked;
+    };
+    const usual = await play(600, 0), [broad, second, price] = usual;
+    assert.equal(usual.length, 3, "600 matches fit three pages");
+    const words = broad!.replace(/ 0$/, ""), precise = words.replace(/\((.*),Base Set\)/, (_, numbers: string) => `${numbers.includes(",") ? `(${numbers})` : numbers} Base Set`);
+    assert.deepEqual([second, price], [`${words} 200`, `price ${words} 0`]);
+    // A copy titled only "Chansey Base Set" can be on any of the three, so none may be swapped for precise words.
+    for (const [total, offsets] of [[5000, [200, 400, 600]], [450, [200, 400, 0]], [150, [200, 0]], [0, [200, 0]], [undefined, [200, 0]]] as const)
+        assert.deepEqual(await play(1700, total), [...usual, ...offsets.map(offset => `${precise} ${offset}`)], `${total} matches for the precise words`);
+    const holo = await play(1700, 5000, { finish: "holo" });
+    assert.deepEqual([holo[2], holo.length], [`price ${precise} holo 0`, CROWDED_QUERY_LIMIT]);
+    assert.equal((await play(1700, 5000, { number: "" })).length, 3);
+    assert.equal((await play(1700, 5000, { edition: "first-edition" })).length, 3);
 });
 
 test("a short first-edition page broadens from the first relevance and cheapest pages, deduplicating overlaps", async () => {
@@ -642,7 +668,7 @@ test("Flareon: keep broad seller wording and reach a $40 holo outside the broad 
         })) };
     } });
     const result = await runCardSearch(parseCardSearch({ ...input, name: "Flareon", number: "3/64", finish: "holo", condition: "any" }), f.dependencies);
-    assert.equal(result.searchesCompleted, 3);
+    assert.equal(result.searchesCompleted, CROWDED_QUERY_LIMIT);
     const rows = [...result.verified, ...result.candidates];
     assert.ok(rows.some(row => row.title === "Flareon Jungle vintage"));
     assert.ok(rows.some(row => row.id === bargain.itemId && row.total === 40));
