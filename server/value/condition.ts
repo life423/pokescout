@@ -31,11 +31,24 @@ const NOT_THE_CARD = new RegExp([
 ].join("|"), "gi");
 const DAMAGED = new RegExp(String.raw`\b(?:${BROKEN}|poor)\b`, "i"), FLAWED = new RegExp(String.raw`\b(?:${MARKED})\b`, "i");
 
-/** The condition a title states in plain words. Hedges ("LP/NM") count as the lower one. */
-export function titleCondition(title: string): ConditionCode | null {
+/** A title without the card's own name and set, however the seller punctuates them: the "Tears" of "Misty's Tears" is no damage.
+ * Only the whole name goes, so "Misty's Tears, small tear" still names one. A one-word name goes once. */
+function withoutOwnNames(title: string, names: readonly string[]): string {
+    const plain = (text: string) => text.normalize("NFKD").replace(/[\u0300-\u036f]/g, "");
+    return names.reduce((rest, name) => {
+        // Not the catalog's own additions: "Espeon (H9)", "SV: Scarlet & Violet 151".
+        const words = plain(name).toLowerCase().replace(/\([^)]*\)/g, " ").replace(/^[a-z0-9]+:/, "").match(/[a-z0-9]+/g);
+        if (!words) return rest;
+        const phrase = words.map((word, index) => index && word === "s" ? "(?:[^a-z0-9]*s)?" : `${index ? "[^a-z0-9]*" : ""}${word}`).join("");
+        return rest.replace(new RegExp(`(?<![a-z0-9])${phrase}(?![a-z0-9])`, words.length > 1 ? "gi" : "i"), " ");
+    }, plain(title));
+}
+
+/** The condition a title states in plain words. Hedges ("LP/NM") count as the lower one. `names`: the card's name and set. */
+export function titleCondition(title: string, names: readonly string[] = []): ConditionCode | null {
     // A card's hit points ("120 HP", "HP 120") aren't its condition: removed first, so they can't hide a real "HP" or "heavily played".
     // Remove collector fractions first so "4/102 HP" doesn't turn into "102 HP".
-    const t = title.replace(/\b[a-z]*\d+[a-z]*\s*\/\s*[a-z]*\d+[a-z]*\b/gi, " ")
+    const t = withoutOwnNames(title, names).replace(/\b[a-z]*\d+[a-z]*\s*\/\s*[a-z]*\d+[a-z]*\b/gi, " ")
         .replace(/[_/|]/g, " ").replace(/\b\d{2,3}\s?hp\b|\bhp\s?\d{2,3}\b/gi, " ").replace(NOT_THE_CARD, " ");
     const found = new Set<ConditionCode>();
     if (DAMAGED.test(t)) found.add("DMG");
