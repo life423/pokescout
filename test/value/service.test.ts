@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import express from "express";
 import { DEEPER, deeperStep, OLDER, catalogQueries, findCardForValue, findListedCard, finishesOf, hasFirstEdition, printingFrom, printingOptions, valueCard, ValueInputError, variantFor } from "../../server/value/service.ts";
-import { resolvePkmnPricesCatalog } from "../../server/search/catalog/pkmnprices-catalog.ts";
+import { printedCatalogName, resolvePkmnPricesCatalog } from "../../server/search/catalog/pkmnprices-catalog.ts";
+import { sameCatalogName } from "../../server/identity/catalog-name.ts";
 import { valueCatalog } from "../../server/value/dated-catalog.ts";
 import { resolveCatalog, type CatalogQuery } from "../../server/search/catalog/catalog.ts";
 import { createSearchInterpreter, SearchInterpretationError } from "../../server/search/interpret.ts";
@@ -1116,4 +1117,47 @@ test("a typed search the planner matched to the reprint offers the original too"
     assert.deepEqual((await find("Garchomp C LV.X 145/147")).options.map(option => [option.catalogId, option.set]),
         [["pkmnprices-18833", "Supreme Victors"], ["pkmnprices-16880", REPRINT]]);
     assert.deepEqual((await find("Garchomp C LV.X 145/147 Celebrations Classic Collection", REPRINT)).options.map(option => option.set), [REPRINT]);
+});
+
+// Classic Collection reprints keep the original's name, number and total. [reprint's name, number, total, original's set, original's own name when it differs]
+const REPRINTED: [string, string, string, string, string?][] = [["Blastoise", "2", "102", "Base Set"], ["Venusaur", "15", "102", "Base Set"], ["Charizard", "4", "102", "Base Set"], ["Imposter Professor Oak", "73", "102", "Base Set"],
+    ["Dark Gyarados", "8", "82", "Team Rocket"], ["Here Comes Team Rocket!", "15", "82", "Team Rocket"], ["Rocket's Zapdos", "15", "132", "Gym Challenge"], ["Cleffa", "20", "111", "Neo Genesis"],
+    ["Shining Magikarp", "66", "64", "Neo Revelation"], ["Mew ex", "88", "92", "Legend Maker"], ["Gardevoir ex (Delta Species)", "93", "101", "Dragon Frontiers"], ["Umbreon Star", "17", "17", "POP Series 5"],
+    ["Reshiram", "113", "114", "Black and White", "Reshiram (113 Full Art)"], ["Zekrom", "114", "114", "Black and White", "Zekrom (114 Full Art)"], ["Mewtwo EX", "54", "99", "Next Destinies"], ["M Rayquaza EX", "76", "108", "XY - Roaring Skies"]];
+
+test("the set in the words decides between a card and its reprint, and another set never opens in its place", async () => {
+    for (const [name, number, total, set, filed = name] of REPRINTED) {
+        const find = async (typed: string, held: string[]) => {
+            const cards = [[1, set, filed], [2, REPRINT, name]].filter(([, set]) => held.includes(set as string)).map(([id, set, name]) => ({ id: id as number, name: name as string, number, total_set_number: total,
+                set: { id: id as number, name: set as string }, prices: [{ variant: "Holofoil", market_price: 30 }] }));
+            const get = async (path: string) => {
+                const url = new URL(path, "https://api.pkmnprices.com/v1"), id = Number(url.pathname.split("/")[2]);
+                if (url.pathname.startsWith("/sets/")) return { ...cards.find(card => card.set.id === id)!.set, language: "English" };
+                return id ? cards.find(card => card.id === id) : { data: cards, pagination: { total: cards.length, total_pages: 1 } };
+            };
+            const resolve: typeof resolvePkmnPricesCatalog = (request, signal) => resolvePkmnPricesCatalog(request, signal, { get });
+            const { options, notes } = await findCardForValue(`${name} ${number}/${total} ${typed}`, undefined, { get, printings: (card, signal) => printingOptions(card, signal, resolve, (async () => null) as never, get),
+                plan: createSearchPlanner({ interpret: async text => ({ input: text, criteria: { name, set: typed, number: `${number}/${total}` }, year: null, source: "ai", notes: [], ambiguous: [] }),
+                    catalog: async query => (await resolve(query))!, photoEditions: async items => items }) });
+            return { sets: [...new Set(options.map(option => option.set))], notes: notes.join(" ") };
+        };
+        assert.deepEqual(await find(set, [set, REPRINT]), { sets: [set], notes: "" }, `${name}, ${set}`);
+        assert.deepEqual((await find(REPRINT, [set, REPRINT])).sets, [REPRINT], name);
+        assert.deepEqual((await find("", [set, REPRINT])).sets.sort(), [set, REPRINT].sort(), `${name} with no set offers both`);
+        for (const [asked, held] of [[set, REPRINT], [REPRINT, set]] as const) {
+            const { sets, notes } = await find(asked, [held]);
+            assert.deepEqual(sets, [], `${name}: ${held} opened for ${asked}`);
+            assert.ok(notes.includes(asked) && notes.includes(held), notes);
+        }
+    }
+});
+
+test("a catalog label beside the card's own number isn't part of its name", () => {
+    const named = (name: string, number: string, total: string) => printedCatalogName({ name, number, total_set_number: total });
+    for (const [filed, number, total, name] of [["Zekrom (114 Full Art)", "114", "114", "Zekrom"], ["M Mewtwo EX (160 Full Art)", "160", "162", "M Mewtwo EX"], ["Giratina VSTAR (201) (Secret)", "201", "196", "Giratina VSTAR"],
+        ["Mewtwo EX (163 Secret Full Art)", "163", "162", "Mewtwo EX"], ["M Kangaskhan EX (109 Secret Rare)", "109", "106", "M Kangaskhan EX"], ["Zekrom (115 Full Art Secret Rare)", "115", "113", "Zekrom"],
+        ["Raichu (#19 Non-Holo)", "19", "30", "Raichu"], ["Ampharos (H1)", "H01", "H32", "Ampharos"]] as const)
+        assert.ok(sameCatalogName(named(filed, number, total), name), filed);
+    for (const [filed, number, total] of [["Zekrom (99 Full Art)", "114", "114"], ["Metal Energy (2023)", "8", "8"], ["Electabuzz (Best of Game 1 Promo)", "1", "9"], ["Natu (28 Delta)", "28", "108"], ["Potion (#15 - Wigglytuff)", "15", "30"]] as const)
+        assert.ok(!sameCatalogName(named(filed, number, total), filed.split(" (")[0]), filed);
 });

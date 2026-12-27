@@ -42,5 +42,7 @@ export interface SearchPlan {
     catalogStatus: "skipped" | "matched" | "ambiguous" | "not-found" | "unavailable";
     choices: CatalogChoice[];
     truncated?: boolean;
+    /** The set comes from the matched card. The words named none. */
+    setFilled?: true;
     notes: string[];
 }
