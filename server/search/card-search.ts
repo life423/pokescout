@@ -26,7 +26,6 @@ import { saveSearchInventory, saveSearchWorkPlan } from "./search-work-plan.ts";
 import { loadListingImages, FULL_LISTING_PHOTO_LIMIT } from "./listing-images.ts";
 import { sellerImageUrls as sellerImages } from "../ebay/image-urls.ts";
 import { benchmarkEvidence } from "./benchmark-evidence.ts";
-import { unprovenCopy } from "./exact-copy.ts";
 
 // Three Browse pages (600 listings) form the retrieval pool: one call per 200 listings.
 // Every request also counts toward the search's hard cap (EBAY_SEARCH_CALL_CAP).
@@ -148,7 +147,9 @@ function summaryExclusion(item: SearchItem, now: number, ungraded: boolean): str
     if (!item.buyingOptions?.includes("FIXED_PRICE") || item.buyingOptions.includes("AUCTION")) return "not-fixed-price";
     if (excludedTitle(item.title)) return "excluded-title";
     if (item.itemEndDate && !(Date.parse(item.itemEndDate) > now)) return "ended-or-invalid-end-time";
-    return ungraded ? unprovenCopy({ images: photosIn(item), buyingOption: "FIXED_PRICE", title: item.title }) : null;
+    // One photo can't show both sides of an ungraded card. eBay's search results name every photo a listing has, so this is settled before
+    // any photo check is paid for. No photo at all means eBay left them out, which proves nothing.
+    return ungraded && photosIn(item).length === 1 ? "one-photo" : null;
 }
 function aspect(details: ListingDetails, ...names: string[]): string | null {
     for (const name of names) {

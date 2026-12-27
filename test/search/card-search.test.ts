@@ -167,12 +167,6 @@ test("a listing with one photo never enters an ungraded search, however good its
     assert.deepEqual(slabs.identityCandidateIds, [id(0)], "a slab's label is on its front");
 });
 
-test("a listing that says its photos are stock photos never enters an ungraded search", async () => {
-    const titled = (n: number, words: string) => ({ ...summary(n), title: `${summary(n).title} ${words}` });
-    const result = await runCardSearch(request, deps([titled(0, "(stock photo)"), titled(1, "no stock photos"), summary(2)]).dependencies);
-    assert.deepEqual(result.identityCandidateIds, [id(1), id(2)]);
-});
-
 test("known low-feedback summaries are excluded while absent, blank and invalid history stays unknown", async () => {
     const percentages = ["94.9", "95", "100", "", "not supplied", "0"];
     const items = percentages.map((feedbackPercentage, n) => ({ ...summary(n), seller: { username: "fixture", feedbackPercentage } }));
