@@ -296,7 +296,9 @@ export function conditionFromFindings(findings: ConditionAssessment["findings"])
         ["minor", "moderate", "major"].includes(item.severity));
     if (findings.some(observedCrease)) return "damaged";
     if (findings.some(severeWear) || wear.some(item => item.severity === "major")) return "heavily-played";
-    if (distributedWear(findings) || wear.some(item => item.severity === "moderate" || item.area === "edges" &&
+    // Whitening the reading itself calls light, and rates minor, is light wear however many edges it touches.
+    const light = (item: ConditionAssessment["findings"][number]) => item.severity === "minor" && /\b(?:light|slight|faint|minimal|tiny)(?:,? \w+){0,2} whiten/i.test(item.detail);
+    if (distributedWear(findings) || wear.some(item => item.severity === "moderate" || item.area === "edges" && !light(item) &&
         affirmative(item.detail, /\b(?:several|multiple|many|both|all)\b.*\bwhiten\w*\b|\bwhiten\w*\b.*\b(?:several|multiple|many|both|all)\b/i) ||
         observedHoloScratch(item))) return "moderately-played";
     if (new Set(wear.map(item => item.area)).size > 1 || wear.some(item => item.area === "edges" && affirmative(item.detail, /\bwhiten\w*\b/i))) return "lightly-played";
