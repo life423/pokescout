@@ -54,10 +54,9 @@ const UNKNOWN_STEP = 0.6;
  * Damaged Unlimited copy would look like a 1st Edition. */
 const LEAST_STEP = CONDITION_STEP.MP;
 
-/** Each sale's printing call. `edition` gives a title read's edition, for wording the rules miss; `condition` a raw sale's condition.
- * `fair`: whether a sale's price may say what an edition sells for. A lot, a slab or a repeat of the same sale may not. */
+/** Each sale's printing call. `edition` gives a title read's edition, for wording the rules miss; `condition` a raw sale's condition. */
 export function decidePrintings(sales: readonly SoldSale[], printing: CardPrinting, edition: (sale: SoldSale) => Edition | null = () => null,
-    condition: (sale: SoldSale) => ConditionClass | null = () => null, fair: (sale: SoldSale) => boolean = () => true): Map<number, PrintingCall> {
+    condition: (sale: SoldSale) => ConditionClass | null = () => null): Map<number, PrintingCall> {
     const calls = new Map<number, PrintingCall>();
     const named = (sale: SoldSale) => titleEdition(sale.title) ?? edition(sale);
     for (const sale of sales) {
@@ -89,9 +88,8 @@ export function decidePrintings(sales: readonly SoldSale[], printing: CardPrinti
     // The price check on that default: the premium printing's sales and this printing's confirmed ones, three of each at least.
     if (premium(printing)) {
         const clean = (sale: SoldSale) => { const code = condition(sale); return code === null ? sale.price : sale.price / (code === "unknown" ? UNKNOWN_STEP : Math.max(CONDITION_STEP[code], LEAST_STEP)); };
-        const priced = sales.filter(fair);
-        const confirmed = priced.filter(sale => { const call = calls.get(sale.id); return call?.ok && call.from !== "default"; }).map(clean);
-        const other = priced.filter(sale => { const said = named(sale) ?? (sale.variant ? labelEdition(sale.variant, printing) : null); return said === "first-edition" || said === "shadowless"; }).map(clean);
+        const confirmed = sales.filter(sale => { const call = calls.get(sale.id); return call?.ok && call.from !== "default"; }).map(clean);
+        const other = sales.filter(sale => { const said = named(sale) ?? (sale.variant ? labelEdition(sale.variant, printing) : null); return said === "first-edition" || said === "shadowless"; }).map(clean);
         if (confirmed.length >= 3 && other.length >= 3) {
             const mine = logMedian(confirmed), theirs = logMedian(other);
             if (theirs > mine) {

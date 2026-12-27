@@ -133,10 +133,7 @@ export function checkSales(input: readonly SoldSale[], printing: CardPrinting, t
         return stated.get(sale.id) ?? inferred ?? "unknown";
     };
     const problems = new Map(items.map(sale => [sale.id, findProblem(sale, printing, target, reads.get(sale.id))]));
-    const itemKey = (sale: SoldSale) => sale.itemId ?? `id:${sale.id}`;
-    // The editions' prices are compared on this card's own sales, each once: a lot, a slab or a repeat would shift where one ends and the next begins.
-    const once = new Map(items.filter(sale => !problems.get(sale.id)).reverse().map(sale => [itemKey(sale), sale.id]));
-    const printings = decidePrintings(items, printing, sale => reads.get(sale.id)?.edition ?? null, conditionOf, sale => once.get(itemKey(sale)) === sale.id);
+    const printings = decidePrintings(items, printing, sale => reads.get(sale.id)?.edition ?? null, conditionOf);
     const seenItems = new Set<string>();
     const checked: CheckedSale[] = items.map(sale => {
         const condition = conditionOf(sale);
@@ -145,7 +142,7 @@ export function checkSales(input: readonly SoldSale[], printing: CardPrinting, t
         if (call && !call.ok) return { ...base, reason: call.reason, ...(call.mismatch && { mismatch: call.mismatch }), graph: false };
         const problem = problems.get(sale.id);
         if (problem) return { ...base, ...problem, graph: false };
-        const key = itemKey(sale);
+        const key = sale.itemId ?? `id:${sale.id}`;
         if (seenItems.has(key)) return { ...base, reason: "duplicate" as const, graph: false };
         seenItems.add(key);
         return { ...base, reason: null, counted: true, graph: true };
