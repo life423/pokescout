@@ -50,6 +50,12 @@ test("Find keeps the search explicit when the scanner expands, fails or offers m
     await expand.tap();
     const minimize = page.getByRole("button", { name: "Minimize Scan" });
     await minimize.waitFor();
+    for (const width of [320, 768, 1366, 390]) {
+        await page.setViewportSize({ width, height: 844 });
+        const left = await scan.boundingBox(), right = await minimize.boundingBox();
+        const frame = await page.locator("form:has(#card-name) > div").first().boundingBox();
+        assert.ok(Math.abs(left.x - frame.x - (frame.x + frame.width - right.x - right.width)) <= 1, "equal scanner insets at " + width);
+    }
     if (process.env.POKESCOUT_SHOTS) await page.screenshot({ path: process.env.POKESCOUT_SHOTS + "/expanded.png" });
     await minimize.tap();
     await expand.waitFor();

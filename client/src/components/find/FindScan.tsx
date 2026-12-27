@@ -66,7 +66,7 @@ export function FindScan({ large, setLarge, onPick }: { large: boolean; setLarge
         </div>}
         {reading ? <div className={styles.line}><span role="status">Reading card…</span>
             <button type="button" onClick={() => { active.current?.abort(); setReading(false); focus(); }}>Cancel</button></div>
-            : large ? <ScanButton small={false} again={!!choices || !!error} onScan={start} onMinimize={() => { setLarge(false); focus(); }} />
+            : large ? <div className={styles.large}><ScanButton small={false} again={!!choices || !!error} onScan={start} onMinimize={() => { setLarge(false); focus(); }} /></div>
             : <div className={styles.line}>
                 <button type="button" className={styles.expand} aria-label="Expand Scan" title="Expand Scan" onClick={() => { setLarge(true); focus(); }}>
                     <svg viewBox="0 0 28 28" aria-hidden="true">
