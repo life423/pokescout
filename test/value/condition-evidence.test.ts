@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { conditionFromEvidence, ENOUGH_CHECKED, learnChances, type CheckedSignal, type SaleEvidence } from "../../server/value/condition-evidence.ts";
+import { agreement, conditionFromEvidence, ENOUGH_CHECKED, learnChances, type CheckedSignal, type SaleEvidence } from "../../server/value/condition-evidence.ts";
 
 const TITLE = "Pidgey 57/102 Base Set";
 const both = (condition: "NM" | "LP" | "MP" | "HP" | "DMG") => ({ condition, front: true, back: true, verified: true });
@@ -76,6 +76,13 @@ test("every disagreement is reported", () => {
     // eBay's field has no Damaged, so its lowest choice doesn't contradict one.
     assert.deepEqual(says({ title: `${TITLE} damaged`, field: "Heavily played (Poor)" }), []);
     assert.deepEqual(says({ title: `${TITLE} damaged`, field: "Lightly played (Excellent)" }), ["field:LP / title:DMG"]);
+});
+
+test("how often two sources agree is counted only where both name a condition", () => {
+    const answers = [{ title: `${TITLE} LP`, field: "Lightly played (Excellent)" }, { title: `${TITLE} NM`, field: "Lightly played (Excellent)" }, { title: `${TITLE} damaged`, field: "Heavily played (Poor)" },
+        { title: TITLE, field: "Near mint or better" }, { title: `${TITLE} NM` }].map(sale => conditionFromEvidence(sale));
+    assert.deepEqual(agreement(answers, "field", "title"), { sales: 3, same: 2 });
+    assert.deepEqual(agreement(answers, "photos", "title"), { sales: 0, same: 0 });
 });
 
 test("the title rules' own care is kept: hit points, negations and holders say nothing", () => {

@@ -6,7 +6,7 @@ import { defectWords, namedDefects, type NamedDefect } from "./named-defects.ts"
 
 // What condition a past ungraded sale was in, from everything saved about the copy, strongest first:
 //  1. photos    A checked photo grade that saw the front and the back.
-//  2. field     eBay's own "Card Condition" field.
+//  2. field     eBay's "Card Condition" field: the seller's own pick from a list, so a claim like the title's and no check of the copy.
 //  3. title     A condition the title states.
 //  4. defects   Damage or wear the seller describes.
 //  5. wording   Loose words ("clean", "pack fresh", "see photos"): only ever chances, never one condition.
@@ -14,6 +14,8 @@ import { defectWords, namedDefects, type NamedDefect } from "./named-defects.ts"
 // The strongest one sets the answer. The rest is kept beside it, and every disagreement is listed.
 // The selling price is no part of this: it isn't in the input, and dollar amounts are cut from the seller's words. A sale
 // filed by its own price would help set the very price it was filed by.
+// What this answers is what was said about a copy, not what it is worth: filing sales by eBay's field did not make prices
+// more accurate when tested, so nothing here should feed a price without a test of its own.
 // Not used by the app yet.
 
 export type Rung = "photos" | "field" | "title" | "defects" | "wording" | "none";
@@ -42,6 +44,15 @@ export interface Seen {
     says: ConditionCode | null;
     /** False when it is kept for the record but too weak to set the condition (photos of one side). */
     counts: boolean;
+}
+/** How often two sources gave the same condition, where both spoke ("field" and "title", say). Counted, never assumed. */
+export function agreement(answers: readonly ConditionAnswer[], first: Seen["rung"], second: Seen["rung"]): { sales: number; same: number } {
+    const pairs = answers.flatMap(({ seen }) => {
+        const of = (rung: Seen["rung"]) => seen.find(item => item.rung === rung && item.says);
+        const a = of(first), b = of(second);
+        return a && b ? [agree(a, b)] : [];
+    });
+    return { sales: pairs.length, same: pairs.filter(Boolean).length };
 }
 export interface Conflict { signals: [stronger: string, weaker: string]; says: [ConditionCode, ConditionCode | "not NM"] }
 
