@@ -9,7 +9,8 @@ import { defectWords, namedDefects, type NamedDefect } from "./named-defects.ts"
 //  2. field     eBay's "Card Condition" field: the seller's own pick from a list, so a claim like the title's and no check of the copy.
 //  3. title     A condition the title states.
 //  4. defects   Damage or wear the seller describes.
-//  5. wording   Loose words ("clean", "pack fresh", "see photos"): only ever chances, never one condition.
+//  5. wording   Loose words ("clean", "pack fresh", "see photos"): noted, but the condition stays unknown, without chances.
+//               Too few such sales have a second, independent source for their condition to learn what the words mean.
 //  6. none      Nothing. The sale speaks for the printing as a whole.
 // The strongest one sets the answer. The rest is kept beside it, and every disagreement is listed.
 // The selling price is no part of this: it isn't in the input, and dollar amounts are cut from the seller's words. A sale
@@ -63,7 +64,8 @@ export interface ConditionAnswer {
     /** The condition the strongest evidence states. "unknown" when there is none, or only hints. */
     condition: ConditionClass;
     rung: Rung;
-    /** How often copies with this evidence turned out to be each condition. Null when too few were ever checked to say. */
+    /** How often copies with this evidence turned out to be each condition. Null when too few were ever checked to say,
+     * and always for loose words. */
     chances: Chances | null;
     /** The past copies and cards behind the chances, or how many there were when they were too few. */
     checked: { signal: string; sales: number; cards: number } | null;
@@ -167,7 +169,7 @@ export function conditionFromEvidence(evidence: SaleEvidence, table: ChanceTable
     // Several hints on one rung: the one checked on the most sales speaks. A hint that states a condition comes before one that doesn't.
     const same = usable.filter(item => item.rung === top.rung), known = (item: Seen) => table.get(item.signal)?.sales ?? 0;
     const best = same.sort((a, b) => Number(Boolean(b.says)) - Number(Boolean(a.says)) || known(b) - known(a))[0]!;
-    const learned = table.get(best.signal), enough = learned && learned.sales >= ENOUGH_CHECKED.sales && learned.cards >= ENOUGH_CHECKED.cards;
+    const learned = table.get(best.signal), enough = best.rung !== "wording" && learned && learned.sales >= ENOUGH_CHECKED.sales && learned.cards >= ENOUGH_CHECKED.cards;
     return { condition: best.says ?? "unknown", rung: best.rung, chances: enough ? learned.chances : null,
         checked: { signal: best.signal, sales: learned?.sales ?? 0, cards: learned?.cards ?? 0 }, seen, defects, conflicts: conflictsIn(seen) };
 }

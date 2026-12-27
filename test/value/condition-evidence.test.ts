@@ -93,21 +93,24 @@ test("the title rules' own care is kept: hit points, negations and holders say n
     assert.equal(conditionFromEvidence({ title: TITLE, notes: ["No creases. Whitening on the back"] }).seen[0]?.signal, "defects:worn");
 });
 
-test("chances come from checked sales alone, and loose words give chances without a condition", () => {
-    const table = learnChances([...checked("wording:clean", { NM: 12, LP: 6, MP: 2 }), ...checked("field:HP", { MP: 5, HP: 5, DMG: 10 })]);
+test("chances come from checked sales alone, and loose words stay unknown however many were checked", () => {
+    const table = learnChances([...checked("wording:clean", { NM: 12, LP: 6, MP: 2 }), ...checked("defects:worn", { NM: 12, LP: 6, MP: 2 }),
+        ...checked("field:HP", { MP: 5, HP: 5, DMG: 10 })]);
     const answer = conditionFromEvidence({ title: `${TITLE} clean` }, table);
     assert.equal(answer.condition, "unknown");
-    assert.deepEqual(answer.chances, { NM: 0.6, LP: 0.3, MP: 0.1, HP: 0, DMG: 0, heavyOrDamaged: 0 });
+    assert.equal(answer.chances, null);
     assert.deepEqual(answer.checked, { signal: "wording:clean", sales: 20, cards: 6 });
+    const worn = conditionFromEvidence({ title: TITLE, notes: ["Whitening along the bottom edge"] }, table);
+    assert.deepEqual([worn.condition, worn.chances], ["unknown", { NM: 0.6, LP: 0.3, MP: 0.1, HP: 0, DMG: 0, heavyOrDamaged: 0 }]);
     const heavy = conditionFromEvidence({ title: TITLE, field: "Heavily played (Poor)" }, table);
     assert.deepEqual([heavy.condition, heavy.chances?.DMG], ["HP", 0.5]);
 });
 
 test("too few checked sales, or too few cards, give no chances and say how many there were", () => {
     for (const [rows, cards] of [[ENOUGH_CHECKED.sales - 1, ENOUGH_CHECKED.cards], [200, ENOUGH_CHECKED.cards - 1]] as const) {
-        const answer = conditionFromEvidence({ title: `${TITLE} clean` }, learnChances(checked("wording:clean", { NM: rows }, cards)));
+        const answer = conditionFromEvidence({ title: TITLE, notes: ["Whitening along the bottom edge"] }, learnChances(checked("defects:worn", { NM: rows }, cards)));
         assert.equal(answer.chances, null);
-        assert.deepEqual(answer.checked, { signal: "wording:clean", sales: rows, cards });
+        assert.deepEqual(answer.checked, { signal: "defects:worn", sales: rows, cards });
     }
     assert.deepEqual(conditionFromEvidence({ title: `${TITLE} LP` }).checked, { signal: "title:LP", sales: 0, cards: 0 });
 });
