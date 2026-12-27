@@ -1,5 +1,6 @@
 import { CONDITION_NAMES, type ConditionCode } from "../../../../shared/photo-grade.ts";
 import type { CheckedSale, DailyPrice, NearbyPrice, PokescoutPrice, ValueTarget } from "../../../../shared/market-value.ts";
+import type { PriceRange } from "../../../../shared/price-range.ts";
 import { pokescoutPrice, salesBehind } from "../../../../shared/pokescout-price.ts";
 
 // Pokescout's line on the Value graph and the words for what each day rests on. The price itself is shared with the
@@ -69,6 +70,20 @@ const KINDS = { "buy-it-now": "Buy It Now ", "all-sales": "eBay ", market: "", n
 export function basisText({ basis, salesUsed, lastSale }: Pick<PokescoutDay, "basis" | "salesUsed" | "lastSale">, dayLabel: (date: string) => string, beside = "", slab = false): string {
     return basis === "followed" ? `from ${slab ? "the ungraded card's" : "TCGplayer's"} price, before our eBay sales start` : basis === "nearby" ? "Nearby conditions, no sales yet" : basis === "market" || !lastSale ? "TCGplayer market price, no sales yet"
         : `${salesUsed.toLocaleString("en-US")} ${KINDS[basis]}${salesUsed === 1 ? "sale" : "sales"}${beside && ` and ${beside}`} · newest ${dayLabel(lastSale)}`;
+}
+
+/** "$112–$138": both ends rounded outward, so the range shown is never narrower than the one that was checked. Cents only under ten dollars. */
+export function rangeText({ low, high }: PriceRange): string {
+    const step = low < 10 ? 100 : 1, end = (value: number) => (value / step).toLocaleString("en-US", { style: "currency", currency: "USD", minimumFractionDigits: step === 100 ? 2 : 0 });
+    return `${end(Math.floor(low * step))}–${end(Math.ceil(high * step))}`;
+}
+const EVIDENCE = { strong: "Strong evidence", fair: "Fair evidence", limited: "Limited evidence" } as const;
+/** "Based on 18 comparable sales, newest Dec 22. Strong evidence.": what a price with a range rests on, and how much that says. */
+export function evidenceText({ basis, salesUsed, lastSale, nearby, ranges }: PokescoutPrice, label: string, dayLabel: (date: string) => string, beside = ""): string {
+    const rests = basis === "nearby" ? `${nearbyText(nearby!)}, newest ${dayLabel(nearby!.lastSale)}. No recent ${label} sales`
+        : basis === "market" || !lastSale ? "TCGplayer's market price. No sales yet"
+        : `${salesUsed.toLocaleString("en-US")} comparable ${salesUsed === 1 ? "sale" : "sales"}, newest ${dayLabel(lastSale)}${beside && `, and ${beside}`}`;
+    return `Based on ${rests}. ${EVIDENCE[ranges!.evidence]}.`;
 }
 
 /** "15 Lightly Played and 9 Moderately Played sales". */

@@ -44,6 +44,8 @@
 @container (min-width: 68rem) { .ours .big { font-size: clamp(3.25rem, 1rem + 2.9cqi, 4.75rem); } }
 .ours .big[data-long] { font-size: clamp(2.5rem, 1.75rem + 2.2cqi, 4.25rem); }
 .kind { margin-top: var(--space-2); color: var(--text-soft); font-size: var(--text-sm); font-weight: 600; }
+.likely { display: grid; gap: var(--space-1); color: var(--text-soft); font-size: var(--text-md); }
+.likely b { color: var(--text); font-weight: 750; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .auction { padding-left: var(--space-4); border-left: 1px solid var(--border-control); }
 .auctionPrice { font-size: var(--text-xl); font-weight: 780; letter-spacing: -.025em; line-height: 1; font-variant-numeric: tabular-nums; }
 .wait { font-size: var(--text-xl); font-weight: 780; letter-spacing: -.02em; line-height: 1.15; }

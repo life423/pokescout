@@ -1,6 +1,7 @@
 import { createRoot } from "react-dom/client";
 import { CardValuePanel } from "../../client/src/components/value/CardValue";
-import { pokescoutPrice } from "../../shared/pokescout-price.ts";
+import { pokescoutPrice, salesBehind } from "../../shared/pokescout-price.ts";
+import { priceRanges } from "../../shared/price-range.ts";
 import { pickSales } from "../../shared/sale-price.ts";
 import "../../client/src/styles/tokens.css";
 import "../../client/src/styles/base.css";
@@ -18,6 +19,8 @@ const history = (condition, days) => Array.from({ length: days + 1 }, (_, back) 
 const CASES = {
     full: Array.from({ length: 150 }, (_, i) => Math.floor(i * .6 + i * i % 7 / 4)),
     sparse: [4, 23, 51, 78],
+    // Three sales that disagree with each other.
+    scattered: [12, 41, 95],
     unsold: [],
     // Six sales in ten days from a feed that reaches back no further, inside a price window of 180 days.
     "short-sample": [1, 3, 4, 7, 8, 10],
@@ -29,7 +32,7 @@ CASES.types = CASES["few-auctions"] = Array.from({ length: 45 }, (_, i) => i * 2
 CASES.busy = Array.from({ length: 19 }, (_, i) => Math.floor(i * 1.6));
 // A card that sells so often that the sales on hand go back only three weeks.
 CASES["busy-recent"] = Array.from({ length: 60 }, (_, i) => Math.floor(i * .37));
-const caseName = new URLSearchParams(location.search).get("case");
+const caseName = new URLSearchParams(location.search).get("case"), withRanges = new URLSearchParams(location.search).has("ranges");
 const saleTypeOf = i => caseName === "few-auctions" && i < 3 ? "auction" : TYPES[caseName] ? TYPES[caseName][i % TYPES[caseName].length] : "fixed_price";
 /** These arrive the way the server streams them: the sales first, then the market price and our price with it. */
 /** Real sales of the card that don't set the price: another condition, or none in the title. */
@@ -50,7 +53,7 @@ const tcgplayer = ["NM", "LP", "MP", "HP", "DMG"].map(condition => ({ condition,
 function value(target) {
     const factor = target.kind === "raw" ? FACTOR[target.condition] : 2.4;
     const sales = saleDays.map((back, i) => ({ id: i, counted: true, condition: target.condition === "any" ? "LP" : target.condition, conditionFrom: "title", title: caseName === "busy" ? `Sample Dragon 1/100 Synthetic Set Holo ${["Near Mint", "NM", "NM/M Condition"][i % 3]}` : "Synthetic sale " + (i + 1),
-        price: Math.round((trend(back) + (i * 7 % 11 - 5) * 3) * factor * (saleTypeOf(i) === "auction" ? .8 : 1) * 100) / 100, soldOn: dayAgo(back), saleType: saleTypeOf(i), url: "https://example.invalid/" + i }));
+        price: Math.round((trend(back) + (i * 7 % 11 - 5) * 3) * factor * (caseName === "scattered" ? [1, 1.5, .65][i] : 1) * (saleTypeOf(i) === "auction" ? .8 : 1) * 100) / 100, soldOn: dayAgo(back), saleType: saleTypeOf(i), url: "https://example.invalid/" + i }));
     // As the server marks them: a busy condition's eBay price needs only its newest sales.
     const picked = pickSales(sales, TODAY), counting = new Set(picked.used);
     for (const sale of sales) if (!counting.has(sale)) Object.assign(sale, { counted: false, reason: "outside-window" });
@@ -63,8 +66,11 @@ function value(target) {
     if (caseName === "nearby" && target.condition === "LP") return { printing, pokescout: pokescoutPrice(target, [], TODAY, null, { price: 412.5, lastSale: TODAY, from: [{ condition: "MP", sales: 15 }, { condition: "NM", sales: 9 }],
         days: Array.from({ length: 179 }, (_, i) => ({ date: dayAgo(179 - i), price: 412.5 * trend(179 - i) / trend(0) })) }), tcgplayer, target, sales: [], otherSaleIds: [], mix: { MP: 1 }, notes: [],
         checkedAt: TODAY + "T12:00:00Z", conditions: [], estimate: { price: null, estimated: true, basis: "", salesUsed: 0, inCondition: 0, windowDays: null } };
+    const priced = pokescoutPrice(target, sales, TODAY, market);
+    // How sure the price is, over whichever sales the case has.
+    if (withRanges && market !== null) priced.ranges = priceRanges({ condition: target.condition, price: priced.price, modern: false, holo: true, used: salesBehind(target, sales, TODAY).used, day: TODAY, market });
     const more = caseName === "busy" ? others() : [];
-    return { printing, pokescout: pokescoutPrice(target, sales, TODAY, market), tcgplayer: target.kind === "raw" ? tcgplayer : [], target, sales: [...sales, ...more], otherSaleIds: more.map(sale => sale.id), mix: { LP: 1 },
+    return { printing, pokescout: priced, tcgplayer: target.kind === "raw" ? tcgplayer : [], target, sales: [...sales, ...more], otherSaleIds: more.map(sale => sale.id), mix: { LP: 1 },
         conditions: caseName === "over-sales" ? tcgplayer.map(({ condition }) => ({ condition, price: trend(0) * FACTOR[condition], estimated: false, salesUsed: sales.length, windowDays: 90 })) : [], notes: [], checkedAt: TODAY + "T12:00:00Z",
         estimate: { price: trend(0) * factor, estimated: picked.used.length < 10, basis: "", salesUsed: picked.used.length, inCondition: picked.used.length, windowDays: picked.days },
         ...caseName === "busy" ? { salesCoverage: { sampled: 19 + otherCount, complete: false, older: true } } : caseName === "short-sample" ? { salesCoverage: { sampled: 120, complete: false } } : {} };

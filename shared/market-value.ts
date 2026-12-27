@@ -1,3 +1,4 @@
+import type { PriceRanges } from "./price-range.ts";
 import type { ConditionCode } from "./photo-grade.ts";
 
 // The card value: one number from eBay sold sales, and every source behind it.
@@ -132,6 +133,8 @@ export interface PokescoutPrice {
     alone?: number;
     /** The price worked out from the nearest conditions, when it counted in the market price's place. */
     nearby?: NearbyPrice;
+    /** How sure an ungraded price is. Absent until the ranges have proved right on new sales. */
+    ranges?: PriceRanges;
 }
 /** What one condition should sell for, going by the conditions beside it. `days`: what they said on each earlier day, for the chart. */
 export interface NearbyPrice { price: number; lastSale: string; from: { condition: ConditionCode; sales: number }[]; days?: DailyPrice[] }
