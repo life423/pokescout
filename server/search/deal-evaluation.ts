@@ -1,7 +1,7 @@
 import type { RawOffer } from "./raw-rank.ts";
 import { titleCondition } from "../value/condition.ts";
 import { trackMarket } from "../value/market-calibration.ts";
-import { agreeingNotes, SELLER_CREASE, sellerDamageWarning, withinSellerCeiling, withinSeveralCopies } from "../../shared/condition-wording.ts";
+import { agreeingNotes, knownBox, SELLER_CREASE, sellerDamageWarning, withinSellerCeiling, withinSeveralCopies } from "../../shared/condition-wording.ts";
 import { observe, type Observation } from "../db/observations.ts";
 import { finalistForecast, rememberPaidPage, type VerifiedPeer } from "../value/market-evidence.ts";
 import { droppedFinalists, sentComparisons } from "../db/search-audit.ts";
@@ -135,14 +135,15 @@ export function forListing(review: ListingReview, details: ListingDetails): List
     // Words that rule a copy out are judged against the condition its photos earned.
     if (!shown || !sellerWordsAllow(details, review)) return review;
     // The photos are held to today's words, not to what an older or shorter version of the listing had already made of them.
-    const seen = review.photoAssessment ?? shown, box = details.cardCondition ?? review.listingSnapshot?.condition;
+    const seen = review.photoAssessment ?? shown, box = knownBox([details.cardCondition, review.listingSnapshot?.condition], shown.summary);
     const sellers = withinSellerCeiling(seen, details.title, box), capped = sellers === seen ? seen : agreeingNotes(sellers);
     const told = unseenCrease([details.title, ...details.conditionNotes], capped) && !capped.summary.includes(SELLER_CREASE)
         ? { ...capped, summary: `${capped.summary} ${SELLER_CREASE}`.trim() } : capped;
     const held = withinSeveralCopies(told, details.copies, details.title, box);
     if (JSON.stringify(held) === JSON.stringify(shown)) return review;
-    const { photoAssessment: _, ...rest } = review;
-    return { ...rest, conditionAssessment: held, ...(capped !== seen && { photoAssessment: seen }) };
+    // The word is kept with the check, so opening it again later comes to the same condition.
+    const { photoAssessment: _, ...rest } = review, listingSnapshot = review.listingSnapshot && box ? { ...review.listingSnapshot, condition: box } : review.listingSnapshot;
+    return { ...rest, ...(listingSnapshot && { listingSnapshot }), conditionAssessment: held, ...(capped !== seen && { photoAssessment: seen }) };
 }
 const dollars = (value: number) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(value);
 const conditionText = (candidate: Candidate) => candidate.review.conditionAssessment!.condition!.replace(/-/g, " ");

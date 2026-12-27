@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { matchesRawCondition, type CardSearchRequest } from "../../shared/card-search.ts";
 import { CONDITION_OUTSIDE_SEARCH, type ConditionAssessment, type ListingReview } from "../../shared/listing-review.ts";
-import { agreeingNotes, withinSellerCeiling, withoutListingNotes } from "../../shared/condition-wording.ts";
+import { agreeingNotes, knownBox, withinSellerCeiling, withoutListingNotes } from "../../shared/condition-wording.ts";
 import { anyCondition } from "../../shared/deals.ts";
 import { readRecentCache, writeRecentCache } from "../lib/cache.ts";
 import { StorageUnavailableError } from "../storage/index.ts";
@@ -173,7 +173,7 @@ function photoCondition(review: ListingReview): ConditionAssessment {
 export function normalizeSavedCondition(criteria: CardSearchRequest, review: ListingReview): ListingReview {
     const parsed = parseCardSearch(criteria);
     if (parsed.grader !== "raw" || !review.conditionAssessment) return review;
-    const photos = photoCondition(review), held = withinSellerCeiling(photos, review.listingSnapshot?.title ?? "", review.listingSnapshot?.condition);
+    const photos = photoCondition(review), held = withinSellerCeiling(photos, review.listingSnapshot?.title ?? "", knownBox([review.listingSnapshot?.condition], review.conditionAssessment.summary));
     const conditionAssessment = held === photos ? photos : agreeingNotes(held);
     const { photoAssessment: _, ...open } = anyCondition(review), known = Boolean(conditionAssessment.condition);
     const matches = matchesRawCondition(parsed.condition, conditionAssessment), outside = known && !matches && (open.eligibleForComparison || Boolean(review.awaitingDelivery) || (review.warnings ?? []).includes(CONDITION_OUTSIDE_SEARCH));

@@ -123,6 +123,12 @@ test("[critical:condition] a box first read on the listing itself brings a copy 
     const live = { title: "Pikachu 58/102 Base Set", conditionNotes: [], cardCondition: BOX["lightly-played"] } as unknown as ListingDetails, held = forListing(summary, live);
     assert.equal(conditionOf(held), "lightly-played");
     assert.equal(forListing(held, live), held, "reading it again changes nothing");
+    // Opened again later, or compared on a search page that says only "Ungraded", it keeps the seller's word. So does a copy saved before that word was kept.
+    const older = { ...held, readAssessment: undefined, listingSnapshot: summary.listingSnapshot! };
+    for (const kept of [held, older]) {
+        assert.equal(conditionOf(normalizeSavedCondition(raw(), kept)), "lightly-played");
+        assert.equal(conditionOf(forListing(kept, { ...live, cardCondition: null })), "lightly-played");
+    }
 });
 
 test("[critical:condition] a copy outside the searched condition stays out when its delivery cost arrives", () => {

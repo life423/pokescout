@@ -157,6 +157,12 @@ export const SELLER_CREASE = "Seller mentions a crease or dent.";
 
 const SELLER_CALLS = /\s*The seller calls it (?:near mint|(?:lightly|moderately|heavily) played|damaged)(?: at best)?, so it isn’t shown as better than that\./g;
 
+const SELLER_CALLED = /The seller calls it (near mint|(?:lightly|moderately|heavily) played|damaged)/;
+/** The newest condition known from the seller's box. A search page often says only "Ungraded" where the listing names one, so what an
+ * earlier look at the listing found still counts, and so does the word its notes gave. */
+export const knownBox = (labels: readonly (string | null | undefined)[], notes: string): string | null =>
+    labels.find(label => sellerConditionClass(label)) ?? SELLER_CALLED.exec(notes)?.[1] ?? null;
+
 /** The condition this listing's copy counts as: what its photos show, held to its seller's word, with eBay's condition box deciding a copy
  * on the line between two conditions. The seller's word never raises a copy whose photos clearly show more wear. */
 export function withinSellerCeiling<T extends Assessed>(assessment: T, title: string, label?: string | null): T {
