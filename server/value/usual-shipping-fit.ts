@@ -100,5 +100,5 @@ export function fitShipping(rows: readonly ShippingSeen[]) {
     if (!scores.length) throw new Error("Too few listings to learn the usual shipping.");
     const best = scores.reduce((a, b) => b.error < a.error ? b : a), chosen = scores.find(score => { const { gap, margin } = behind(score, best); return gap <= margin; })!;
     return { curve: drawCurve(points, chosen.points), chosen: chosen.points, best, scores, listings: points.length, cards: new Set(points.map(point => point.card)).size,
-        unknown: new Set(rows.filter(row => row.shipping === null).map(row => row.itemId)).size, free: points.filter(point => point.y === 0).length, middle: median(points.map(point => point.y)) };
+        unknown: new Set(rows.map(row => row.itemId)).size - points.length, free: points.filter(point => point.y === 0).length, middle: median(points.map(point => point.y)) };
 }

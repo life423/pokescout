@@ -21,8 +21,9 @@ export interface NetProceeds { basis: "net-proceeds"; /** Below zero when the ca
 
 /** Shipping from a dollar amount: missing, negative or unreadable means unknown, and only a real zero means free. */
 export function shippingFrom(dollars: number | null | undefined): Shipping {
-    const cents = typeof dollars === "number" && Number.isFinite(dollars) ? Math.round(dollars * 100) : -1;
-    return cents >= 0 ? { known: true, cents } : UNKNOWN_SHIPPING;
+    if (typeof dollars !== "number" || !(dollars >= 0)) return UNKNOWN_SHIPPING;
+    const cents = Math.round(dollars * 100);
+    return Number.isSafeInteger(cents) && (cents > 0 || dollars === 0) ? { known: true, cents } : UNKNOWN_SHIPPING;
 }
 
 function amount(name: string, cents: Cents) {
