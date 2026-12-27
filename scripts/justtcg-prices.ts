@@ -61,7 +61,7 @@ export function changes(points: readonly { t: number; p: number }[]): [day: stri
 export function priceRows(cards: readonly Card[]) {
     return cards.flatMap(card => (card.variants ?? []).flatMap(variant => {
         const market = variant.markets?.find(({ currency }) => (currency ?? "USD").toUpperCase() === "USD"), { grading } = variant, id = text(variant.id, 100);
-        if (!id || !market || (variant.language ?? "English") !== "English" || !(grading ? grading.company : variant.condition && variant.condition !== "Sealed")) return [];
+        if (!id || !market || (variant.language || "English") !== "English" || !(grading ? grading.company : variant.condition && variant.condition !== "Sealed")) return [];
         const series = market.price_history, history = changes(Array.isArray(series) ? series : Object.values(series ?? {}).flat());
         const now = price(market.price), last = price(market.last_price);
         if (now === null && last === null && !history.length) return [];
