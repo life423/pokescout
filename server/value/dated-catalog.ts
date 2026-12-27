@@ -1,7 +1,7 @@
 import { compareCardNumbers, normalizeCardNumber } from "../../shared/card-number.ts";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
 import { catalogSetName, setKey } from "../../shared/sets.ts";
-import { sameCatalogName } from "../identity/catalog-name.ts";
+import { canonicalCatalogName, sameCatalogName } from "../identity/catalog-name.ts";
 import { resolveCatalog, type CatalogQuery } from "../search/catalog/catalog.ts";
 
 type Identity = Pick<CatalogChoice, "name" | "set" | "number">;
@@ -70,6 +70,17 @@ const classicNumbers: Record<string, readonly [name: string, number: string]> = 
     CC020: ["Reshiram", "113/114"], CC021: ["Zekrom", "114/114"], CC022: ["Mewtwo EX", "54/99"],
     CC023: ["Xerneas EX", "97/146"], CC024: ["M Rayquaza EX", "76/108"], CC025: ["Tapu Lele GX", "60/145"],
 };
+
+export const CLASSIC_REPRINTS = "Celebrations: Classic Collection";
+/** Whether this card also exists as a Classic Collection reprint. It keeps the original's number and set symbol, so a photo can hardly tell them apart.
+ * A reading may leave off a form or a Star: "Umbreon" 17/17 still counts. */
+export function hasClassicReprint(name: string, number: string | null): boolean {
+    const words = (text: string) => canonicalCatalogName(text.replace(/☆/g, " star ")).split(" ").filter(Boolean), read = words(name);
+    return Boolean(number && read.length) && Object.values(classicNumbers).some(([printed, own]) => {
+        const all = words(printed);
+        return (read.every(word => all.includes(word)) || all.every(word => read.includes(word))) && compareCardNumbers(number!, own) === true;
+    });
+}
 
 // These two are also ordinary cards in the main Celebrations set.
 const inBothCelebrations = new Set(["reshiram", "zekrom"]);

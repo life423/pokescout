@@ -70,14 +70,14 @@ function sameNumber(expected: string, found: string) {
     const wanted = normalizeCardNumber(expected), actual = normalizeCardNumber(found);
     return compareCardNumbers(expected, found) === true && (wanted?.total == null || actual?.total != null);
 }
-/** Some catalog titles append their collector ID, e.g. "Ampharos (H1)".
- * Remove only that verified suffix, never an owner, form or arbitrary label.
+/** Some catalog titles append their collector ID, e.g. "Ampharos (H1)" or, beside a label, "Zekrom (114 Full Art)" and "Giratina VSTAR (201) (Secret)".
+ * Remove only that verified number, never an owner, form or arbitrary label.
  */
 export function printedCatalogName(value: RecordValue): string {
     const name = String(value.name).trim();
-    const suffix = /\s+\((#?\s*[a-z]{0,5}\d{1,4}[a-z]?(?:\s*\/\s*[a-z]{0,5}\d{1,4}[a-z]?)?)\)\s*$/i.exec(name);
+    const suffix = /\s+\((#?\s*[a-z]{0,5}\d{1,4}[a-z]?(?:\s*\/\s*[a-z]{0,5}\d{1,4}[a-z]?)?)(\s+[a-z][a-z -]*)?\)((?:\s*\([^()]*\))*)$/i.exec(name);
     const number = collectorNumber(value);
-    return suffix && number && sameNumber(suffix[1]!, number) ? name.slice(0, suffix.index).trim() : name;
+    return suffix && number && sameNumber(suffix[1]!, number) ? name.slice(0, suffix.index).trim() + (suffix[2] ? ` (${suffix[2].trim()})` : "") + suffix[3] : name;
 }
 export function catalogEdition(setName: string): CatalogChoice["edition"] {
     if (/\b(?:1st|first)[ -]+edition\b/i.test(setName)) return "first-edition";

@@ -5,7 +5,10 @@ import type { ValueTarget } from "../../shared/market-value.ts";
 import { randomUUID } from "node:crypto";
 import { withAiUsageContext } from "../ai/usage-context.ts";
 import { withProviderContext } from "../lib/provider-context.ts";
-import { printingOptions, ValueInputError, withBaseSetEditions, type PrintingOption } from "./service.ts";
+import { setsAgree } from "../../shared/sets.ts";
+import { sameSet } from "../search/catalog/pkmnprices-catalog.ts";
+import { CLASSIC_REPRINTS, hasClassicReprint } from "./dated-catalog.ts";
+import { printingOptions, setNames, ValueInputError, withBaseSetEditions, type PrintingOption } from "./service.ts";
 
 // Check value's quick scan: one photo of the front, read once by the cheap model for what the
 // card is and a rough condition. No grading rubric, no close-ups: the full grade stays on the
@@ -73,17 +76,30 @@ export function scanEdition(reading: CardScanReading): ScanEdition | null {
 /** A set's name without edition words or codes: "Base Set (Shadowless)" and "Base Set" are one set family. */
 const setFamily = (set: string) => set.toLowerCase().replace(/\b(?:shadowless|unlimited|(?:1st|first)\s+edition)\b/g, " ").replace(/[^a-z0-9]+/g, " ").trim();
 
+/** Catalog set names carry codes and suffixes ("SWSH07: Evolving Skies", "Base Set (Shadowless)"). */
+function sameScannedSet(catalogSet: string, read: string): boolean {
+    const family = setFamily(catalogSet), set = setFamily(read);
+    return !set || family.includes(set) || set.includes(family) || setsAgree(catalogSet, read) || sameSet(catalogSet, read) || setNames(catalogSet, read);
+}
+/** A slab's label names the set, and a 1st Edition stamp is never on a reprint. Otherwise the photo can't rule the reprint out. */
+const maybeReprint = (reading: CardScanReading) => !reading.slab && !reading.firstEdition
+    && !/\b(?:celebrations?|classic collection)\b/i.test(reading.set ?? "") && hasClassicReprint(reading.name, reading.number);
+
 /** The printings that fit what the photo shows. A printing of another finish or set is dropped unless nothing would be left.
  * Every edition of the card stays: one front photo can't settle 1st Edition, Shadowless or Unlimited for sure, so the
  * edition the photo points to comes first and the collector can switch. */
 export function narrowByScan(options: PrintingOption[], reading: CardScanReading): PrintingOption[] {
     const keep = (list: PrintingOption[], test: (option: PrintingOption) => boolean) => list.some(test) ? list.filter(test) : list;
     let left = options;
-    if (reading.finish) left = keep(left, option => option.finish === reading.finish);
-    if (reading.set) {
-        // Catalog set names carry codes and suffixes ("SWSH07: Evolving Skies", "Base Set (Shadowless)").
-        const set = setFamily(reading.set);
-        if (set) left = keep(left, option => { const family = setFamily(option.set); return family.includes(set) || set.includes(family); });
+    const set = reading.set;
+    // A Classic Collection reprint looks like its original, set symbol included, so it stays a choice beside it.
+    if (set) left = keep(left, option => sameScannedSet(option.set, set)).concat(left.some(option => sameScannedSet(option.set, set)) && maybeReprint(reading)
+        ? left.filter(option => option.set === CLASSIC_REPRINTS && !sameScannedSet(option.set, set)) : []);
+    // The finish settles it only inside one set: which set it is was read from more than the shine.
+    if (reading.finish) {
+        const fits = (option: PrintingOption) => option.finish === reading.finish, whole = left;
+        left = whole.filter(option => fits(option) || !whole.some(other => setFamily(other.set) === setFamily(option.set) && fits(other)));
+        left = [...left.filter(fits), ...left.filter(option => !fits(option))];
     }
     const guess = scanEdition(reading);
     return guess ? [...left.filter(option => editionOf(option) === guess), ...left.filter(option => editionOf(option) !== guess)] : left;
@@ -109,7 +125,8 @@ export async function scanCard(photo: string, signal?: AbortSignal, run = runCar
         prompt: JSON.stringify({ task: "read-card-for-value" }), images: [photo] }, signal));
 }
 
-export interface CardScanResult { id: string; reading: CardScanReading; options: PrintingOption[]; target: ValueTarget | null }
+/** `otherSet`: no match is in the set the photo showed, so nothing opens until the collector picks. */
+export interface CardScanResult { id: string; reading: CardScanReading; options: PrintingOption[]; target: ValueTarget | null; otherSet?: true }
 /** Photo to printing choices in one call: the reading, the printings that fit it, and the selection to open on. */
 export async function scanForValue(photo: string, signal?: AbortSignal, deps = { read: scanCard, printings: printingOptions }): Promise<CardScanResult> {
     const id = randomUUID();
@@ -118,9 +135,12 @@ export async function scanForValue(photo: string, signal?: AbortSignal, deps = {
     // A misread set shouldn't sink a clear name and number.
     if (!options.length && reading.set) options = await deps.printings({ name: reading.name, number: reading.number }, signal);
     options = await withBaseSetEditions(options, deps.printings, signal);
+    if (options.length && maybeReprint(reading) && !options.some(option => option.set === CLASSIC_REPRINTS))
+        options = [...options, ...(await deps.printings({ name: reading.name, number: reading.number, set: CLASSIC_REPRINTS }, signal)).filter(option => option.set === CLASSIC_REPRINTS)];
     const matches = narrowByScan(options, reading);
+    const otherSet = Boolean(reading.set && matches.length) && !matches.some(option => sameScannedSet(option.set, reading.set!));
     observe(() => rememberScan(id, {
         photoHash: digest(photo), reading: printing(reading), options: matches.map(printing),
-        resolved: matches.length === 1 ? printing(matches[0]) : null }));
-    return { id, reading: { ...reading, condition: null }, options: matches, target: scanTarget(reading) };
+        resolved: matches.length === 1 && !otherSet ? printing(matches[0]) : null }));
+    return { id, reading: { ...reading, condition: null }, options: matches, target: scanTarget(reading), ...(otherSet && { otherSet }) };
 }

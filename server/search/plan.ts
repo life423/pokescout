@@ -85,6 +85,7 @@ export function createSearchPlanner({ interpret = planSearch, catalog = resolveC
         const exactCard = found.status === "matched" && found.candidates.length === 1 && !found.truncated;
         const explicitAnyFinish = (manual.finish ?? defaults.finish) === "any";
         const explicitAnyEdition = (manual.edition ?? parsed.criteria.edition ?? defaults.edition) === "any";
+        const setFilled = exactCard && !criteria.set;
         if (exactCard) {
             const card = found.candidates[0]!;
             criteria.number ||= card.number;
@@ -113,7 +114,7 @@ export function createSearchPlanner({ interpret = planSearch, catalog = resolveC
         const choices = await timed("stock-photo", () => referencePhotos(references, criteria.edition, photoEditions, signal, photoDeadline));
         signal?.throwIfAborted();
         return { input: parsed.input, criteria, year: parsed.year, source: parsed.source, requiresReview,
-            catalogStatus: found.status, ...(found.truncated && { truncated: true }), choices, notes };
+            catalogStatus: found.status, ...(found.truncated && { truncated: true }), ...(setFilled && { setFilled: true }), choices, notes };
     };
 }
 export const prepareCardSearch = createSearchPlanner();

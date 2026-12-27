@@ -38,6 +38,7 @@ test("catalog edition checks count their image before reserving the preparation 
             ? Response.json({ object: "response.input_tokens", input_tokens: 1200 }) : reply();
     });
     await runVisualStructured({ ...base, schemaName: "catalog_photo_edition_v3", images: [image] });
+    await drainSharedWork();
     const usageDir = path.join(directory, "ai-usage");
     const rows = (await Promise.all((await fs.readdir(usageDir)).map(name => fs.readFile(path.join(usageDir, name), "utf8")))).join("");
     const receipt = rows.trim().split("\n").map(line => JSON.parse(line)).find(row => row.inputTokensPreflight === 1200);

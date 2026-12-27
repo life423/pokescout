@@ -1,4 +1,5 @@
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { createHash, randomUUID } from "node:crypto";
 import { DATA_DIR } from "../lib/paths.ts";
 import { readCache, writeCache } from "../lib/cache.ts";
@@ -11,7 +12,7 @@ import { withStructuredAiSlot } from "./concurrency.ts";
 import { getBudgetContext, withAiDispatchSignal, withAcceptedAiResponse } from "./usage-context.ts";
 import { createAiCreditGate } from "./errors.ts";
 import { appendEvidence } from "./durable.ts";
-import { gradeStore, gradeRequestFor, type GradeReceipt, type GradeRequest } from "./grade-store.ts";
+import { gradeStore, gradeRequestFor, rubricFor, sha256, type GradeReceipt, type GradeRequest } from "./grade-store.ts";
 import { countInputTokens } from "./token-count.ts";
 import { recordSpend, recordStep, settleBeside } from "../lib/search-timing.ts";
 
@@ -67,13 +68,20 @@ function snapshot<T>(value: T): T {
 const responseKey = (prefix: string, body: Record<string, unknown>) =>
     `${prefix}:${createHash("sha256").update(JSON.stringify(body)).digest("hex")}`;
 
+/** Later grading instructions were never sent to the previous model, so there is no answer of its to look for. */
+function writtenForThisModel(body: Record<string, unknown>): boolean {
+    const name = (body.text as { format?: { name?: string } } | undefined)?.format?.name;
+    const rubric = name && typeof body.instructions === "string" ? rubricFor(name, sha256(body.instructions)) : null;
+    return rubric !== null && !rubric.endsWith("@1");
+}
+
 /** Only the model and its cache settings changed. Rebuild the original key in
  * its exact property order, including the original image bytes and schema. */
 async function readAnswer(prefix: string, body: Record<string, unknown>, key: string) {
     type Answer = { version: number; output: unknown };
     const current = readCache<Answer>(key, Infinity);
     let earlier: Promise<Answer | null> | null = null;
-    if (body.model === "gpt-6-luna") {
+    if (body.model === "gpt-6-luna" && !writtenForThisModel(body)) {
         const { model, service_tier, prompt_cache_options, ...rest } = body;
         const step = (rest.metadata as { app_step: string }).app_step;
         const previous = { model: PREVIOUS_MODEL, service_tier, prompt_cache_key: `pokescout:${step}`, ...rest };
@@ -358,11 +366,18 @@ export const NOT_SENT_RECEIPT = Object.freeze({ service_tier: "default", usage: 
 async function settleUnsent(reservation: Awaited<ReturnType<typeof aiSpending.reserve>> | null) {
     await aiSpending.settle(reservation, NOT_SENT_RECEIPT).catch(() => { console.error("An unsent AI request kept its reservation."); });
 }
-/** Diagnostics are append-only; the spending ledger remains authoritative. */
+/** Diagnostics are append-only; the spending ledger remains authoritative. Lines from the same second are added together. */
+const usageLines = new Map<string, string>();
 function logUsage(entry: Record<string, unknown>) {
     const at = new Date().toISOString(), file = path.join(DATA_DIR, "ai-usage", `${at.slice(0, 10)}.ndjson`);
-    saveInBackground(appendEvidence(file, JSON.stringify({ ...getBudgetContext(), at, ...entry }) + "\n"),
-        "AI usage diagnostics could not be recorded; the spending ledger was retained.");
+    const line = JSON.stringify({ ...getBudgetContext(), at, ...entry }) + "\n", waiting = usageLines.get(file);
+    usageLines.set(file, (waiting ?? "") + line);
+    if (waiting !== undefined) return;
+    saveInBackground(delay(1_000).then(() => {
+        const lines = usageLines.get(file)!;
+        usageLines.delete(file);
+        return appendEvidence(file, lines);
+    }), "AI usage diagnostics could not be recorded; the spending ledger was retained.");
 }
 async function runStructured(body: Record<string, unknown>, prefix: string, step: string, label: string, stage: SearchSpendStage, signal?: AbortSignal, dispatch = sqlAiDispatch,
     onSettled?: (receipt: GradeReceipt) => void, usable: (output: unknown) => boolean = () => true): Promise<unknown> {

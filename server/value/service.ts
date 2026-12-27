@@ -12,7 +12,7 @@ import { withPriceResearchSignal } from "../pricing/research-budget.ts";
 import { pkmnPricesCreditsLeft } from "../lib/provider-usage.ts";
 import { getProviderContext, withProviderContext, type CreditFeature } from "../lib/provider-context.ts";
 import { withAiUsageContext } from "../ai/usage-context.ts";
-import { catalogEdition, pkmnCatalogImage, printedCatalogName, resolvePkmnPricesCatalog } from "../search/catalog/pkmnprices-catalog.ts";
+import { catalogEdition, pkmnCatalogImage, printedCatalogName, resolvePkmnPricesCatalog, sameSet } from "../search/catalog/pkmnprices-catalog.ts";
 import { labelCatalogPhoto, photoForPrinting, type PhotoLabel } from "../search/catalog/catalog-photo-edition.ts";
 import { tcgdexImageLookup, type BackupLookup } from "../movers/tcgdex-images.ts";
 import { logWrongEdition, type LogWrongEdition } from "../search/catalog/wrong-edition-log.ts";
@@ -35,7 +35,7 @@ import { readRecords, type SaleRecord } from "./sale-records.ts";
 import { estimateValue } from "./estimate.ts";
 import { nearbyDays, pokescoutPrice, pokescoutPriceInOrder } from "../../shared/pokescout-price.ts";
 import { salesToPrice } from "../../shared/sale-price.ts";
-import { isModernSet } from "../../shared/sets.ts";
+import { isModernSet, setsAgree } from "../../shared/sets.ts";
 import { closedDayEstimate, dayObservation, daySeries, readDays } from "./daily-estimate.ts";
 import { loadConditionHistory, loadVolume, parseConditionPrices, VOLUME_PERIODS, volumeReads, volumeRowsPerDay } from "./market-data.ts";
 import { createSeriesStore, seriesRows, seriesStore } from "./series-store.ts";
@@ -543,7 +543,9 @@ async function findTypedCard(input: string, signal: AbortSignal | undefined, dep
             options.push(...found.filter(item => !options.some(other => other.catalogId === item.catalogId && other.finish === item.finish && other.firstEdition === item.firstEdition)));
         }
         if (!dated && !options.length) options = await deps.printings({ name: criteria.name, number: criteria.number || null, set: criteria.set || null }, signal);
-        if (!dated && !options.length && /^machamp$/i.test(criteria.name) && /^base set$/i.test(criteria.set ?? "") && (!criteria.number || /^0*8(?:\/102)?$/.test(criteria.number)))
+        // The starter deck's Machamp is a Base Set card that the catalog files elsewhere.
+        const starter = /^machamp$/i.test(criteria.name) && /^base set$/i.test(criteria.set ?? "");
+        if (!dated && !options.length && starter && (!criteria.number || /^0*8(?:\/102)?$/.test(criteria.number)))
             options = await deps.printings({ name: "Machamp", number: "8/102", set: null }, signal);
         // "Charizard 151": the set printed only a Charizard ex. The catalog wants the full printed name, so try the usual endings.
         if (!dated && !options.length && criteria.set && !/\b(?:ex|v|vmax|vstar|gx)\b/i.test(criteria.name))
@@ -591,11 +593,18 @@ async function findTypedCard(input: string, signal: AbortSignal | undefined, dep
             options = [...originals.filter(option => !explicit || optionEdition(option) === explicit), ...options];
         }
         const notes: string[] = [];
+        // A set that was named counts: the same name and number in another set is another card, often at another price.
+        const named = plan.setFilled || starter ? "" : criteria.set;
+        if (named && !dated && options.length) {
+            const elsewhere = options[0]!;
+            options = options.filter(option => setsAgree(option.set, named) || sameSet(option.set, named) || setNames(option.set, named));
+            if (!options.length) notes.push(`We couldn’t find it in ${named}. ${elsewhere.name} ${elsewhere.number} is also in ${elsewhere.set}: name that set to see its price.`);
+        }
         if (plan.year == null && !options.length && !/\bpromos?\b/i.test(input)) {
             const near = await nearbyCards(criteria, input, signal, deps.printings);
             options = near.options.filter(option => (!explicit || optionEdition(option) === explicit)
                 && (!criteria.finish || criteria.finish === "any" || option.finish === criteria.finish));
-            if (options.length && near.note) notes.push(near.note);
+            if (options.length) notes.splice(0, notes.length, ...near.note ? [near.note] : []);
         }
         const band = valueConditionForFilter(criteria.condition);
         const target: ValueTarget | null = criteria.grader && criteria.grader !== "raw" && criteria.grade ? { kind: "graded", grader: criteria.grader, grade: criteria.grade, qualifier: null }
@@ -684,7 +693,7 @@ async function findByWords(input: string, signal: AbortSignal | undefined, print
 
 const setWords = (text: string) => text.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim().split(" ").filter(Boolean);
 /** Whether every typed word is in the catalog's words: "151" in "SV: Scarlet & Violet 151", "base" in "Base Set". */
-const setNames = (catalogSet: string, typed: string) => { const have = new Set(setWords(catalogSet)); return setWords(typed).every(word => have.has(word) || word === "set"); };
+export const setNames = (catalogSet: string, typed: string) => { const have = new Set(setWords(catalogSet)); return setWords(typed).every(word => have.has(word) || word === "set"); };
 
 // Fallback for unsupported slab labels. Separate a known species plus
 // printed suffix from the set without abandoning any remaining words.

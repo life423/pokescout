@@ -193,6 +193,45 @@ test("Check value shows printing choices first and fills in their pictures witho
     }
 });
 
+// A photo can't tell a reprint from its original, and a set it read may have no match: the collector picks, never the page.
+test("A scan asks before it opens a card from another set", async t => {
+    const server = await fixtureServer(t);
+    const browser = await chromium.launch({ channel: "chrome" });
+    t.after(() => browser.close());
+    const origin = server.resolvedUrls.local[0];
+    const option = (id, set) => ({ catalogId: id, name: "Zekrom", number: "114/114", set, finish: "holo", firstEdition: false, edition: null, image: null });
+    const original = option("pkmnprices-1", "Black and White"), reprint = option("pkmnprices-2", "Celebrations: Classic Collection");
+    for (const [name, options, otherSet, question] of [["both", [original, reprint], undefined, "Which one is yours? 2 cards match."], ["other-set", [reprint], true, "We couldn’t find it in Black and White. Is it this one?"]])
+        for (const width of [360, 390, 820, 1440, 2560]) {
+            const page = await browser.newPage({ viewport: { width, height: 900 }, deviceScaleFactor: 2, reducedMotion: "reduce" }), valued = [];
+            page.setDefaultTimeout(7000);
+            await page.route("**/*", route => {
+                const url = new URL(route.request().url());
+                if (url.origin !== new URL(origin).origin) return route.abort();
+                if (url.pathname === "/") return route.fulfill({ contentType: "text/html", body: '<meta name="viewport" content="width=device-width,initial-scale=1"><main style="max-width:1080px;margin:auto;padding:16px"></main>' });
+                if (url.pathname === "/api/value/scan") return route.fulfill({ json: { id: "scan-1", target: null, options, ...(otherSet && { otherSet }),
+                    reading: { name: "Zekrom", number: "114/114", set: "Black and White", finish: "holo", firstEdition: false, shadowless: null, slab: null, condition: null } } });
+                if (url.pathname === "/api/value/prices" || url.pathname === "/api/value") { valued.push(url.searchParams.get("catalogId") ?? JSON.parse(route.request().postData()).catalogId); return new Promise(() => {}); }
+                return url.pathname.startsWith("/api/") ? route.fulfill({ json: { days: [] } }) : route.continue();
+            });
+            await page.goto(origin);
+            await page.evaluate(async () => {
+                const { React, createRoot } = await import("/test/browser/raw-fixture.jsx");
+                const { ValueLookup } = await import("/client/src/components/value/ValueLookup.tsx");
+                createRoot(document.querySelector("main")).render(React.createElement(ValueLookup));
+            });
+            await page.locator('input[type="file"]').first().setInputFiles({ name: "card.jpg", mimeType: "image/jpeg", buffer: card() });
+            await page.getByText(question, { exact: true }).waitFor();
+            assert.deepEqual(valued, [], "nothing opens by itself");
+            assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), name + width);
+            if (process.env.POKESCOUT_SHOTS) await page.screenshot({ path: `${process.env.POKESCOUT_SHOTS}/scan-${name}-${width}.png` });
+            await page.getByRole("group", { name: "Printings" }).getByRole("button", { name: /Celebrations/ }).click();
+            await page.getByRole("heading", { name: "Zekrom" }).waitFor();
+            assert.equal(valued[0], "pkmnprices-2");
+            await page.close();
+        }
+});
+
 /** A small plain JPEG: the photo only has to open. */
 function card() {
     return Buffer.from("/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==", "base64");
