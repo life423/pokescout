@@ -242,7 +242,7 @@ export function CardValuePanel({ scanned, scanPhoto, catalogId, finish, expected
     const quotePending = waiting.current.has(targetKey(target));
     const loading = !current && !error;
     const salesHeld = current?.salesWaiting ? null : current;
-    const estimates = !mint && !(current?.salesWaiting && !salesAsked) && <Estimates edition={edition} target={target} current={salesHeld} rawAnswer={rawAnswer} tcgplayer={tcgplayer} error={error} onRetry={() => setAttempt(n => n + 1)} />;
+    const estimates = !mint && !(current?.salesWaiting && !salesAsked) && <Estimates edition={edition} target={target} current={salesHeld} rawAnswer={rawAnswer} tcgplayer={tcgplayer} error={error} />;
     const estimatesLead = !phone || sameTarget(target, ANY);
     const fromScan = suggestions.length > 0 && <div className={styles.chips} role="group" aria-label="From your scan">
         <span className={styles.fieldLabel}>From your scan</span>
@@ -406,8 +406,8 @@ function MarketFirst({ edition, target, price, onSales }: { edition: string; tar
         <button type="button" className={styles.near} onClick={onSales}>See our price and eBay sales</button>
     </div>;
 }
-function Estimates({ edition, target, current, rawAnswer, tcgplayer, error, onRetry }: {
-    edition: string; target: ValueTarget; current: CardValue | null; rawAnswer: CardValue | null; tcgplayer: Prices | null; error: string | null; onRetry: () => void;
+function Estimates({ edition, target, current, rawAnswer, tcgplayer, error }: {
+    edition: string; target: ValueTarget; current: CardValue | null; rawAnswer: CardValue | null; tcgplayer: Prices | null; error: string | null;
 }) {
     const label = targetLabel(target), key = targetKey(target);
     const wrong = tcgplayer ? wrongPrices(tcgplayer, (current ?? rawAnswer)?.conditions) : [];
@@ -432,13 +432,13 @@ function Estimates({ edition, target, current, rawAnswer, tcgplayer, error, onRe
     }
     const estimate = current?.estimate;
     const sample = current && current.estimate.price !== null ? saleSample(current) : "";
-    // Under our price these two are small, and what the eBay one rests on is in the list below. Any has no price of ours, so they lead.
+    // The main price owns loading and retry. Keep the source tiles in place while it settles.
     const small = target.kind === "graded" || target.condition !== "any" || undefined;
     return <div className={styles.estimates} data-small={small}>
         <div className={styles.estimate} data-source="ebay" data-estimated={estimate?.estimated || undefined} data-in-condition={estimate?.inCondition} title={small && sample ? sample : undefined}>
             <p className={styles.from}><SourceIcon source="ebay" />{estimate ? "eBay sales" : "Recent sales"} {!small && <><span className={styles.what}>{[edition, label].filter(Boolean).join(" · ")}</span>{estimate?.estimated && <span className={styles.badge}>Estimated</span>}</>}</p>
-            {error ? small ? <p className={styles.none}>Couldn’t load</p> : <div className={styles.problem} role="alert"><p>{error}</p><button type="button" className={styles.retry} onClick={onRetry}>Try again</button></div>
-                : !estimate ? small ? <div className={styles.placeholder} aria-hidden="true" /> : <SalesLoading />
+            {error ? <p className={styles.none}>Couldn’t load</p>
+                : !estimate ? <div className={styles.placeholder} aria-hidden="true" />
                 : estimate.price === null ? <p className={styles.none}>{small ? "None to price from" : `Not enough ${label} sales to price it`}</p>
                 : <><p className={styles.price} key={"e" + key + current!.checkedAt} data-reveal>{money(estimate.price)}</p>
                     {!small && <p className={styles.basis} title={current?.salesCoverage?.complete === false ? undefined : estimate.basis}>{sample}</p>}</>}

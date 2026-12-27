@@ -123,6 +123,12 @@ export function needsRead(sales: readonly SoldSale[], printing: CardPrinting, ta
     return sales.filter(sale => !titleCondition(sale.title, [printing.name, printing.set]) && identityProblem(sale, printing, target) === null);
 }
 
+/** Original and anniversary Lugia share a number. Even the year and set in a title can be copied.
+ * Require a confirmed original even if photo records are temporarily unavailable. */
+export function needsOriginalPhoto(printing: CardPrinting, target: ValueTarget): boolean {
+    return target.kind === "raw" && printing.cardId === 15587 && printing.set === "Aquapolis" && printing.name === "Lugia";
+}
+
 /** Filters 1 and 2, the printing call and each raw sale's condition. Sales come back newest first. `records`: what a sale's own page says. */
 export function checkSales(input: readonly SoldSale[], printing: CardPrinting, target: ValueTarget, reads: ReadonlyMap<number, TitleRead> = new Map(),
     records: ReadonlyMap<number, SaleRecord> = new Map()): CheckedSale[] {
@@ -137,6 +143,7 @@ export function checkSales(input: readonly SoldSale[], printing: CardPrinting, t
         return stated.get(sale.id) ?? inferred ?? "unknown";
     };
     const problems = new Map(items.map(sale => [sale.id, findProblem(sale, printing, target, reads.get(sale.id), records.get(sale.id))]));
+    const mixed = needsOriginalPhoto(printing, target);
     const printings = decidePrintings(items, printing, sale => reads.get(sale.id)?.edition ?? null, records, conditionOf);
     const seenItems = new Set<string>();
     const checked: CheckedSale[] = items.map(sale => {
@@ -146,6 +153,7 @@ export function checkSales(input: readonly SoldSale[], printing: CardPrinting, t
         if (call && !call.ok) return { ...base, reason: call.reason, ...(call.mismatch && { mismatch: call.mismatch }), graph: false };
         const problem = problems.get(sale.id);
         if (problem) return { ...base, ...problem, graph: false };
+        if (mixed && records.get(sale.id)?.shows !== "this card") return { ...base, reason: "unclear-printing" as const, mismatch: "reprint-unconfirmed" as const, graph: false };
         const key = sale.itemId ?? `id:${sale.id}`;
         if (seenItems.has(key)) return { ...base, reason: "duplicate" as const, graph: false };
         seenItems.add(key);

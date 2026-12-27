@@ -27,6 +27,8 @@ export function salesLikePick(comparisons: readonly MarketComparison[], pick: Pi
         const { edition, finish } = comparison.identity;
         if (pick.edition && edition !== pick.edition || pick.finish && finish !== pick.finish) return [];
         if (comparison.grader !== "raw") return [comparison];
+        // Older saved searches can predate the original-photo check.
+        if (/^aquapolis$/i.test(comparison.identity.set) && /^lugia$/i.test(comparison.identity.name) && !comparison.originalPhotosChecked) return [];
         const sales = comparison.sales.filter(sale => pick.condition && sale.condition === pick.condition);
         return sales.length < ENOUGH_SALES ? [] : [{ ...comparison, sales, sampleSize: sales.length, median: Math.round(median(sales.map(sale => sale.price)) * 100) / 100 }];
     });
