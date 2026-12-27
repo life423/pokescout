@@ -49,6 +49,8 @@ test("a request keeps one shipping destination through asynchronous work and lat
         await withShippingDestination(async () => assert.equal(configuredShippingZip(), "60601"));
     });
     assert.equal(configuredShippingZip(), "90210");
+    await shippingDestination.save("60601");
+    assert.equal(configuredShippingZip(), "60601", "a new ZIP counts at once, though the last one was just read");
 });
 
 test("legacy detail receipts retain the ZIP proven by their own cache scope", async t => {
