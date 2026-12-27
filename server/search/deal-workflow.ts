@@ -330,7 +330,12 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
     const nextGrade = (checking?: Iterable<SearchListing>): SearchListing | undefined => {
         if (!gradesCopies() || gradesLimited || grading.size >= STRONG_GRADE_WORKERS) return undefined;
         const known = [...rivals.values(), ...inGrading()], open = [...checking ?? []];
-        const next = waitingGrades().sort(byPromise).find(row => !settled(outlook(row), known, !checking || onlyOneCondition(criteria)));
+        // While checks are still coming in, only copies that look clean so far are graded. The others wait to see what else there is.
+        const next = waitingGrades().filter(row => !checking || outlook(row).claimed || outlook(row).promising).sort(byPromise).find(row => !settled(outlook(row), known, !checking || onlyOneCondition(criteria)));
+        // A better prospect that still needs its delivery cost goes first. Scyther 10/64, December 26: the money for grades went to cheap worn
+        // copies before the lookups began, and the copy a careful shopper chose never got one.
+        const lookup = next && readyForDelivery()[0];
+        if (lookup && byPromise(lookup, next) < 0) return undefined;
         return next && open.filter(row => byPromise(row, next) < 0).length < STRONG_GRADE_WORKERS / 2 ? next : undefined;
     };
     /** Checks wait while the copies ahead of them will probably settle the matter. Each kind of work waits only
@@ -375,6 +380,17 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
             terms.price != null && terms.price > 0 && (criteria.maxPrice == null || terms.price <= criteria.maxPrice) &&
             (review.availablePhotoCount ?? 0) >= 2 && (review.awaitingDelivery || plausibleIdentity(review)));
     });
+    /** The checked copies that may have a delivery lookup now, the best prospect first. The last few lookups are only for copies that could lead. */
+    const readyForDelivery = () => {
+        const leadersOnly = metrics.attempted >= DELIVERY_LOOKUP_CAP;
+        if (metrics.attempted >= DELIVERY_LOOKUP_CAP + LEADER_LOOKUPS || reviewTimedOut) return [];
+        // The first grade can't say which copies are clean, so any copy that could be one of the graded ones is looked up.
+        return awaitingDelivery(all).filter(row => {
+            const review = reviews[row.id]!.result!, terms = review.refreshedTerms!;
+            return review.awaitingDelivery && !lookedUp.has(row.id) && (!selectedCandidates || selectedCandidates.has(row.id)) && !sellerNamesDamage([row.title]) &&
+                !irrelevant(row) && (!leadersOnly || couldLead(outlook(row), rivals.values())) && confirmedCard(withDelivery(review, { ...terms, shipping: 0, total: terms.price }), criteria);
+        }).sort(byPromise);
+    };
     const checkedForDelivery = new Set<string>();
     /** The copies without a delivery cost to fully check: every one that could still be a pick. Few can be looked up, and only the check
      * tells a clean one from the cheaper worn ones. Brock's Ninetales 3/132, December 26: the copy a careful shopper chose cost more
@@ -399,12 +415,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
                 noteStep(row, { delivery: options.gradeSteps?.get(row.id)?.delivery ?? { ready: performance.now() } });
                 noteSkip(row, "delivery");
             }
-            // The first grade can't say which copies are clean, so any copy that could be one of the graded ones is looked up.
-            const ready = awaitingDelivery(all).filter(row => {
-                const review = reviews[row.id]!.result!, terms = review.refreshedTerms!;
-                return review.awaitingDelivery && !lookedUp.has(row.id) && (!selectedCandidates || selectedCandidates.has(row.id)) && !sellerNamesDamage([row.title]) &&
-                    !irrelevant(row) && (!leadersOnly || couldLead(outlook(row), rivals.values())) && confirmedCard(withDelivery(review, { ...terms, shipping: 0, total: terms.price }), criteria);
-            }).sort(byPromise);
+            const ready = readyForDelivery();
             const unchecked = leadersOnly ? [] : takeForDelivery();
             if (unchecked.length) { await assess(unchecked, true); continue; }
             const next = ready.slice(0, Math.min(DELIVERY_GROUP, limit - metrics.attempted));
@@ -550,11 +561,6 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
                 const nextLook = () => take(identities, [...conditions, ...checking]);
                 let listing = nextCondition ? nextCheck() : nextLook(), condition = nextCondition && !!listing;
                 if (!listing) { listing = nextCondition ? nextLook() : nextCheck(); condition = !nextCondition && !!listing; }
-                // The first copies without a delivery cost are checked while the last grades run.
-                if (!listing && exactCard() && producerDone && !checkedForDelivery.size && (!active || active === grading.size && !identities.length && !conditions.length)) {
-                    const rows = takeForDelivery();
-                    if (rows.length) { conditions.push(...rows); wake(); continue; }
-                }
                 // Every copy left could only fill up the picks. Enough checked ones are waiting, so they are graded before more are checked.
                 const filler = !listing && exactCard() && !checking.size && active === grading.size ? nextGrade() : undefined;
                 if (filler) { await runGrade(filler); continue; }
@@ -598,9 +604,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
                         events.reviewed(listing.id, reviews[listing.id]!, ++completed);
                         if ((criteria.set && criteria.number || groupIdentifiedPrintings(reviews, criteria).length <= 1))
                         {
-                            // Copies eBay gave no delivery cost can't be graded or settle another copy until a lookup, so only a few at a time are checked, and last.
-                            if (!(gradesCopies() && exactCard())) conditions.push(...awaitingDelivery([listing]));
-                            conditions.push(...rankOffers({ ...data, verified: [], candidates: [listing] }, reviews, criteria, false).provisional); conditions.sort(byPromise);
+                            conditions.push(...awaitingDelivery([listing]), ...rankOffers({ ...data, verified: [], candidates: [listing] }, reviews, criteria, false).provisional); conditions.sort(byPromise);
                         }
                     }
                 } catch (error) { try { failed(listing, error, completed); } catch (error) { fatal = error; } }

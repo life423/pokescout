@@ -1807,6 +1807,25 @@ test("every copy without a delivery cost that could be a pick is checked before 
     assert.ok(outcome.evaluation!.evaluatedListingIds.includes(clean));
 });
 
+test("a clean copy without a delivery cost gets its lookup before the money for grades goes to worn ones", async () => {
+    // Scyther 10/64, December 26: 38 grades went to cheap worn copies, the money ran out, and the copy a careful shopper chose never got a lookup.
+    const f = harness(Array.from({ length: 30 }, () => card())), criteria = exact(card()), clean = f.rows[29]!;
+    f.rows.forEach((row, i) => { row.price = row.total = 100 + i; });
+    clean.price = 140;
+    const lookups = undelivered(f, 5, [clean]), review = f.services.review;
+    f.services.review = async (...args) => {
+        const value = await review(...args), grade = args[0].id === clean.id ? 8 : 5;
+        return args[2] === "deep" ? { ...value, conditionAssessment: { ...value.conditionAssessment!, condition: grade === 8 ? "near-mint" : "moderately-played", grade, cgcGrade: grade + 0.5 } } : value;
+    };
+    const asked = regraded(f, f.rows.map(row => row === clean ? ["near-mint", 8] : ["moderately-played", 4]), criteria), grade = f.services.regrade!;
+    let left = 6;
+    f.services.regrade = async (...args) => { if (left-- <= 0) throw new SearchRequestFailure("The photo review budget has been reached.", "limit"); return grade(...args); };
+    const outcome = await runDealWorkflow(f.data, criteria, f.services, f.events, new AbortController().signal);
+    assert.deepEqual(lookups, [clean.id]);
+    assert.equal(asked[0], clean.id, "and the first grade");
+    assert.ok(outcome.evaluation!.evaluatedListingIds.includes(clean.id));
+});
+
 test("a search whose graded copies all pass the final check doesn't go back", async () => {
     // Mewtwo 10/102, December 24: all 25 graded copies counted as dropped, though none was.
     const f = harness(Array.from({ length: 12 }, () => card())), criteria = exact(card());
