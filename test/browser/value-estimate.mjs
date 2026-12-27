@@ -428,6 +428,25 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
         assert.match(await slab.getAttribute("aria-valuetext"), /PSA 9\. Pokescout \$[\d.,]+, from the ungraded card's price, before our eBay sales start\. The eBay line starts /);
     });
 
+    await t.test("a range says how sure the price is, in place of the Estimated badge, and fits every width", async () => {
+        for (const width of [360, 390, 820, 1440]) for (const [kind, evidence] of [["types&ranges", "Strong"], ["sparse&ranges", "Fair"], ["scattered&ranges", "Limited"]]) {
+            const { page } = await open(kind, { viewport: { width, height: 900 } });
+            const range = page.getByText(/^Likely market range \$[\d,]+–\$[\d,]+$/);
+            const [low, high] = (await range.innerText()).match(/[\d,]+/g).map(end => Number(end.replaceAll(",", "")));
+            const price = Number((await page.locator("[class*=big]").innerText()).replace(/[$,]/g, ""));
+            assert.ok(low <= price && price <= high, `${low} to ${high} holds ${price}`);
+            await page.getByText(new RegExp(`^Based on \\d+ comparable sales.+newest Dec.\\d+.*\\. ${evidence} evidence\\.$`)).waitFor();
+            assert.equal(await page.getByText("Estimated", { exact: true }).count(), 0);
+            assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "width " + width);
+            await page.close();
+        }
+        // Without ranges the page is as it was.
+        const { page } = await open("sparse");
+        assert.equal(await page.getByText("Likely market range").count(), 0);
+        assert.ok(await page.getByText("Estimated", { exact: true }).count() > 0);
+        await page.close();
+    });
+
     await t.test("an unavailable volume feed cannot turn Any into zero sales", async () => {
         const { page } = await open("no-volume");
         await pickCondition(page, "Any condition");

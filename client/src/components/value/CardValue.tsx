@@ -5,7 +5,7 @@ import { centralDay } from "../../central-day.ts";
 import { pickSales, priceLine, salesToPrice } from "../../../../shared/sale-price.ts";
 import { CONDITION_CODES, CONDITION_NAMES, type ConditionCode } from "../../../../shared/photo-grade.ts";
 import { ESTIMATED_BELOW, KIND_SALES, salesBehind, salesByType } from "../../../../shared/pokescout-price.ts";
-import { endOn, basisText, nearbyText, pokescoutLine, spreadLabels } from "./pokescout-estimate.ts";
+import { endOn, basisText, evidenceText, nearbyText, rangeText, pokescoutLine, spreadLabels } from "./pokescout-estimate.ts";
 import { rollingMedian, WINDOW_SALES, type LinePoint } from "./sale-line.ts";
 import { axisMoney, dollars, paceSentence, saleSample, dotSentence, typeSentence } from "./sale-sentences.ts";
 import { KIND_NAMES, placeDots, type SaleKind } from "./sale-dots.ts";
@@ -352,7 +352,8 @@ function OurPrice({ phone, edition, target, mint, current, settling, error, onRe
     // What counts as one more sale can move a price with few of them past them all, so it's named beside them.
     const beside = !ours || ours.salesUsed >= ESTIMATED_BELOW.raw ? "" : ours.nearby ? "nearby conditions" : ours.market !== null ? "TCGplayer's price" : "";
     const priced = !mint && !any && !error && ours;
-    const estimated = !mint && !error && ours?.estimated && <span className={styles.badge}>Estimated</span>;
+    // A range says how sure the price is, in place of the badge.
+    const estimated = !mint && !error && ours?.estimated && !ours.ranges && <span className={styles.badge}>Estimated</span>;
     const store = priced && (target.kind === "raw" || target.qualifier === null) && <button type="button" className={styles.inStore} aria-expanded={inStore} onClick={onInStore}>In a store?</button>;
     const body = mint ? <>
             <p className={styles.wait}>No Mint price yet</p>
@@ -376,7 +377,11 @@ function OurPrice({ phone, edition, target, mint, current, settling, error, onRe
                 <div><p className={`${styles.price} ${styles.big}`} data-long={ours.price >= 100 || undefined} key={targetKey(target) + current.checkedAt} data-reveal>{money(ours.price)}</p><p className={styles.kind}>{PRICE_WHAT[ours.basis]}</p></div>
                 {ours.auction && <div className={styles.auction}><p className={styles.auctionPrice}>{money(ours.auction.price)}</p><p className={styles.kind}><span className={styles.keyAuction} />At auction</p></div>}
             </div>
-            {ours.basis === "nearby" ? <p className={styles.basis}>{phone && estimated && <>{estimated} </>}No recent {targetLabel(target)} sales. Worked out from {nearbyText(ours.nearby!)}, newest {dayLabel(ours.nearby!.lastSale).replace(" ", "\u00a0")}.</p>
+            {ours.ranges ? <div className={styles.likely}>
+                <p>Likely market range <b>{rangeText(ours.ranges.market)}</b></p>
+                <p className={styles.basis}>{evidenceText(ours, targetLabel(target), date => dayLabel(date).replace(" ", "\u00a0"), beside)}</p>
+            </div>
+                : ours.basis === "nearby" ? <p className={styles.basis}>{phone && estimated && <>{estimated} </>}No recent {targetLabel(target)} sales. Worked out from {nearbyText(ours.nearby!)}, newest {dayLabel(ours.nearby!.lastSale).replace(" ", "\u00a0")}.</p>
                 : <p className={styles.basis} title={ours.nearby ? `Counting as one more sale: a price worked out from ${nearbyText(ours.nearby)}` : ours.market === null ? undefined : "TCGplayer's market price counts as one more sale"}>{phone && estimated && <>{estimated} </>}{ours.lastSale ? "From " : ""}{basisText(ours, dayLabel, beside)}</p>}
             {!phone && store}
         </>;

@@ -1,0 +1,52 @@
+import type { PriceRanges } from "./price-range.ts";
+import { CONDITION_CODES, type ConditionCode } from "./photo-grade.ts";
+
+// What one copy is worth when its condition isn't certain: every possible condition counts by its chance, and each
+// condition's price brings its own likely error.
+
+export interface PossibleCondition { chance: number; price: number;
+    /** The likely size of that price's error (priceRanges). */
+    errors: PriceRanges["errors"] }
+export interface CopyWorth {
+    /** The average outcome: each condition's price by its chance. */
+    expected: number;
+    /** Half of such copies sell for more than this. */
+    middle: number;
+    /** The chance that the market value is above the delivered cost. */
+    aboveCost: number;
+    /** What the buyer stands to lose if the condition is worse than hoped: how far the cost is above each condition's price, by its chance. */
+    downside: number;
+}
+
+/** How errors of size 1 are spread, learned from past prices: `LEVELS` is the share of errors below each. */
+const LEVELS = [0.02, 0.06, 0.1, 0.14, 0.18, 0.22, 0.26, 0.3, 0.34, 0.38, 0.42, 0.46, 0.5, 0.54, 0.58, 0.62, 0.66, 0.7, 0.74, 0.78, 0.82, 0.86, 0.9, 0.94, 0.98] as const;
+const MARKET_ERRORS = [-2.7384, -2.0327, -1.4933, -1.2652, -1.0427, -0.8429, -0.6458, -0.5191, -0.4087, -0.2731, -0.1413, -0.0203, 0.0704, 0.1863, 0.3314, 0.475, 0.6178, 0.7711, 0.8882, 1.0181, 1.1728, 1.3658, 1.6151, 1.9385, 2.7716] as const;
+const SALE_ERRORS = [-3.3749, -2.0754, -1.5907, -1.2469, -0.9891, -0.804, -0.6415, -0.5208, -0.398, -0.2711, -0.1661, -0.0521, 0.0296, 0.1327, 0.2498, 0.3625, 0.4694, 0.5783, 0.6925, 0.8361, 0.9976, 1.1829, 1.446, 1.8664, 2.669] as const;
+
+/** The share of errors below `error`. Past the ends the last step goes on, so it reaches 0 and 1. */
+function shareBelow(errors: readonly number[], error: number): number {
+    const after = errors.findIndex(value => value > error), upper = after === -1 ? errors.length - 1 : Math.max(1, after), lower = upper - 1;
+    const share = LEVELS[lower]! + (error - errors[lower]!) / (errors[upper]! - errors[lower]!) * (LEVELS[upper]! - LEVELS[lower]!);
+    return Math.max(0, Math.min(1, share));
+}
+
+export function copyWorth(possible: Partial<Record<ConditionCode, PossibleCondition>>, cost: number): CopyWorth {
+    const all = CONDITION_CODES.flatMap(code => possible[code] && possible[code].chance > 0 ? [possible[code]] : []);
+    const total = all.reduce((sum, { chance }) => sum + chance, 0);
+    if (!(total > 0) || !(cost > 0) || all.some(({ price, errors }) => !(price > 0) || !(errors.market > 0) || !(errors.sale > 0)))
+        throw new RangeError("A copy needs a cost, and a chance, a price and its likely error for a condition.");
+    const average = (of: (condition: PossibleCondition) => number) => all.reduce((sum, item) => sum + item.chance * of(item), 0) / total;
+    const soldBelow = (price: number) => average(item => shareBelow(SALE_ERRORS, Math.log(price / item.price) / item.errors.sale));
+    // The middle price is between the ends every condition's sales can reach; halve the gap until it is found.
+    let low = Math.min(...all.map(({ price, errors }) => price * Math.exp(errors.sale * 2 * SALE_ERRORS[0]))), high = Math.max(...all.map(({ price, errors }) => price * Math.exp(errors.sale * 2 * SALE_ERRORS.at(-1)!)));
+    for (let step = 0; step < 60; step++) {
+        const between = Math.sqrt(low * high);
+        if (soldBelow(between) < 0.5) low = between; else high = between;
+    }
+    return {
+        expected: average(({ price }) => price),
+        middle: Math.sqrt(low * high),
+        aboveCost: 1 - average(({ price, errors }) => shareBelow(MARKET_ERRORS, Math.log(cost / price) / errors.market)),
+        downside: average(({ price }) => Math.max(0, cost - price)),
+    };
+}

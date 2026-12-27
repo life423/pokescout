@@ -23,7 +23,7 @@ export const ESTIMATED_BELOW = { raw: 10, graded: 5 } as const;
 /** So does a price whose newest sale is older than this. */
 export const STALE_DAYS = 30;
 /** How the market price of each condition compares with what copies in it sell for on eBay, measured on past sales. */
-const MARKET_LEVEL: Record<ConditionCode, number> = { NM: 0.98, LP: 0.91, MP: 1.03, HP: 1.03, DMG: 1.03 };
+export const MARKET_LEVEL: Record<ConditionCode, number> = { NM: 0.98, LP: 0.91, MP: 1.03, HP: 1.03, DMG: 1.03 };
 
 /** What a copy in each condition sells for as a share of a Near Mint one, measured on past sales. */
 export const CONDITION_STEP: Record<ConditionCode, number> = { NM: 1, LP: 0.68, MP: 0.52, HP: 0.38, DMG: 0.29 };
