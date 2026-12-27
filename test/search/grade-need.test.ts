@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { byProspect, couldLead, prospect, rival, settled, whySettled, type Prospect, type Rival } from "../../server/search/grade-need.ts";
+import { byProspect, expectedGain, fifthValue, prospect, rival, settled, whySettled, type Prospect, type Rival } from "../../server/search/grade-need.ts";
 import { likelyWorth } from "../../server/search/likely-worth.ts";
 
 const any = { condition: "any" as const }, nearMint = { condition: "near-mint" as const };
@@ -113,11 +113,16 @@ test("copies are graded by what they are probably worth for the money", () => {
     assert.deepEqual(order(nearMint).slice(0, 3), [60, 200, 50]);
 });
 
-test("only a promising copy that could be worth the most for its price could lead", () => {
-    const lead = (row: Prospect) => couldLead(row, cheapWorn);
-    assert.equal(lead(copy("NM", 80)), true);
-    assert.equal(lead(copy("", 80)), false, "nothing says it is clean");
-    assert.equal(lead(copy("NM", 400)), false);
+test("the copy most likely to improve the five comes before a cheaper one that is probably worn", () => {
+    // Brock's Ninetales 3/132, December 26: an $80 copy with a first grade of 6 waited behind worn ones at half its price.
+    const fifth = fifthValue([42.05, 49.72, 65.54, 66.03, 75].map(price => graded(price, 5))), gain = (row: Prospect) => expectedGain(row, fifth);
+    assert.ok(gain(firstGrade(6, 85, "", false)) > gain(firstGrade(2, 45, "", false)));
+    assert.ok(gain(firstGrade(6, 85, "", false)) > gain(firstGrade(6, 95, "", false)));
+    const bar = 0.5 / 7500;
+    assert.ok(expectedGain(firstGrade(6, 85, "", false), fifth, bar) > gain(firstGrade(6, 85, "", false)), "it may also be the best clean copy");
+    assert.equal(expectedGain(firstGrade(6, 45, "MP", false), fifth, bar), gain(firstGrade(6, 45, "MP", false)), "one its seller calls played can't");
+    assert.equal(gain(copy("DMG", 1)), 0, "a damaged copy never improves them");
+    assert.equal(fifthValue(cheapWorn.slice(0, 4)), 0, "while there are fewer than five, any sound copy does");
 });
 
 test("a first grade that counted the printed e-Reader logo as damage doesn't write the copy off", () => {

@@ -8,7 +8,7 @@ import { sellerDisclosesCardCrease } from "../ebay/card-damage.ts";
 import { hiddenInHolder } from "./cautious-grade.ts";
 import { scoreCopy, sound } from "./final-order.ts";
 import { copyChances } from "./copy-chances.ts";
-import { likelyWorth, limited, type Kind } from "./likely-worth.ts";
+import { limited, type Kind } from "./likely-worth.ts";
 import { blamesReaderLogo } from "./listing-printing.ts";
 import { sellerRulesOut, sellerSaysWithin } from "./strong-grade.ts";
 
@@ -16,16 +16,24 @@ import { sellerRulesOut, sellerSaysWithin } from "./strong-grade.ts";
 // only when the most it could be worth for its price can't reach the fifth place, whatever its photos show. Before December 26
 // fixed rules decided this, and they dropped the copy a careful shopper bought, unopened, in two of two searches.
 
-/** The most a strong grade could make a copy worth, with no wear found anywhere, on the scale the final order uses. */
-const mostWorth = (grade: number, limit: Kind, modern: boolean) => limited(copyChances({ grade, cgcGrade: Math.min(10, grade + 0.5), findings: [] }), limit)
+/** What a strong grade makes a copy worth on the scale of the final order, with the same wear on its back, edges and corners. */
+const worthAt = (grade: number, limit: Kind, modern: boolean, severity: "none-visible" | "trace" | "minor" | "moderate") => limited(copyChances({ grade, cgcGrade: Math.min(10, grade + 0.5),
+    findings: (["back", "edges", "corners"] as const).map(area => ({ area, severity, detail: "", photoIndices: [1] })) }), limit)
     .reduce((sum, chance, index) => sum + chance * (modern ? MODERN_STEP : CONDITION_STEP)[CONDITION_CODES[index]!], 0);
+/** What a copy could turn out to be worth, and how likely each of those is. A grade under 3 is never shown above a sound copy, so it is worth nothing here. */
+function outcomes(first: number, limit: Kind, modern: boolean): Outcome[] {
+    const counts = AFTER_FIRST[Math.min(first, AFTER_FIRST.length) - 1]!, all = counts.reduce((sum, count) => sum + count, 0);
+    return counts.map((count, index) => ({ chance: count / all, clean: index >= 5 && KIND_LEVEL[limit] >= 2, worth: index < 2 || limit === "damaged" ? 0 : worthAt(index + 1, limit, modern, index >= 8 ? "trace" : index >= 5 ? "minor" : "moderate") }));
+}
 
 /** The picks shown. Until this many graded copies can be shown, any copy matters. */
 export const PICKS_WANTED = 5;
-/** What the strong grade made of each first grade, 1 to 10, in 1,905 copies graded both ways since December 22: its average, and the grade
- * that 19 of 20 stayed within. A low grade is wrong about one time in twenty, so it limits a copy only where
+/** What the strong grade made of each first grade, 1 to 9, in 1,905 copies graded both ways since December 22: how many got each grade, 1 to 10. */
+const AFTER_FIRST = [[10, 0, 0, 0, 0, 0, 0, 0, 0, 0], [29, 38, 3, 2, 0, 1, 0, 0, 0, 0], [2, 22, 13, 8, 0, 0, 0, 0, 2, 0], [1, 27, 31, 85, 6, 1, 1, 2, 2, 0], [2, 36, 102, 656, 75, 80, 33, 74, 27, 2],
+    [0, 2, 15, 112, 3, 74, 31, 92, 58, 5], [0, 0, 0, 5, 1, 8, 3, 24, 38, 2], [0, 0, 0, 3, 0, 2, 1, 5, 18, 2], [0, 0, 0, 0, 0, 2, 0, 4, 17, 5]];
+/** The grade that 19 of 20 of them stayed within. A low first grade is wrong about one time in twenty, so it limits a copy only where
  * the check also names major wear. From 5 up it limits nothing. */
-const AFTER_FIRST = { usual: [1, 1.8, 2.9, 3.6, 4.6, 6.3, 8, 8.2, 8.8, 8.8], highest: [1, 3, 4, 5, 10, 10, 10, 10, 10, 10] };
+const HIGHEST = [1, 3, 4, 5, 10, 10, 10, 10, 10, 10];
 /** The strong grade copies usually get, by what their sellers call them: 996 graded copies in 60 searches. */
 const USUAL_GRADE = { older: { claimed: 6, none: 4, "near-mint": 6, "lightly-played": 4.5, "moderately-played": 4, "heavily-played": 2.5, damaged: 1 },
     modern: { claimed: 8, none: 8, "near-mint": 8, "lightly-played": 7, "moderately-played": 4, "heavily-played": 4, damaged: 1 } };
@@ -35,12 +43,15 @@ export type Level = 0 | 1 | 2 | 3;
 export const gradeLevel = (grade: number): Level => grade >= 7 ? 3 : grade >= 6 ? 2 : grade >= 4 ? 1 : 0;
 const KIND_LEVEL: Record<Kind, Level> = { "near-mint": 3, "lightly-played": 2, "moderately-played": 1, "heavily-played": 0, damaged: 0 };
 
+export interface Outcome { chance: number; worth: number; /** Lightly played or better. */ clean: boolean }
 export interface Prospect {
     cents: number;
     /** The most the copy could be worth, whatever its photos show, as a share of a near mint one. */
     most: number;
     /** What it is probably worth, which only sets the order of the work. */
     likely: number;
+    /** Everything it could turn out to be worth. Left out in a search for one condition, where every copy that fits is worth the same. */
+    outcomes?: Outcome[];
     /** The best condition the copy could turn out to have. */
     best: Level;
     /** The seller's title says it is clean, or that it is in the one condition searched for. */
@@ -92,9 +103,16 @@ export function prospect(listing: Pick<SearchListing, "title" | "condition" | "i
     const usual = USUAL_GRADE[modern ? "modern" : "older"];
     // A seller who calls the copy near mint may be right where one small photo misled the first check.
     const worn = assessment?.findings?.some(finding => finding.severity === "major" && finding.photoIndices.length > 0);
-    const highest = first && !claimed && worn ? AFTER_FIRST.highest[Math.round(first) - 1]! : 10;
-    return { cents, most: mostWorth(highest, limit, modern), likely: likelyWorth(first ? AFTER_FIRST.usual[Math.round(first) - 1]! : claimed ? usual.claimed : usual[word ?? "none"], limit, modern),
+    const highest = first && !claimed && worn ? HIGHEST[Math.round(first) - 1]! : 10;
+    // Before its full check, a copy is expected to do like those whose first grade led to the usual grade for its seller's words.
+    const like = first ? Math.max(1, Math.round(first)) : firstGradeFor(claimed ? usual.claimed : usual[word ?? "none"]), each = outcomes(like, limit, modern);
+    return { cents, most: worthAt(highest, limit, modern, "none-visible"), likely: each.reduce((sum, { chance, worth }) => sum + chance * worth, 0), outcomes: each,
         best: Math.min(KIND_LEVEL[limit], gradeLevel(highest)) as Level, claimed, ...(limit === "damaged" && { damaged: true }), promising: !claimed && gradeLevel(first ?? 0) >= 2 };
+}
+/** The first grade whose strong grades come to this on average. */
+function firstGradeFor(grade: number): number {
+    const off = AFTER_FIRST.map(counts => Math.abs(counts.reduce((sum, count, index) => sum + count * (index + 1), 0) / counts.reduce((sum, count) => sum + count, 0) - grade));
+    return off.indexOf(Math.min(...off)) + 1;
 }
 const KIND_ORDER: Kind[] = ["near-mint", "lightly-played", "moderately-played", "heavily-played", "damaged"];
 
@@ -134,9 +152,18 @@ export function whySettled(copy: Prospect, graded: Iterable<Rival>, fill = true)
 }
 export const settled = (...args: Parameters<typeof whySettled>) => whySettled(...args) !== null;
 
-/** Whether this copy could be the best deal: no graded copy is worth as much for its price as this one could be. */
-export const couldLead = (copy: Prospect, graded: Iterable<Rival>) => !copy.ruledOut && (copy.claimed || Boolean(copy.promising)) &&
-    [...graded].every(other => other.worth === null || other.worth / other.cents < copy.most / copy.cents);
+/** What the fifth best of these is worth for its price, or 0 while there are fewer. */
+export function fifthValue(copies: Iterable<Rival>): number {
+    let places = 0;
+    for (const { value, weight } of [...copies].map(copy => ({ value: (copy.worth ?? 0) / copy.cents, weight: copy.weight })).sort((a, b) => b.value - a.value)) if ((places += weight) >= PICKS_WANTED) return value;
+    return 0;
+}
+/** How much looking at this copy is expected to improve the five, by how likely it is to beat the fifth of them and by how much. The five always
+ * hold the best clean copy, so beating that one (`clean` is its worth for its price) counts too. */
+export const expectedGain = (copy: Prospect, fifth: number, clean = Infinity) => (copy.outcomes ?? []).reduce((sum, outcome) => {
+    const value = outcome.worth / copy.cents;
+    return sum + outcome.chance * (Math.max(0, value - fifth) + (outcome.clean ? Math.max(0, value - clean) : 0));
+}, 0);
 
 /** A graded copy's price for what it is worth, to name the best one while a search still runs. */
 export const priceForWorth = ({ cents, worth }: Rival) => worth ? cents / worth : Infinity;

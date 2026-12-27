@@ -10,7 +10,7 @@ import { plainText } from "../../shared/text.ts";
 import { claimsFirstEdition, foreignLanguageTitle, numberInTitle, titleNumberConflict } from "./listing-title.ts";
 import { titleNamesOtherCard } from "./title-screen.ts";
 import { DELIVERY_LOOKUP_CAP, LEADER_LOOKUPS } from "../ebay/search-budget.ts";
-import { byProspect, couldLead, expected, onlyOneCondition, PICKS_WANTED, priceForWorth, prospect, rival, settled, whySettled, type GradeStep, type Prospect, type Rival } from "./grade-need.ts";
+import { byProspect, expected, expectedGain, fifthValue, onlyOneCondition, PICKS_WANTED, priceForWorth, prospect, rival, settled, whySettled, type GradeStep, type Prospect, type Rival } from "./grade-need.ts";
 import { recommendable } from "./listing-condition.ts";
 import { beforeGrade, confirmedCard, sellerNamesDamage, STRONG_GRADE_WORKERS } from "./strong-grade.ts";
 
@@ -323,6 +323,16 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
     };
     /** Nothing this copy could turn out to be would change the picks. */
     const irrelevant = (listing: SearchListing) => gradesCopies() && settled(outlook(listing), rivals.values());
+    /** The copies most likely to improve the five come first. Brock's Ninetales 3/132, December 26: by what each was probably worth for its
+     * price, cheap copies with heavy wear took all fourteen delivery lookups, and the one a careful shopper chose was 28th in line. */
+    const byGain = (rows: SearchListing[]): SearchListing[] => {
+        if (onlyOneCondition(criteria)) return rows.sort(byPromise);
+        const waiting = [...new Set([...ungraded.values(), ...rows])].map(outlook), known = [...rivals.values()];
+        const fifth = fifthValue([...known, ...waiting.map(copy => expected(copy, 1, criteria))]);
+        const clean = Math.max(0, ...known.filter(copy => (copy.level ?? 0) >= 2).map(copy => copy.worth! / copy.cents), ...waiting.filter(copy => copy.claimed || copy.promising).map(copy => copy.likely / copy.cents));
+        const gains = new Map(rows.map(row => [row.id, expectedGain(outlook(row), fifth, clean)]));
+        return rows.sort((a, b) => gains.get(b.id)! - gains.get(a.id)! || byPromise(a, b));
+    };
     const waitingGrades = () => [...ungraded.values()].filter(row => !grading.has(row.id) && !irrelevant(row));
     const inGrading = () => [...grading].flatMap(id => ungraded.has(id) ? expected(outlook(ungraded.get(id)!), 0.5, criteria) : []);
     /** The next copy to grade. While grades under way may well make a copy irrelevant, it waits for them. `checking` are full
@@ -331,11 +341,11 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         if (!gradesCopies() || gradesLimited || grading.size >= STRONG_GRADE_WORKERS) return undefined;
         const known = [...rivals.values(), ...inGrading()], open = [...checking ?? []];
         // While checks are still coming in, only copies that look clean so far are graded. The others wait to see what else there is.
-        const next = waitingGrades().filter(row => !checking || outlook(row).claimed || outlook(row).promising).sort(byPromise).find(row => !settled(outlook(row), known, !checking || onlyOneCondition(criteria)));
+        const next = byGain(waitingGrades().filter(row => !checking || outlook(row).claimed || outlook(row).promising)).find(row => !settled(outlook(row), known, !checking || onlyOneCondition(criteria)));
         // A better prospect that still needs its delivery cost goes first. Scyther 10/64, December 26: the money for grades went to cheap worn
         // copies before the lookups began, and the copy a careful shopper chose never got one.
         const lookup = next && readyForDelivery()[0];
-        if (lookup && byPromise(lookup, next) < 0) return undefined;
+        if (lookup && byGain([next, lookup])[0] === lookup) return undefined;
         return next && open.filter(row => byPromise(row, next) < 0).length < STRONG_GRADE_WORKERS / 2 ? next : undefined;
     };
     /** Checks wait while the copies ahead of them will probably settle the matter. Each kind of work waits only
@@ -383,16 +393,16 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
             terms.price != null && terms.price > 0 && (criteria.maxPrice == null || terms.price <= criteria.maxPrice) &&
             (review.availablePhotoCount ?? 0) >= 2 && (review.awaitingDelivery || plausibleIdentity(review)));
     });
-    /** The checked copies that may have a delivery lookup now, the best prospect first. The last few lookups are only for copies that could lead. */
+    /** The checked copies that may have a delivery lookup now, the best prospect first. The last few lookups are only for copies that look clean. */
     const readyForDelivery = () => {
         const leadersOnly = metrics.attempted >= DELIVERY_LOOKUP_CAP;
         if (metrics.attempted >= DELIVERY_LOOKUP_CAP + LEADER_LOOKUPS || reviewTimedOut) return [];
         // The first grade can't say which copies are clean, so any copy that could be one of the graded ones is looked up.
-        return awaitingDelivery(all).filter(row => {
+        return byGain(awaitingDelivery(all).filter(row => {
             const review = reviews[row.id]!.result!, terms = review.refreshedTerms!;
             return review.awaitingDelivery && !lookedUp.has(row.id) && (!selectedCandidates || selectedCandidates.has(row.id)) && !sellerNamesDamage([row.title]) &&
-                !irrelevant(row) && (!leadersOnly || couldLead(outlook(row), rivals.values())) && confirmedCard(withDelivery(review, { ...terms, shipping: 0, total: terms.price }), criteria);
-        }).sort(byPromise);
+                !irrelevant(row) && (!leadersOnly || outlook(row).claimed || outlook(row).promising) && confirmedCard(withDelivery(review, { ...terms, shipping: 0, total: terms.price }), criteria);
+        }));
     };
     const checkedForDelivery = new Set<string>();
     /** The copies without a delivery cost to fully check: every one that could still be a pick. Few can be looked up, and only the check
