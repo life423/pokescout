@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { fetchCardPrices, fetchCardValue, fetchConditionHistory, fetchSaleVolume, type CardPrices, type CardValue, type DailyPrice, type DailyVolume, type ValueTarget } from "../../api";
 import { mixedPrice, targetLabel, type CheckedSale, type ConditionSales, type SalesWindow, wrongPrices } from "../../../../shared/market-value.ts";
 import { centralDay } from "../../central-day.ts";
@@ -85,8 +85,8 @@ export interface ValueCard { name: string; set: string; number: string; finish: 
     /** Its picture is still on its way, or was waited for and there is none. */
     photo?: "waiting" | "none" }
 
-export function CardValuePanel({ scanned, scanEdition, catalogId, finish, expectedEdition, firstEdition = expectedEdition === "first-edition", initialTarget, suggestions = [], card, onChangePrinting, editions, onTarget, remember = false, foldSales = false, salesLater = false }: {
-    scanned?: boolean; scanEdition?: ReactNode;
+export function CardValuePanel({ scanned, scanPhoto, catalogId, finish, expectedEdition, firstEdition = expectedEdition === "first-edition", initialTarget, suggestions = [], card, onChangePrinting, editions, onTarget, remember = false, foldSales = false, salesLater = false }: {
+    scanned?: boolean; scanPhoto?: string;
     catalogId: string; finish?: string; firstEdition?: boolean; initialTarget?: ValueTarget; suggestions?: ValueSuggestion[];
     card?: ValueCard; expectedEdition?: ValueCard["edition"]; onChangePrinting?: () => void;
     /** On a phone, the edition as a word of the sentence. `guessed`: a photo picked it. */
@@ -257,8 +257,12 @@ export function CardValuePanel({ scanned, scanEdition, catalogId, finish, expect
             </span>) : <span>Sales unavailable for this selection</span>}
     </div>;
     const marketPrice = target.kind === "raw" ? tcgplayer?.find(row => row.condition === target.condition)?.price ?? null : null;
+    const picture = identity && (identity.photo === "waiting" ? <EmptyPhoto className={styles.art} waiting /> : <StockPhoto where="check-value" printing={{ catalogId, name: identity.name, set: identity.set, number: identity.number || null,
+                    edition: requestedEdition ?? (edition === "1st Edition" ? "first-edition" : edition === "Shadowless" ? "shadowless" : "unlimited"),
+                    finish: identity.finish }} sources={[identity.image]} className={styles.art} alt={`${identity.name}, ${identity.set}`}
+                    fallback={identity.photo === "none" || scanned && !identity.image ? <EmptyPhoto className={styles.art}>No picture yet</EmptyPhoto> : null} />);
     const scanRaw = scanned && target.kind === "raw" && !mint;
-    const sentence = phone && identity && <ValueSentence card={{ name: identity.name, set: set ?? "", number: identity.number }} target={target} mint={mint} editions={scanned ? undefined : editions} open={word} onOpen={setWord} onClose={closeWord}
+    const sentence = (phone || scanned) && identity && <ValueSentence scanned={scanned} scanPhoto={scanPhoto} card={{ name: identity.name, set: set ?? "", number: identity.number }} target={target} mint={mint} editions={editions} open={word} onOpen={setWord} onClose={closeWord}
         price={error ? "" : current?.salesWaiting && !salesAsked ? marketPrice === null ? "" : money(marketPrice) : !salesHeld || quotePending ? null : mint || !salesHeld.pokescout ? "" : money(salesHeld.pokescout.price)} sticks={!foldSales}
         onPick={(next, more) => choose(next, { more })} onMint={() => choose(NEAR_MINT, { asMint: true })} onUp={() => frame.current?.scrollIntoView({ block: "start", behavior: calm() })} />;
     const price = <div ref={priceColumn} tabIndex={-1} className={styles.block} aria-live="polite" style={{ minHeight: !mint && (loading || quotePending || current?.salesWaiting && salesAsked) && held.price || undefined }}>
@@ -272,39 +276,19 @@ export function CardValuePanel({ scanned, scanEdition, catalogId, finish, expect
     <div className={styles.panel} data-scan={scanRaw || undefined} data-folds={foldSales || undefined}>
         <div className={styles.side}>
             {identity && <div className={styles.identity}>
-                {identity.photo === "waiting" ? <EmptyPhoto className={styles.art} waiting /> : <StockPhoto where="check-value" printing={{ catalogId, name: identity.name, set: identity.set, number: identity.number || null,
-                    edition: requestedEdition ?? (edition === "1st Edition" ? "first-edition" : edition === "Shadowless" ? "shadowless" : "unlimited"),
-                    finish: identity.finish }} sources={[identity.image]} className={styles.art} alt={`${identity.name}, ${identity.set}`}
-                    fallback={identity.photo === "none" ? <EmptyPhoto className={styles.art}>No picture yet</EmptyPhoto> : null} />}
+                {scanned && editions ? <button type="button" className={styles.pictureButton} aria-label="Choose edition from card picture" aria-expanded={word === "edition"}
+                    onKeyDown={event => { if (event.key === "Escape" && word) { event.preventDefault(); closeWord(); } }}
+                    onClick={() => setWord(word === "edition" ? null : "edition")}>{picture}</button> : picture}
                 <div className={styles.named}>
                     <h3>{identity.name}</h3>
-                    <p>{[set, !scanEdition && !editions && edition, identity.number, FINISH_NAMES[identity.finish]].filter(Boolean).join(" · ")}</p>
+                    <p>{[set, !editions && edition, identity.number, FINISH_NAMES[identity.finish]].filter(Boolean).join(" · ")}</p>
                     {onChangePrinting && <button type="button" className={styles.change} onClick={onChangePrinting}>Change printing</button>}
                 </div>
             </div>}
-            {scanEdition}
-            {scanRaw && <>
-                <div className={styles.scanPrice} aria-live="polite">
-                    <span>Pokescout estimate</span>
-                    <strong>{error ? "Unavailable" : !salesHeld || quotePending ? "…" : salesHeld.pokescout ? money(salesHeld.pokescout.price) : "Not enough data"}</strong>
-                </div>
-                <label className={styles.scanCondition}>Condition
-                    <select value={target.condition} onChange={event => {
-                        const code = event.target.value;
-                        if (code === "Mint") choose(NEAR_MINT, { asMint: true });
-                        else if (code === "graded") pick({ kind: "graded", grader: "PSA", grade: "9", qualifier: null });
-                        else pick({ kind: "raw", condition: code as ConditionCode | "any" });
-                    }}>
-                        <option value="any">All conditions</option>
-                        {CONDITION_CODES.map(code => <option key={code} value={code}>{CONDITION_NAMES[code]}</option>)}
-                        <option>Mint</option>
-                        <option value="graded">Graded · PSA 9</option>
-                    </select>
-                </label>
-            </>}
-            {phone && !scanRaw && <>{sentence}{!scanned && editions?.guessed && <p className={styles.basis}>Edition picked from your photo. Tap it to change it.</p>}{fromScan}</>}
+            {sentence}
+            {phone && !scanned && <>{editions?.guessed && <p className={styles.basis}>Edition picked from your photo. Tap it to change it.</p>}{fromScan}</>}
             {!phone && !scanRaw && price}
-            {!phone && <>{fromScan}{!scanRaw && choices}{activity}</>}
+            {!phone && <>{fromScan}{!scanned && choices}{activity}</>}
         </div>
         <div ref={chartColumn} className={styles.side} style={{ minHeight: !mint && loading && held.chart || undefined }}>
             {phone && mint && price}
@@ -470,7 +454,8 @@ function Estimates({ edition, target, current, rawAnswer, tcgplayer, error, onRe
 const CONDITION_WORDS: Partial<Record<RawConditionFilter, ConditionCode>> = { "near-mint": "NM", "lightly-played": "LP", "moderately-played": "MP", "heavily-played": "HP", damaged: "DMG" };
 /** A phone's whole choice of copy, said with its price: "A Near Mint Unlimited copy sells for $30.84". The lit words open the
  * search box's own choices. */
-function ValueSentence({ card, target, mint, editions, price, sticks, open, onOpen, onClose, onPick, onMint, onUp }: {
+function ValueSentence({ scanned, scanPhoto, card, target, mint, editions, price, sticks, open, onOpen, onClose, onPick, onMint, onUp }: {
+    scanned?: boolean; scanPhoto?: string;
     card: { name: string; set: string; number: string }; target: ValueTarget; mint: boolean; editions: Parameters<typeof CardValuePanel>[0]["editions"]; /** Null while it is worked out, and empty when there is none. */ price: string | null; sticks: boolean;
     open: "condition" | "edition" | null; onOpen: (word: "condition" | "edition" | null) => void; onClose: () => void; onPick: (target: ValueTarget, more?: boolean) => void; onMint: () => void; onUp: () => void;
 }) {
@@ -482,9 +467,10 @@ function ValueSentence({ card, target, mint, editions, price, sticks, open, onOp
     const shown: SearchInput = { ...initialSearch, name: card.name, set: card.set, number: card.number, edition: editions?.value ?? "any",
         ...graded ? { grader: graded.grader, grade: graded.grade } : { condition: mint ? "mint" : Object.entries(CONDITION_WORDS).find(([, code]) => target.kind === "raw" && code === target.condition)?.[0] ?? "any" } };
     function choose(changes: Partial<SearchInput>) {
-        if (changes.edition) { onClose(); if (changes.edition !== editions!.value) editions!.onPick(changes.edition as PhotoEdition); return; }
+        if (changes.edition) { close(); if (changes.edition !== editions!.value) editions!.onPick(changes.edition as PhotoEdition); return; }
         if (changes.grader && changes.grader !== "raw") { onPick({ kind: "graded", grader: changes.grader as "PSA", grade: changes.grade!, qualifier: null }, changes.grader !== graded?.grader); return; }
         if (graded && changes.grader === "raw") { onPick(last.current.raw, true); return; }
+        if (scanned) trigger.current?.focus({ preventScroll: true });
         if (changes.condition === "mint") onMint();
         else onPick({ kind: "raw", condition: CONDITION_WORDS[changes.condition as RawConditionFilter] ?? "any" });
     }
@@ -492,11 +478,57 @@ function ValueSentence({ card, target, mint, editions, price, sticks, open, onOp
     const condition = <SmartWord kind="condition" label="Condition" value={any ? "" : mint ? "Mint" : targetLabel(target)} open={open === "condition"} onOpen={toggle("condition")} />;
     const edition = editions && <SmartWord kind="edition" label="Edition" value={editionLabels[editions.value]!} open={open === "edition"} onOpen={toggle("edition")} />;
     const article = graded?.grader === "SGC" ? "An" : "A";
+    const options = open && <SearchChoices kind={open} panelRef={null} onClose={close} shown={shown} card={peek.card} settled={peek.settled} choose={(_, changes) => choose(changes)}
+            sets={{ name: card.name, picks: [], loading: false, chosen: card.set, onPick: () => {} }} priced={{ editions: editions?.choices ?? [], closeups: scanned }} />;
+    const trigger = useRef<HTMLButtonElement | null>(null), editionTrigger = useRef<HTMLButtonElement | null>(null);
+    function close() {
+        onClose();
+        if (scanned) (open === "edition" ? editionTrigger : trigger).current?.focus({ preventScroll: true });
+    }
+    useBack(!!scanned && !!open, close);
+    if (scanned) return <div className={styles.scanControls} onKeyDown={event => {
+        if (open && event.key === "Escape") { event.preventDefault(); close(); }
+    }}>
+        {editions && <div className={styles.scanEdition}>
+            <b>{editionLabels[editions.value]}</b>
+            <button type="button" data-change-edition ref={editionTrigger} className={styles.change} aria-expanded={open === "edition"}
+                onClick={toggle("edition")}>Change edition</button>
+        </div>}
+        <InlinePicker open={open === "edition"}>
+            {scanPhoto && <img className={styles.original} src={scanPhoto} alt="Your scan" />}
+            {open === "edition" && options}
+        </InlinePicker>
+        {!graded && !mint && <div className={styles.scanPrice} aria-live="polite">
+            <span>Pokescout estimate</span><strong>{price === "" ? "Price unavailable" : price ?? "…"}</strong>
+        </div>}
+        <div className={styles.scanCondition}>Condition
+            <button type="button" ref={trigger} aria-expanded={open === "condition"} onClick={toggle("condition")}>
+                {any ? "All conditions" : mint ? "Mint" : targetLabel(target)} <span aria-hidden="true">{open === "condition" ? "⌃" : "⌄"}</span>
+            </button>
+        </div>
+        <InlinePicker open={open === "condition"}>{open === "condition" && options}</InlinePicker>
+    </div>;
     return <SmartSentence onClose={onClose} brief={sticks && <><button type="button" className={styles.briefName} aria-label={`Back up to ${card.name}`} onClick={onUp}>{card.name}</button>{condition}{price && <span className={styles.briefPrice}>{price}</span>}</>}
-        choices={open && <SearchChoices kind={open} panelRef={null} onClose={onClose} shown={shown} card={peek.card} settled={peek.settled} choose={(_, changes) => choose(changes)}
-            sets={{ name: card.name, picks: [], loading: false, chosen: card.set, onPick: () => {} }} priced={{ editions: editions?.choices ?? [] }} />}>
+        choices={options}>
         {any ? <>Any {condition} {edition} <span className={styles.sells}>{price === "" ? "Price unavailable" : <b>{price ?? "..."}</b>}</span></> : <>{article} {condition} {edition}{edition && " "}copy <span className={styles.sells} data-own-line={!edition || undefined}>{price === "" ? "has no price yet" : <>sells for <b>{price ?? "…"}</b></>}</span></>}
     </SmartSentence>;
+}
+
+/** Animate the space in the layout without leaving hidden controls in the tab order. */
+function InlinePicker({ open, children }: { open: boolean; children: ReactNode }) {
+    const panel = useRef<HTMLDivElement>(null);
+    const height = useRef(0);
+    useLayoutEffect(() => {
+        const element = panel.current!;
+        const from = height.current, to = open ? element.scrollHeight : 0;
+        height.current = to;
+        const observer = new ResizeObserver(() => { if (open) height.current = element.scrollHeight; });
+        observer.observe(element);
+        const motion = from !== to && !window.matchMedia("(prefers-reduced-motion: reduce)").matches
+            ? element.animate([{ height: from + "px" }, { height: to + "px" }], { duration: 180, easing: "ease-out" }) : null;
+        return () => { observer.disconnect(); motion?.cancel(); };
+    }, [open]);
+    return <div ref={panel} className={styles.inlinePicker}>{open && children}</div>;
 }
 
 /** Condition chips for a raw card, then graded chips with the grade beside the chosen company. */

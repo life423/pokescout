@@ -53,7 +53,6 @@ export function CardValueLookup({ scanPhoto, scanId, card, finish, suggestions =
         setChosenKey(optionKey(option));
         if (scanId && preset) void saveScanChoice(scanId, preset.indexOf(option)).catch(() => {});
     }
-    const [compare, setCompare] = useState(false);
     const [picking, setPicking] = useState(false);
     // On a phone the edition is a word of the sentence over the graph. Another edition is another price panel, so it opens on the
     // condition being looked at, with the focus on that word.
@@ -93,27 +92,6 @@ export function CardValueLookup({ scanPhoto, scanId, card, finish, suggestions =
     const editionChoices = EDITIONS.filter(([edition]) => editions.some(option => editionOf(option) === edition));
     const guessed = editionFromPhoto && editions[0] && chosen && optionKey(editions[0]) === optionKey(chosen);
     const several = editionChoices.length > 1;
-    const scanEdition = scanId && chosen && several && <>
-        <div className={styles.scanEdition}>
-            <span>{EDITIONS.find(([key]) => key === editionOf(chosen))?.[1]}</span>
-            <button type="button" data-change-edition aria-expanded={compare} onClick={() => setCompare(!compare)}>Change edition</button>
-        </div>
-        {compare && <div className={styles.compare} role="group" aria-label="Compare editions">
-            {scanPhoto && <img src={scanPhoto} alt="Your scan" />}
-            <div>{editionChoices.map(([key, label]) => {
-                const option = editions.find(item => editionOf(item) === key)!;
-                return <button type="button" key={key} aria-pressed={key === editionOf(chosen)} onClick={() => {
-                    setCompare(false);
-                    if (key !== editionOf(chosen)) { worded.current = true; select(option); }
-                    else root.current?.querySelector<HTMLButtonElement>("[data-change-edition]")?.focus();
-                }}>
-                    {option.image && <span data-edition={key}><img alt="" src={option.image} onError={event => { event.currentTarget.hidden = true; }} /></span>}
-                    {label}
-                </button>;
-            })}</div>
-            <p className={styles.editionNote}>{editionChoices.some(([key]) => key === "first-edition") && "Look for the 1st Edition stamp. "}{editionChoices.some(([key]) => key === "shadowless") && "Shadowless has no shadow along the artwork’s right edge."}</p>
-        </div>}
-    </>;
     const editionPanel = !scanId && chosen && !picking && several && !phone && <div className={styles.editionPanel}>
         <p className={styles.editionTitle} id="value-edition">Edition</p>
         <div className={styles.editions} role="group" aria-labelledby="value-edition">{editionChoices.map(([edition, label]) => {
@@ -124,7 +102,7 @@ export function CardValueLookup({ scanPhoto, scanId, card, finish, suggestions =
             ? "Shadowless cards have no drop shadow along the right side of the art box. 1st Edition has the round stamp below the art, on the left."
             : "1st Edition has the round stamp below the art, on the left."}</p>
     </div>;
-    const editionWord = phone && several ? { value: editionOf(chosen!), choices: editionChoices.map(([edition]) => edition), guessed: !!guessed,
+    const editionWord = (phone || scanId) && several ? { value: editionOf(chosen!), choices: editionChoices.map(([edition]) => edition), guessed: !!guessed,
         onPick: (edition: Edition) => { worded.current = true; select(editions.find(item => editionOf(item) === edition)!); } } : undefined;
     return <div ref={root} className={styles.scanValue}>
         {choosing && <div className={styles.pick}>
@@ -148,7 +126,7 @@ export function CardValueLookup({ scanPhoto, scanId, card, finish, suggestions =
         </div>}
         {editionPanel}
         {chosen && !picking && <CardValuePanel key={optionKey(chosen)} catalogId={chosen.catalogId} finish={chosen.finish} firstEdition={chosen.firstEdition}
-            card={chosen} scanned={!!scanId} scanEdition={scanEdition} editions={editionWord} onTarget={next => { looking.current = next; }} onChangePrinting={cards.length > 1 ? () => setPicking(true) : undefined}
+            card={chosen} scanned={!!scanId} scanPhoto={scanPhoto} editions={editionWord} onTarget={next => { looking.current = next; }} onChangePrinting={cards.length > 1 ? () => setPicking(true) : undefined}
             initialTarget={opening} suggestions={suggestions} remember={remember} foldSales={foldSales} salesLater={salesLater} />}
     </div>;
 }
