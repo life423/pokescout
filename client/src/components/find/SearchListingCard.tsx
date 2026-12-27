@@ -6,6 +6,7 @@ import type { ListingChatMessage, ListingChatResponse } from "../../../../shared
 import { ConditionReport } from "./ConditionReport.tsx";
 import { conditionAreas, conditionSummary, copyPhotos, sellerCaution } from "../../../../shared/copy-evidence.ts";
 import { SellerPhotoGallery, type PhotoView } from "./SellerPhotoGallery.tsx";
+import { useOpenedLayout } from "./opened-layout.ts";
 import styles from "./SearchListingCard.module.css";
 import { useBack } from "../../back.ts";
 import { agreesWithSeller, SELLER_CREASE, sellerCeiling } from "../../../../shared/condition-wording.ts";
@@ -62,11 +63,13 @@ interface Props {
     /** The best pick's edition. Another copy names its own only when it differs. */
     pickEdition?: string | null;
     /** Set when the card fills a panel of its own: it is always open, and hiding its details closes the panel. */
-    onClose?: () => void;
+    onClose?: (forAnother?: boolean) => void;
     /** The panel around it has its own close button. */
     framed?: boolean;
     /** Changes each time something elsewhere on the page asks for this copy: it opens where it is and comes into view. */
     openRequest?: number;
+    /** Shared by the listings on one page: how to close the one that is open. */
+    openOne?: RefObject<OpenListing | null>;
 }
 
 const money = (value: number | null) => value === null ? "Not quoted" : new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(value);
@@ -210,7 +213,7 @@ function CardQuestions({ onAsk, graded, editions, disabled, disabledReason, rese
             setError(cause instanceof Error ? cause.message : "The answer could not load. Please try again.");
         } finally { if (current === sequence.current) setPending(false); }
     }
-    return <section className={styles.askPanel} aria-labelledby={`${fieldId}-title`}>
+    return <section className={styles.askPanel} data-part="ask" aria-labelledby={`${fieldId}-title`}>
         <div className={styles.askHeading}><h4 id={`${fieldId}-title`}>Ask about this copy</h4><p className={styles.visuallyHidden}>Answers come from this listing's own photos.</p></div>
         <div className={styles.chatBody}>
             {messages.length > 0 && <div className={styles.conversation} role="log" aria-live="polite" aria-relevant="additions">{messages.map((message, index) => <div key={index} className={message.role === "user" ? styles.userMessage : styles.answerMessage}>
@@ -234,6 +237,9 @@ function CardQuestions({ onAsk, graded, editions, disabled, disabledReason, rese
     </section>;
 }
 
+/** Closes the listing that is open, because another one is opening. */
+export type OpenListing = RefObject<() => void>;
+
 /** The card's id in the page, so a compared copy can be brought into view. */
 export const listingDomId = (id: string) => `listing-${id.replace(/[^A-Za-z0-9_-]/g, "-")}`;
 
@@ -252,7 +258,7 @@ function Certificate({ label, cert }: { label: NonNullable<ListingReview["slabLa
     </p>;
 }
 
-export function SearchListingCard({ listing, discovery = false, review, recommendation = null, alternative, provisional, reveal = false, whyThisPick, explanation, onAsk, chatDisabled = false, chatDisabledReason, onRefineSearch, compact = false, rank, pickTotal = null, pickAssessment, leading = false, pickEdition = null, onClose, framed = false, openRequest }: Props) {
+export function SearchListingCard({ listing, discovery = false, review, recommendation = null, alternative, provisional, reveal = false, whyThisPick, explanation, onAsk, chatDisabled = false, chatDisabledReason, onRefineSearch, compact = false, rank, pickTotal = null, pickAssessment, leading = false, pickEdition = null, onClose, framed = false, openRequest, openOne }: Props) {
     const [expanded, setExpanded] = useState(Boolean(onClose));
     const rowToggle = useRef<HTMLButtonElement>(null);
     const restoreFocus = useRef(false);
@@ -262,6 +268,12 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
     }, [expanded]);
     const [detailsVisited, setDetailsVisited] = useState(Boolean(onClose));
     const cardElement = useRef<HTMLElement>(null);
+    const layout = useRef<HTMLDivElement>(null);
+    const askFirst = useOpenedLayout(cardElement, layout, expanded);
+    // Where the card stood when it was opened: another one closing above it must not carry it away.
+    const stoodAt = useRef<number | null>(null);
+    const closeForAnother = useRef(() => {});
+    closeForAnother.current = () => { if (onClose) onClose(true); else setExpanded(false); };
     const heightBefore = useRef<number | null>(null);
     const [arrivals, setArrivals] = useState(0);
     const handledRequest = useRef<number | undefined>(undefined);
@@ -365,6 +377,17 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
     const seller = report?.refreshedTerms?.seller !== undefined ? report.refreshedTerms.seller : listing.seller;
     const guarantee = report?.refreshedTerms?.authenticityGuarantee;
     const feedbackNote = sellerFeedbackNote(seller);
+    /** One listing is open at a time. The one open before closes in the same moment. */
+    const standAlone = () => {
+        if (!openOne || framed) return;
+        stoodAt.current = cardElement.current?.getBoundingClientRect().top ?? null;
+        const before = openOne.current;
+        openOne.current = closeForAnother;
+        if (before !== closeForAnother) before?.current();
+    };
+    const forget = () => { if (openOne?.current === closeForAnother) openOne.current = null; };
+    useEffect(() => { if (!expanded) forget(); }, [expanded]);
+    useEffect(() => forget, []);
     const toggle = () => {
         if (onClose) { onClose(); return; }
         restoreFocus.current = expanded;
@@ -372,6 +395,7 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
         if (!expanded) {
             flightStart.current = thumbButton.current?.getBoundingClientRect() ?? null;
             setDetailsVisited(true);
+            standAlone();
         }
         setExpanded(value => !value);
     };
@@ -381,8 +405,9 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
     useEffect(() => { if (canLoad) review?.onLoadDetails?.(); }, [canLoad, listing.id]);
     // The card eases from the size it had to the size it needs, so what lies below slides rather than jumps.
     useLayoutEffect(() => {
-        const element = cardElement.current, before = heightBefore.current;
-        heightBefore.current = null;
+        const element = cardElement.current, before = heightBefore.current, stood = stoodAt.current;
+        heightBefore.current = stoodAt.current = null;
+        if (element && stood !== null) window.scrollBy({ top: element.getBoundingClientRect().top - stood, behavior: "instant" });
         if (!element || before === null) return;
         if (expanded) {
             // The button that opened it is gone. The card takes the focus, so Escape and Tab carry on from here.
@@ -397,6 +422,7 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
     useEffect(() => {
         if (openRequest === undefined || handledRequest.current === openRequest) return;
         handledRequest.current = openRequest;
+        if (!expanded || onClose) standAlone();
         if (!expanded) { setDetailsVisited(true); setExpanded(true); }
         setArrivals(count => count + 1);
     }, [openRequest]);
@@ -566,6 +592,14 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
         <svg aria-hidden="true" width="14" height="14" viewBox="0 0 20 20"><path d="m5 8 5 5 5-5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" fill="none" /></svg></button>;
     const askLink = canAsk && <button type="button" className={styles.askButton} onClick={askAboutCopy}>Ask a question</button>;
     const stopLink = review?.loading && <button type="button" className={styles.textButton} onClick={review.onStop}>Stop search</button>;
+    // Keyed, so what was typed or answered stays when the two trade places.
+    const findings = (assessment || showBest && pickReason && !explained) && <div key="findings" className={styles.findings} data-part="findings">
+        {showBest && pickReason && !explained && <section className={styles.verdict}><h4>Why this pick</h4><p>{pickReason}</p></section>}
+        {assessment && <ConditionReport condition={assessment.condition} summary={conditionSummary(assessment)} areas={scorecard} shown={photoView} onShow={({ area, photoIndices }) => { const first = photosFor(photoIndices).found[0]; if (first) openEvidencePhoto(first.url, area); }}
+            photos={({ area, photoIndices }) => evidencePhotos(photoIndices, `${area} finding`, area)} />}
+    </div>;
+    const asks = onAsk && <CardQuestions key="asks" graded={report?.conditionStatus === "not-required"} editions={isTwoEditionSet(identifiedSet ?? "")} onAsk={onAsk} disabled={!canAsk} disabledReason={review?.loading ? "This copy's photos are being checked." : chatDisabledReason}
+                        resetKey={`${listing.id}:${listing.sourceFingerprint ?? report?.sourceFingerprint ?? ""}:${report?.checkedAt ?? ""}:${report?.mode ?? ""}`} renderPhotos={evidencePhotos} field={questionField} />;
     return <article ref={cardElement} id={onClose ? undefined : listingDomId(listing.id)} tabIndex={-1} onKeyDown={event => {
         // An enlarged photo and a panel around the card close themselves.
         if (event.key !== "Escape" || !expanded || framed || event.defaultPrevented || (event.target as Element).closest("dialog")) return;
@@ -576,7 +610,7 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
             {review?.loading ? <span className={styles.spinner} aria-hidden="true" /> : showBest && outcome.tone === "positive" ? <StatusIcon tone="deal" /> : null}
             <span>{outcome.label}</span>
         </div>}
-        <div className={styles.layout}>
+        <div ref={layout} className={styles.layout}>
         {expanded && <div className={styles.openHead}>{badge}{!framed && <button type="button" className={styles.closeButton} onClick={toggle}>Close<span className={styles.visuallyHidden}> listing details</span>
             <svg aria-hidden="true" width="14" height="14" viewBox="0 0 20 20"><path d="m5 12 5-5 5 5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" fill="none" /></svg></button>}</div>}
         {asPick ? <div className={styles.pick} data-slab={slab ? true : undefined}>
@@ -598,7 +632,7 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
                 {slabFacts}
                 {checkNotes}
             </div>
-            <div className={styles.price}>
+            <div className={styles.price} data-part="price">
                 {dealBadgeMark}
                 {/* Picks are ranked by the delivered price, so it leads. */}
                 <span className={styles.totalLabel}>Item + shipping</span>
@@ -610,18 +644,14 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
         </div>}
         {!expanded && !asPick && <div className={styles.actions}>{detailsLink}{askLink}{stopLink}</div>}
         {(expanded || detailsVisited) && <section id={panelId} className={styles.details} hidden={!expanded} aria-label={`Listing details for ${displayTitle}`}>
-                <div className={styles.gallery} ref={galleryBox}>
+                <div className={styles.gallery} ref={galleryBox} data-part="photos">
                     <SellerPhotoGallery images={photos} captions={captions} title={displayTitle} loading={review?.detailsLoading} error={review?.detailsError} onRetry={review?.onLoadDetails} openPhoto={photoRequest} views={photoViews} activeView={photoView} onView={setPhotoView} />
                     {report && !review?.loading && review?.state?.error && <p className={styles.reviewNotice} role="status"><strong>Latest assessment</strong>{review.state.error}</p>}
                     {report && !review?.loading && review?.state?.stopped && <p className={styles.reviewNotice} role="status">The latest assessment was stopped. Your saved assessment is still shown.</p>}
                 </div>
                 <div className={styles.detailInfo}>
-                    {facts.length > 0 && <dl className={styles.facts}>{facts.map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>}
-                    {showBest && pickReason && !explained && <section className={styles.verdict}><h4>Why this pick</h4><p>{pickReason}</p></section>}
-                    {assessment && <ConditionReport condition={assessment.condition} summary={conditionSummary(assessment)} areas={scorecard} shown={photoView} onShow={({ area, photoIndices }) => { const first = photosFor(photoIndices).found[0]; if (first) openEvidencePhoto(first.url, area); }}
-                        photos={({ area, photoIndices }) => evidencePhotos(photoIndices, `${area} finding`, area)} />}
-                    {onAsk && <CardQuestions graded={report?.conditionStatus === "not-required"} editions={isTwoEditionSet(identifiedSet ?? "")} onAsk={onAsk} disabled={!canAsk} disabledReason={review?.loading ? "This copy's photos are being checked." : chatDisabledReason}
-                        resetKey={`${listing.id}:${listing.sourceFingerprint ?? report?.sourceFingerprint ?? ""}:${report?.checkedAt ?? ""}:${report?.mode ?? ""}`} renderPhotos={evidencePhotos} field={questionField} />}
+                    {facts.length > 0 && <dl className={styles.facts} data-part="facts">{facts.map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>}
+                    {askFirst ? [asks, findings] : [findings, asks]}
                 </div>
             <div className={styles.detailFooter}>
                     {(report || listing.reasons.length > 0) && <details className={styles.evidenceDisclosure}>

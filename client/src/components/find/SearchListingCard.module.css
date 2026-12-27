@@ -272,6 +272,10 @@ p.questions { padding-left: 0; }
     .scoreRow { grid-template-columns: 1fr auto; grid-template-areas: "area label" "meter meter" "note note"; }
 }
 
+/* Given the whole width, the areas stand beside each other. */
+@container (min-width: 42rem) { .scorecard { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: clamp(var(--space-5), 3cqi, 48px); } }
+@container (min-width: 88rem) { .scorecard { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+
 /* Ask about this copy: open, ready to type, with one-tap starter questions. */
 .askPanel { margin-top: var(--space-4); padding: 16px 18px; border-radius: 16px; background: var(--surface-panel); border: 1px solid var(--border-selected); }
 .best .askPanel { background: var(--ocean-low); }
@@ -337,23 +341,41 @@ p.questions { padding-left: 0; }
 .detailFooter { grid-area: more; display: flex; align-items: flex-start; gap: var(--space-4); border-top: 1px solid var(--border-soft); }
 .detailFooter .evidenceDisclosure { flex: 1; min-width: 0; margin: 0; border: 0; }
 .detailFooter > .detailsButton { flex: none; margin-left: auto; }
-/* Some room: the photos beside the name and price, then the facts beside the questions. */
-@container listing (min-width: 44rem) and (max-width: 63.99rem) {
-    .card[data-expanded="true"] .layout { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto auto 1fr auto auto; gap: var(--space-4) var(--space-5); padding: var(--space-5);
-        grid-template-areas: "photos head" "photos info" "photos price" "details details" "more more"; }
-    .detailInfo { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
-    .detailInfo > :is(.conditionReport, .verdict) { grid-column: 1 / -1; grid-row: 2; }
-}
-/* All of it: every fact beside the photos, then what they show right under them. The questions follow the facts, whichever column is longer. */
-@container listing (min-width: 64rem) {
-    .card[data-expanded="true"] .layout { grid-template-columns: minmax(0, 1fr) clamp(18rem, 36cqi, 38.5rem); grid-template-rows: auto auto auto auto 1fr auto auto; gap: var(--space-4) clamp(var(--space-5), 2.6cqi, 48px); padding: clamp(var(--space-5), 1.8cqi, 32px);
-        grid-template-areas: "photos head" "photos info" "photos price" "photos facts" "photos ask" "report ask" "more more"; }
-    .openTitle { font-size: 1.75rem; }
-    .card[data-expanded="true"] .total { font-size: 2.875rem; }
+/* With room, the photos stand beside the name and price, or above them when they are too short to. What else fits beside them
+   and what goes below at full width is measured for each listing (opened-layout.ts), so no column is left half empty. */
+@container listing (min-width: 44rem) {
+    .card[data-expanded="true"] .layout { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-4) var(--space-5); padding: var(--space-5); }
+    /* Measured the moment they are set, so nothing here may ease: with motion turned off, base.css eases everything by a hair. */
+    .card[data-expanded="true"] .layout, .card[data-expanded="true"] .layout > .body, .card[data-expanded="true"] .layout [data-part], .card[data-expanded="true"] .layout figure { transition-property: none; }
     .detailInfo { display: contents; }
     .detailInfo > .facts { grid-area: facts; }
-    .detailInfo > :is(.conditionReport, .verdict) { grid-area: report; }
-    .detailInfo > .askPanel { grid-area: ask; align-self: start; }
+    .detailInfo > .findings { grid-area: findings; }
+    .detailInfo > .askPanel { grid-area: ask; }
+    .layout > .details > .gallery, .detailInfo > * { align-self: start; }
+    .card[data-expanded="true"] .layout[data-fit="beside"] { grid-template-rows: auto auto auto 1fr;
+        grid-template-areas: "photos head" "photos info" "photos price" "photos facts" "findings findings" "ask ask" "more more"; }
+    .card[data-expanded="true"] .layout[data-fit="beside"][data-side="ask"] { grid-template-rows: auto auto auto auto 1fr;
+        grid-template-areas: "photos head" "photos info" "photos price" "photos facts" "photos ask" "findings findings" "more more"; }
+    .card[data-expanded="true"] .layout[data-fit="beside"][data-side="findings"] { grid-template-rows: auto auto auto auto 1fr;
+        grid-template-areas: "photos head" "photos info" "photos price" "photos facts" "photos findings" "ask ask" "more more"; }
+    .card[data-expanded="true"] .layout[data-fit="beside"][data-side="findings ask"] { grid-template-rows: auto auto auto auto auto 1fr;
+        grid-template-areas: "photos head" "photos info" "photos price" "photos facts" "photos findings" "photos ask" "more more"; }
+    .card[data-expanded="true"] .layout[data-fit="above"] > .body { grid-area: words; display: flex; flex-direction: column; gap: var(--space-4); padding: 0; align-self: start; }
+    .card[data-expanded="true"] .layout[data-fit="above"] { grid-template-rows: auto auto 1fr; grid-template-areas: "head head" "photos photos" "words facts" "findings findings" "ask ask" "more more"; }
+    .card[data-expanded="true"] .layout[data-fit="above"][data-side="ask"] { grid-template-rows: auto auto auto 1fr; grid-template-areas: "head head" "photos photos" "words facts" "words ask" "findings findings" "more more"; }
+    .card[data-expanded="true"] .layout[data-fit="above"][data-side="findings"] { grid-template-rows: auto auto auto 1fr; grid-template-areas: "head head" "photos photos" "words facts" "words findings" "ask ask" "more more"; }
+    .card[data-expanded="true"] .layout[data-fit="above"][data-side="findings ask"] { grid-template-rows: auto auto auto auto 1fr; grid-template-areas: "head head" "photos photos" "words facts" "words findings" "words ask" "more more"; }
+    /* Below everything, the questions are one line: the box, then the ones to tap. */
+    .card[data-expanded="true"] .layout:not([data-side~="ask"]) .chatBody { display: flex; flex-wrap: wrap; align-items: center; gap: 10px var(--space-3); margin-top: 12px;
+        > * { flex: 1 0 100%; }
+        > .questionForm { flex: 1 1 22rem; margin: 0; }
+        > .starters { flex: none; max-width: 100%; margin: 0; }
+    }
+}
+@container listing (min-width: 64rem) {
+    .card[data-expanded="true"] .layout { grid-template-columns: minmax(0, 1fr) clamp(18rem, 36cqi, 38.5rem); gap: var(--space-4) clamp(var(--space-5), 2.6cqi, 48px); padding: clamp(var(--space-5), 1.8cqi, 32px); }
+    .openTitle { font-size: 1.75rem; }
+    .card[data-expanded="true"] .total { font-size: 2.875rem; }
 }
 .verdict { margin-bottom: var(--space-5); padding-left: var(--space-4); border-left: 2px solid var(--border-selected); }
 .verdict h4 { margin: 0 0 var(--space-1); font-size: var(--text-sm); font-weight: 650; }
