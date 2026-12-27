@@ -58,7 +58,13 @@ export function drawCurve(points: readonly Point[], count: number): ShippingCurv
             : [[after - 1, (xs[after]! - x) / (xs[after]! - xs[after - 1]!)], [after, (x - xs[after - 1]!) / (xs[after]! - xs[after - 1]!)]];
         for (const [i, a] of parts) { right[i]! += weight * a * y; for (const [j, b] of parts) matrix[i]![j]! += weight * a * b; }
     }
-    return solve(matrix, right).map((shipping, index) => ({ price: Math.exp(xs[index]!), shipping: Math.max(0, shipping) }));
+    const curve: ShippingCurve = [];
+    for (const [index, shipping] of solve(matrix, right).entries()) {
+        const price = Math.exp(xs[index]!), before = curve.at(-1);
+        // Shipping may get cheaper as cards get dearer, but never by more than the card gains, or a better copy would be worth less delivered.
+        curve.push({ price, shipping: Math.max(0, shipping, before ? before.shipping - before.price * Math.log(price / before.price) : 0) });
+    }
+    return curve;
 }
 
 const FOLDS = 5, MOST_POINTS = 8;

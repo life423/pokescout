@@ -18,8 +18,9 @@ export function curveAt(curve: ShippingCurve, price: number): number {
     return low.shipping + (high.shipping - low.shipping) * Math.log(price / low.price) / Math.log(high.price / low.price);
 }
 
-/** The usual shipping in dollars for an ungraded card worth this much. */
-export const usualShipping = (worth: number, curve: ShippingCurve = learned.curve) => Math.round(curveAt(curve, worth) * 100) / 100;
+/** The usual shipping in dollars for an ungraded card worth this much, for any worth above zero. Not rounded: worth plus this never
+ * falls as worth rises. */
+export const usualShipping = (worth: number, curve: ShippingCurve = learned.curve) => curveAt(curve, worth);
 
 /** What a buyer usually pays in all for a card worth this much. An estimate, for comparing with a listing's delivered price. */
 export const withUsualShipping = (value: MarketValue, curve?: ShippingCurve): DeliveredValue =>
