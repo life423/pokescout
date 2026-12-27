@@ -38,7 +38,13 @@ test("Find keeps the search explicit when the scanner expands, fails or offers m
     const scan = page.getByRole("button", { name: /^Scan a card/ });
     const find = page.locator("form:has(#card-name) button[type=submit]");
     const camera = page.getByRole("button", { name: "Camera", exact: true });
+    const checkBorder = async () => assert.ok(await page.locator("#card-name").evaluate(field => {
+        const box = field.closest("form").firstElementChild;
+        const accent = getComputedStyle(box, "::after");
+        return accent.height === getComputedStyle(box).borderBottomWidth && accent.bottom === "-" + accent.height;
+    }), "the foil line fits exactly on the border");
     await scan.waitFor();
+    await checkBorder();
     for (const width of [320, 768, 1366, 390]) {
         await page.setViewportSize({ width, height: 844 });
         const box = await scan.boundingBox(), submit = await find.boundingBox();
@@ -66,6 +72,7 @@ test("Find keeps the search explicit when the scanner expands, fails or offers m
     await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "detached" });
     await minimize.waitFor();
+    await checkBorder();
     for (const width of [320, 768, 1366, 390]) {
         await page.setViewportSize({ width, height: 844 });
         await page.waitForFunction(() => {

@@ -20,7 +20,7 @@
 /* The headline is plain off-white; only the word "deal" carries the foil. */
 .heroFoil { composes: text from "../common/Foil.module.css"; }
 .description { margin-top: var(--space-4); max-width: 56ch; color: var(--quiet-action); font-size: var(--text-lg); line-height: 1.5; }
-.searchForm { position: relative; }
+.searchForm { position: relative; --search-accent-height: 1px; }
 /* Under the box: what kind of listing, where it ships, and the way to more details. */
 .terms { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-4); padding: 0 var(--space-3) 0 var(--space-5); }
 .term { min-width: var(--tap); min-height: var(--tap); padding: 0; border: 0; background: none; color: var(--link); font: inherit; font-size: var(--text-md); text-align: left; cursor: pointer; }

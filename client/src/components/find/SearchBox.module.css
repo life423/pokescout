@@ -5,7 +5,7 @@
     box-shadow: var(--lift), 0 0 34px -6px color-mix(in oklch, var(--section) 30%, transparent); }
 .box:has(textarea:focus) { outline: 2px solid var(--focus); outline-offset: 1px; }
 /* One line of foil at rest; the orbit takes over while the box is lit. */
-.box::after { content: ""; position: absolute; left: 22px; right: 22px; bottom: -1px; height: 2px; background: var(--foil); opacity: .95; pointer-events: none; transition: opacity 600ms var(--ease-out); }
+.box::after { content: ""; position: absolute; left: 22px; right: 22px; bottom: -1px; height: var(--search-accent-height, 2px); background: var(--foil); opacity: .95; pointer-events: none; transition: opacity 600ms var(--ease-out); }
 .box[data-orbit]::after { opacity: 0; }
 .glow { composes: glow from "./Orbit.module.css"; }
 .hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
