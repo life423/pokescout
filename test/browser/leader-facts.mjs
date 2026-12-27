@@ -120,7 +120,7 @@ test("a graded search shows what its leader usually sells for and what comes wit
             assert.ok(await link.evaluate(element => { const { x, y, width, height } = element.getBoundingClientRect(); return element.contains(document.elementFromPoint(x + width / 2, y + height / 2)); }), "something covers the link");
             for (const words of ["$5", "99.8% positive · 12,345 feedback", "30 days"]) await page.box.getByText(words, { exact: true }).waitFor();
             await page.send([reviewed(3, 4), outcome([0, 1, 2, 3])]);
-            await page.box.getByText("✓ Best deal").waitFor();
+            await page.box.getByText("✓ Best pick").waitFor();
             await page.box.getByText("$58 below").waitFor();
             await clean(page);
             await page.shot("finished");
@@ -146,7 +146,7 @@ test("a graded search shows what its leader usually sells for and what comes wit
             const page = await start(width, wanted), raw = wanted === rawCriteria, all = [0, 1, 2, 3];
             await page.send(all.map(i => raw ? { type: "reviewed", listingId: listings[i].id, entry: rawReviews[listings[i].id], completed: i + 1 } : reviewed(i, i + 1)));
             await page.send(raw ? [rawOutcome()] : [{ type: "preview", evaluation: evaluation(all) }, { type: "sales", sales: given }, outcome(all)]);
-            await page.box.getByText("✓ Best deal").waitFor();
+            await page.box.getByText("✓ Best pick").waitFor();
             await clean(page);
             const gap = await page.leader.evaluate(element => {
                 const card = element.querySelector("article").getBoundingClientRect(), box = element.parentElement.getBoundingClientRect();
@@ -166,7 +166,7 @@ test("a graded search shows what its leader usually sells for and what comes wit
         await page.getByRole("button", { name: /Stop/ }).waitFor({ state: "detached" });
         await page.box.getByText("Cheapest of 2").waitFor();
         await page.box.getByText("$58 below").waitFor();
-        assert.equal(await page.getByText("✓ Best deal").count(), 0);
+        assert.equal(await page.getByText("✓ Best pick").count(), 0);
         await clean(page);
         await page.shot("limited");
         await page.close();

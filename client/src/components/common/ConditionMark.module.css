@@ -1,0 +1,9 @@
+/* Each condition's own color, for its mark, its pile and its copies. Anything with data-tone can use --tone. */
+:global([data-tone="mint"]), :global([data-tone="near-mint"]) { --tone: var(--condition-near-mint); }
+:global([data-tone="lightly-played"]) { --tone: var(--condition-lightly-played); }
+:global([data-tone="moderately-played"]) { --tone: var(--condition-moderately-played); }
+:global([data-tone="heavily-played"]) { --tone: var(--condition-heavily-played); }
+:global([data-tone="damaged"]) { --tone: var(--condition-damaged); }
+.mark { display: inline-flex; flex: none; gap: 2px; }
+.mark i { width: 5px; height: 12px; border-radius: 1.5px; box-shadow: inset 0 0 0 1px var(--border-control); }
+.mark i[data-lit] { background: var(--tone); box-shadow: none; }

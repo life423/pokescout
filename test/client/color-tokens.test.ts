@@ -215,6 +215,24 @@ test("deal, warning and error stay apart for color-blind viewers", () => {
     }
 });
 
+test("the five conditions stay apart for color-blind viewers, step down in lightness and never look like a warning or an error", () => {
+    const names = ["near-mint", "lightly-played", "moderately-played", "heavily-played", "damaged"].map(name => `condition-${name}`), colors = names.map(name => linear(lch(name)));
+    for (const [kind, matrix] of [["typical vision", undefined], ...Object.entries(deficiencies)] as Array<[string, number[][] | undefined]>) {
+        const seen = colors.map(color => simulate(color, matrix));
+        seen.forEach((color, i) => {
+            for (const other of names.keys()) if (other > i) assert.ok(distance(color, seen[other]) >= 9, `${kind}: --${names[i]} and --${names[other]} are ΔE ${distance(color, seen[other]).toFixed(1)} apart`);
+            for (const signal of ["error", "warning", "deal", "foil-cyan"]) assert.ok(distance(color, simulate(linear(lch(signal)), matrix)) >= 5, `${kind}: --${names[i]} is too close to --${signal}`);
+        });
+    }
+    names.forEach((name, i) => {
+        assert.ok(!i || lch(name)[0] < lch(names[i - 1])[0], `--${name} is darker than the better condition before it`);
+        assert.ok(lch(name)[1] < lch("deal")[1], `--${name} stays calmer than the deal`);
+        for (const background of ["surface-panel", "surface", "ocean-high", "ocean-low"]) assert.ok(wcag(name, background) >= 3, `--${name} on --${background}: ${wcag(name, background).toFixed(2)}`);
+    });
+    for (const background of ["surface-panel", "surface"]) assert.ok(wcag("leading-edge", background) >= 3);
+    assert.ok(wcag("link", "surface-selected") >= 4.5 && apca("link", "surface-selected") >= 60, "the words on the leading badge read");
+});
+
 test("Movers up and down stay apart for color-blind viewers", () => {
     const [up, down] = ["move-up", "move-down"].map(name => linear(lch(name)));
     // Green and red text that both pass APCA Lc 60 on these dark surfaces can't also differ in lightness

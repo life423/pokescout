@@ -15,6 +15,7 @@ import type { HistoryActions } from "./OpenedEntry.tsx";
 import { openEntry, recheck } from "./load.ts";
 import { checkedText, dayText, price, timeText, type Left } from "./words.ts";
 import page from "./History.module.css";
+import { useBackOnline } from "../../back-online.ts";
 import styles from "./CardLine.module.css";
 
 type Saved<K extends PastSearch["kind"]> = Extract<PastSearch, { kind: K }>;
@@ -39,8 +40,9 @@ export function CardLine({ entry, actions, onLeft }: { entry: HistoryEntry; acti
         }, () => { if (!signal.aborted) setLoaded("error"); });
         return () => controller.abort();
     }, [find?.id, value?.id, find?.at, value?.at, attempt]);
+    useBackOnline(loaded === "error", () => setAttempt(n => n + 1));
     if (loaded === "loading") return <Waiting>Opening…</Waiting>;
-    if (loaded === "error") return <div className={page.message} role="alert"><p className={page.messageTitle}>This one didn't open</p><p>Try again in a moment.</p><button type="button" onClick={() => setAttempt(n => n + 1)}>Try again</button></div>;
+    if (loaded === "error") return <div className={page.message} role="alert"><p className={page.messageTitle}>This one didn't open</p><p>It's still saved. Check your connection and try again.</p><button type="button" onClick={() => setAttempt(n => n + 1)}>Try again</button></div>;
     return <>
         {loaded.find && find ? <Deals key={find.id} entry={find} search={loaded.find} actions={actions} onLeft={onLeft} />
             : loaded.value && <Ask title="No deals searched yet" onFind={() => actions.find(startFrom(loaded.value!))}>

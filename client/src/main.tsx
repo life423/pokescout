@@ -3,9 +3,11 @@ import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { PageBoundary } from "./components/common/PageBoundary";
 import { SNIPER_SHOWN } from "./sniper/shown.ts";
+import { readTextZoom } from "./text-zoom.ts";
 import "./styles/tokens.css";
 import "./styles/base.css";
 
+readTextZoom();
 const url = new URL(location.href);
 const ebayResult = url.searchParams.get("ebay_connection");
 const ebayReturnNotice = ebayResult === "declined" ? "You declined the eBay connection."

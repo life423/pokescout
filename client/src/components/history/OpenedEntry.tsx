@@ -15,6 +15,7 @@ import { CardLine } from "./CardLine.tsx";
 import { lookups } from "./deals.ts";
 import { openEntry, type Opened } from "./load.ts";
 import { checkedText, count, price, type Left } from "./words.ts";
+import { useBackOnline } from "../../back-online.ts";
 import styles from "./History.module.css";
 
 /** The only ways out of an old result that look anything up again. */
@@ -48,8 +49,9 @@ function Alone({ entry, actions }: { entry: HistoryEntry; actions: HistoryAction
         openEntry(entry, controller.signal).then(result => { if (!controller.signal.aborted) setOpened(result); }, () => { if (!controller.signal.aborted) setOpened("error"); });
         return () => controller.abort();
     }, [entry.id, attempt]);
+    useBackOnline(opened === "error", () => setAttempt(n => n + 1));
     if (opened === "loading") return <div className={styles.loading} role="status"><span className={styles.hidden}>Opening…</span></div>;
-    if (opened === "error") return <div className={styles.message} role="alert"><p className={styles.messageTitle}>This one didn't open</p><p>Try again in a moment.</p><button type="button" onClick={() => setAttempt(n => n + 1)}>Try again</button></div>;
+    if (opened === "error") return <div className={styles.message} role="alert"><p className={styles.messageTitle}>This one didn't open</p><p>It's still saved. Check your connection and try again.</p><button type="button" onClick={() => setAttempt(n => n + 1)}>Try again</button></div>;
     return opened.kind === "grade" ? <Grade entry={entry} result={opened.result} actions={actions} /> : <Search entry={entry} search={opened.details.search} expired={opened.details.listingsExpired} actions={actions} />;
 }
 

@@ -6,7 +6,7 @@ import { fitsSaved, readSaved, savedEntry } from "../../shared/saved-words.ts";
 import { current, lines as joined } from "../../server/history/lines.ts";
 import { withAsked } from "../../server/history/record.ts";
 import { fixtureServer } from "./fixture-server.mjs";
-import { cutText } from "./cut-text.mjs";
+import { cutText, largestText } from "./cut-text.mjs";
 import { PHOTO_GRADES_SHOWN } from "../../shared/photo-grades.ts";
 const WHY = PHOTO_GRADES_SHOWN ? "Why this grade" : "Why this condition";
 
@@ -157,7 +157,7 @@ test("On a phone, every old search and grade opens as it was saved, and none of 
         await page.getByText(says, { exact: true }).waitFor();
         assert.equal(await page.locator("[data-entry]:visible").count(), 0, `${name} opens on its own`);
         assert.ok(await overflow() <= 0, `${name} scrolls sideways`);
-        await page.evaluate(() => { document.documentElement.style.fontSize = "32px"; });
+        await largestText(page);
         assert.ok(await overflow() <= 0, `${name} scrolls sideways at the largest text`);
         if (name === "Charizard") assert.deepEqual(await page.locator("section:visible").evaluateAll(cutText), [], "words are cut or split at the largest text");
         if (name === "Gengar") {
@@ -167,7 +167,7 @@ test("On a phone, every old search and grade opens as it was saved, and none of 
             await shot("largest-text");
             await page.getByText(says, { exact: true }).click();
         }
-        await page.evaluate(() => { document.documentElement.style.fontSize = ""; });
+        await largestText(page, 1);
         await shot("open-" + name.toLowerCase().replace(/\W+/g, "-"));
         // Android's Back, and the link at the top, both return to the list.
         if (name === "Gengar") assert.equal(await page.evaluate(() => window.__pokescoutBack()), true); else await page.getByRole("button", { name: "Recent cards", exact: true }).last().click();
@@ -422,7 +422,7 @@ for (const width of [390, 2560]) test(`One card's deals and price are one page, 
     await reopen("card-all-gone", "All 3 deals are gone");
     assert.equal(await filled(), true);
     state.now = null;
-    await reopen("card-unread", "Prices are from 7:12 PM.");
+    await reopen("card-unread", "eBay couldn't be checked just now. Prices are from 7:12 PM.");
     assert.equal(await best.count(), 1);
 
     // Past six hours no listing's price is left, on the page or in the list.

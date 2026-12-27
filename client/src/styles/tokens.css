@@ -83,6 +83,17 @@
     --grade-label: oklch(32% 0.045 290);
     --grade-label-edge: oklch(56% 0.075 292);
 
+    /* A copy's condition, best to worst: warm white, sand, clay, rose and slate. Each is a clear step darker than the last, so
+       they stay apart for every kind of color vision, and none is near the leader's cyan, the deal's mint or the warning colors.
+       For marks and edges only, always beside the condition's name. */
+    --condition-near-mint: oklch(97% 0.01 100);
+    --condition-lightly-played: oklch(86% 0.1 80);
+    --condition-moderately-played: oklch(74.5% 0.122 47);
+    --condition-heavily-played: oklch(67.5% 0.095 341);
+    --condition-damaged: oklch(55% 0.02 250);
+    /* The copy that is ahead while a search runs, and its pile: the calm edge that turns mint once it has won. */
+    --leading-edge: oklch(62% 0.085 207);
+
     /* Foil: the only place a full-spectrum arc is allowed, because iridescence is every hue. */
     --foil-cyan: oklch(86.5% 0.115 207);
     --foil-lavender: oklch(80.5% 0.09 293);

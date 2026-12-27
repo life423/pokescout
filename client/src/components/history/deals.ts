@@ -32,7 +32,7 @@ export function dealsText({ left, gone, changed, read }: DealsNow, found: string
     const lost = [gone && are(gone, "is", "are") + " gone", changed && are(changed, "listing has", "listings have") + " changed"].filter(Boolean).join(" and ");
     if (!left.length) return { title: all === 1 ? "That deal is gone" : `All ${all} deals are gone`, text: changed ? `Since ${at}, ${lost}.` : `eBay no longer offers ${all === 1 ? "it" : "them"}.` };
     if (lost) return { title: `${left.length} of ${all} deals ${left.length === 1 ? "is" : "are"} left`, text: `Since ${at}, ${lost}, so ${gone + changed === 1 ? "it's" : "they're"} not shown.` };
-    if (!read) return { title: found, text: `Prices are from ${at}.` };
+    if (!read) return { title: found, text: `eBay couldn't be checked just now. Prices are from ${at}.` };
     if (moved) return { title: found, text: all === 1 ? "It's still for sale at a new price." : `All ${all} are still for sale. ${are(moved, "has", "have")} a new price.` };
     return { title: found, text: all === 1 ? "It's still for sale at the same price." : `All ${all} are still for sale at the same price.` };
 }

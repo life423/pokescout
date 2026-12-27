@@ -33,7 +33,7 @@ test("questions about a copy stay in view, keep the box ready and say when they 
             };
         });
         await page.evaluate(() => window.show("Base Set"));
-        await page.getByRole("button", { name: "Ask about this copy" }).click();
+        await page.getByRole("button", { name: "Ask a question" }).click();
         const field = page.getByLabel("Your question about this copy"), starters = page.getByLabel("Suggested questions").getByRole("button");
         await page.waitForFunction(() => document.activeElement?.tagName === "TEXTAREA");
         assert.deepEqual(await starters.allInnerTexts(), ["How are the back corners?", PHOTO_GRADES_SHOWN ? "What holds the grade back?" : "Where is the wear?", "Is this the 1st Edition?"]);
@@ -53,12 +53,12 @@ test("questions about a copy stay in view, keep the box ready and say when they 
         if (process.env.POKESCOUT_UI_AUDIT === "1") await page.screenshot({ path: `output/questions-${width}.png` });
         // A set with one edition isn't asked about editions.
         await page.evaluate(() => window.show("Obsidian Flames"));
-        await page.getByRole("button", { name: "Ask about this copy" }).click();
+        await page.getByRole("button", { name: "Ask a question" }).click();
         assert.equal(await starters.count(), 2);
         // No button leads to a box that can't answer; the opened listing says why.
         await page.evaluate(() => window.show("Base Set", "You can ask when the search is done."));
-        assert.equal(await page.getByRole("button", { name: "Ask about this copy" }).count(), 0);
-        await page.getByRole("button", { name: "View listing details" }).click();
+        assert.equal(await page.getByRole("button", { name: "Ask a question" }).count(), 0);
+        await page.getByRole("button", { name: "Listing details" }).click();
         await page.getByText("You can ask when the search is done.").waitFor();
         assert.deepEqual(errors, []);
         await page.close();
