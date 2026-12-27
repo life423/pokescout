@@ -42,12 +42,14 @@ export interface CheckedSale extends SoldSale {
     counted: boolean;
     reason: DropReason | null;
     /** What exactly makes it another card, where `reason` covers several. */
-    mismatch?: Mismatch | "another-number" | "another-edition" | "base-set-2" | "not-named";
+    mismatch?: Mismatch | "another-number" | "another-edition" | "base-set-2" | "not-named" | "edition-unconfirmed" | "other-in-picture";
     note: string | null;
     graph: boolean;
     /** A raw sale's condition, and where it came from: the title's own words, or a read of the title. Null on graded cards. */
     condition: ConditionClass | null;
     conditionFrom: "title" | "read" | null;
+    /** Neither its title, its label nor eBay's record names an edition, so it counts as the ordinary one. */
+    editionAssumed?: true;
     /** The sale's share of the value, 0 to 1; 0 when it was not counted. */
     weight: number;
     /** How much a counted sale counts before its age (sale-price.ts). */

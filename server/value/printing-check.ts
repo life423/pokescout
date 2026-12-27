@@ -69,6 +69,9 @@ const withoutName = (title: string, name: string) => name.split(/[^\p{L}\p{N}]+/
  * Those checklists have no set totals, so another card with the same name and number (Charizard 4/130) stays in doubt, and out. */
 const reprinted = (title: string, printing: CardPrinting) =>
     !OF_30.test(title) && hasClassicPrinting(printing, "25") || !OF_25.test(title) && hasClassicPrinting(printing, "30");
+/** "Deck Exclusives" is a catalog's name for cards that only came in decks. It isn't printed on them, and sellers write "Base Set". */
+const deckOnly = (set: string) => setKey(set) === "deck exclusives";
+const BASE_SET = /\bbase\s+set\b(?!\s*(?:2|two|ii)\b)/gi;
 /** The anniversary set this printing itself is from. */
 const anniversaryOf = (set: string) => OF_30.test(set) ? 30 : /\bcelebrations\b|\b25th\b/i.test(set) ? 25 : null;
 
@@ -88,7 +91,7 @@ export function printingMismatch(written: string, printing: CardPrinting): Misma
     if (!modern && !/\b20\d\d\b/.test(printing.set) && LATER_YEAR.test(title)) return "later-print";
     // This card's full number, or a promo's coded one (XY110), settles its set; sellers misname the set of one often enough.
     const numbered = /^[a-z]{2,}\d+$/i.test(printing.number) && new RegExp(`\\b${printing.number}\\b`, "i").test(title) || (title.match(/\b[a-z]*\d+[a-z]*\s*\/\s*[a-z]*\d+[a-z]*\b/ig) ?? []).some(number => compareCardNumbers(number, printing.number) === true);
-    if (!numbered && anniversary === null && setKey(printing.set) !== "base set 2" && !title.toLowerCase().includes(setKey(printing.set)) && namesAnotherExpansion(withoutName(title, printing.name), printing.set)) return "another-set";
+    if (!numbered && anniversary === null && setKey(printing.set) !== "base set 2" && !title.toLowerCase().includes(setKey(printing.set)) && namesAnotherExpansion(withoutName(deckOnly(printing.set) ? title.replace(BASE_SET, " ") : title, printing.name), printing.set)) return "another-set";
     const plain = NOT_HOLO.test(title), reverse = REVERSE.test(title) && !NOT_REVERSE.test(title);
     // A number past the set's total is a secret rare, which only comes in foil: "non-foil" there is a slip.
     const [place, total] = printing.number.split("/").map(Number), secret = Boolean(place && total && place > total);

@@ -10,7 +10,7 @@ import { digest, printing, type Observation } from "../db/observations.ts";
 // 1 had no flow at first; 2 names the build and TCGplayer's product.
 export const quoteSchema = { kind: "value-final-quote", version: 2 } as const;
 const { kind, version } = quoteSchema;
-export const formulaVersion = 2;
+export const formulaVersion = 3;
 /** The commit whose code made the price. Null on a local run. */
 export const build = () => process.env.POKESCOUT_VERSION?.trim() || null;
 export type QuoteProjection = () => Observation;
@@ -21,6 +21,8 @@ interface Evidence {
     unread: ReadonlySet<number>;
     market: readonly ConditionPrice[];
     salesIn: ReadonlyMap<ConditionCode, readonly CheckedSale[]>;
+    /** Whether the card also has a 1st Edition. */
+    twoEditions?: boolean;
     /** Our price in the first answer the page showed, before this one. Undefined when nothing was shown first. */
     preliminary?: number | null;
     /** TCGplayer's number for the product its prices came from. */
@@ -67,6 +69,8 @@ export function finalQuote(value: CardValue, evidence: Evidence, finalizedAt: st
             coverage: { sampled: salesCoverage?.sampled, complete: salesCoverage?.complete, unread: unread.size },
             windowDays: days, used: used.map(({ id, price, soldOn, saleType, conditionFrom }) => ({ id, price, soldOn, saleType, conditionFrom })),
             excluded,
+            // On a card with two editions: used sales nothing names an edition for. The ones worth looking up.
+            ...(evidence.twoEditions && { editionAssumed: used.flatMap(sale => sale.editionAssumed ? [sale.id] : []) }),
             nearby: nearby && { price: nearby.price, lastSale: nearby.lastSale,
                 from: nearby.from.map(({ condition, sales }) => ({
                     condition, sales, ids: salesBehind({ kind: "raw", condition }, salesIn.get(condition) ?? [], pricingDay).used.map(s => s.id)

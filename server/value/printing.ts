@@ -1,5 +1,6 @@
 import type { CardPrinting, CheckedSale, ConditionClass, SoldSale } from "../../shared/market-value.ts";
 import { CONDITION_STEP } from "../../shared/pokescout-price.ts";
+import type { SaleRecord } from "./sale-records.ts";
 import { namesNumber } from "./clean.ts";
 
 // Which printing each sale is: our own call, because PKMNPrices labels a sale's printing only when its
@@ -7,12 +8,15 @@ import { namesNumber } from "./clean.ts";
 // Dark Charizard rows), and they are overwhelmingly Unlimited copies. Each sale ends with one answer:
 //  - 1st Edition requires an explicit, uncontradicted title. Otherwise follow the title first;
 //  - otherwise PKMNPrices' label, when it has one;
-//  - otherwise (unlabeled, title silent) Unlimited, since sellers name the premium printing; unless its price
-//    sits nearer the 1st Edition's (or Shadowless) sales than Unlimited's, which makes it unclear. Prices are compared
-//    as if every copy were Near Mint: otherwise a clean Unlimited copy looks as dear as a worn 1st Edition.
+//  - otherwise what the sale's own page settles, its picture first, when we hold that (sale-records.ts);
+//  - otherwise (unlabeled, title silent) Unlimited, since sellers name the premium printing.
+// A price never decides an edition. It only says which silent sales are in doubt: one that costs nearly as much as a 1st Edition
+// waits until its record names an edition, and then counts or not on what that says. A record that names none leaves it waiting:
+// pictures of such sales showed a 1st Edition stamp on 23 of 138. Prices are compared as if every copy were Near Mint: otherwise a
+// clean Unlimited copy looks as dear as a worn 1st Edition.
 
 export type Edition = "first-edition" | "shadowless" | "unlimited";
-export type PrintingCall = { ok: true; from: "title" | "label" | "default" } | { ok: false; reason: "wrong-card" | "unclear-printing"; mismatch?: CheckedSale["mismatch"] };
+export type PrintingCall = { ok: true; from: "title" | "label" | "record" | "default" } | { ok: false; reason: "wrong-card" | "unclear-printing"; mismatch?: CheckedSale["mismatch"] };
 
 export function titleEdition(title: string): Edition | null {
     if (/\b(?:1st|first)[\s-]*ed(?:ition|\.)?\b/i.test(title)) return "first-edition";
@@ -54,8 +58,10 @@ const UNKNOWN_STEP = 0.6;
  * Damaged Unlimited copy would look like a 1st Edition. */
 const LEAST_STEP = CONDITION_STEP.MP;
 
-/** Each sale's printing call. `edition` gives a title read's edition, for wording the rules miss; `condition` a raw sale's condition. */
+/** Each sale's printing call. `edition` gives a title read's edition, for wording the rules miss; `records` what eBay's record says;
+ * `condition` a raw sale's condition. */
 export function decidePrintings(sales: readonly SoldSale[], printing: CardPrinting, edition: (sale: SoldSale) => Edition | null = () => null,
+    records: ReadonlyMap<number, SaleRecord> = new Map(),
     condition: (sale: SoldSale) => ConditionClass | null = () => null): Map<number, PrintingCall> {
     const calls = new Map<number, PrintingCall>();
     const named = (sale: SoldSale) => titleEdition(sale.title) ?? edition(sale);
@@ -82,10 +88,15 @@ export function decidePrintings(sales: readonly SoldSale[], printing: CardPrinti
             calls.set(sale.id, { ok: true, from: "label" });
             continue;
         }
+        // A 1st Edition quote was settled above: it takes the seller's own words, not a ticked box.
+        const recorded = records.get(sale.id)?.edition;
+        // "No stamp" doesn't say whether a copy is Shadowless, so on that printing it only rules out a 1st Edition.
+        if (recorded === "unlimited" && own(printing) === "shadowless") { calls.set(sale.id, { ok: false, reason: "unclear-printing", mismatch: "edition-unconfirmed" }); continue; }
+        if (recorded) { calls.set(sale.id, recorded === own(printing) ? { ok: true, from: "record" } : { ok: false, reason: "wrong-card", mismatch: "another-edition" }); continue; }
         // Unlabeled with a silent title: Unlimited by default; never a 1st Edition or a Shadowless copy.
         calls.set(sale.id, own(printing) === "unlimited" ? { ok: true, from: "default" } : own(printing) === "first-edition" ? { ok: false, reason: "wrong-card", mismatch: "another-edition" } : { ok: false, reason: "unclear-printing" });
     }
-    // The price check on that default: the premium printing's sales and this printing's confirmed ones, three of each at least.
+    // Which silent sales wait for a record: judged by the premium printing's sales and this printing's confirmed ones, three of each at least.
     if (premium(printing)) {
         const clean = (sale: SoldSale) => { const code = condition(sale); return code === null ? sale.price : sale.price / (code === "unknown" ? UNKNOWN_STEP : Math.max(CONDITION_STEP[code], LEAST_STEP)); };
         const confirmed = sales.filter(sale => { const call = calls.get(sale.id); return call?.ok && call.from !== "default"; }).map(clean);
@@ -96,7 +107,7 @@ export function decidePrintings(sales: readonly SoldSale[], printing: CardPrinti
                 const midpoint = (mine + theirs) / 2;
                 for (const sale of sales) {
                     const call = calls.get(sale.id);
-                    if (call?.ok && call.from === "default" && Math.log(clean(sale)) > midpoint) calls.set(sale.id, { ok: false, reason: "unclear-printing" });
+                    if (call?.ok && call.from === "default" && Math.log(clean(sale)) > midpoint) calls.set(sale.id, { ok: false, reason: "unclear-printing", mismatch: "edition-unconfirmed" });
                 }
             }
         }
