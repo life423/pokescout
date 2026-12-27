@@ -39,9 +39,9 @@ const setName = (option: PrintingOption) => option.set.replace(/\s*\((?:shadowle
  * `target`: the condition or grade someone typed; it opens on that, and the condition buttons already show it.
  * `otherSet`: the set a photo showed has no match, so even a single card waits for a tap.
  * `editionFromPhoto`: the preset's order puts the edition a photo points to first. */
-export function CardValueLookup({ scanId, card, finish, suggestions = [], target, preset, more = false, editionFromPhoto = false, otherSet, remember, foldSales, salesLater }: {
+export function CardValueLookup({ scanPhoto, scanId, card, finish, suggestions = [], target, preset, more = false, editionFromPhoto = false, otherSet, remember, foldSales, salesLater }: {
     card: { name: string; number?: string | null; set?: string | null }; finish?: PrintingOption["finish"]; suggestions?: ValueSuggestion[]; target?: ValueTarget;
-    scanId?: string; preset?: PrintingOption[]; more?: boolean; editionFromPhoto?: boolean; otherSet?: string | null; remember?: boolean; foldSales?: boolean; salesLater?: boolean;
+    scanPhoto?: string; scanId?: string; preset?: PrintingOption[]; more?: boolean; editionFromPhoto?: boolean; otherSet?: string | null; remember?: boolean; foldSales?: boolean; salesLater?: boolean;
 }) {
     const [found, setFound] = useState<PrintingOption[] | null>(null);
     const options = preset ?? found;
@@ -58,7 +58,7 @@ export function CardValueLookup({ scanId, card, finish, suggestions = [], target
     // condition being looked at, with the focus on that word.
     const phone = usePhone(), looking = useRef<ValueTarget | null>(null), named = target ?? suggestions[0]?.target;
     const root = useRef<HTMLDivElement>(null), worded = useRef(false);
-    useEffect(() => { if (worded.current) root.current?.querySelector<HTMLElement>('[data-now] [data-kind="edition"]')?.focus({ preventScroll: true }); worded.current = false; }, [chosenKey]);
+    useEffect(() => { if (worded.current) root.current?.querySelector<HTMLElement>('[data-change-edition], [data-now] [data-kind="edition"]')?.focus({ preventScroll: true }); worded.current = false; }, [chosenKey]);
     const namedKey = JSON.stringify(named), namedBefore = useRef(namedKey);
     const opening = useMemo(() => {
         // Another condition was typed or scanned since, so that one leads.
@@ -92,7 +92,7 @@ export function CardValueLookup({ scanId, card, finish, suggestions = [], target
     const editionChoices = EDITIONS.filter(([edition]) => editions.some(option => editionOf(option) === edition));
     const guessed = editionFromPhoto && editions[0] && chosen && optionKey(editions[0]) === optionKey(chosen);
     const several = editionChoices.length > 1;
-    const editionPanel = chosen && !picking && several && !phone && <div className={styles.editionPanel}>
+    const editionPanel = !scanId && chosen && !picking && several && !phone && <div className={styles.editionPanel}>
         <p className={styles.editionTitle} id="value-edition">Edition</p>
         <div className={styles.editions} role="group" aria-labelledby="value-edition">{editionChoices.map(([edition, label]) => {
             const option = editions.find(item => editionOf(item) === edition)!;
@@ -102,10 +102,11 @@ export function CardValueLookup({ scanId, card, finish, suggestions = [], target
             ? "Shadowless cards have no drop shadow along the right side of the art box. 1st Edition has the round stamp below the art, on the left."
             : "1st Edition has the round stamp below the art, on the left."}</p>
     </div>;
-    const editionWord = phone && several ? { value: editionOf(chosen!), choices: editionChoices.map(([edition]) => edition), guessed: !!guessed,
+    const editionWord = (phone || scanId) && several ? { value: editionOf(chosen!), choices: editionChoices.map(([edition]) => edition), guessed: !!guessed,
         onPick: (edition: Edition) => { worded.current = true; select(editions.find(item => editionOf(item) === edition)!); } } : undefined;
     return <div ref={root} className={styles.scanValue}>
         {choosing && <div className={styles.pick}>
+            {scanPhoto && <img width="88" src={scanPhoto} alt="Your photo of the card" />}
             <div className={styles.pickHead}>
                 <p className={styles.question}>{chosen ? "Change the printing" : otherSet ? `We couldn’t find it in ${otherSet}. Is it ${cards.length > 1 ? "one of these" : "this one"}?` : `Which one is yours? ${cards.length} ${cards.length === 1 ? "card matches" : "cards match"}.`}</p>
                 {chosen && <button type="button" className={styles.cancel} onClick={() => setPicking(false)}>Keep {setName(chosen)}</button>}
@@ -125,7 +126,7 @@ export function CardValueLookup({ scanId, card, finish, suggestions = [], target
         </div>}
         {editionPanel}
         {chosen && !picking && <CardValuePanel key={optionKey(chosen)} catalogId={chosen.catalogId} finish={chosen.finish} firstEdition={chosen.firstEdition}
-            card={chosen} editions={editionWord} onTarget={next => { looking.current = next; }} onChangePrinting={cards.length > 1 ? () => setPicking(true) : undefined}
+            card={chosen} scanned={!!scanId} scanPhoto={scanPhoto} editions={editionWord} onTarget={next => { looking.current = next; }} onChangePrinting={cards.length > 1 ? () => setPicking(true) : undefined}
             initialTarget={opening} suggestions={suggestions} remember={remember} foldSales={foldSales} salesLater={salesLater} />}
     </div>;
 }

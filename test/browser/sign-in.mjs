@@ -23,7 +23,7 @@ test("the Google button is a plain link that never stays stuck on Opening Google
         if (url.pathname === "/account/google/start") {
             started++;
             assert.ok(route.request().isNavigationRequest(), "the page itself goes there");
-            return opens ? route.fulfill({ contentType: "text/html", body: "<h1>Google</h1>" }) : route.fulfill({ status: 204 });
+            return opens ? route.fulfill({ contentType: "text/html", body: "<h1>Google</h1>" }) : route.abort("aborted");
         }
         if (url.pathname === "/api/account") return route.fulfill({ json: { signInRequired: true, isAdmin: false, available: true, account: null, searches: null } });
         if (url.pathname.startsWith("/api/")) return route.fulfill({ status: 401, json: { error: "Sign in to continue.", code: "SIGN_IN_REQUIRED" } });

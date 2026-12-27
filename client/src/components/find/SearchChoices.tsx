@@ -49,7 +49,7 @@ interface ChoiceProps { shown: SearchInput; card: CardPeek | null; /** The looku
 
 /** The choices for one word of the search, right under the box. */
 export function SearchChoices({ sets, panelRef, kind, onClose, budgetError = "", listingType = "buy-now", onListingType = () => {}, gradesOnly, priced, ...choice }: ChoiceProps & {
-    sets: { name: string; picks: SetPick[]; loading: boolean; chosen: string; onPick: (choice: ChosenSet) => void }; panelRef: Ref<HTMLDivElement>; kind: ChoiceKind; onClose: () => void; budgetError?: string; listingType?: ListingType; onListingType?: (value: ListingType) => void; /** Only a grade can be asked for, not a raw condition. */ gradesOnly?: boolean; /** One copy is being priced: a single condition, and only the editions it has prices for. */ priced?: { editions: readonly PhotoEdition[] };
+    sets: { name: string; picks: SetPick[]; loading: boolean; chosen: string; onPick: (choice: ChosenSet) => void }; panelRef: Ref<HTMLDivElement>; kind: ChoiceKind; onClose: () => void; budgetError?: string; listingType?: ListingType; onListingType?: (value: ListingType) => void; /** Only a grade can be asked for, not a raw condition. */ gradesOnly?: boolean; /** One copy is being priced: a single condition, and only the editions it has prices for. */ priced?: { editions: readonly PhotoEdition[]; closeups?: boolean };
 }) {
     const { shown, choose } = choice;
     const titles: Record<ChoiceKind, string> = { printing: `${sets.name || "Card"} sets`, condition: gradesOnly ? "Graded or not" : "Condition", edition: "Which edition?", finish: "Which finish?", price: "Price with shipping", type: "What to search" };
@@ -63,7 +63,7 @@ export function SearchChoices({ sets, panelRef, kind, onClose, budgetError = "",
             {any && <button type="button" className={styles.any} aria-pressed={any.on} onClick={() => { if (!any.on) choose(kind as "price", any.clear); onClose(); }}>{any.label}</button>}
             <button type="button" className={styles.close} aria-label="Close options" onClick={onClose}><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16"><path d="M4 10l4-4 4 4" stroke="currentColor" strokeWidth="1.8" fill="none" strokeLinecap="round" /></svg></button></div>
         {kind === "condition" && <ConditionChoices {...choice} gradesOnly={gradesOnly} priced={!!priced} />}
-        {kind === "edition" && <EditionChoices {...choice} picks={sets.picks} only={priced?.editions} />}
+        {kind === "edition" && <EditionChoices {...choice} picks={sets.picks} only={priced?.editions} closeups={priced?.closeups} />}
         {kind === "finish" && <FinishChoices {...choice} />}
         {kind === "price" && <PriceChoices {...choice} error={budgetError} />}
         {kind === "printing" && <SetPicks key={sets.name} picks={sets.picks} loading={sets.loading} chosen={sets.chosen} onPick={sets.onPick} />}
@@ -76,7 +76,7 @@ const Tile = ({ label, note, on, onChoose, children }: { label: string; note?: s
     <button type="button" className={styles.tile} aria-pressed={on} aria-label={label} onClick={onChoose}>{children}<span className={styles.caption}><b>{label}</b>{note && <small>{note}</small>}</span></button>;
 
 const EDITIONS: PhotoEdition[] = ["first-edition", "shadowless", "unlimited"];
-function EditionChoices({ shown, card, settled, choose, picks, only }: ChoiceProps & { picks: readonly SetPick[]; only?: readonly PhotoEdition[] }) {
+function EditionChoices({ shown, card, settled, choose, picks, only, closeups }: ChoiceProps & { closeups?: boolean; picks: readonly SetPick[]; only?: readonly PhotoEdition[] }) {
     // With no set chosen, only the editions the named card was printed in. A set printed once still shows every choice when asked
     // for, as outlines: the person may know better than the catalog.
     const set = card?.set || shown.set, named = picks.filter(pick => pick.exact), sets = set ? [set] : (named.length ? named : picks).map(pick => pick.set);
@@ -85,7 +85,11 @@ function EditionChoices({ shown, card, settled, choose, picks, only }: ChoicePro
     const known = card && isTwoEditionSet(card.set) ? card : null;
     const views = editions.map(edition => {
         const { sources } = pictureOf(known, edition);
-        if (sources.length) return { edition, sources, gap: null };
+        if (sources.length) {
+            const crop = !closeups || !base ? undefined : edition === "first-edition"
+                ? { x: .1, y: .55, zoom: 4.5 } : { x: .87, y: .43, zoom: 3.7 };
+            return { edition, sources, crop, gap: null };
+        }
         // 1st Edition Base Set was printed without the shadow too, so its scan's bare edge is a true close-up of Shadowless.
         const first = known?.photos["first-edition"]?.filter(allowed) ?? [];
         if (first.length && edition === "shadowless") return { edition, sources: first, crop: BARE_EDGE, gap: "close-up" as const };
