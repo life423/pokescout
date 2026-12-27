@@ -299,7 +299,8 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
         // is an abstention and must still count towards coverage.
         if (request.onFinalQuote && standalone && !request.today && result.pokescout !== undefined && replayMode() === "off") {
             const lookup = getProviderContext().searchId ?? randomUUID();
-            request.onFinalQuote(() => finalQuote(result, { lookup, pricingDay: today, unread, market, salesIn, preliminary }, new Date().toISOString()));
+            request.onFinalQuote(() => finalQuote(result, { lookup, pricingDay: today, unread, market, salesIn, preliminary,
+                tcgplayerId: object(detail) ? Number(detail.tcg_player_id) || null : null }, new Date().toISOString()));
         }
         console.info("value-timing-ms", JSON.stringify({ detail: Math.round(detailDone - start),
             sales: Math.round(salesDone - detailDone), titles: Math.round(titlesDone - salesDone),

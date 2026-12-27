@@ -19,7 +19,7 @@ function sale(id: number, price: number, title = "Mew 1/10 NM"): SoldSale {
         variant: "Holofoil", attribution: "exact", sellerCountry: "US", itemId: "listing-" + id, url: "https://example.invalid/" + id };
 }
 function offline(sales: SoldSale[]) {
-    const get = async () => ({ id: 54321, name: "Mew", number: "1", total_set_number: 10, set: { name: "Fixture" },
+    const get = async () => ({ id: 54321, tcg_player_id: 777, name: "Mew", number: "1", total_set_number: 10, set: { name: "Fixture" },
         prices: [{ source: "tcgplayer", variant: "Holofoil", currency: "USD", condition: "Lightly Played", market_price: 65 }] });
     return { get, sales: { current: async () => true, load: async () => ({ sales, complete: false }) },
         creditsLeft: async () => 0, read: async () => ({ reads: new Map(), failed: false }) };
@@ -59,7 +59,8 @@ test("one final price per successful JSON or streamed answer includes the reconc
     assert.equal(rows.length, 1);
     const { data, table } = rows[0]!;
     assert.equal(table, "value_snapshots");
-    assert.deepEqual([data.kind, data.version, data.formulaVersion], ["value-final-quote", 1, 2]);
+    assert.deepEqual([data.kind, data.version, data.formulaVersion], ["value-final-quote", 2, 2]);
+    assert.deepEqual([data.tcgplayerId, data.build], [777, process.env.POKESCOUT_VERSION?.trim() || null]);
     assert.deepEqual([data.price, data.salesOnlyPrice, data.marketUsed, data.basis], [last.pokescout.price, 90, 120, "buy-it-now"]);
     assert.equal(data.preliminary, 100, "the price shown first stays beside the final one");
     assert.deepEqual([data.newestDays, data.range], [1, null]);
