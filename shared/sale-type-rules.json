@@ -1,18 +1,19 @@
 {
     "learnedThrough": "2026-12-22",
-    "sales": 9084,
-    "cards": 216,
+    "sales": 9082,
+    "cards": 215,
     "offers": {
         "usual": {
-            "older": 0.2456,
+            "older": 0.2476,
             "modern": 0.2126
         },
         "half": 13
     },
+    "auctionAverage": 0.8744,
     "rules": {
         "fixed_price": {
             "usual": {
-                "older": 0.0548,
+                "older": 0.0563,
                 "modern": 0.0112
             },
             "half": 34
@@ -26,7 +27,7 @@
         },
         "auction": {
             "usual": {
-                "older": -0.2793,
+                "older": -0.2816,
                 "modern": -0.1517
             },
             "half": 13

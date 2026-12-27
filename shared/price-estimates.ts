@@ -19,8 +19,8 @@ export interface SaleEstimates {
     negotiated: MarketValue;
     /** The auction page's own share of our price. The learned auction rule isn't proven better, so it stays out until it is. */
     auction: MarketValue;
-    /** What the seller keeps from that auction, the way of selling that is over within ten days, with nothing counted for shipping
-     * the buyer may pay: what auction buyers pay for it was never measured. */
+    /** What the seller can expect to keep from selling within ten days: the average auction after costs. Nothing is counted for
+     * shipping the buyer may pay, because what auction buyers pay for it was never measured. */
     quickSale: NetProceeds;
     /** The chance that a Buy It Now sale of it ends in an accepted offer. */
     offerChance: number;
@@ -29,18 +29,18 @@ export interface SaleEstimates {
 }
 
 /** Everything that was learned from past sales, and the newest sale in it. */
-export interface LearnedRules { through: string; rules: KindRules; offers: OfferRule; shipping?: ShippingCurve }
-const LEARNED: LearnedRules = { through: [learned.learnedThrough, SHIPPING_LEARNED_THROUGH].sort().at(-1)!, rules: learned.rules, offers: learned.offers };
+export interface LearnedRules { through: string; rules: KindRules; offers: OfferRule; auctionAverage: number; shipping?: ShippingCurve }
+const LEARNED: LearnedRules = { through: [learned.learnedThrough, SHIPPING_LEARNED_THROUGH].sort().at(-1)!, rules: learned.rules, offers: learned.offers, auctionAverage: learned.auctionAverage };
 
 /** Null for a slab, because all of this was learned from ungraded cards, and null without a price. A past day needs rules learned
  * before it, so the saved ones are refused there: they know what came later. */
 export function saleEstimates(input: { kind: CardKind; market: number; era: Era; sales: readonly CheckedSale[]; day: string; costs?: FlipCosts; learned?: LearnedRules }): SaleEstimates | null {
-    const { kind, market, era, sales, day, costs, learned: { through, rules, offers, shipping } = LEARNED } = input;
+    const { kind, market, era, sales, day, costs, learned: { through, rules, offers, auctionAverage, shipping } = LEARNED } = input;
     if (kind !== "raw" || !Number.isFinite(market) || market < 0.01) return null;
     if (day <= through) throw new RangeError(`An estimate for ${day} can't use rules learned from sales up to ${through}.`);
     const value = (dollars: number) => marketValue(Math.max(1, Math.round(dollars * 100)));
     const straight = kindPrice("fixed_price", market, era, sales, day, rules), negotiated = kindPrice("best_offer_accepted", market, era, sales, day, rules);
     const standard = value(market), auction = value(market * AUCTION_FACTOR);
     return { standard, standardDelivered: withUsualShipping(standard, shipping), straight: value(straight.price), negotiated: value(negotiated.price), auction,
-        quickSale: netProceeds(auction, kind, costs), offerChance: offerShare(sales, day, era, offers), sales: { straight: straight.sales, negotiated: negotiated.sales } };
+        quickSale: netProceeds(value(market * auctionAverage), kind, costs), offerChance: offerShare(sales, day, era, offers), sales: { straight: straight.sales, negotiated: negotiated.sales } };
 }

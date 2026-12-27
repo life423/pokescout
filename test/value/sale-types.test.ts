@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { CheckedSale, SaleType } from "../../shared/market-value.ts";
-import { netProceeds } from "../../shared/price-basis.ts";
+import { marketValue, netProceeds } from "../../shared/price-basis.ts";
 import { saleEstimates } from "../../shared/price-estimates.ts";
 import { kindPrice, offerShare, type KindRules } from "../../shared/sale-type-prices.ts";
-import { fitKinds, fitOffers, gain, PLAIN_RULES, scoreKind, type PastSale } from "../../server/value/sale-type-fit.ts";
+import { fitAuctionAverage, fitKinds, fitOffers, gain, PLAIN_RULES, scoreKind, type PastSale } from "../../server/value/sale-type-fit.ts";
 
 const DAY = "2026-12-20";
 const ago = (days: number) => new Date(Date.parse(DAY) - days * 86_400_000).toISOString().slice(0, 10);
@@ -54,7 +54,7 @@ test("a score counts coverage, lean and the share priced far too high", () => {
     assert.deepEqual(better, { gain: 0, low: 0, high: 0 });
 });
 
-const LEARNED = { through: "2026-12-10", rules: RULES, offers: { usual: { older: 0.25, modern: 0.2 }, half: 4 } };
+const LEARNED = { through: "2026-12-10", rules: RULES, offers: { usual: { older: 0.25, modern: 0.2 }, half: 4 }, auctionAverage: 0.95 };
 
 test("the shown price is never moved, and every estimate says what kind of amount it is", () => {
     const all = saleEstimates({ kind: "raw", market: 100, era: "older", sales: [], day: DAY, learned: LEARNED })!;
@@ -67,7 +67,7 @@ test("the shown price is never moved, and every estimate says what kind of amoun
 test("an auction keeps the auction page's share, and a quick sale counts no shipping the buyer may pay", () => {
     const all = saleEstimates({ kind: "raw", market: 100, era: "older", sales: [sale("auction", 20)], day: DAY, learned: LEARNED })!;
     assert.equal(all.auction.cents, 9_100);
-    assert.deepEqual(all.quickSale, netProceeds(all.auction, "raw"));
+    assert.deepEqual(all.quickSale, netProceeds(marketValue(9_500), "raw"), "a quick sale is the average auction, not the usual one");
 });
 
 test("a slab gets no estimate, because everything here was learned from ungraded cards", () => {
@@ -80,4 +80,10 @@ test("a past day can't use rules or sales that came later, or on the same day", 
     const before = [sale("best_offer_accepted", 70)], after = [...before, sale("best_offer_accepted", 5, 0), sale("best_offer_accepted", 5, -3)];
     const at = (sales: CheckedSale[]) => saleEstimates({ kind: "raw", market: 100, era: "older", sales, day: DAY, learned: LEARNED });
     assert.deepEqual(at(after), at(before));
+});
+
+test("the average auction counts every card once and keeps its rare high closes", () => {
+    const rows = [...Array.from({ length: 9 }, () => past("busy", "auction", 80)), past("a", "auction", 80), past("b", "auction", 200), past("a", "fixed_price", 500)];
+    assert.ok(Math.abs(fitAuctionAverage(rows) - 1.2) < 1e-9);
+    assert.throws(() => fitAuctionAverage([past("a", "fixed_price", 100)]));
 });

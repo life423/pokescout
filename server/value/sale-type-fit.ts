@@ -80,16 +80,30 @@ export function scoreKind(rows: readonly PastSale[], kind: SaleType, rules: Kind
         dollars: quantile(mine.map((row, index) => Math.abs(guesses[index]! - row.actual)), weights, 0.5) };
 }
 
-/** How much lower the average log miss gets, and the range it stays in for 95 of 100 redraws of the cards. */
-export function gain(rows: readonly PastSale[], kind: SaleType, from: KindRules, to: KindRules, redraws = 2000): { gain: number; low: number; high: number } {
-    const mine = rows.filter(row => row.kind === kind), perCard = new Map<string, PastSale[]>();
-    for (const row of mine) perCard.set(row.card, [...perCard.get(row.card) ?? [], row]);
-    const miss = (row: PastSale, rules: KindRules) => Math.abs(Math.log(row.actual / predict(row, rules[kind])));
-    const each = [...perCard.values()].map(part => part.reduce((sum, row) => sum + miss(row, from) - miss(row, to), 0) / part.length);
+/** The average of something about each sale, every card equal, and the range it stays in for 95 of 100 redraws of the cards. */
+export function averageRange<Row extends Pick<PastSale, "card">>(rows: readonly Row[], of: (row: Row) => number, redraws = 2000): { average: number; low: number; high: number } {
+    const perCard = new Map<string, number[]>();
+    for (const row of rows) perCard.set(row.card, [...perCard.get(row.card) ?? [], of(row)]);
     const average = (values: number[]) => values.reduce((sum, value) => sum + value, 0) / values.length;
+    const each = [...perCard.values()].map(average);
     // A fixed start, so the same sales always give the same range.
     let state = 0x9e3779b9;
     const random = () => { state = state + 0x6d2b79f5 | 0; let t = Math.imul(state ^ state >>> 15, 1 | state); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 2 ** 32; };
     const drawn = Array.from({ length: redraws }, () => average(each.map(() => each[Math.floor(random() * each.length)]!))).sort((a, b) => a - b);
-    return { gain: average(each), low: drawn[Math.floor(redraws * 0.025)]!, high: drawn[Math.floor(redraws * 0.975)]! };
+    return { average: average(each), low: drawn[Math.floor(redraws * 0.025)]!, high: drawn[Math.floor(redraws * 0.975)]! };
+}
+
+/** How much lower the average log miss gets, and its range. */
+export function gain(rows: readonly PastSale[], kind: SaleType, from: KindRules, to: KindRules, redraws = 2000): { gain: number; low: number; high: number } {
+    const miss = (row: PastSale, rules: KindRules) => Math.abs(Math.log(row.actual / predict(row, rules[kind])));
+    const { average, low, high } = averageRange(rows.filter(row => row.kind === kind), row => miss(row, from) - miss(row, to), redraws);
+    return { gain: average, low, high };
+}
+
+/** What auctions bring on average, as a share of our price. One share for all cards: one per age predicted unseen cards no better. A few
+ * auctions close far above the usual, so this is higher than the typical one, and it is the one that says what to expect in dollars. */
+export function fitAuctionAverage(rows: readonly PastSale[]): number {
+    const mine = rows.filter(row => row.kind === "auction");
+    if (!mine.length) throw new Error("No auction to learn the average from.");
+    return mean(mine.map(row => row.actual / row.market), cardWeights(mine));
 }

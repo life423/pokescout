@@ -5,7 +5,8 @@ import { SELLING_KINDS } from "../../shared/sale-type-prices.ts";
 import { daysBetween, weightedMedian, WINDOWS } from "../../shared/sale-price.ts";
 import { AUCTION_FACTOR } from "../../shared/auctions/predict.ts";
 import { US_SALES_ENOUGH } from "../../server/value/clean.ts";
-import { cardWeights, fitKinds, fitOffers, gain, PLAIN_RULES, scoreKind, type PastSale } from "../../server/value/sale-type-fit.ts";
+import { marketValue, netProceeds } from "../../shared/price-basis.ts";
+import { averageRange, cardWeights, fitAuctionAverage, fitKinds, fitOffers, gain, PLAIN_RULES, scoreKind, type PastSale } from "../../server/value/sale-type-fit.ts";
 
 // Learns how far straight Buy It Now sales, accepted offers and auctions land from our price, and checks it on sales it didn't learn from.
 //   node --import tsx scripts/value/learn-sale-types.ts --rows rows2.json --sales past-sales.json.gz --until 2026-12-22 [--leave-out ids.json] [--save]
@@ -80,18 +81,31 @@ for (const kind of ["best_offer_accepted", "auction"] as const) {
         `${percent(Math.exp(mid(gaps)) - 1)} plain, ${percent(Math.exp(mid(gaps, cardWeights(pairs))) - 1)} with every card equal`);
 }
 
+/** Quick sale: what sellers kept after costs, against what the average and the usual auction said, learned from other sales. */
+const kept = (dollars: number) => netProceeds(marketValue(Math.max(1, Math.round(dollars * 100))), "raw").cents / 100;
+function quickSale(title: string, from: Tested[], to: Tested[]) {
+    const auctions = to.filter(row => row.kind === "auction"), average = fitAuctionAverage(from), typical = fitKinds(from).auction.usual;
+    console.log(`\nQuick sale, ${title}: ${auctions.length} auctions, ${new Set(auctions.map(row => row.card)).size} cards, kept $${averageRange(auctions, row => kept(row.actual)).average.toFixed(2)} on average`);
+    for (const [name, share] of [["average", () => average], ["typical", row => Math.exp(typical[row.era])], ["auction page", () => AUCTION_FACTOR]] as [string, (row: Tested) => number][]) {
+        const miss = (row: Tested) => (kept(row.actual) - kept(row.market * share(row))) / row.market;
+        const off = averageRange(auctions, miss), squared = averageRange(auctions, row => miss(row) ** 2);
+        console.log(`${name.padEnd(13)} says $${averageRange(auctions, row => kept(row.market * share(row))).average.toFixed(2)}  sellers kept ${points(off.average)} more per $100 of price (95 in 100: ${points(off.low)} to ${points(off.high)})  squared miss ${squared.average.toFixed(3)}`);
+    }
+}
+
 const all = fitKinds(rows);
 report("Learned and scored on the same sales (reads too well)", rows, all);
 // Later sales, learned only from earlier ones: the date that leaves two thirds of the sales before it.
 const days = rows.map(row => row.day).sort(), cut = days[Math.floor(days.length * 2 / 3)]!;
 report(`Learned before ${cut}, scored from that day on`, rows.filter(row => row.day >= cut), fitKinds(rows.filter(row => row.day < cut)));
+quickSale(`learned before ${cut}, scored from that day on`, rows.filter(row => row.day < cut), rows.filter(row => row.day >= cut));
 // Cards it never saw, dealt by number.
 const cards = [...new Set(rows.map(row => row.card))].sort(), odd = new Set(cards.filter((_, index) => index % 2));
 const [first, second] = [rows.filter(row => !odd.has(row.card)), rows.filter(row => odd.has(row.card))];
 report("Learned on half the cards, scored on the other half", second, fitKinds(first));
 report("The other way round", first, fitKinds(second));
 
-const learned = { learnedThrough: days.at(-1), sales: rows.length, cards: cards.length, offers: fitOffers(rows), rules: all };
+const learned = { learnedThrough: days.at(-1), sales: rows.length, cards: cards.length, offers: fitOffers(rows), auctionAverage: fitAuctionAverage(rows), rules: all };
 const text = JSON.stringify(learned, (_, value) => typeof value === "number" ? Math.round(value * 1e4) / 1e4 : value, 4);
 console.log(`\n${text}`);
 if (process.argv.includes("--save")) writeFileSync(new URL("../../shared/sale-type-rules.json", import.meta.url), `${text}\n`);
