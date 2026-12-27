@@ -183,7 +183,13 @@ test("Movers keeps its place, and Flip its unsearched words, while another page 
     await page.getByRole("button", { name: /^See all/ }).click();
     const last = page.locator('[data-card^="up-12"], [data-card^="down-12"]');
     await last.waitFor();
-    const top = await page.evaluate(() => { window.scrollTo(0, document.documentElement.scrollHeight); return window.scrollY; });
+    // Let the browser deliver the scroll event before navigating away.
+    const top = await page.evaluate(async () => {
+        await document.fonts.ready;
+        window.scrollTo({ top: document.documentElement.scrollHeight, behavior: "instant" });
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        return window.scrollY;
+    });
     assert.ok(top > 500);
     await go("Find", "Find a card");
     await page.goBack();

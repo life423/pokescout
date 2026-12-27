@@ -586,7 +586,9 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
         const note = expanded.getByText(/Extensive whitening/).first();
         const pictures = expanded.getByLabel("Photo evidence for edges finding");
         await pictures.waitFor({ timeout: 3000 });
-        const a = await note.boundingBox(), b = await pictures.boundingBox();
+        // The expanded row scrolls into view. Measure both boxes in the same frame.
+        const [a, b] = await pictures.evaluate((photos, text) =>
+            [text, photos].map(element => element.getBoundingClientRect().toJSON()), await note.elementHandle());
         assert.ok(a.x + a.width <= b.x + 1 || a.y + a.height <= b.y + 1, "photos overlap the condition note");
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
         if (process.env.POKESCOUT_UI_AUDIT === "1") await expanded.screenshot({ path: "output/raw-open-" + width + ".png" });
