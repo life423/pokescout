@@ -69,7 +69,7 @@ export function justTcgSource(product: unknown, signal?: AbortSignal, key = proc
         entry = next;
     }
     const pending = entry.rows;
-    const matchingRows = async (variant: string) => (await pending).filter(row => row.language === "English" && printing(row.printing) === printing(variant));
+    const matchingRows = async (variant: string) => (await pending).filter(row => (row.language || "English") === "English" && printing(row.printing) === printing(variant));
     return { async quotes({ variant }) {
         return (await matchingRows(variant)).flatMap((row): QuoteRow[] => {
             const m = market([row]), { grading } = row;

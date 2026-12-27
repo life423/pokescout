@@ -24,7 +24,7 @@ const norm = (value: unknown) => String(value ?? "").trim().toLowerCase();
 export function isRawEnglish(variant: JustTcgVariant): boolean {
     return (variant.grading === null || variant.grading === undefined)
         && (variant.type === undefined || variant.type === null || norm(variant.type) === "raw")
-        && norm(variant.language) === "english";
+        && (norm(variant.language) || "english") === "english"; // JustTCG: a price with no language is English.
 }
 const market = (variant: JustTcgVariant): JustTcgMarket | undefined => variant.markets?.[0] ?? undefined;
 const salesIn = (m: JustTcgMarket, period: "7d" | "30d") => Math.max(0, num(m.periods?.[period]?.sales_count) ?? 0);
