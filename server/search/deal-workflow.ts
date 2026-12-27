@@ -12,7 +12,6 @@ import { titleNamesOtherCard } from "./title-screen.ts";
 import { DELIVERY_LOOKUP_CAP } from "../ebay/search-budget.ts";
 import { byProspect, expected, expectedGain, cleanChance, fifthValue, onlyOneCondition, priceForWorth, prospect, rival, settled, whySettled, type GradeStep, type Prospect, type Rival } from "./grade-need.ts";
 import type { ConditionPrices } from "./final-order.ts";
-import { recommendable } from "./listing-condition.ts";
 import { beforeGrade, confirmedCard, sellerNamesDamage, STRONG_GRADE_WORKERS } from "./strong-grade.ts";
 
 /** Title hints affect scheduling only. Copies whose titles name the requested early print go first, at any price in range.
@@ -318,8 +317,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         if (graded || !readyToGrade(listing)) return;
         const review = reviews[listing.id]!.result!;
         learnPrices(review);
-        // A grade the grader wasn't sure of never becomes a pick, so it settles nothing for the other copies either.
-        if (review.strongGrade) { if (recommendable(review)) rivals.set(listing.id, rival(listing, review, outlook(listing).cents, criteria, prices)); }
+        if (review.strongGrade) rivals.set(listing.id, rival(listing, review, outlook(listing).cents, criteria, prices));
         else if (!gradeTried.has(listing.id)) ungraded.set(listing.id, listing);
         const ready = options.gradeSteps?.get(listing.id)?.ready ?? performance.now();
         if (!review.strongGrade) { noteStep(listing, { ...beforeGrading(listing), ready }); if (ungraded.has(listing.id)) noteSkip(listing, "grade"); }

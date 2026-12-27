@@ -221,13 +221,12 @@ test("a damaged title cannot win on optimistic photos or suppress the next best 
     assert.equal((await fresh.evaluate(request([other.id]))).recommendations.length, 0);
 });
 
-test("one-sided galleries and repeated front shots cannot support a purchase recommendation", async () => {
+test("a copy with a side nobody saw stays in the running", async () => {
     for (const side of ["front", "back"] as const) {
         const f = fixture([listing()], [6]);
         f.reviews.get(id(1))!.conditionAssessment!.coverage[side] = false;
         const result = await f.evaluate(request([id(1)]));
-        assert.deepEqual(result.evaluatedListingIds, []);
-        assert.deepEqual(result.recommendations, []);
+        assert.deepEqual(result.recommendations.map(row => row.listingId), [id(1)]);
     }
 });
 
@@ -424,24 +423,24 @@ test("seller changes, stale terms, different destination, ended offers and chang
     f.reviews.get(id(1))!.refreshedTerms!.checkedAt = "2026-11-27T18:50:00Z";
     assert.equal((await f.evaluate(request([id(1)]))).recommendations.length, 0);
 });
-test("a raw copy whose corners and edges or back were not seen, or with low confidence, is never recommended", async () => {
+test("a raw copy whose corners and edges or back were not seen, or with low confidence, is never left out for it", async () => {
     const rows = [listing(1, 75.57), listing(2, 205.73)];
     const f = fixture(rows, [8, 6]);
     const holder = f.reviews.get(id(1))!;
     holder.conditionAssessment!.findings = holder.conditionAssessment!.findings.map(finding =>
         ["corners", "edges"].includes(finding.area) ? { ...finding, severity: "unassessable" as const } : finding);
     holder.conditionAssessment!.findings.push({ area: "front", detail: "Front looks clean through the holder", photoIndices: [1], severity: "none-visible" });
-    let result = await f.evaluate(request(rows.map(row => row.id)));
-    assert.deepEqual(result.recommendations.map(row => row.listingId), [id(2)]);
-    assert.ok(result.excludedListingIds.includes(id(1)), "the hidden-corner copy stays among the checked copies, not deleted");
+    const both = (result: { recommendations: { listingId: string }[]; excludedListingIds: string[] }) => {
+        assert.deepEqual(result.recommendations.map(row => row.listingId).sort(), [id(1), id(2)]);
+        assert.deepEqual(result.excludedListingIds, []);
+    };
+    both(await f.evaluate(request(rows.map(row => row.id))));
     const g = fixture(rows, [8, 6]);
     g.reviews.get(id(1))!.conditionAssessment!.confidence = "low";
-    result = await g.evaluate(request(rows.map(row => row.id)));
-    assert.deepEqual(result.recommendations.map(row => row.listingId), [id(2)]);
+    both(await g.evaluate(request(rows.map(row => row.id))));
     const h = fixture(rows, [8, 6]);
     h.reviews.get(id(1))!.conditionAssessment!.coverage.back = false;
-    result = await h.evaluate(request(rows.map(row => row.id)));
-    assert.deepEqual(result.recommendations.map(row => row.listingId), [id(2)], "a copy whose back was not seen is not recommended");
+    both(await h.evaluate(request(rows.map(row => row.id))));
 });
 test("cancellation while the prices load starts no further work", async () => {
     const controller = new AbortController();

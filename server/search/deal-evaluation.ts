@@ -20,7 +20,7 @@ import { aiSpendingFailure, SearchCostLimitError } from "../ai/spending.ts";
 import { withAiUsageContext } from "../ai/usage-context.ts";
 import { ambiguousGalleryIds, getCurrentOfferDetails, getFinalistDetails, OFFER_QUOTE_MAX_AGE_MS, SUMMARY_MAX_AGE_MS, searchSummaryDetails, type ListingDetails } from "../ebay/listings.ts";
 import { damagingWords, gradeEveryPhoto, sawEveryPhoto, sellerWordsAllow, unseenCrease } from "./strong-grade.ts";
-import { observedCrease, recommendable } from "./listing-condition.ts";
+import { observedCrease, unresolvedPhotoFold } from "./listing-condition.ts";
 import { finalOrder, mostItCanBe, shownOf, type ConditionPrices } from "./final-order.ts";
 import { conditionPrices, pricesFromSales } from "./condition-prices.ts";
 import { pickWording } from "./pick-wording.ts";
@@ -89,7 +89,8 @@ function input(value: unknown) {
 export function passesPhotoChecks(details: ListingDetails, review: ListingReview, criteria: Required<CardSearchRequest>, now: number): boolean {
     if (criteria.grader === "raw") {
         const assessment = review.conditionAssessment;
-        if (!recommendable(review) || assessment?.findings.some(observedCrease) && assessment.condition !== "damaged") return false;
+        // Photos that show too little never drop a copy. A line that may be a crease still waits for the stronger look that settles it.
+        if (!assessment || !review.cautiousGrade && unresolvedPhotoFold(assessment) || assessment.findings.some(observedCrease) && assessment.condition !== "damaged") return false;
         // Check the held title before choosing, and the full seller disclosure on the fresh finalist details.
         if (!sellerWordsAllow(details, review)) return false;
     }
@@ -120,8 +121,7 @@ function leftOutReason({ details, review }: Candidate, criteria: Required<CardSe
     if (details.price !== terms?.price || details.shipping !== terms?.shipping) return `price changed: ${terms?.price} + ${terms?.shipping} to ${details.price} + ${details.shipping}`;
     if (details.availability !== "ACTIVE") return "not for sale";
     if (criteria.grader === "raw") {
-        const { confidence, coverage } = review.conditionAssessment ?? {};
-        if (!recommendable(review)) return `unsure grade: confidence ${confidence}, front ${coverage?.front}, back ${coverage?.back}`;
+        if (!review.cautiousGrade && review.conditionAssessment && unresolvedPhotoFold(review.conditionAssessment)) return "a line that may be a crease";
         if (!sellerWordsAllow(details, review)) return `seller's words: ${damagingWords([details.title, ...details.conditionNotes])}`;
     }
     if (!supportedReview(review, criteria, true)) return "photo check";
@@ -160,7 +160,7 @@ function visibleWear(row: Pick<Candidate, "review">, area: string) {
 export function rawOffer(review: ListingReview, seller = review.refreshedTerms?.seller?.username): RawOffer | null {
     const a = review.conditionAssessment, t = review.refreshedTerms;
     if (!seller || !a?.condition || !t?.price || !t.total || t.shipping == null ||
-        !recommendable(review) || a.findings.some(observedCrease) || a.condition === "damaged") return null;
+        a.findings.some(observedCrease) || a.condition === "damaged") return null;
     const band = ({ "near-mint": "NM", mint: "NM", "lightly-played": "LP", "moderately-played": "MP", "heavily-played": "HP" } as const)[a.condition];
     const level = (area: string) => {
         const value = visibleWear({ review }, area);

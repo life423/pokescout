@@ -1784,18 +1784,18 @@ test("a copy the grader finds to be another card is no pick and settles nothing"
     assert.ok(outcome.evaluation!.evaluatedListingIds.length >= 5);
 });
 
-test("a grade the grader wasn't sure of doesn't spare the dearer copies theirs", async () => {
-    // Such a copy can't be a pick. Counted as a match, it hid the dearer copies that can.
+test("copies whose wear nobody could see don't spare the dearer copies their look", async () => {
+    // They can be picks, but five of them are no proof that a clean copy was found.
     const f = harness(Array.from({ length: 20 }, () => card())), criteria = exact(card());
     f.rows.forEach((row, i) => { row.price = row.total = 60 + i; });
     const asked = regraded(f, f.rows.map(() => ["near-mint", 8]), criteria), grade = f.services.regrade!, unsure = new Set(f.rows.slice(0, 5).map(row => row.id));
     f.services.regrade = async (...args) => {
         const review = await grade(...args);
-        return unsure.has(args[0].id) ? { ...review!, conditionAssessment: { ...review!.conditionAssessment!, confidence: "low" } } : review;
+        return unsure.has(args[0].id) ? { ...review!, conditionAssessment: { ...review!.conditionAssessment!, grade: 4, confidence: "low" }, cautiousGrade: true } : review;
     };
     const outcome = await runDealWorkflow(f.data, criteria, f.services, f.events, new AbortController().signal);
     assert.ok(f.rows.slice(0, 5).every(row => asked.includes(row.id)));
-    assert.ok(outcome.evaluation!.evaluatedListingIds.filter(id => !unsure.has(id)).length >= 5, "five copies that can be picks are graded");
+    assert.ok(outcome.evaluation!.evaluatedListingIds.some(id => !unsure.has(id)), "a well shown copy is graded too");
 });
 
 test("a copy fully checked in an earlier search still gets its delivery cost looked up", async () => {
