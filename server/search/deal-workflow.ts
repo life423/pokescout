@@ -166,7 +166,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
     const ceilingSkipped = new Set<string>(), ceilingSkippedFirstLook = new Set<string>();
     let undeliverableCount = 0;
     const tellSkipped = () => given.skipped?.(ceilingSkippedFirstLook.size + undeliverableCount, ceilingSkipped.size);
-    let reviewLimited = false, reviewTimedOut = false;
+    let reviewLimited = false, reviewTimedOut = false, gradeRefused = false;
     let wakeForTimeLimit = () => {};
     let timer: NodeJS.Timeout | undefined;
     const failed = (listing: SearchListing, error: unknown, completed: number) => {
@@ -194,11 +194,11 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         return report;
     };
     const outcome = (status: WorkflowStatus, note = "", groups: PrintingGroup[] = []): WorkflowOutcome => {
-        options.audit?.(metrics, [...ceilingSkipped, ...ceilingSkippedFirstLook], reviewTimedOut, reviewLimited, [...lookedUp]);
+        options.audit?.(metrics, [...ceilingSkipped, ...ceilingSkippedFirstLook], reviewTimedOut, reviewLimited || gradeRefused, [...lookedUp]);
         if (!graded) console.info("raw-review-slots", metrics);
         if ((ceilingSkipped.size || ceilingSkippedFirstLook.size) && status !== "needs-selection")
             console.info(`Price ceiling skipped ${ceilingSkippedFirstLook.size} first looks and ${ceilingSkipped.size} full checks of copies that could no longer change the picks.`);
-        if (status !== "needs-selection" && (reviewLimited || evaluation?.verificationLimited)) {
+        if (status !== "needs-selection" && (reviewLimited || gradeRefused || evaluation?.verificationLimited)) {
             const message = evaluation?.recommendations.length
                 ? "These picks compare the copies reviewed within the search budget."
                 : "The search reached its budget before a deal could be confirmed. Try a narrower price range or printing.";
@@ -259,7 +259,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
     };
     // The stronger AI's grades, and the confirmed copies still without one. A copy is graded only while its grade could change the picks.
     const rivals = new Map<string, Rival>(), ungraded = new Map<string, SearchListing>(), grading = new Set<string>(), gradeTried = new Set<string>();
-    let gradesLimited = false;
+    let gradesLimited = false, refusedGrades = 0;
     // Asked for again and again while a search is scheduled, so each answer is kept until its price, check or search changes.
     const outlooks = new Map<string, { review: ListingReview | undefined; total: number | null; criteria: CardSearchRequest; copy: Prospect }>();
     const outlook = (listing: SearchListing): Prospect => {
@@ -297,7 +297,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         if (graded || !readyToGrade(listing)) return;
         const review = reviews[listing.id]!.result!;
         // A grade the grader wasn't sure of never becomes a pick, so it settles nothing for the other copies either.
-        if (review.strongGrade) { if (recommendable(review)) rivals.set(listing.id, rival(review, outlook(listing).cents, criteria)); }
+        if (review.strongGrade) { if (recommendable(review)) rivals.set(listing.id, rival(listing, review, outlook(listing).cents, criteria)); }
         else if (!gradeTried.has(listing.id)) ungraded.set(listing.id, listing);
         const ready = options.gradeSteps?.get(listing.id)?.ready ?? performance.now();
         if (!review.strongGrade) { noteStep(listing, { ...beforeGrading(listing), ready }); if (ungraded.has(listing.id)) noteSkip(listing, "grade"); }
@@ -353,15 +353,18 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
             events.started(row.id);
             const review = await services.regrade!(row, signal);
             signal.throwIfAborted();
+            refusedGrades = 0;
             if (!review) return;
             reviews[row.id] = { ...reviews[row.id], result: review };
             record(row);
             noteStep(row, { level: rivals.get(row.id)?.level ?? null });
         } catch (error) {
             signal.throwIfAborted();
-            // The search's money is spent. It finishes with the grades it has.
             if (!(error instanceof SearchRequestFailure && error.scope === "limit")) throw error;
-            gradesLimited = reviewLimited = true;
+            // A refused grade costs nothing, and the next copy may need less. After as many refusals in a row
+            // as grades run at once, the money is spent, and the search finishes with the grades it has.
+            gradeRefused = true;
+            if (++refusedGrades >= STRONG_GRADE_WORKERS) gradesLimited = reviewLimited = true;
         } finally {
             noteStep(row, { end: performance.now() });
             grading.delete(row.id); ungraded.delete(row.id);
@@ -794,6 +797,15 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         for (;;) {
             await lookUpDelivery();
             signal.throwIfAborted();
+            // Copies left unopened because of one that is gone now get their look after all.
+            const again = dropped ? all.filter(listing => ceilingSkippedFirstLook.has(listing.id) && !irrelevant(listing)) : [];
+            if (again.length) {
+                again.forEach(listing => { ceilingSkippedFirstLook.delete(listing.id); noteStep(listing, { skip: undefined }); });
+                tellSkipped();
+                await identify(again.sort(byPromise));
+                signal.throwIfAborted();
+                all = [...data.verified, ...data.candidates];
+            }
             const finalists = rankOffers(data, reviews, criteria, false).provisional.filter(listing => !selectedCandidates || selectedCandidates.has(listing.id));
             await assessAndGrade(finalists);
             const regraded = await finishGrades();

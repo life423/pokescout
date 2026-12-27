@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { byProspect, couldLead, prospect, settled, whySettled, type Prospect, type Rival } from "../../server/search/grade-need.ts";
+import { byProspect, couldLead, prospect, rival, settled, whySettled, type Prospect, type Rival } from "../../server/search/grade-need.ts";
 import { likelyWorth } from "../../server/search/likely-worth.ts";
 
 const any = { condition: "any" as const }, nearMint = { condition: "near-mint" as const };
@@ -9,8 +9,8 @@ const copy = (title: string, dollars: number, criteria: Parameters<typeof prospe
 /** A copy the strong grade read, worth what an older card in that grade is on average. */
 const graded = (dollars: number, grade: number): Rival => ({ cents: dollars * 100, level: grade >= 7 ? 3 : grade >= 6 ? 2 : grade >= 4 ? 1 : 0, worth: likelyWorth(grade, null, false), weight: 1 });
 const cheapWorn = Array.from({ length: 6 }, (_, i) => graded(70 + i, 4));
-const firstGrade = (grade: number, dollars: number, title = "", criteria: Parameters<typeof prospect>[2] = any) => prospect({ title: `Pichu 12/111 Neo Genesis ${title}`, condition: "" }, dollars * 100, criteria,
-    { conditionAssessment: { grade } } as Parameters<typeof prospect>[3]);
+const firstGrade = (grade: number, dollars: number, title = "", worn = true, criteria: Parameters<typeof prospect>[2] = any) => prospect({ title: `Pichu 12/111 Neo Genesis ${title}`, condition: "" }, dollars * 100, criteria,
+    { conditionAssessment: { grade, findings: [{ area: "corners", detail: "Heavy wear.", photoIndices: [1], severity: worn ? "major" : "moderate" }] } } as Parameters<typeof prospect>[3]);
 
 test("the seller's word is the most a copy could be, and eBay's own condition field never counts as a promise", () => {
     assert.deepEqual(["NM", "", "LP", "MP", "HP"].map(word => copy(word, 50).best), [3, 3, 2, 1, 0]);
@@ -33,6 +33,16 @@ test("a dearer copy as good as five cheaper ones is still looked at while it cou
     assert.equal(settled(copy("", 86.13), [...ninetales, ...ninetales].map(other => ({ ...other, cents: 3000 }))), true, "not once five are worth more for their price than it could be");
 });
 
+test("damaged copies never push out a sound one, and matter only until five sound ones can be shown", () => {
+    const read = (title: string, grade: number, severity: "major" | "moderate" = "moderate") => rival({ id: "1", title, condition: "" }, { strongGrade: true, conditionAssessment: { grade, cgcGrade: grade, summary: "Seen.",
+        condition: grade >= 4 ? "moderately-played" : grade >= 3 ? "heavily-played" : "damaged", findings: [{ area: "back", severity, detail: "Back worn.", photoIndices: [2] }] } } as unknown as Parameters<typeof rival>[1], 1000, any);
+    assert.deepEqual([read("Pichu", 2), read("Pichu DMG", 4), read("Pichu", 4, "major")].map(({ worth, level }) => [worth, level]), [[null, null], [null, null], [null, null]]);
+    assert.ok(read("Pichu", 4).worth! > read("Pichu", 3).worth!);
+    assert.equal(settled(copy("", 90), Array.from({ length: 8 }, () => read("Pichu", 2))), false);
+    assert.equal(settled(copy("DMG", 1), cheapWorn), true, "however little it costs");
+    assert.equal(settled(copy("DMG", 1), cheapWorn.slice(0, 4)), false);
+});
+
 test("a clean copy matters at any price until a clean one costs no more", () => {
     assert.equal(settled(copy("NM", 225), cheapWorn), false);
     assert.equal(settled(copy("NM", 225), [...cheapWorn, graded(200, 8)]), true);
@@ -42,10 +52,14 @@ test("a clean copy matters at any price until a clean one costs no more", () => 
 test("a low first grade limits what an unlabelled copy could be worth, and never what one sold as near mint could", () => {
     assert.deepEqual([3, 4, 5, 7].map(grade => firstGrade(grade, 60).best), [1, 1, 3, 3]);
     assert.equal(firstGrade(3, 60, "NM").best, 3);
-    assert.equal(settled(firstGrade(3, 110), cheapWorn), true);
-    assert.equal(settled(firstGrade(5, 110), cheapWorn), false);
+    // One low first grade in twenty is wrong, so without major wear it only sets the order.
+    assert.deepEqual([1, 2, 3, 4].map(grade => firstGrade(grade, 60, "", false).best), [3, 3, 3, 3]);
+    assert.ok(firstGrade(3, 60, "", false).likely < firstGrade(6, 60, "", false).likely);
+    assert.equal(settled(firstGrade(3, 130), cheapWorn), true);
+    assert.equal(settled(firstGrade(5, 130), cheapWorn), false);
+    assert.equal(settled(firstGrade(3, 130, "", false), cheapWorn), false);
     assert.equal(settled(firstGrade(3, 60), cheapWorn), false, "a cheaper one always matters");
-    assert.equal(settled(firstGrade(3, 110), cheapWorn.slice(0, 4)), false, "still graded when fewer than five can be shown");
+    assert.equal(settled(firstGrade(3, 130), cheapWorn.slice(0, 4)), false, "still graded when fewer than five can be shown");
 });
 
 test("one photo proves a heavily played copy at best, and a crease in the title a played one", () => {
@@ -114,5 +128,5 @@ test("a first grade that counted the printed e-Reader logo as damage doesn't wri
     assert.equal(best("Expedition Base Set", logo), 3);
     assert.equal(best("Neo Destiny", logo), 1, "a set without the logo");
     assert.equal(best("Expedition Base Set", "Heavy whitening at the lower-left corner; curved crease at the top"), 1);
-    assert.equal(best("Expedition Base Set", logo, "minor"), 1, "the logo didn't lower this grade");
+    assert.equal(best("Expedition Base Set", logo, "minor"), 3, "no major wear, so the low grade writes nothing off");
 });

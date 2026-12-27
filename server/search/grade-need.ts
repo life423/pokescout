@@ -1,10 +1,14 @@
 import { type CardSearchRequest, type SearchListing, matchesRawCondition } from "../../shared/card-search.ts";
 import { sellerCeiling } from "../../shared/condition-wording.ts";
 import type { ListingReview } from "../../shared/listing-review.ts";
+import { CONDITION_CODES } from "../../shared/photo-grade.ts";
+import { CONDITION_STEP, MODERN_STEP } from "../../shared/pokescout-price.ts";
 import { isModernSet } from "../../shared/sets.ts";
 import { sellerDisclosesCardCrease } from "../ebay/card-damage.ts";
 import { hiddenInHolder } from "./cautious-grade.ts";
-import { likelyWorth, limitOf, type Kind } from "./likely-worth.ts";
+import { scoreCopy, sound } from "./final-order.ts";
+import { copyChances } from "./copy-chances.ts";
+import { likelyWorth, limited, type Kind } from "./likely-worth.ts";
 import { blamesReaderLogo } from "./listing-printing.ts";
 import { sellerRulesOut, sellerSaysWithin } from "./strong-grade.ts";
 
@@ -12,10 +16,15 @@ import { sellerRulesOut, sellerSaysWithin } from "./strong-grade.ts";
 // only when the most it could be worth for its price can't reach the fifth place, whatever its photos show. Before December 26
 // fixed rules decided this, and they dropped the copy a careful shopper bought, unopened, in two of two searches.
 
+/** The most a strong grade could make a copy worth, with no wear found anywhere, on the scale the final order uses. */
+const mostWorth = (grade: number, limit: Kind, modern: boolean) => limited(copyChances({ grade, cgcGrade: Math.min(10, grade + 0.5), findings: [] }), limit)
+    .reduce((sum, chance, index) => sum + chance * (modern ? MODERN_STEP : CONDITION_STEP)[CONDITION_CODES[index]!], 0);
+
 /** The picks shown. Until this many graded copies can be shown, any copy matters. */
 export const PICKS_WANTED = 5;
 /** What the strong grade made of each first grade, 1 to 10, in 1,905 copies graded both ways since December 22: its average, and the grade
- * that 19 of 20 stayed within. The first check rarely misses heavy wear, so a low grade limits a copy. From 5 up it limits nothing. */
+ * that 19 of 20 stayed within. A low grade is wrong about one time in twenty, so it limits a copy only where
+ * the check also names major wear. From 5 up it limits nothing. */
 const AFTER_FIRST = { usual: [1, 1.8, 2.9, 3.6, 4.6, 6.3, 8, 8.2, 8.8, 8.8], highest: [1, 3, 4, 5, 10, 10, 10, 10, 10, 10] };
 /** The strong grade copies usually get, by what their sellers call them: 996 graded copies in 60 searches. */
 const USUAL_GRADE = { older: { claimed: 6, none: 4, "near-mint": 6, "lightly-played": 4.5, "moderately-played": 4, "heavily-played": 2.5, damaged: 1 },
@@ -38,10 +47,12 @@ export interface Prospect {
     claimed: boolean;
     /** Its title promises nothing, but its full check found it lightly played or better. */
     promising?: boolean;
+    /** Damaged by its seller's own word. The picks show such a copy only below every sound one. */
+    damaged?: boolean;
     /** Its seller's words keep it out of this search whatever its photos show, so nothing is spent on it. */
     ruledOut?: boolean;
 }
-/** `worth` and `level` are null for a copy that can't be shown in this search. A weight under 1 is a copy whose grade isn't in yet. */
+/** `worth` and `level` are null for a copy that can't be shown in this search, or only below every sound one. A weight under 1 is a copy whose grade isn't in yet. */
 export interface Rival { cents: number; worth: number | null; level: Level | null; weight: number }
 /** When a copy was strongly graded and what was known about it at the start, kept with the search's record.
  * Times are performance.now(). No ready means it never got that far, no start that it was never graded, no level that no grade came back. */
@@ -80,18 +91,21 @@ export function prospect(listing: Pick<SearchListing, "title" | "condition" | "i
     const limit = limits.reduce<Kind>((low, next) => next && (KIND_ORDER.indexOf(next) > KIND_ORDER.indexOf(low)) ? next : low, "near-mint");
     const usual = USUAL_GRADE[modern ? "modern" : "older"];
     // A seller who calls the copy near mint may be right where one small photo misled the first check.
-    const highest = first && !claimed ? AFTER_FIRST.highest[Math.round(first) - 1]! : 10;
-    return { cents, most: likelyWorth(highest, limit, modern), likely: likelyWorth(first ? AFTER_FIRST.usual[Math.round(first) - 1]! : claimed ? usual.claimed : usual[word ?? "none"], limit, modern),
-        best: Math.min(KIND_LEVEL[limit], gradeLevel(highest)) as Level, claimed, promising: !claimed && gradeLevel(first ?? 0) >= 2 };
+    const worn = assessment?.findings?.some(finding => finding.severity === "major" && finding.photoIndices.length > 0);
+    const highest = first && !claimed && worn ? AFTER_FIRST.highest[Math.round(first) - 1]! : 10;
+    return { cents, most: mostWorth(highest, limit, modern), likely: likelyWorth(first ? AFTER_FIRST.usual[Math.round(first) - 1]! : claimed ? usual.claimed : usual[word ?? "none"], limit, modern),
+        best: Math.min(KIND_LEVEL[limit], gradeLevel(highest)) as Level, claimed, ...(limit === "damaged" && { damaged: true }), promising: !claimed && gradeLevel(first ?? 0) >= 2 };
 }
 const KIND_ORDER: Kind[] = ["near-mint", "lightly-played", "moderately-played", "heavily-played", "damaged"];
 
-/** A strongly graded copy as the others have to beat it. */
-export function rival(review: ListingReview, cents: number, criteria: Wanted): Rival {
+/** A strongly graded copy as the others have to beat it, valued as the final order values it. */
+export function rival(listing: Pick<SearchListing, "id" | "title" | "condition">, review: ListingReview, cents: number, criteria: Wanted): Rival {
     const assessment = review.conditionAssessment, one = onlyOneCondition(criteria);
     if (!assessment?.grade || !matchesRawCondition(criteria.condition, assessment)) return { cents, worth: null, level: null, weight: 1 };
-    return { cents, weight: 1, level: one ? 3 : gradeLevel(assessment.grade),
-        worth: one ? 1 : likelyWorth((review.photoAssessment ?? assessment).grade ?? assessment.grade, limitOf(review), isModernSet(criteria.set ?? "")) };
+    if (one) return { cents, weight: 1, level: 3, worth: 1 };
+    const offer = { details: { id: listing.id, title: listing.title, cardCondition: listing.condition, conditionNotes: [] }, review: { ...review, refreshedTerms: { ...review.refreshedTerms!, total: cents / 100 } } };
+    if (!sound(offer)) return { cents, worth: null, level: null, weight: 1 };
+    return { cents, weight: 1, level: gradeLevel(assessment.grade), worth: scoreCopy(offer, isModernSet(criteria.set ?? "") ? MODERN_STEP : CONDITION_STEP, 0).value };
 }
 
 /** What a copy whose grade isn't in yet will probably come to. */
@@ -114,7 +128,7 @@ export function whySettled(copy: Prospect, graded: Iterable<Rival>, fill = true)
     let places = 0;
     for (const other of shown.sort((a, b) => value(b) - value(a))) {
         places += other.weight;
-        if (places >= (fill ? PICKS_WANTED : 1)) return copy.most / copy.cents <= value(other) ? "beaten" : null;
+        if (places >= (fill ? PICKS_WANTED : 1)) return copy.damaged || copy.most / copy.cents <= value(other) ? "beaten" : null;
     }
     return null;
 }
