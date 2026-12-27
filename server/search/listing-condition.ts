@@ -1,4 +1,3 @@
-import { NEAR_MINT_FROM } from "../../shared/photo-grade.ts";
 import { separateDamageClaims, structuralDamage } from "./structural-damage.ts";
 import type { ConditionAssessment, ListingReview } from "../../shared/listing-review.ts";
 
@@ -300,18 +299,13 @@ export function findingsCeiling(findings: ConditionAssessment["findings"]): numb
     if (centering === 3) ceiling = Math.min(ceiling, 5);
     return ceiling;
 }
-/** Raw marketplace condition is based on reported wear, not a conversion from PSA or CGC. */
+/** The best condition the findings leave open. Only a crease, or wear the grader itself calls major, settles it. Lighter wear is
+ * the grader's own call, which it makes from the whole card: counting worn spots called lightly played cards moderately played. */
 export function conditionFromFindings(findings: ConditionAssessment["findings"]): typeof CONDITION_LABELS[number] {
     const wear = findings.filter(item => (["corners", "edges", "surface"].includes(item.area) || observedHoloScratch(item)) && item.photoIndices.length > 0 &&
         ["minor", "moderate", "major"].includes(item.severity));
     if (findings.some(observedCrease)) return "damaged";
     if (findings.some(severeWear) || wear.some(item => item.severity === "major")) return "heavily-played";
-    // Whitening the reading itself calls light, and rates minor, is light wear however many edges it touches.
-    const light = (item: ConditionAssessment["findings"][number]) => item.severity === "minor" && /\b(?:light|slight|faint|minimal|tiny)(?:,? \w+){0,2} whiten/i.test(item.detail);
-    if (distributedWear(findings) || wear.some(item => item.severity === "moderate" || item.area === "edges" && !light(item) &&
-        affirmative(item.detail, /\b(?:several|multiple|many|both|all)\b.*\bwhiten\w*\b|\bwhiten\w*\b.*\b(?:several|multiple|many|both|all)\b/i) ||
-        observedHoloScratch(item))) return "moderately-played";
-    if (new Set(wear.map(item => item.area)).size > 1 || wear.some(item => item.area === "edges" && affirmative(item.detail, /\bwhiten\w*\b/i))) return "lightly-played";
     return wear.length || findings.some(item => item.severity === "trace") ? "near-mint" : "mint";
 }
 function withinFindings(reading: ConditionAssessment, usage: "grade" | "search"): ConditionAssessment {
@@ -326,16 +320,8 @@ function withinFindings(reading: ConditionAssessment, usage: "grade" | "search")
     const cgcGrade = typeof reading.cgcGrade === "number" ? Math.min(reading.cgcGrade, ceiling === 3 ? 3 : ceiling + 0.5) : undefined;
     const capped = conditionFromFindings(reading.findings);
     let condition = reading.condition && CONDITION_LABELS.indexOf(reading.condition) > CONDITION_LABELS.indexOf(capped) ? reading.condition : capped;
-    // Find uses estimated PSA bands only after applying wear ceilings. A
-    // contradictory serious finding must never become a premium search result.
-    if (usage === "search" && grade !== null) {
-        if (grade >= NEAR_MINT_FROM && !["mint", "near-mint", "lightly-played"].includes(condition)) {
-            return { ...reading, condition: null, grade: null, confidence: "low",
-                ...(Object.hasOwn(reading, "cgcGrade") && { cgcGrade: null }) };
-        }
-        if (grade >= NEAR_MINT_FROM) condition = grade >= 9 ? "mint" : "near-mint";
-        else if (condition === "near-mint" || condition === "mint") condition = "lightly-played";
-    }
+    // The number never moves a card to another condition. It only tells a mint copy from the other near mint ones in Find.
+    if (usage === "search" && grade !== null && (condition === "mint" || condition === "near-mint")) condition = grade >= 9 ? "mint" : "near-mint";
     if (condition === "mint" && (!reading.coverage.front || !reading.coverage.back || !reading.coverage.surface ||
         !["corners", "edges"].every(area => reading.findings.some(item => item.area === area && item.severity !== "unassessable")) ||
         reading.findings.some(item => ["front", "back"].includes(item.area) && ["minor", "moderate", "major"].includes(item.severity)))) {
