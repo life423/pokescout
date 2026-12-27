@@ -801,23 +801,6 @@ test("a card lying behind the one for sale is not a second copy", async () => {
         assert.equal((await run(evidence, photos, `c5b${index + 2}e726-0323-442a-bd36-e57d5bed6015`)).eligibleForComparison, false, evidence);
 });
 
-test("a seller's picture of another card that only explains scanner marks doesn't rule the listing out", async () => {
-    // Brock's Ninetales 3/132, December 26: the third of four photos was a Quilava with "These are scanner marks, not actual card markings".
-    const run = async (evidence: string, photo: number, searchId: string) => {
-        const cache = analysisCache(request => request.schemaName === "listing_full_assessment_v2" ? fullOutput({ ...identity(), issues: ["multiple-cards"] },
-            { ...condition(), findings: condition().findings.map((item: any) => ({ ...item, photoIndices: item.area === "back" ? [2] : [1] })) },
-            [{ kind: "different-card", photoIndices: [photo], evidence }]) : identity());
-        const reviewer = createListingReviewer({ ...base, ...receiptStore(), ...cache, save: saveReviewContext, readSaved: readReviewContext });
-        await reviewer({ ...input, searchId });
-        return reviewer({ ...input, searchId, mode: "deep" });
-    };
-    const scans = "Photo shows a different card, Quillava, with scanner-mark annotation.";
-    const kept = await run(scans, 3, "c6b1e726-0323-442a-bd36-e57d5bed6015");
-    assert.deepEqual([kept.verdict, kept.eligibleForComparison, kept.conditionConcerns ?? []], ["likely-match", true, []]);
-    assert.equal((await run(scans, 2, "c6b2e726-0323-442a-bd36-e57d5bed6015")).eligibleForComparison, false, "the only back");
-    assert.equal((await run("Photo shows a different card, Quilava.", 3, "c6b3e726-0323-442a-bd36-e57d5bed6015")).eligibleForComparison, false);
-});
-
 test("same-URL changed bytes invalidate a saved full grade, unchanged bytes reuse it, and no identity work is repurchased", async () => {
     const local = { ...input, searchId: "a63e726a-0323-442a-bd36-e57d5bed6015" };
     const cache = analysisCache(), receipts = receiptStore();

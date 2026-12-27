@@ -1,15 +1,15 @@
 import { sellerCeiling } from "../../shared/condition-wording.ts";
-import { conditionOrder } from "../../shared/deals.ts";
 import type { ListingReview } from "../../shared/listing-review.ts";
 import { CONDITION_CODES, type ConditionCode } from "../../shared/photo-grade.ts";
 import { CONDITION_STEP, MODERN_STEP } from "../../shared/pokescout-price.ts";
 import { sellerDisclosesCardCrease } from "../ebay/card-damage.ts";
 import type { ListingDetails } from "../ebay/listings.ts";
+import { numbersOf } from "./condition-numbers.ts";
 import { copyChances } from "./copy-chances.ts";
 import { chances, limited, limitOf, type Kind } from "./likely-worth.ts";
 import { writtenOn } from "./listing-condition.ts";
 
-// The order of the final picks: what a copy is likely worth, less what its buyer stands to lose, for each dollar it costs.
+// What decides which copies get a closer look: what a copy is likely worth, less what its buyer stands to lose, for each dollar it costs.
 //   expected value = each condition's chance times what the card sells for in it
 //   downside       = each condition's chance times how far the full cost is above that price
 //   score          = 100 x (expected value - caution x downside) / full cost
@@ -39,8 +39,8 @@ export function mostItCanBe(offer: Offer): Kind | null {
 const WORN_GRADE = 3;
 /** A copy worth having in some condition. A damaged one is shown only below every sound one, however little it costs. */
 export function sound(offer: Offer): boolean {
-    const shown = offer.review.conditionAssessment!, { grade, findings } = seen(offer);
-    return shown.condition !== "damaged" && mostItCanBe(offer) !== "damaged" && (grade ?? 0) >= WORN_GRADE && !findings.some(finding => finding.severity === "major");
+    const shown = offer.review.conditionAssessment!, { findings } = seen(offer), { grade } = numbersOf(seen(offer));
+    return shown.condition !== "damaged" && mostItCanBe(offer) !== "damaged" && grade >= WORN_GRADE && !findings.some(finding => finding.severity === "major");
 }
 
 /** A price for every condition, from the ones there are: a missing one follows from the nearest known one, by how far apart those two
@@ -60,7 +60,7 @@ export function fillPrices(known: Partial<Record<ConditionCode, number>>, modern
 /** What the photos leave possible. The first check's grade says less, and a cautious one stands for photos nobody could read, so those
  * only count by themselves: marks nobody wrote down are no sign of a clean card. */
 function chancesOf(offer: Offer): number[] {
-    const photos = seen(offer), grade = photos.grade ?? 1;
+    const photos = seen(offer), { grade } = numbersOf(photos);
     return limited(offer.review.strongGrade && !offer.review.cautiousGrade ? copyChances({ ...photos, grade }) : chances(grade, null), mostItCanBe(offer));
 }
 
@@ -73,33 +73,4 @@ export function scoreCopy(offer: Offer, prices: ConditionPrices, caution = CAUTI
         downside += chance[index]! * Math.max(0, cost - prices[code]);
     });
     return { score: 100 * (value - caution * downside) / cost, value, downside };
-}
-
-/** What a copy counts as worth when its own printing has no price: the least any priced printing of this card in the search sells for in
- * each condition, so not knowing never raises it. Null when no printing has a price. */
-function leastPrices(prices: readonly (ConditionPrices | null)[]): ConditionPrices | null {
-    const known = prices.filter(price => price !== null);
-    return known.length ? Object.fromEntries(CONDITION_CODES.map(code => [code, Math.min(...known.map(price => price[code]))])) as ConditionPrices : null;
-}
-
-/** Best buy first. Equal scores go to the lower downside, then the lower cost, then the item number, so the same facts always give
- * the same order. A copy whose printing has no price takes its own place and never moves the others. With no price for any copy, only the
- * usual shares compare them: those still order the copies by value for the money, but say nothing about a loss. */
-export function finalOrder<Row extends Offer>(rows: readonly Row[], pricesOf: (row: Row) => ConditionPrices | null, modern: boolean): (Scored & { row: Row })[] {
-    const prices = rows.map(pricesOf), least = leastPrices(prices), shares = modern ? MODERN_STEP : CONDITION_STEP;
-    return rows.map((row, index) => ({ row, sound: sound(row), ...scoreCopy(row, prices[index] ?? least ?? shares, least ? CAUTION : 0) }))
-        .sort((a, b) => Number(b.sound) - Number(a.sound) || b.score - a.score || a.downside - b.downside || costOf(a.row) - costOf(b.row) ||
-            (a.row.details.id < b.row.details.id ? -1 : a.row.details.id > b.row.details.id ? 1 : 0))
-        .map(({ row, score, value, downside }) => ({ row, score, value, downside }));
-}
-
-/** The copies to show, in their order: the best ones, with room kept for the best clean copy and for the best worn one that costs
- * less than every clean one. Both are good ways to buy a card. Shining Gyarados 65/64, December 26: a near mint copy and a worn one
- * at half its price were both worth showing. */
-export function shownOf<Row extends Offer>(order: readonly Row[], places: number): Row[] {
-    const good = order.filter(sound), clean = (row: Row) => conditionOrder[row.review.conditionAssessment!.condition!] >= conditionOrder["lightly-played"];
-    const least = Math.min(...good.filter(clean).map(costOf));
-    const kept = new Set([order[0], good.find(clean), good.find(row => !clean(row) && costOf(row) < least)].filter(row => row !== undefined).slice(0, places));
-    for (const row of order) if (kept.size < places) kept.add(row);
-    return order.filter(row => kept.has(row));
 }

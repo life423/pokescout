@@ -38,7 +38,7 @@ test("each copy's row keeps its strong grade, skip, lookup and comparisons, in m
     let rows: Observation[] = [];
     const audit = createSearchAudit(async () => totals, project => { rows = project(); });
     const base = run("graded", "complete"), at = base.startedAt, seller = { username: "a-seller", feedbackScore: 10, feedbackPercent: 100 };
-    const step = { ready: at + 1000.4, start: at + 2000, end: at + 9000, cents: 4400, best: 3 as const, claimed: true, most: 0.96, likely: 0.61, first: 6, level: 3 as const };
+    const step = { ready: at + 1000.4, start: at + 2000, end: at + 9000, cents: 4400, best: 3 as const, claimed: true, held: false, lastResort: false, first: 6, dry: 2, level: 3 as const };
     await audit({ ...base, data: { verified: [], candidates: ["1", "2", "3"].map(id => ({ id, seller })) } as any,
         metrics: { gradeSteps: new Map([["1", step], ["2", { ready: at - 5000, cents: 900, level: null }],
             ["3", { cents: 700, skip: { at: at + 3000, stage: "delivery", why: "beaten" }, delivery: { ready: at + 100, start: at + 200, end: at + 300, result: "quoted" } }]]) } });
@@ -46,14 +46,14 @@ test("each copy's row keeps its strong grade, skip, lookup and comparisons, in m
     const { ready, start, end, ...facts } = step;
     assert.deepEqual(kept, [{ ready: 1000, start: 2000, end: 9000, ...facts }, { ready: -5000, cents: 900, level: null },
         { cents: 700, skip: { at: 3000, stage: "delivery", why: "beaten" }, delivery: { ready: 100, start: 200, end: 300, result: "quoted" } }]);
-    // Compared twice: a copy that was gone left the second round, and copy 2 got no place.
+    // Compared twice: a copy that was gone left the second round, and the AI never named copy 2.
     const evaluation = base.events[0]!.outcome!.evaluation as any, copy = (id: string, total: number) => ({ id, total, psa: 7, cgc: 7.5 });
-    sentComparisons.set(evaluation, [{ copies: [copy("1", 20), copy("2", 30), copy("3", 40)], order: ["3", "1"] }, { copies: [copy("1", 20), copy("2", 30)], order: ["1"] }]);
+    sentComparisons.set(evaluation, [{ copies: [copy("1", 20), copy("2", 30), copy("3", 40)], order: ["3", "1"] }, { copies: [copy("1", 20), { ...copy("2", 30), contextOnly: true }], order: ["1"] }]);
     await audit({ ...base, startedAt: at + 1, data: { verified: [], candidates: ["1", "2", "4"].map(id => ({ id, seller })) } as any });
     const compared = rows.filter(row => row.table === "search_decisions").map(row => row.data.compared);
     const facts1 = { total: 20, psa: 7, cgc: 7.5 }, facts2 = { ...facts1, total: 30 };
-    assert.deepEqual(compared, [[{ round: 1, sent: 1, ...facts1, place: 2 }, { round: 2, sent: 1, ...facts1, place: 1 }],
-        [{ round: 1, sent: 2, ...facts2, place: null }, { round: 2, sent: 2, ...facts2, place: null }], undefined]);
+    assert.deepEqual(compared, [[{ round: 1, sent: 1, ...facts1, ai: 2 }, { round: 2, sent: 1, ...facts1, ai: 1 }],
+        [{ round: 1, sent: 2, ...facts2, ai: null }, { round: 2, sent: 2, ...facts2, contextOnly: true, ai: null }], undefined]);
     assert.ok(!JSON.stringify(rows).includes("a-seller"));
 });
 

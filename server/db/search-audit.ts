@@ -15,8 +15,8 @@ import type { GradeStep } from "../search/grade-need.ts";
 import type { SearchRunEvent, ReviewEntry } from "../../shared/search-pipeline.ts";
 
 export const droppedFinalists = new WeakMap<DealEvaluation, string[]>();
-/** Each time copies were compared: the copies, and the order they came in. */
-export interface SentComparison { copies: { id: string; total: number | null; psa: number | null; cgc: number | null }[]; order: string[] }
+/** Each time copies were compared: what was sent, in that order, and the order the AI gave. */
+export interface SentComparison { copies: { id: string; total: number | null; psa: number; cgc: number | null; contextOnly?: boolean }[]; order: string[] }
 export const sentComparisons = new WeakMap<DealEvaluation, SentComparison[]>();
 export interface RunMetrics {
     timing?: SearchTiming; spend?: SearchSpend; slots?: Record<string, number>; skipped?: string[]; lookedUp?: string[]; timedOut?: boolean; limited?: boolean;
@@ -104,7 +104,7 @@ function gradingRow({ ready, start, end, skip, delivery, ...step }: GradeStep, s
 /** One copy's place in each comparison, counted from 1. The ids stay in the copies' own rows, which go when their seller's data does. */
 function comparedRow(item: string, sent: SentComparison[]) {
     const rounds = sent.flatMap(({ copies, order }, round) => copies.flatMap(({ id, ...copy }, i) => id === item
-        ? { round: round + 1, sent: i + 1, ...copy, place: order.indexOf(id) + 1 || null } : []));
+        ? { round: round + 1, sent: i + 1, ...copy, ai: order.indexOf(id) + 1 || null } : []));
     return rounds.length ? { compared: rounds } : {};
 }
 

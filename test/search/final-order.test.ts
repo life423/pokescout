@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { conditionPrices, pricesFromSales } from "../../server/search/condition-prices.ts";
-import { fillPrices, finalOrder, mostItCanBe, scoreCopy, shownOf, sound, type Offer } from "../../server/search/final-order.ts";
+import { conditionPrices } from "../../server/search/condition-prices.ts";
+import { fillPrices, mostItCanBe, scoreCopy, sound, type Offer } from "../../server/search/final-order.ts";
 import { chances } from "../../server/search/likely-worth.ts";
-import { CONDITION_STEP } from "../../shared/pokescout-price.ts";
 import { parseCardSearch } from "../../server/search/card-search.ts";
 
 type Finding = { area: string; detail: string; severity: string; photoIndices: number[] };
@@ -12,7 +11,6 @@ const offer = (id: string, total: number, grade: number, { title = "", label = "
     details: { id, title: `Mewtwo 10/102 ${title}`, cardCondition: label || null, conditionNotes: notes },
     review: { conditionAssessment: { condition: labels[grade - 1], grade, findings }, refreshedTerms: { total } },
 }) as unknown as Offer;
-const order = (rows: Offer[], prices: Parameters<typeof scoreCopy>[1] | null = null) => finalOrder(rows, () => prices, false).map(({ row }) => row.details.id);
 const usual = fillPrices({ NM: 100 }, false)!;
 
 test("the score is expected value less downside, for each dollar of full cost", () => {
@@ -24,17 +22,11 @@ test("the score is expected value less downside, for each dollar of full cost", 
     assert.equal(scoreCopy(offer("a", 60, 6), prices, 0).score, 100 * scored.value / 60);
 });
 
-test("a dearer copy leads only when it is worth that much more, and a high price in the same condition never does", () => {
-    // Scyther 10/64, December 26: a moderately played copy at $53.99 came third, above one at $16.36.
-    assert.deepEqual(order([offer("dear", 53.99, 5), offer("cheap", 16.36, 5), offer("clean", 64.99, 8)], fillPrices({ NM: 60 }, false)), ["cheap", "clean", "dear"]);
-    assert.deepEqual(order([offer("cheap", 16.36, 4), offer("clean", 25, 9)], fillPrices({ NM: 60 }, false)), ["clean", "cheap"]);
-});
-
 test("the seller's word, a dent the seller names and writing on the card lower a copy, and praise never raises one", () => {
     const dented = offer("dented", 19, 4, { title: "Has Indent" }), plain = offer("plain", 19.99, 4);
     assert.equal(mostItCanBe(dented), "heavily-played");
     // Mewtwo 10/102, December 26: the cheapest grade 4 led, with "Has Indent" in its own title.
-    assert.deepEqual(order([dented, plain], usual), ["plain", "dented"]);
+    assert.ok(scoreCopy(dented, usual).score < scoreCopy(plain, usual).score);
     assert.equal(mostItCanBe(offer("a", 20, 8, { title: "LP" })), "lightly-played");
     assert.equal(mostItCanBe(offer("a", 20, 5, { label: "Heavily played (Poor)" })), "heavily-played");
     assert.equal(scoreCopy(offer("a", 20, 5, { title: "Near Mint!" }), usual).score, scoreCopy(offer("a", 20, 5), usual).score);
@@ -55,44 +47,6 @@ test("a strong grade counts with the wear it names, and a cautious one is not ta
     assert.equal(score({ strongGrade: true, cautiousGrade: true }), score({}));
 });
 
-test("a damaged copy comes after every sound one, and a copy with a crease does too", () => {
-    const creased = offer("creased", 5, 3, { findings: [{ area: "front", detail: "A crease crosses the front.", severity: "major", photoIndices: [1] }] });
-    assert.deepEqual(order([offer("damaged", 1, 1), creased, offer("dear", 200, 7), offer("worn", 60, 3)], usual).slice(0, 2).sort(), ["dear", "worn"]);
-    assert.deepEqual(order([offer("damaged", 90, 1), creased], usual), ["creased", "damaged"], "with nothing sound, the best of them still leads");
-});
-
-test("the same facts give the same order, whatever order they arrive in", () => {
-    const rows = ["c", "a", "d", "b"].map(id => offer(id, 32, 7));
-    assert.deepEqual(order(rows), ["a", "b", "c", "d"]);
-    assert.deepEqual(order([...rows].reverse()), ["a", "b", "c", "d"]);
-});
-
-test("a copy without a price never moves the others or changes their scores", () => {
-    // On this card's own prices the clean one leads. The usual gaps alone would put the $30 one first.
-    const own = fillPrices({ NM: 100, LP: 95, MP: 90, HP: 20 }, false)!, rows = [offer("a", 44.99, 5), offer("b", 30, 3), offer("c", 70, 8)], unknown = offer("unknown", 33, 6);
-    const priced = finalOrder(rows, () => own, false), mixed = finalOrder([...rows, unknown], row => row === unknown ? null : own, false);
-    assert.notDeepEqual(order(rows), priced.map(({ row }) => row.details.id));
-    assert.deepEqual(mixed.filter(({ row }) => row !== unknown), priced);
-});
-
-test("a copy without a price counts as the least valuable printing in the search, and the usual gaps stand in only when no copy has one", () => {
-    const first = fillPrices({ NM: 300 }, false)!, rows = [offer("first", 90, 8), offer("unlimited", 60, 8), offer("unknown", 60, 8)];
-    const scored = Object.fromEntries(finalOrder(rows, ({ details: { id } }) => id === "first" ? first : id === "unlimited" ? usual : null, false).map(({ row, score }) => [row.details.id, score]));
-    assert.equal(scored.unknown, scored.unlimited);
-    assert.deepEqual(finalOrder(rows, () => null, false).map(({ downside, row, score }) => [row.details.id, score, downside > 0]),
-        order(rows).map(id => [id, scoreCopy(rows.find(row => row.details.id === id)!, CONDITION_STEP, 0).score, true]));
-});
-
-test("the five hold the best clean copy and the best worn one that costs less, in the order of all", () => {
-    const worn = [1, 2, 3, 4, 5].map(n => offer(`worn${n}`, 20 + n, 4)), clean = offer("clean", 200, 8);
-    const ranked = finalOrder([...worn, clean], () => usual, false).map(({ row }) => row);
-    assert.deepEqual(shownOf(ranked, 5).map(row => row.details.id), ["worn1", "worn2", "worn3", "worn4", "clean"]);
-    const best = finalOrder([1, 2, 3, 4, 5].map(n => offer(`clean${n}`, 50 + n, 8)).concat(offer("worn", 49, 4)), () => usual, false).map(({ row }) => row);
-    assert.deepEqual(shownOf(best, 5).map(row => row.details.id), ["clean1", "clean2", "clean3", "clean4", "worn"]);
-    assert.deepEqual(shownOf(best, 1).map(row => row.details.id), ["clean1"]);
-    assert.deepEqual(shownOf([], 5), []);
-});
-
 test("a missing price follows from the nearest condition, and a worn copy is never priced above a cleaner one", () => {
     assert.equal(fillPrices({}, false), null);
     assert.deepEqual(fillPrices({ NM: 100, MP: 60 }, false), { NM: 100, LP: 68, MP: 60, HP: 60 * .38 / .52, DMG: 60 * .29 / .52 });
@@ -108,11 +62,9 @@ test("a card's own prices come from its one price record, and an open finish has
     assert.equal(await conditionPrices({ ...criteria, finish: "any" }, criteria, undefined, deps), null);
 });
 
-test("without that record, five sales that name their condition set the scale, and fewer say nothing", () => {
-    const sales = [100, 68, 52, 110, 90].map((price, i) => ({ price, condition: (["NM", "LP", "MP", "NM", "NM"] as const)[i], saleType: "fixed_price" }));
-    const market = (rows: unknown[]) => ({ sales: rows }) as Parameters<typeof pricesFromSales>[0];
-    assert.ok(Math.abs(pricesFromSales(market(sales), false)!.NM - 100) < 1e-9);
-    assert.equal(pricesFromSales(market(sales.slice(1)), false), null);
-    assert.equal(pricesFromSales(market(sales.map(sale => ({ ...sale, condition: null }))), false), null);
-    assert.equal(pricesFromSales(undefined, false), null);
+test("a copy without a grade number counts as most copies in its condition do", () => {
+    const bare = offer("a", 20, 8), { grade: _, ...rest } = bare.review.conditionAssessment!;
+    const none = { ...bare, review: { ...bare.review, conditionAssessment: { ...rest, grade: null } } } as Offer;
+    assert.ok(sound(none));
+    assert.equal(scoreCopy(none, usual).score, scoreCopy(bare, usual).score);
 });

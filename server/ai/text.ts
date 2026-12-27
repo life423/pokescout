@@ -336,6 +336,9 @@ export function runListingChatStructured(request: TextRequest, signal?: AbortSig
 export function runSaleTitleRead(request: TextRequest, signal?: AbortSignal): Promise<unknown> {
     return runStructured(privateTextBody(request, "Read sale titles", 3000), "sale-title-read:v1", "Read sale titles", "Sale title read", "titles", signal);
 }
+export function runDealSelectionStructured(request: TextRequest, signal?: AbortSignal): Promise<unknown> {
+    return runStructured(privateTextBody(request, "Compare card offers", 4000, "low"), "private-card-deal-selection:v1", "Compare card offers", "Deal comparison", "compare", signal);
+}
 
 const FLEX_TIMEOUT_MS = 45_000;
 // Calls that gate everything after them: Flex queues them for seconds to save

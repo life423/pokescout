@@ -120,22 +120,22 @@ test("a pause between queued requests and an excessive receipt both block subseq
     assert.equal((await guard.summary(ctx.searchId)).attempts, 1);
 });
 
-test("a raw photo look uses the standard rate, without changing Flex or unrelated tasks", t => {
+test("raw selection uses the standard rate for the same comparison, without changing Flex or unrelated tasks", t => {
     const prior = process.env.POKESCOUT_AI_TIER;
     t.after(() => {
         if (prior === undefined) delete process.env.POKESCOUT_AI_TIER;
         else process.env.POKESCOUT_AI_TIER = prior;
     });
     process.env.POKESCOUT_AI_TIER = "fast";
-    assert.equal(requestTier(context(), "best-deal"), "standard");
-    assert.equal(requestTier({ ...context(), learning: true }, "best-deal"), "standard");
-    assert.equal(requestTier({}, "best-deal"), "fast");
+    assert.equal(requestTier(context(), "compare"), "standard");
+    assert.equal(requestTier({ ...context(), learning: true }, "compare"), "standard");
+    assert.equal(requestTier({}, "compare"), "fast");
     assert.equal(requestTier({}, "grade"), "standard");
     process.env.POKESCOUT_AI_TIER = "flex";
-    assert.equal(requestTier(context(), "best-deal"), "flex");
+    assert.equal(requestTier(context(), "compare"), "flex");
 });
 
-test("learning photo checks leave the last photo looks room inside the same 25 cents", async () => {
+test("learning photo checks leave the final comparison room inside the same 25 cents", async () => {
     const directory = path.join(isolatedDataDir, randomUUID());
     const open = () => createAiSpendingGuard({ directory, holdWaitMs: 0 });
     const guard = open(), ctx = { ...context(), learning: true };
@@ -148,9 +148,9 @@ test("learning photo checks leave the last photo looks room inside the same 25 c
     for (const stage of ["review", "verify"] as const) {
         await assert.rejects(after.reserve(next, resumed, stage, undefined, 1000), { code: "AI_BUDGET" });
     }
-    // A last look still fits.
+    // A text comparison with a long candidate list still fits.
     const compare = { ...body, input: "x".repeat(80_000), max_output_tokens: 4000 };
-    await after.reserve(compare, resumed, "best-deal");
+    await after.reserve(compare, resumed, "compare");
     const summary = await after.summary(ctx.searchId);
     assert.equal(summary.attempts, 2);
     assert.ok(summary.committedUsd > 0.20 && summary.committedUsd <= 0.25);
@@ -169,7 +169,7 @@ test("an auction search that spent 9 cents on photo checks still has room for a 
     assert.equal(capUsd, 0.25);
 });
 
-test("an ungraded Find search may use a dollar, keeps twenty cents for the photos of its last copies, and lends that limit to nothing else", async () => {
+test("an ungraded Find search may use a dollar, keeps five cents for its comparison, and lends that limit to nothing else", async () => {
     const directory = path.join(isolatedDataDir, randomUUID());
     const open = () => createAiSpendingGuard({ directory, holdWaitMs: 0 });
     const guard = open(), find = { ...context(), buyNow: true };
@@ -178,17 +178,16 @@ test("an ungraded Find search may use a dollar, keeps twenty cents for the photo
     const results = await Promise.allSettled(Array.from({ length: 14 }, () => guard.reserve(chunk, find, "review", undefined, 1000)));
     assert.ok(results.some(r => r.status === "rejected" && r.reason.code === "AI_BUDGET"), "photo checks still stop");
     const checked = await guard.summary(find.searchId);
-    assert.ok(checked.committedUsd > 0.60 && checked.committedUsd <= 0.80, String(checked.committedUsd));
-    // The looks at the copies about to be shown may use nearly all of it.
-    const lastLook = { ...body, max_output_tokens: 200_000 };
+    assert.ok(checked.committedUsd > 0.80 && checked.committedUsd <= 0.95, String(checked.committedUsd));
+    // The last look at the best deal may use all but the comparison's own share.
+    const lastLook = { ...body, max_output_tokens: 100_000 };
     await assert.rejects(guard.reserve(lastLook, find, "verify", undefined, 1000), { code: "AI_BUDGET" });
-    await guard.reserve(lastLook, find, "best-deal", undefined, 1000);
     await guard.reserve(lastLook, find, "best-deal", undefined, 1000);
     await assert.rejects(guard.reserve(lastLook, find, "best-deal", undefined, 1000), { code: "AI_BUDGET" });
     const looked = await guard.summary(find.searchId);
     assert.ok(looked.committedUsd <= 0.985, String(looked.committedUsd));
     // A restarted app and later work without the flag keep this search's own limit.
-    await open().reserve({ ...body, max_output_tokens: 4000 }, { searchId: find.searchId, rawSearch: true }, "chat");
+    await open().reserve({ ...body, max_output_tokens: 4000 }, { searchId: find.searchId, rawSearch: true }, "compare");
     const after = await open().summary(find.searchId);
     assert.equal(after.capUsd, 1);
     assert.ok(after.committedUsd <= 1);
