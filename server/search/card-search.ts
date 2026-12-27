@@ -26,6 +26,7 @@ import { saveSearchInventory, saveSearchWorkPlan } from "./search-work-plan.ts";
 import { loadListingImages, FULL_LISTING_PHOTO_LIMIT } from "./listing-images.ts";
 import { sellerImageUrls as sellerImages } from "../ebay/image-urls.ts";
 import { benchmarkEvidence } from "./benchmark-evidence.ts";
+import { unprovenCopy } from "./exact-copy.ts";
 
 // Three Browse pages (600 listings) form the retrieval pool: one call per 200 listings.
 // Every request also counts toward the search's hard cap (EBAY_SEARCH_CALL_CAP).
@@ -139,14 +140,15 @@ export function wrongForm(title: string, name: string) {
 }
 const nameMatches = (title: string, request: Required<CardSearchRequest>) => phrase(title, request.name)
     && (allowsRelatedForms(request) || !wrongForm(title, request.name));
-function summaryExclusion(item: SearchItem, now: number): string | null {
+const photosIn = (item: SearchItem) => sellerImages([item.image?.imageUrl, ...(item.additionalImages ?? []).map(image => image.imageUrl)]);
+function summaryExclusion(item: SearchItem, now: number, ungraded: boolean): string | null {
     if (!validId(item.itemId)) return "invalid-listing-id";
     if (typeof item.title !== "string") return "missing-title";
     if (item.itemGroupType) return "variation-group";
     if (!item.buyingOptions?.includes("FIXED_PRICE") || item.buyingOptions.includes("AUCTION")) return "not-fixed-price";
     if (excludedTitle(item.title)) return "excluded-title";
     if (item.itemEndDate && !(Date.parse(item.itemEndDate) > now)) return "ended-or-invalid-end-time";
-    return null;
+    return ungraded ? unprovenCopy({ images: photosIn(item), buyingOption: "FIXED_PRICE", title: item.title }) : null;
 }
 function aspect(details: ListingDetails, ...names: string[]): string | null {
     for (const name of names) {
@@ -359,7 +361,7 @@ export function pageQuoteStats(items: SearchItem[], zip: string | null) {
 
 function fromSummary(item: SearchItem, checkedAt: string, quoteShipping: SearchDependencies["quoteShipping"]): SearchListing {
     const price = amount(item.price), shipping = safePrice(quoteShipping(item));
-    const images = sellerImages([item.image?.imageUrl, ...(item.additionalImages ?? []).map(image => image.imageUrl)].filter((url): url is string => Boolean(url)));
+    const images = photosIn(item);
     return { id: item.itemId, title: item.title, url: `https://www.ebay.com/itm/${item.itemId.split("|")[1]}`, image: images[0] ?? null, images,
         price, shipping, total: price !== null && shipping !== null ? money(price + shipping) : null, condition: item.condition ?? null,
         seller: item.seller ? { username: item.seller.username ?? null, feedbackPercentage: item.seller.feedbackPercentage?.trim() && Number.isFinite(Number(item.seller.feedbackPercentage)) ? Number(item.seller.feedbackPercentage) : null, feedbackScore: item.seller.feedbackScore ?? null } : null,
@@ -441,7 +443,8 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
     const summariesMs = Math.round(performance.now() - started);
     const at = dependencies.now(), checkedAt = at.toISOString();
     const all = [...unique.values()];
-    const summaries = all.filter(item => !summaryExclusion(item, at.getTime()))
+    const excluded = (item: SearchItem) => summaryExclusion(item, at.getTime(), request.grader === "raw");
+    const summaries = all.filter(item => !excluded(item))
         .map(item => fromSummary(item, checkedAt, dependencies.quoteShipping));
     const ids = identityCandidateIds(summaries, summaries.map(listing => listing.id), request);
     const admitted = new Set(ids);
@@ -452,7 +455,7 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
         return { byCardNumber, checkedAt, matches: Math.max(all.length, totalFound),
             retrieved: all.length, candidates: candidates.length, partial, rows: all.map(item => {
                 const summary = byId.get(item.itemId);
-                const reason = !summary ? summaryExclusion(item, at.getTime()) : admitted.has(item.itemId) ? "candidate"
+                const reason = !summary ? excluded(item) : admitted.has(item.itemId) ? "candidate"
                     : meetsSellerFeedbackFloor(summary) ? "candidate-limit" : "seller-feedback-floor";
                 return { listingId: item.itemId, reason, candidateTotal: summary?.total ?? null };
             }) };

@@ -60,10 +60,10 @@ test("name-only intent reaches listing photos and keeps original and Celebration
     assert.equal(plan.criteria.number, ""); assert.equal(plan.criteria.set, "");
     const ids = ["v1|120000088001|0", "v1|120000088002|0"];
     const at = new Date("2026-11-27T18:00:00Z");
-    const summaries: SearchItem[] = ids.map(itemId => ({ itemId, title: "Shining Magikarp Neo Revelation 66/64", buyingOptions: ["FIXED_PRICE"],
-        price: { value: "100", currency: "USD" }, image: { imageUrl: "https://i.ebayimg.com/images/g/offline-fixture/s-l1600.jpg" } }));
-    const details: ListingDetails[] = ids.map(id => ({ id, title: summaries[0]!.title, url: `https://www.ebay.com/itm/${id.split("|")[1]}`,
-        images: ["https://i.ebayimg.com/images/g/offline-fixture/s-l1600.jpg"], price: 100, shipping: 0, shippingDestination: "60601",
+    const summaries: SearchItem[] = ids.map((itemId, n) => ({ itemId, title: "Shining Magikarp Neo Revelation 66/64", buyingOptions: ["FIXED_PRICE"],
+        price: { value: "100", currency: "USD" }, image: { imageUrl: `https://i.ebayimg.com/images/g/offline-fixture${n}/s-l1600.jpg` }, additionalImages: [{ imageUrl: `https://i.ebayimg.com/images/g/back${n}/s-l1600.jpg` }] }));
+    const details: ListingDetails[] = ids.map((id, n) => ({ id, title: summaries[0]!.title, url: `https://www.ebay.com/itm/${id.split("|")[1]}`,
+        images: [`https://i.ebayimg.com/images/g/offline-fixture${n}/s-l1600.jpg`, `https://i.ebayimg.com/images/g/back${n}/s-l1600.jpg`], price: 100, shipping: 0, shippingDestination: "60601",
         buyingOption: "FIXED_PRICE", bids: 0, endTime: null, seller: null, condition: "Ungraded", cardCondition: "Near mint or better", conditionNotes: [],
         availability: "ACTIVE", retrievedAt: at.toISOString(), aspects: { "Card Name": observed.name, Set: "Neo Revelation", "Card Number": "66/64" } }));
     const retrieval = await runCardSearch(parseCardSearch(plan.criteria), { search: async query => {
