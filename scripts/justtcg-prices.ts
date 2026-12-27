@@ -10,7 +10,8 @@ import { moversKey } from "../server/movers/schedule.ts";
 
 // Saves JustTCG's prices, ungraded by condition and graded by company and grade, in the database on this computer only.
 //   npm run justtcg-prices -- --pages 1        one page of the next part, then stops
-//   npm run justtcg-prices                     carries on where it stopped, up to DAY_CALLS a day, and stops at the first refusal
+//   npm run justtcg-prices                     carries on where it stopped, up to DAY_CALLS a day, and stops at the first refusal.
+//                                            What it has read to the end is read again a week later
 //   npm run justtcg-prices -- pictures         links the pictures again
 //   npm run justtcg-prices -- count            shows what is saved, calling nothing
 // work.card_prices has one row per printing and condition (or grade), with its newest price and the card's picture where we have that
@@ -20,6 +21,8 @@ import { moversKey } from "../server/movers/schedule.ts";
 const DAY_CALLS = 700, MONTH_CALLS = 6000;
 /** Stops when JustTCG says fewer calls than this are left of the month's 10,000: a month of Movers scans, and Check value. */
 const LEFT = 3000;
+/** A part that was read to its end is read again after this long: just under a week, so the daily run a week later finds it due. */
+const AGAIN_HOURS = 156;
 const SPACING_MS = 2000;
 const URL_CARDS = "https://api.justtcg.com/v2/cards";
 const BASE = "game=pokemon&language=English&limit=100&include=periods.7d,periods.30d,periods.90d,price_history.1y";
@@ -62,12 +65,15 @@ export function priceRows(cards: readonly Card[]) {
         const series = market.price_history, history = changes(Array.isArray(series) ? series : Object.values(series ?? {}).flat());
         const now = price(market.price), last = price(market.last_price);
         if (now === null && last === null && !history.length) return [];
+        // JustTCG sends no past prices for graded cards, so ours build up from each reading.
+        const seenAt = time(market.updated_at);
+        if (!history.length && now !== null && seenAt) history.push([seenAt.slice(0, 10), now]);
         // A window JustTCG leaves out had no sales. With no windows at all, the count is unknown.
         const sales = (days: number) => market.periods ? number(market.periods[days + "d"]?.sales_count) ?? 0 : null;
         return [{ sourceId: id, tcgplayerId: text(card.external_ids?.tcgplayer, 20), name: text(displayName(card), 200), set: text(card.set?.name, 200), number: text(card.number, 40),
             printing: text(variant.printing, 60) ?? "Normal", condition: grading ? null : text(variant.condition, 40), company: grading ? text(grading.company, 10) : null,
             grade: grading ? number(grading.grade) : null, gradeLabel: grading ? text(grading.grade_label, 60) : null, qualifier: grading ? text(grading.qualifier, 20) : null,
-            price: now, status: text(market.price_status, 12), lastPrice: last, seenAt: time(market.updated_at), lastSaleAt: time(market.last_sale_at),
+            price: now, status: text(market.price_status, 12), lastPrice: last, seenAt, lastSaleAt: time(market.last_sale_at),
             sales7: sales(7), sales30: sales(30), sales90: sales(90), history }];
     }));
 }
@@ -92,7 +98,7 @@ IF OBJECT_ID('work.card_price_calls') IS NULL CREATE TABLE work.card_price_calls
 
 /** Saves a page and where to carry on, together: a stop in between never loses or skips one. */
 export async function savePage(pool: sql.ConnectionPool, part: string, rows: readonly PriceRow[], next: string | null) {
-    const history = rows.flatMap(row => row.history.map(([day, p]) => ({ s: row.sourceId, day, p })));
+    const history = rows.flatMap(row => row.history.map(([day, p], index) => ({ s: row.sourceId, day, p, first: index === 0 })));
     const work = new sql.Transaction(pool);
     await work.begin();
     try {
@@ -109,8 +115,11 @@ export async function savePage(pool: sql.ConnectionPool, part: string, rows: rea
                 VALUES ('justtcg',new.sourceId,new.tcgplayerId,new.name,new.[set],new.number,new.printing,new.condition,new.company,new.grade,new.gradeLabel,new.qualifier,new.price,new.status,new.lastPrice,new.seenAt,new.lastSaleAt,new.sales7,new.sales30,new.sales90);`);
         for (let at = 0; at < history.length; at += 20_000)
             await new sql.Request(work).input("days", sql.NVarChar(sql.MAX), JSON.stringify(history.slice(at, at + 20_000))).query(`
-                MERGE work.card_price_history WITH (HOLDLOCK) old USING (SELECT p.id, d.day, MAX(d.p) p FROM OPENJSON(@days) WITH (s varchar(100), day date, p decimal(12,2)) d
-                    JOIN work.card_prices p ON p.source='justtcg' AND p.source_id=d.s GROUP BY p.id, d.day) new ON old.price_id=new.id AND old.day=new.day
+                MERGE work.card_price_history WITH (HOLDLOCK) old USING (SELECT p.id, d.day, MAX(d.p) p FROM OPENJSON(@days) WITH (s varchar(100), day date, p decimal(12,2), first bit) d
+                    JOIN work.card_prices p ON p.source='justtcg' AND p.source_id=d.s
+                    /* A year that starts later begins with a price already saved: that is no change. */
+                    OUTER APPLY (SELECT TOP 1 h.price FROM work.card_price_history h WHERE d.first=1 AND h.price_id=p.id AND h.day<d.day ORDER BY h.day DESC) before
+                    WHERE before.price IS NULL OR before.price<>d.p GROUP BY p.id, d.day) new ON old.price_id=new.id AND old.day=new.day
                 WHEN MATCHED AND old.price<>new.p THEN UPDATE SET price=new.p
                 WHEN NOT MATCHED THEN INSERT (price_id,day,price) VALUES(new.id,new.day,new.p);`);
         await new sql.Request(work).input("part", sql.VarChar(40), part).input("next", sql.NVarChar(sql.MAX), next).query(`
@@ -128,7 +137,8 @@ export async function importPrices(pool: sql.ConnectionPool, { pages = Infinity,
     await pool.request().batch(TABLES);
     let read = 0;
     for (const part of PARTS) {
-        const { recordset: [saved] } = await pool.request().input("part", sql.VarChar(40), part.name).query<{ next: string | null; done: Date | null }>("SELECT next_cursor next, finished_at done FROM work.card_price_parts WHERE part=@part");
+        const { recordset: [saved] } = await pool.request().input("part", sql.VarChar(40), part.name).query<{ next: string | null; done: Date | null }>(`SELECT next_cursor next,
+            IIF(finished_at>DATEADD(hour,-${AGAIN_HOURS},SYSUTCDATETIME()),finished_at,NULL) done FROM work.card_price_parts WHERE part=@part`);
         if (saved?.done) continue;
         for (let cursor = saved?.next ?? null;;) {
             if (read >= pages) return "the pages asked for are in";
