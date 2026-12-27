@@ -23,7 +23,8 @@ test("a phone's listing panel scrolls to its end by touch, from edge to edge, al
         await page.goto(origin);
         if (zoom > 1) await largestText(page, zoom);
         await page.evaluate(async best => {
-            const { React, createRoot, flushSync, SearchListingCard } = await import("/test/browser/raw-fixture.jsx"), { Drawer } = await import("/client/src/components/common/Drawer.tsx");
+            const { React, createRoot, flushSync, SearchListingCard } = await import("/test/browser/raw-fixture.jsx"), { Drawer } = await import("/client/src/components/common/Drawer.tsx"), { watchKeyboard } = await import("/client/src/keyboard.ts");
+            watchKeyboard();
             const h = React.createElement, checkedAt = "2026-12-24T12:00:00Z", images = [1, 2, 3, 4].map(name => `https://i.ebayimg.com/images/g/${name}/s-l1600.jpg`);
             const listing = { id: "v1|223456789012|0", title: "Pokemon Dark Gengar 6/105 Neo Destiny Holo", url: "https://www.ebay.com/itm/223456789012", price: 860, shipping: 5, total: 865, condition: "Ungraded", images, reasons: [], match: "candidate", checkedAt, sourceFingerprint: "f",
                 seller: { username: "a-seller", feedbackPercentage: 100, feedbackScore: 3081 }, arrives: { from: "2099-01-04", to: "2099-01-09" }, returnDays: 0 };
@@ -61,6 +62,15 @@ test("a phone's listing panel scrolls to its end by touch, from edge to edge, al
         const seen = await end.boundingBox();
         assert.ok(seen.y > 0 && seen.y + seen.height <= height, `${at}: the end comes into view: ${JSON.stringify(seen)}`);
         assert.equal(await page.evaluate(() => scrollY), 0, `${at}: the page behind stays`);
+        // Android shrinks the page when its keyboard opens. A shorter window stands in for that here, with the question box low enough to be covered.
+        const question = card.getByLabel("Your question about this copy");
+        await question.evaluate(el => { const panel = el.closest("article").parentElement; panel.scrollTop += el.getBoundingClientRect().top - innerHeight * .8; el.focus({ preventScroll: true }); });
+        await page.setViewportSize({ width, height: Math.round(height * .55) });
+        await page.waitForFunction(() => document.documentElement.hasAttribute("data-keyboard"));
+        await page.waitForTimeout(700);
+        const typed = await question.evaluate(el => { const { top, bottom } = el.getBoundingClientRect(), panel = el.closest("article").parentElement.getBoundingClientRect(); return { top, bottom, from: panel.top, to: panel.bottom }; });
+        assert.ok(typed.top >= typed.from && typed.bottom <= typed.to, `${at}: the keyboard leaves the whole question box in view: ${JSON.stringify(typed)}`);
+        assert.ok(await question.evaluate(el => el === document.activeElement), `${at}: typing goes on`);
         await page.close();
     }
 });

@@ -7,7 +7,8 @@ export function closeKeyboard() {
 
 const TYPED = 'textarea, input:not([type=checkbox], [type=radio], [type=range], [type=file], [type=button], [type=submit])';
 /** Marks the page (data-keyboard on <html>) while a phone's on-screen keyboard is up, which no browser reports directly: a text box
- * is in use and the screen lost over a quarter of its height. A box inside [data-keyboard-top] then moves to the top of what's left, and one marked "low" only when that is very little: a phone held sideways. */
+ * is in use and the screen lost over a quarter of its height. A box inside [data-keyboard-top] then moves to the top of what's left, and one marked "low" only when that is very little: a phone held sideways.
+ * One marked "whole" moves only as far as it takes to show all of it, so the browser's own scroll to the typed line doesn't leave its rest covered. */
 export function watchKeyboard() {
     if (!window.matchMedia("(pointer: coarse)").matches) return () => {};
     const root = document.documentElement, view = window.visualViewport;
@@ -16,7 +17,8 @@ export function watchKeyboard() {
     const toTop = (field: Element | null, tries: number) => {
         if (field !== document.activeElement) return;
         const box = field?.closest<HTMLElement>("[data-keyboard-top]");
-        if (box?.dataset.keyboardTop !== "low" || (view?.height ?? window.innerHeight) < 260) box?.scrollIntoView({ block: "start", behavior: "instant" });
+        if (box?.dataset.keyboardTop === "whole") box.scrollIntoView({ block: "nearest", behavior: "instant" });
+        else if (box?.dataset.keyboardTop !== "low" || (view?.height ?? window.innerHeight) < 260) box?.scrollIntoView({ block: "start", behavior: "instant" });
         if (tries) settling = window.setTimeout(toTop, 150, field, tries - 1);
     };
     const check = () => {

@@ -224,7 +224,7 @@ function CardQuestions({ onAsk, graded, editions, disabled, disabledReason, chat
             {pending && <p className={styles.chatPending} role="status"><span className={styles.spinner} aria-hidden="true" />Reading what the photos showed…</p>}
             {error && <p className={styles.error} role="alert"><StatusIcon tone="error" />{error}</p>}
             {disabled && <p className={styles.caption}>{disabledReason || "You can ask once this copy's photos are checked."}</p>}
-            <form ref={form} className={styles.questionForm} onSubmit={event => void ask(event)} aria-busy={pending}>
+            <form ref={form} className={styles.questionForm} data-keyboard-top="whole" onSubmit={event => void ask(event)} aria-busy={pending}>
                 <label htmlFor={fieldId} className={styles.visuallyHidden}>Your question about this copy</label>
                 <textarea ref={field} id={fieldId} value={question} onChange={event => change({ question: event.target.value })} rows={1} maxLength={500}
                     placeholder={graded ? "Ask about the label or holder" : "Any creases on the back?"} disabled={disabled}
