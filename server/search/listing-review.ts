@@ -408,12 +408,19 @@ function cardBehind({ kind, photoIndices, evidence }: Concern, condition: Pick<C
         /\b(?:different|another|additional|second|other|separate) (?:pokemon |pokémon |trading )?card\b.*\b(?:beneath|behind|under|underneath|below|in the background)\b.*\b(?:the|this) [a-z]/i.test(evidence) &&
         !/\b(?:lot|copy|copies|both|two|three|several|multiple|many|cards|which|unclear|uncertain|for sale|not included)\b/i.test(evidence);
 }
+/** "Photo shows a different card, Quilava, with scanner-mark annotation": one picture a seller adds to every listing to explain its scans. The
+ * card for sale is shown front and back without it. */
+function explainsScans({ kind, photoIndices, evidence }: Concern, condition: Pick<ConditionAssessment, "coverage" | "findings">): boolean {
+    return kind === "different-card" && photoIndices.length === 1 && shownWithout(photoIndices, condition) && condition.findings.every(finding => !finding.photoIndices.includes(photoIndices[0]!)) &&
+        /\bscan(?:ner|ning)?[- ]?(?:marks?|lines?|artifacts?)\b/i.test(evidence);
+}
 /** The same reading reports a card behind as an issue without saying why, so the issue goes when every such concern does. */
 function withoutCardBehind(output: Record<string, unknown>, photos: number): unknown {
     const reading = output.identityReading, condition = output.conditionAssessment, concerns = output.identityConcerns;
     if (!object(reading) || !Array.isArray(reading.issues) || !reading.issues.includes("multiple-cards") || !validConditionShape(condition, photos) || !Array.isArray(concerns)) return reading;
-    const copies = concerns.filter(item => object(item) && item.kind === "multiple-copies");
-    return copies.length && copies.every(item => validConcern(item, photos) && cardBehind(item as Concern, condition as ConditionAssessment))
+    const copies = concerns.filter(item => object(item) && (item.kind === "multiple-copies" || item.kind === "different-card"));
+    const read = condition as ConditionAssessment;
+    return copies.length && copies.every(item => validConcern(item, photos) && (cardBehind(item as Concern, read) || explainsScans(item as Concern, read)))
         ? { ...reading, issues: reading.issues.filter(issue => issue !== "multiple-cards") } : reading;
 }
 
@@ -440,7 +447,7 @@ export function validateConditionReading(value: unknown, photos: number): { asse
         concern.photoIndices.every(index => !used.has(index)) &&
         /\b(?:promotional|contact|advertising) (?:graphic|slide|banner)\b/i.test(concern.evidence) &&
         /\b(?:not a card view|no card (?:is )?shown)\b/i.test(concern.evidence) &&
-        !/\b(?:stock|catalog|placeholder|render|replica)\b/i.test(concern.evidence)) && !spareStockPhoto(concern) && !sameNumberTwice(concern) && !cardBehind(concern, { coverage, findings }));
+        !/\b(?:stock|catalog|placeholder|render|replica)\b/i.test(concern.evidence)) && !spareStockPhoto(concern) && !sameNumberTwice(concern) && !cardBehind(concern, { coverage, findings }) && !explainsScans(concern, { coverage, findings }));
     const issues = concerns.flatMap(concern => concern.kind === "stock-photo" ? ["stock-photo"] : concern.kind === "multiple-copies" ? ["multiple-cards"] : []);
     return { assessment: validateConditionAssessment(value.conditionAssessment, photos, issues, "search"), concerns };
 }

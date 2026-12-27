@@ -291,7 +291,10 @@ export function createStrongGrader(overrides: Partial<typeof live> = {}, everyPh
     const deps = { ...live, ...overrides };
     return async (searchId: string, listingId: string, signal: AbortSignal): Promise<ListingReview | null> => {
         const saved = await deps.read(searchId, listingId);
-        if (!saved || !confirmedCard(saved.review, saved.criteria)) return null;
+        if (!saved || !confirmedCard(saved.review, saved.criteria)) {
+            console.warn("strong-grade-missing", { searchId, listingId, status: saved ? "not-confirmed" : "not-saved", verdict: saved?.review.verdict, stage: saved?.review.reviewStage });
+            return null;
+        }
         const before = saved.review.strongGrade ? saved.review.photoAssessment ?? saved.review.conditionAssessment : undefined;
         if (before && (!everyPhoto || saved.review.cautiousGrade || sawEveryPhoto(saved.review))) return saved.review;
         const ungraded = (status: string, problems: string[] = []) => {
