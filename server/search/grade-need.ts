@@ -156,7 +156,8 @@ export function whySettled(copy: Prospect, graded: Iterable<Rival>, fill = true)
     if (copy.ruledOut) return "ruled-out";
     const shown = [...graded].filter(other => other.worth !== null), value = (other: Rival) => other.worth! / other.cents;
     // The five always hold the best clean copy. One that looks clean, or that nobody has checked yet, may be it until a clean one costs no more.
-    if (copy.best >= 2 && (copy.clean || !copy.checked) && shown.filter(other => other.level! >= 2 && other.cents <= copy.cents).reduce((sum, other) => sum + other.weight, 0) < 1) return null;
+    // One that looks near mint is only settled by a near mint one: Dark Charizard 4/82 lost its near mint copy to lightly played ones at a third of the price.
+    if (copy.best >= 2 && (copy.clean || !copy.checked) && shown.filter(other => other.level! >= (copy.clean ? copy.best : 2) && other.cents <= copy.cents).reduce((sum, other) => sum + other.weight, 0) < 1) return null;
     let places = 0;
     for (const other of shown.sort((a, b) => value(b) - value(a))) {
         places += other.weight;

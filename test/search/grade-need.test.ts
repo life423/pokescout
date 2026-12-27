@@ -156,3 +156,12 @@ test("a first grade that counted the printed e-Reader logo as damage doesn't wri
     assert.equal(best("Expedition Base Set", "Heavy whitening at the lower-left corner; curved crease at the top"), 1);
     assert.equal(best("Expedition Base Set", logo, "minor"), 3, "no major wear, so the low grade writes nothing off");
 });
+
+test("lightly played copies never settle a dearer one that looks near mint", () => {
+    // Dark Charizard 4/82: a near mint copy at $438.49 got no strong grade, because lightly played ones cost $127 to $200.
+    const played = [127, 140, 155, 180, 200].map(dollars => graded(dollars, 6)), looksClean = firstCheck("near-mint", 438.49, "", false);
+    assert.equal(looksClean.clean, true);
+    assert.equal(whySettled(looksClean, played), null);
+    assert.notEqual(whySettled(looksClean, [...played, graded(190, 8)]), null, "a cheaper near mint one does");
+    assert.notEqual(whySettled(firstCheck("near-mint", 438.49, "LP", false), played), null, "nor can one its seller calls lightly played be better than those");
+});
