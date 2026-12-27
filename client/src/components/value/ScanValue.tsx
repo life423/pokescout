@@ -107,7 +107,7 @@ export function CardValueLookup({ scanId, card, finish, suggestions = [], target
     return <div ref={root} className={styles.scanValue}>
         {choosing && <div className={styles.pick}>
             <div className={styles.pickHead}>
-                <p className={styles.question}>{chosen ? "Change the printing" : otherSet ? `We couldn’t find it in ${otherSet}. Is it ${cards.length > 1 ? "one of these" : "this one"}?` : `Which printing is it? ${cards.length} match.`}</p>
+                <p className={styles.question}>{chosen ? "Change the printing" : otherSet ? `We couldn’t find it in ${otherSet}. Is it ${cards.length > 1 ? "one of these" : "this one"}?` : `Which one is yours? ${cards.length} ${cards.length === 1 ? "card matches" : "cards match"}.`}</p>
                 {chosen && <button type="button" className={styles.cancel} onClick={() => setPicking(false)}>Keep {setName(chosen)}</button>}
             </div>
             <div className={styles.options} role="group" aria-label="Printings">{cards.map(group => {

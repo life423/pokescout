@@ -189,7 +189,7 @@ test("A scan asks before it opens a card from another set", async t => {
     const origin = server.resolvedUrls.local[0];
     const option = (id, set) => ({ catalogId: id, name: "Zekrom", number: "114/114", set, finish: "holo", firstEdition: false, edition: null, image: null });
     const original = option("pkmnprices-1", "Black and White"), reprint = option("pkmnprices-2", "Celebrations: Classic Collection");
-    for (const [name, options, otherSet, question] of [["both", [original, reprint], undefined, "Which printing is it? 2 match."], ["other-set", [reprint], true, "We couldn’t find it in Black and White. Is it this one?"]])
+    for (const [name, options, otherSet, question] of [["both", [original, reprint], undefined, "Which one is yours? 2 cards match."], ["other-set", [reprint], true, "We couldn’t find it in Black and White. Is it this one?"]])
         for (const width of [360, 390, 820, 1440, 2560]) {
             const page = await browser.newPage({ viewport: { width, height: 900 }, deviceScaleFactor: 2, reducedMotion: "reduce" }), valued = [];
             page.setDefaultTimeout(7000);
