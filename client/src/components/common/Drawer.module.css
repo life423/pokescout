@@ -43,6 +43,10 @@
     width: min(64rem, 100vw);
 }
 
+@media (max-width: 40rem) {
+    .panel[data-wide] { border-left: 0; }
+}
+
 .open .panel {
     /* Only an open drawer casts a shadow; a closed one would darken the page edge. */
     box-shadow: var(--lift-side);
@@ -76,6 +80,8 @@
     flex: 1;
     min-height: 0;
     display: grid;
+    /* As tall as what is in it: a card that clips its own corners would otherwise shrink to the screen and hide its end. */
+    grid-auto-rows: max-content;
     align-content: start;
     gap: var(--space-4);
     padding: var(--space-4);
