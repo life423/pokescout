@@ -55,3 +55,12 @@ test("the mark printed beside a promo's number is part of the number only in a s
     for (const read of ["053/198", "SVP EN 053/198", "SWSH053", "MEP EN 053"]) assert.equal(promoNumber(read, set), read);
     assert.equal(promoNumber("SVP EN 027", "Wizards Black Star Promos"), "SVP EN 027");
 });
+
+test("a year beside the set's name doesn't make it another set", () => {
+    // Brock's Ninetales 3/132, December 26: the final check dropped a copy because its seller filled in "2000 Gym Challenge".
+    for (const written of ["2000 Gym Challenge", "Gym Challenge 2000", "2000 Pokemon Gym Challenge"]) assert.equal(setsAgree(written, "Gym Challenge"), true, written);
+    assert.equal(setsAgree("1999 Base Set", "Base Set"), true);
+    assert.equal(setsAgree("2000 Gym Heroes", "Gym Challenge"), false);
+    assert.equal(setsAgree("2021 Base Set", "Base Set"), false, "a reprint");
+    assert.equal(setsAgree("McDonald's Collection 2011", "McDonald's Collection 2012"), false);
+});

@@ -219,12 +219,19 @@ export function describesSetCode(note: string): boolean {
 
 // Cards that came in a set's packs with numbers of their own (RC32/RC32, GG70/GG70).
 const SUBSET = /^(.+?)\s*(?::\s*|\s)(radiant collection|galarian gallery|trainer gallery|shiny vault)$/i;
+/** A set with its year beside it, as sellers fill in eBay's Set field: "2000 Gym Challenge", "Gym Challenge 2000". The year has to fit
+ * the set's era, because old cards were reprinted under their old names in 2021. */
+function datedSetName(value: string): string | undefined {
+    const dated = /^(?:((?:19|20)\d\d) )?(.+?)(?: ((?:19|20)\d\d))?$/.exec(plainText(value)), year = Number(dated?.[1] ?? dated?.[3]);
+    const rest = dated?.[2]?.replace(/^pokemon /, "") ?? "", name = year ? knownExpansionName(rest) ?? (EARLY_SETS.has(rest) ? rest : undefined) : undefined;
+    return name && isModernSet(name) === year >= 2013 ? name : undefined;
+}
 /** Whether two names can both be right for one card. The card shows only its main set's symbol, so "Generations" and "Radiant
  * Collection" both fit "Generations: Radiant Collection", a plain "Black Star Promo" or "Promo" fits any promo with the era in its
  * number, and so does that era alone ("SM"). The card's number is compared separately, and tells those apart. */
 export function setsAgree(a: string, b: string): boolean {
     // A code paired with another set's title ("SWSH02: Fusion Strike") stays a different name.
-    const whole = (name: string) => comparable(observedSetName(name));
+    const whole = (name: string) => comparable(datedSetName(name) ?? observedSetName(name));
     if (whole(a) === whole(b)) return true;
     const halves = [a, b].map(name => SUBSET.exec(name.trim())?.slice(1).map(whole) ?? null);
     if (halves[0] && halves[1]) return halves[0].every((half, index) => half === halves[1]![index]);
