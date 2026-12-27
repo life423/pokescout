@@ -465,10 +465,27 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
             await early.locator('article[data-expanded="true"]').waitFor({ timeout: 3000 });
             await page.waitForTimeout(300);
             assert.deepEqual(galleryRequests, []);
+            // Read halfway down on a phone, the panel keeps its place while results come in and the search ends.
+            const reading = width <= 640 && early.getByRole("heading", { name: "Ask about this copy" });
+            const place = () => reading.evaluate(el => ({ top: el.getBoundingClientRect().top, page: scrollY }));
+            let before;
+            if (reading) {
+                await reading.evaluate(el => el.scrollIntoView({ block: "center" }));
+                before = await place();
+                assert.ok(before.top > 0 && before.top < await page.evaluate(() => innerHeight), `${width}: the questions can be reached: ${before.top}`);
+                await page.evaluate(() => window.reviewFixture());
+                await page.waitForTimeout(300);
+                const during = await place();
+                assert.ok(Math.abs(during.top - before.top) < 4 && during.page === before.page, `${width}: results move it from ${JSON.stringify(before)} to ${JSON.stringify(during)}`);
+            }
             await page.evaluate(() => window.finishFixture());
             await early.locator('article[data-expanded="true"]').getByText("Best pick").waitFor({ timeout: 3000 });
             assert.equal(await page.locator('article[data-expanded="true"]').count(), 1);
             await page.waitForTimeout(300);
+            if (reading) {
+                const after = await place();
+                assert.ok(Math.abs(after.top - before.top) < 4 && after.page === before.page, `${width}: the end of the search moves it from ${JSON.stringify(before)} to ${JSON.stringify(after)}`);
+            }
             assert.deepEqual(galleryRequests, ["v1|123456789012|0"]);
             await page.keyboard.press("Escape");
             await page.locator('article[data-expanded="true"]').waitFor({ state: "detached", timeout: 3000 });
