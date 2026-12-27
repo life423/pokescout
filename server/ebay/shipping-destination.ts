@@ -34,16 +34,23 @@ export function createShippingDestination(file = path.join(DATA_DIR, "shipping-d
         const { zip, source } = await readSnapshot();
         return { zip, ...(source === "default" && { isDefault: true as const }) };
     }
+    // A search asks for this once per listing, and only this process saves it.
+    let local: { zip: string | null; until: number } | undefined;
     function readLocal(): { zip: string | null } {
         if (sqlDocument(file)) throw new Error("Shipping destination must be captured before SQL-backed provider work.");
-        try { return parse(readFileSync(file, "utf8")); }
+        if (local && performance.now() < local.until) return { zip: local.zip };
+        let zip: string | null;
+        try { zip = parse(readFileSync(file, "utf8")).zip; }
         catch (error) { return missing(error); }
+        local = { zip, until: performance.now() + 5_000 };
+        return { zip };
     }
     return {
         read, readLocal, readSnapshot,
         async save(zip: unknown) {
             if (!validShippingZip(zip)) throw new Error("Enter a US ZIP code, such as 12345 or 12345-6789.");
             await writeJsonAtomic(file, { version: 1, zip });
+            local = undefined;
             return { zip };
         },
     };

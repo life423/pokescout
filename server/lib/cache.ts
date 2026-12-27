@@ -5,6 +5,7 @@ import { DATA_DIR } from "./paths.ts";
 import { replayIgnoresCacheAge } from "./dev-replay.ts";
 import { saveInBackground } from "./shared-work.ts";
 import { activeSellerPrivacy, sellerPrivacy } from "../ebay/seller-privacy.ts";
+import { checkCacheKind } from "../storage/saved-files.ts";
 import { storageBackend, readCacheEntry, readCacheEntries, writeCacheEntry, StorageUnavailableError } from "../storage/index.ts";
 
 // Saved API responses and AI readings, so the same lookup isn't paid for
@@ -177,9 +178,13 @@ export async function readCacheMany<T = any>(keys: string[], maxAgeHours: number
 }
 
 export async function writeCache(key: string, data: unknown): Promise<void> {
+    checkCacheKind(key);
     await cache.write(key, data);
 }
 
 /** For what is worked out from saved answers and only this process writes: a listing's review, or a card reading. */
 export const readRecentCache = cache.readRecent;
-export const writeRecentCache = cache.writeRecent;
+export async function writeRecentCache(key: string, data: unknown): Promise<void> {
+    checkCacheKind(key);
+    await cache.writeRecent(key, data);
+}

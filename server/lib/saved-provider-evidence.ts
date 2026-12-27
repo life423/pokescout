@@ -1,4 +1,4 @@
-import { requireSpendingLease, requireSpendingLeaseAsync } from "./spending-lease.ts";
+import { requireRecentSpendingLease, requireSpendingLease, requireSpendingLeaseAsync } from "./spending-lease.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 
 type Provider = "EBAY" | "PKMNPRICES" | "POKEMON_PRICE_TRACKER" | "OPENAI" | "TCGDEX" | "SILPHCO" | "POKEPRICE" | "PRICECHARTING" | "PSA";
@@ -22,10 +22,16 @@ export async function requireLiveAi(): Promise<void> {
     checkReplay("OPENAI");
 }
 
-// Every fetch, including photo retries, still needs fresh proof of ownership.
+// Every eBay API call needs fresh proof of ownership.
 // Waiting on the SMB lock must leave other reviews and the HTTP server runnable.
 export async function requireLiveEbay(): Promise<void> {
     await requireSpendingLeaseAsync();
+    checkReplay("EBAY");
+}
+
+/** Photos are free and count against no eBay allowance, so a recent proof is enough. */
+export async function requireLivePhotos(): Promise<void> {
+    await requireRecentSpendingLease();
     checkReplay("EBAY");
 }
 
