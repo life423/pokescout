@@ -3,7 +3,7 @@ import { parseCaptureHints, type CaptureHint } from "../../shared/scanner/captur
 import { CONDITION_LIMITS, FINE_SEVERITIES, DUAL_GRADE_CONDITION_INSTRUCTIONS, DUAL_GRADE_CONDITION_SCHEMA, validateConditionAssessment, validDualGradeConditionShape, observedCrease, possibleFolds, unresolvedPhotoFold } from "../search/listing-condition.ts";
 import { gradeStore as defaultGradeStore, sha256, type GradeReceipt, type GradeRequest, type GradeStore } from "../ai/grade-store.ts";
 import { runUserPhotoGrade, GRADE_MODEL } from "../ai/text.ts";
-import { MAX_CLOSE_UPS, PHOTO_PROBLEMS, areaNotes, conditionCode, conditionForGrade, wearSummary, HOLDER_KINDS, WHOLE_PHOTO, type CardBox, type HolderKind, type PhotoGradeResult, type PhotoProblem, type PhotoRole } from "../../shared/photo-grade.ts";
+import { MAX_CLOSE_UPS, PHOTO_PROBLEMS, areaNotes, conditionCode, wearSummary, HOLDER_KINDS, WHOLE_PHOTO, type CardBox, type HolderKind, type PhotoGradeResult, type PhotoProblem, type PhotoRole } from "../../shared/photo-grade.ts";
 
 // The in-person grader. A user photographs their own card, as many shots as they
 // like (front, back, close-ups of corners, edges and surface), and the same
@@ -244,15 +244,14 @@ function missingPerimeter(reading: Reading): number | null {
     return null;
 }
 
-/** Limits for the Grade page only, for wear that slabs below PSA 6 often show and better ones rarely do: worn corners
+/** Limits for the numbers only, never the condition, for wear that slabs below PSA 6 often show and better ones rarely do: worn corners
  * together with worn edges, and wear repeating along the edges. On 96 new slabs they put 11 more on the exact grade,
  * and none of the 20 from PSA 8 up changed. */
 function withWearLimits(assessment: Reading): Reading {
     const worn = (area: string, levels: string[]) => assessment.findings.some(item => item.area === area && item.photoIndices.length > 0 && levels.includes(item.severity));
     const limit = worn("edges", ["moderate", "major"]) ? 4 : worn("edges", ["minor"]) && worn("corners", ["minor", "moderate", "major"]) ? 6 : 10;
     if (typeof assessment.grade !== "number" || assessment.grade <= limit) return assessment;
-    return { ...assessment, grade: limit, ...(typeof assessment.cgcGrade === "number" && { cgcGrade: Math.min(assessment.cgcGrade, limit + 0.5) }),
-        condition: limit === 4 && ["mint", "near-mint", "lightly-played"].includes(assessment.condition!) ? "moderately-played" : assessment.condition };
+    return { ...assessment, grade: limit, ...(typeof assessment.cgcGrade === "number" && { cgcGrade: Math.min(assessment.cgcGrade, limit + 0.5) }) };
 }
 
 /** Where the possible crease is, as far as the findings agree: "near the top left of the back", "on the front" or "on this card". */
@@ -312,7 +311,7 @@ export function photoGradeResult(id: string, output: unknown, roles: PhotoRole[]
     const areas = areaNotes(assessment.findings);
     return {
         id, status: "graded", retake: null,
-        card, condition: conditionForGrade(conditionCode(assessment.condition), assessment.grade), psa: assessment.grade, cgc: assessment.cgcGrade ?? null,
+        card, condition: conditionCode(assessment.condition), psa: assessment.grade, cgc: assessment.cgcGrade ?? null,
         confidence: assessment.confidence, summary: wearSummary(areas, assessment.findings.some(observedCrease)), areas,
     };
 }

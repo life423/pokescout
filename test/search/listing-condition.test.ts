@@ -205,7 +205,7 @@ test("[critical:mint] mint requires positive coverage of both faces, surface, co
     assert.equal(validateConditionAssessment({ ...input, condition: "lightly-played" }, 4).condition, "lightly-played");
 });
 
-test("[critical:mint] ungraded search uses final photo grades for separate and combined bands", () => {
+test("[critical:mint] a near mint card stays near mint whatever its number, and only a 9 or 10 is mint", () => {
     const clean = assessment().findings.map(item => ({ ...item, severity: "none-visible" as const, detail: "No visible wear." }));
     for (const grade of [6, 7, 8, 9, 10]) {
         const review = { photos: Array(4), eligibleForComparison: true, conditionAssessment: {
@@ -213,9 +213,8 @@ test("[critical:mint] ungraded search uses final photo grades for separate and c
         } } as any;
         for (const condition of ["mint", "near-mint", "mint-or-near-mint", "exclude-damaged"] as const) {
             const checked = normalizeSavedCondition({ name: "Dragonair", grader: "raw", condition }, review);
-            assert.equal(checked.conditionAssessment?.condition, grade >= 9 ? "mint" : grade >= 7 ? "near-mint" : "lightly-played");
-            assert.equal(checked.eligibleForComparison, condition === "mint" ? grade >= 9 :
-                condition === "near-mint" || condition === "mint-or-near-mint" ? grade >= 7 : true);
+            assert.equal(checked.conditionAssessment?.condition, grade >= 9 ? "mint" : "near-mint");
+            assert.equal(checked.eligibleForComparison, condition !== "mint" || grade >= 9);
         }
     }
 });
@@ -265,9 +264,9 @@ test("saved raw assessments are rechecked against their findings and selected co
     original.findings = original.findings.map(item => ["corners", "edges", "surface"].includes(item.area) ? { ...item, severity: "minor" as const } : item);
     const review = { photos: Array.from({ length: 4 }, (_, index) => ({ index: index + 1 })), conditionAssessment: original, eligibleForComparison: true } as any;
     const nearMint = normalizeSavedCondition({ name: "Ninetales", grader: "raw", condition: "near-mint" }, review);
-    assert.deepEqual([nearMint.conditionAssessment?.condition, nearMint.conditionAssessment?.grade, nearMint.eligibleForComparison], ["lightly-played", 6, false]);
+    assert.deepEqual([nearMint.conditionAssessment?.condition, nearMint.conditionAssessment?.grade, nearMint.eligibleForComparison], ["near-mint", 6, true], "wear lowers the number, and the condition stays the grader's own");
     const any = normalizeSavedCondition({ name: "Ninetales", grader: "raw", condition: "any" }, review);
-    assert.deepEqual([any.conditionAssessment?.condition, any.conditionAssessment?.grade, any.eligibleForComparison], ["lightly-played", 6, true]);
+    assert.deepEqual([any.conditionAssessment?.condition, any.conditionAssessment?.grade, any.eligibleForComparison], ["near-mint", 6, true]);
     assert.equal(original.grade, 7, "the retained receipt is not rewritten");
 });
 
@@ -285,13 +284,15 @@ test("worse centering never raises the grade of a worn card", () => {
     assert.deepEqual(grades, [7, 6, 6, 5]);
 });
 
-test("raw condition follows cited wear independently of numerical company estimates", () => {
+test("only a crease or major wear settles the condition, and lighter wear is the grader's own call", () => {
     const finding = (area: "edges" | "surface", detail: string) => ({ area, detail, severity: "minor" as const, photoIndices: [1] });
-    assert.equal(conditionFromFindings([finding("edges", "Light edge whitening is visible.")]), "lightly-played");
-    assert.equal(conditionFromFindings([finding("edges", "Whitening is visible on several edges.")]), "moderately-played");
-    assert.equal(conditionFromFindings([finding("edges", "Light, scattered whitening runs along both long edges.")]), "lightly-played", "minor and light stays light on more than one edge");
-    assert.equal(conditionFromFindings([{ ...finding("edges", "Light whitening runs along both long edges."), severity: "moderate" }]), "moderately-played");
-    assert.equal(conditionFromFindings([finding("surface", "The holo has visible scratches.")]), "moderately-played");
+    const worn = [finding("edges", "Whitening is visible on several edges."), finding("surface", "The holo has visible scratches."),
+        { ...finding("edges", "Light whitening runs along both long edges."), severity: "moderate" as const }];
+    for (const wear of [...worn.map(item => [item]), worn]) assert.equal(conditionFromFindings(wear), "near-mint");
+    for (const condition of ["near-mint", "lightly-played", "moderately-played"] as const) for (const grade of [4, 6, 8])
+        assert.equal(validateConditionAssessment({ ...assessment(), condition, grade, cgcGrade: grade, findings: [...assessment().findings, ...worn] }, 4, [], "search").condition, condition, "no wear count and no number moves it");
+    assert.equal(conditionFromFindings([{ ...finding("edges", "Chipping along all four edges."), severity: "major" }]), "heavily-played");
+    assert.equal(conditionFromFindings([finding("surface", "A crease crosses the corner.")]), "damaged");
     assert.equal(conditionFromFindings([finding("surface", "No holo scratches are visible.")]), "near-mint");
     const clean = { ...assessment(), grade: 6, cgcGrade: 6.5, findings: assessment().findings.map(item => ({ ...item, severity: "none-visible" as const })) };
     assert.equal(validateConditionAssessment(clean, 4).condition, "near-mint", "a PSA-style estimate is not converted into a raw condition label");
@@ -409,21 +410,21 @@ test("the grade can never be higher than the assessment's own area findings allo
     assert.equal(findingsCeiling([finding("corners", "unassessable"), finding("edges", "none-visible")]), 10);
     const reading = { ...assessment(), condition: "near-mint", grade: 8, cgcGrade: 8.5, findings: lugia } as ConditionAssessment;
     const capped = validateConditionAssessment(reading, 4);
-    assert.deepEqual([capped.condition, capped.grade, capped.cgcGrade], ["lightly-played", 6, 6.5]);
+    assert.deepEqual([capped.condition, capped.grade, capped.cgcGrade], ["near-mint", 6, 6.5]);
     const worn = validateConditionAssessment({ ...reading, grade: 7, cgcGrade: 7, findings: ninetales } as ConditionAssessment, 4);
-    assert.deepEqual([worn.condition, worn.grade, worn.cgcGrade], ["lightly-played", 5, 5.5]);
+    assert.deepEqual([worn.condition, worn.grade, worn.cgcGrade], ["near-mint", 5, 5.5]);
     const creased = validateConditionAssessment({ ...reading, grade: 7, cgcGrade: 7,
         findings: [{ ...finding("back", "major"), detail: "A crease crosses the top of the back." }] } as ConditionAssessment, 4);
     assert.deepEqual([creased.condition, creased.grade, creased.cgcGrade], ["damaged", 3, 3]);
     const generous = validateConditionAssessment({ ...reading, condition: "mint", grade: 10, cgcGrade: 10,
         findings: [finding("corners", "moderate"), finding("edges", "none-visible"), finding("surface", "none-visible")] } as ConditionAssessment, 4);
-    assert.deepEqual([generous.condition, generous.grade, generous.cgcGrade], ["moderately-played", 6, 6.5], "the label follows the reported moderate wear");
+    assert.deepEqual([generous.condition, generous.grade, generous.cgcGrade], ["near-mint", 6, 6.5], "wear rules out mint, and nothing more");
     const strict = validateConditionAssessment({ ...reading, condition: "lightly-played", grade: 6, cgcGrade: 6 } as ConditionAssessment, 4);
     assert.deepEqual([strict.condition, strict.grade, strict.cgcGrade], ["lightly-played", 6, 6], "a grade below the ceiling is never raised");
     const mismatch = validateConditionAssessment({ ...reading, condition: "near-mint", grade: 6, cgcGrade: 6.5 } as ConditionAssessment, 4);
-    assert.deepEqual([mismatch.condition, mismatch.grade, mismatch.cgcGrade], ["lightly-played", 6, 6.5], "an unchanged grade cannot keep a more generous label");
+    assert.deepEqual([mismatch.condition, mismatch.grade, mismatch.cgcGrade], ["near-mint", 6, 6.5], "the number and the condition may point different ways");
     const split = validateConditionAssessment({ ...reading, condition: "near-mint", grade: 7, cgcGrade: 6.5 } as ConditionAssessment, 4);
-    assert.deepEqual([split.condition, split.grade, split.cgcGrade], ["lightly-played", 6, 6.5], "the label follows the photographed wear");
+    assert.deepEqual([split.condition, split.grade, split.cgcGrade], ["near-mint", 6, 6.5]);
 });
 
 test("Ho-oh regression: photographed corner wear, edge whitening and off-centering cannot all support a seven", () => {
@@ -441,7 +442,6 @@ test("Ho-oh regression: photographed corner wear, edge whitening and off-centeri
     const result = validateConditionAssessment(report, 2);
     assert.equal(result.grade, 6);
     assert.equal(result.cgcGrade, 6.5);
-    assert.equal(result.condition, "lightly-played");
 });
 
 test("Mr. Mime keeps cited wear without advertising a contradictory condition after a cap or cache read", () => {
@@ -491,7 +491,7 @@ test("multiple whitened back corners plus nicks on both faces are distributed we
     Object.assign(corners, { severity: "minor", detail: "Slight rounding/whitening at several corners, more evident along back corners.", photoIndices: [2, 3, 4] });
     Object.assign(edges, { severity: "minor", detail: "Light whitening and small nicks along portions of the yellow front edge and blue back edge.", photoIndices: [1, 2] });
     const result = validateConditionAssessment({ ...evidence, grade: 7, cgcGrade: 7.5 }, 4);
-    assert.deepEqual([result.condition, result.grade, result.cgcGrade], ["moderately-played", 5, 5.5]);
+    assert.deepEqual([result.grade, result.cgcGrade], [5, 5.5]);
     for (const detail of ["One small nick on the back edge.", "No nicks on the front and back edges.", "Nicks on the sleeve at front and back."]) {
         const unchanged = evidence.findings.map(f => f.area === "edges" ? { ...f, detail } : f);
         assert.ok(findingsCeiling(unchanged) > 5, detail);
