@@ -23,11 +23,13 @@ const LEFT = 3000;
 const SPACING_MS = 2000;
 const URL_CARDS = "https://api.justtcg.com/v2/cards";
 const BASE = "game=pokemon&language=English&limit=100&include=periods.7d,periods.30d,periods.90d,price_history.1y";
+/** Cards only: sealed boxes have their own condition. */
+const CARDS = "graded=exclude&condition=NM,LP,MP,HP,DMG";
 /** In order: what helps the price tests most comes first. */
 export const PARTS = [
-    { name: "ungraded from $20", query: "min_price=20&graded=exclude" },
+    { name: "ungraded cards from $20", query: "min_price=20&" + CARDS },
     { name: "graded from $20", query: "min_price=20&graded=only" },
-    { name: "ungraded from $1", query: "min_price=1&graded=exclude" },
+    { name: "ungraded cards from $1", query: "min_price=1&" + CARDS },
     { name: "graded from $1", query: "min_price=1&graded=only" },
 ] as const;
 
@@ -52,11 +54,11 @@ export function changes(points: readonly { t: number; p: number }[]): [day: stri
     return list.filter(([, p], index) => index === 0 || p !== list[index - 1]![1]);
 }
 
-/** One row for each English printing in each condition or grade that has, or once had, a price. */
+/** One row for each English card's printing in each condition or grade that has, or once had, a price. */
 export function priceRows(cards: readonly Card[]) {
     return cards.flatMap(card => (card.variants ?? []).flatMap(variant => {
         const market = variant.markets?.find(({ currency }) => (currency ?? "USD").toUpperCase() === "USD"), { grading } = variant, id = text(variant.id, 100);
-        if (!id || !market || (variant.language ?? "English") !== "English" || !(grading ? grading.company : variant.condition)) return [];
+        if (!id || !market || (variant.language ?? "English") !== "English" || !(grading ? grading.company : variant.condition && variant.condition !== "Sealed")) return [];
         const series = market.price_history, history = changes(Array.isArray(series) ? series : Object.values(series ?? {}).flat());
         const now = price(market.price), last = price(market.last_price);
         if (now === null && last === null && !history.length) return [];
