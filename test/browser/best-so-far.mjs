@@ -184,6 +184,10 @@ test("an ungraded search shows its best copy so far, keeps it when stopped, and 
                     if (!flight || !photo) return false;
                     flight.pause(); flight.currentTime = 0;
                     const [card, own] = [flight.effect.target, photo].map(node => node.getBoundingClientRect());
+                    // Its first frame can be drawn just before the clock starts.
+                    flight.currentTime = -1;
+                    const early = flight.effect.target.getBoundingClientRect();
+                    if (Math.abs(early.left - card.left) > 1 || Math.abs(early.top - card.top) > 1) throw new Error("the card blinks away as it lifts off");
                     flight.play();
                     return { x: card.left + card.width / 2 - own.left - own.width / 2, y: card.top + card.height / 2 - own.top - own.height / 2 };
                 }).then(handle => handle.jsonValue());

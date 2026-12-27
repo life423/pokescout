@@ -136,7 +136,7 @@ export function HistoryPage({ flips, actions }: { flips: boolean; actions: Histo
         <div className={styles.split}>
             <div hidden={alone} className={styles.list} aria-busy={list.state === "loading" || undefined}>
                 {list.state === "loading" && <ul className={styles.rows} aria-label="Loading your recent cards">{[0, 1, 2, 3, 4].map(n => <li key={n} className={styles.waiting} />)}</ul>}
-                {list.state === "error" && <Message title="Your recent cards didn't load" text="They're still saved. Check your connection and try again."><button type="button" onClick={() => { setList({ state: "loading" }); setAttempt(n => n + 1); }}>Try again</button></Message>}
+                {list.state === "error" && <Message failed title="Your recent cards didn't load" text="They're still saved. Check your connection and try again."><button type="button" onClick={() => { setList({ state: "loading" }); setAttempt(n => n + 1); }}>Try again</button></Message>}
                 {list.state === "ready" && !entries.length && (place.text ? <Message title={`Nothing matches “${place.text}”`} text="Try the card's name or its set."><button type="button" onClick={() => { setText(""); search.current?.querySelector("textarea")?.focus(); }}>Clear search</button></Message>
                     : <Message title={place.archived ? "Nothing archived" : place.kind ? `Nothing under ${KINDS[place.kind].short} yet` : "Nothing here yet"} text={place.archived ? "Cards you archive wait here." : place.kind === "grade" ? "Cards you grade show up here." : "What you look up shows up here."} />)}
                 {[...days].map(([day, rows]) => <section key={day}><h3 className={styles.day} data-put-day>{day}</h3>
@@ -157,6 +157,6 @@ export function HistoryPage({ flips, actions }: { flips: boolean; actions: Histo
 function BackButton({ onClick, children }: { onClick: () => void; children: string }) {
     return <button type="button" className={styles.back} onClick={onClick}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14.5 5.5-6.5 6.5 6.5 6.5" /></svg>{children}</button>;
 }
-function Message({ title, text, children }: { title: string; text: string; children?: React.ReactNode }) {
-    return <div className={styles.message} role="status"><p className={styles.messageTitle}>{title}</p><p>{text}</p>{children}</div>;
+function Message({ title, text, failed, children }: { failed?: boolean; title: string; text: string; children?: React.ReactNode }) {
+    return <div className={styles.message} role={failed ? "alert" : "status"}><p className={styles.messageTitle}>{title}</p><p>{text}</p>{children}</div>;
 }
