@@ -31,6 +31,8 @@ import { benchmarkEvidence } from "./benchmark-evidence.ts";
 // Every request also counts toward the search's hard cap (EBAY_SEARCH_CALL_CAP).
 export const SEARCH_PAGE_SIZE = 200;
 export const SEARCH_QUERY_LIMIT = 3;
+/** An ungraded search whose words match more than those pages hold reads this many in all: with the lookups and final checks it stays within the call cap. */
+export const CROWDED_QUERY_LIMIT = 6;
 export const DETAIL_CONCURRENCY = 60;
 export const limitSearchDetails = createLimiter(DETAIL_CONCURRENCY);
 
@@ -420,6 +422,7 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
     const browseQuery = graded
         ? [request.name, byCardNumber ? number : printing, request.grader, request.grade].join(" ")
         : [request.name, ungradedPrinting.length > 1 ? `(${ungradedPrinting.join(",")})` : ungradedPrinting[0] ?? ""].filter(Boolean).join(" ");
+    const preciseQuery = request.set ? [request.name, spellings.length > 1 ? `(${spellings.join(",")})` : number, sellerSetName(request.set)].join(" ") : browseQuery;
     const holder = request.grader === "raw" ? "4000" : "2750";
     const parameters = new URLSearchParams({ q: browseQuery, category_ids: "183454", filter: `buyingOptions:{FIXED_PRICE},deliveryCountry:US,conditionIds:{${holder}}`, limit: String(SEARCH_PAGE_SIZE) });
     // Browse orders by item + shipping with the destination header. Finish
@@ -464,7 +467,7 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
     // Return discovery immediately so review can overlap later pages.
     // Unknown/stale summary quotes and missing thumbnails cannot discard a copy.
     const notice = [
-        `Searched ${pages} eBay ${lowestFirst ? "price-sorted" : mixedRaw && pages >= 3 ? "relevance and price-sorted" : "relevance"} page${pages === 1 ? "" : "s"} and found ${all.length} unique listings (up to ${SEARCH_QUERY_LIMIT * SEARCH_PAGE_SIZE}). Results cover a sample of eBay.`,
+        `Searched ${pages} eBay ${lowestFirst ? "price-sorted" : mixedRaw && pages >= 3 ? "relevance and price-sorted" : "relevance"} page${pages === 1 ? "" : "s"} and found ${all.length} unique listings (up to ${(crowded ? CROWDED_QUERY_LIMIT : SEARCH_QUERY_LIMIT) * SEARCH_PAGE_SIZE}). Results cover a sample of eBay.`,
         request.grader === "raw" ? "Automatic review checks seller photos and condition; final picks receive a current offer check."
             : "We check delivered prices first, then verify grading labels in seller photos for offers that could make the picks.",
         hasPriceRange ? "Your price range applies to the refreshed item price plus quoted destination shipping, before tax." : "",
@@ -482,7 +485,11 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
     };
     // Graded searches are price-sorted: later pages only matter when the cheaper ones hold
     // too few genuine copies, and the queue never checks a listing priced above the picks.
-    for (let page = 0; page < (byCardNumber ? 1 : SEARCH_QUERY_LIMIT); page++) {
+    // When a card's name with its number or its set matches more than three pages hold, further pages ask for all three words.
+    // Scyther 10/64, December 26: of 1,722 matches we read 471, and the clean copy a careful shopper found was not among them.
+    // The first 200 of those words nearly repeat the first page (18 of 200 were new), so the next ones are read first.
+    let crowded = false, preciseOffset = SEARCH_PAGE_SIZE;
+    for (let page = 0; page < (byCardNumber ? 1 : crowded ? CROWDED_QUERY_LIMIT : SEARCH_QUERY_LIMIT); page++) {
         signal?.throwIfAborted();
         const pageParameters = new URLSearchParams(parameters);
         const focusedPage = firstEdition && page === 0;
@@ -493,10 +500,12 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
             // Keep two broad pages for shorthand titles. On a saturated holo
             // search, cheaper non-holo printings can fill the broad price page.
             if (!firstEdition && request.finish === "holo" && number && request.set && totalFound > SEARCH_PAGE_SIZE * SEARCH_QUERY_LIMIT)
-                pageParameters.set("q", [request.name, spellings.length > 1 ? `(${spellings.join(",")})` : number, sellerSetName(request.set), "holo"].join(" "));
+                pageParameters.set("q", `${preciseQuery} holo`);
         }
+        const precisePage = page >= SEARCH_QUERY_LIMIT;
+        if (precisePage) pageParameters.set("q", preciseQuery);
         const broadPage = firstEdition && !focusedPage ? page - 1 : page;
-        pageParameters.set("offset", String(pricePage ? 0 : broadPage * SEARCH_PAGE_SIZE));
+        pageParameters.set("offset", String(precisePage ? preciseOffset : pricePage ? 0 : broadPage * SEARCH_PAGE_SIZE));
         attempts++;
         let response: Awaited<ReturnType<SearchDependencies["search"]>>;
         let stage: PageStage = "prepare";
@@ -542,6 +551,7 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
         }
         for (const item of items) if (!unique.has(item.itemId)) unique.set(item.itemId, item);
         if (Number.isSafeInteger(response.total) && response.total! >= 0) totalFound = Math.max(totalFound, response.total!);
+        if (page === 0) crowded = mixedRaw && !firstEdition && Boolean(number && request.set) && totalFound > SEARCH_PAGE_SIZE * SEARCH_QUERY_LIMIT;
         if (onBatch) await onBatch(snapshot());
         if (dependencies.quoteShipping === quotedShipping) {
             finish("publish");
@@ -551,6 +561,13 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
             // A short or empty edition query says nothing about sellers who omitted the
             // edition. The workflow may stop here only after checking the photos or a limit.
             if (dependencies.shouldBroaden && !await dependencies.shouldBroaden()) break;
+        } else if (precisePage) {
+            // Once those words run out, their first 200 are the last page.
+            if (!preciseOffset) break;
+            preciseOffset += SEARCH_PAGE_SIZE;
+            if (preciseOffset >= (response.total ?? 0)) preciseOffset = 0;
+        } else if (crowded && pricePage) {
+            continue;
         } else if (items.length < SEARCH_PAGE_SIZE || response.total && (broadPage + 1) * SEARCH_PAGE_SIZE >= response.total) break;
     }
     return snapshot();
