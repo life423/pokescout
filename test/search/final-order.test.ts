@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { conditionPrices, pricesFromSales } from "../../server/search/condition-prices.ts";
+import { conditionPrices, copyPrices } from "../../server/search/condition-prices.ts";
 import { fillPrices, finalOrder, mostItCanBe, scoreCopy, shownOf, sound, type Offer } from "../../server/search/final-order.ts";
 import { chances } from "../../server/search/likely-worth.ts";
 import { CONDITION_STEP } from "../../shared/pokescout-price.ts";
@@ -83,6 +83,31 @@ test("a copy without a price counts as the least valuable printing in the search
         order(rows).map(id => [id, scoreCopy(rows.find(row => row.details.id === id)!, CONDITION_STEP, 0).score, true]));
 });
 
+test("a copy whose likely condition has no price comes after every sound one that has one, and moves none of them", () => {
+    // An original whose near mint sales can't be told from its reprint's: only the played ones have a price.
+    const known = { MP: 1700, HP: 1300, DMG: 900 }, rows = [offer("dear", 2600, 4), offer("fair", 1650, 5)], clean = offer("clean", 120, 9), damaged = offer("damaged", 100, 1);
+    const ranked = finalOrder([damaged, clean, ...rows], () => known, false);
+    assert.deepEqual(ranked.map(({ row }) => row.details.id), ["fair", "dear", "clean", "damaged"]);
+    assert.deepEqual(ranked.slice(0, 2), finalOrder(rows, () => known, false));
+    assert.ok(shownOf(ranked.map(({ row }) => row), 5).includes(clean), "it is still shown");
+    assert.equal(finalOrder([clean], () => known, false).length, 1);
+    // An unknown edition can't borrow a price from a printing that has none for that condition.
+    const unknown = offer("unknown", 110, 9);
+    assert.deepEqual(finalOrder([unknown, ...rows], row => row === unknown ? null : known, false).map(({ row }) => row.details.id), ["fair", "dear", "unknown"]);
+});
+
+test("a copy never borrows a 1st Edition's price", () => {
+    const first = fillPrices({ NM: 900 }, false)!, looked = new Map([["first-edition|holo", first], ["unlimited|holo", null]]);
+    assert.deepEqual(copyPrices("first-edition|holo", looked, "any"), first);
+    assert.deepEqual(copyPrices("unlimited|holo", looked, "any"), {}, "its own printing has no price");
+    assert.deepEqual(copyPrices(undefined, new Map([["first-edition|holo", first]]), "any"), {}, "it may well be the other edition");
+    assert.equal(copyPrices(undefined, new Map([["first-edition|holo", first]]), "first-edition"), null);
+    // Unlimited has no price here, so a copy of unknown edition has none either, however cheap it looks beside a 1st Edition.
+    const key: Record<string, string | undefined> = { first: "first-edition|holo", plain: "unlimited|holo", unknown: undefined };
+    const ranked = finalOrder([offer("plain", 60, 9), offer("unknown", 50, 9), offer("first", 880, 9)], ({ details: { id } }) => copyPrices(key[id], looked, "any"), false);
+    assert.deepEqual(ranked.map(({ row }) => row.details.id), ["first", "unknown", "plain"]);
+});
+
 test("the five hold the best clean copy and the best worn one that costs less, in the order of all", () => {
     const worn = [1, 2, 3, 4, 5].map(n => offer(`worn${n}`, 20 + n, 4)), clean = offer("clean", 200, 8);
     const ranked = finalOrder([...worn, clean], () => usual, false).map(({ row }) => row);
@@ -104,15 +129,7 @@ test("a card's own prices come from its one price record, and an open finish has
     const deps = { catalog: async () => ({ status: "matched", truncated: false, candidates: [{ provider: "PKMNPrices", catalogId: "pkmnprices-7", name: "Pichu", number: "12/111", set: "Neo Genesis", year: 2000, finishes: ["holo"], sourceUrl: "" }] }),
         value: async (request: unknown) => { asked.push(request); return { everyCondition: { NM: { price: 50 }, LP: { price: 35.5 } } }; } } as unknown as Parameters<typeof conditionPrices>[3];
     const prices = await conditionPrices(criteria, criteria, undefined, deps);
-    assert.deepEqual([prices!.NM, prices!.LP, asked.length], [50, 35.5, 1]);
+    assert.deepEqual([prices, asked.length], [{ NM: 50, LP: 35.5 }, 1], "a condition without a price stays without one");
     assert.equal(await conditionPrices({ ...criteria, finish: "any" }, criteria, undefined, deps), null);
 });
 
-test("without that record, five sales that name their condition set the scale, and fewer say nothing", () => {
-    const sales = [100, 68, 52, 110, 90].map((price, i) => ({ price, condition: (["NM", "LP", "MP", "NM", "NM"] as const)[i], saleType: "fixed_price" }));
-    const market = (rows: unknown[]) => ({ sales: rows }) as Parameters<typeof pricesFromSales>[0];
-    assert.ok(Math.abs(pricesFromSales(market(sales), false)!.NM - 100) < 1e-9);
-    assert.equal(pricesFromSales(market(sales.slice(1)), false), null);
-    assert.equal(pricesFromSales(market(sales.map(sale => ({ ...sale, condition: null }))), false), null);
-    assert.equal(pricesFromSales(undefined, false), null);
-});

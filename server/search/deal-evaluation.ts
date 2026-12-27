@@ -21,8 +21,8 @@ import { withAiUsageContext } from "../ai/usage-context.ts";
 import { ambiguousGalleryIds, getCurrentOfferDetails, getFinalistDetails, OFFER_QUOTE_MAX_AGE_MS, SUMMARY_MAX_AGE_MS, searchSummaryDetails, type ListingDetails } from "../ebay/listings.ts";
 import { damagingWords, gradeEveryPhoto, sawEveryPhoto, sellerWordsAllow, unseenCrease } from "./strong-grade.ts";
 import { observedCrease, unresolvedPhotoFold } from "./listing-condition.ts";
-import { finalOrder, mostItCanBe, shownOf, type ConditionPrices } from "./final-order.ts";
-import { conditionPrices, pricesFromSales } from "./condition-prices.ts";
+import { finalOrder, mostItCanBe, shownOf, type KnownPrices } from "./final-order.ts";
+import { conditionPrices, copyPrices } from "./condition-prices.ts";
 import { pickWording } from "./pick-wording.ts";
 import { replayIgnoresCacheAge, replaySavedAiOnly } from "../lib/dev-replay.ts";
 import { EbayAuthenticationError, ebayRateLimited } from "../ebay/api.ts";
@@ -65,7 +65,7 @@ interface Dependencies {
     summary(listingId: string): ListingDetails | null | Promise<ListingDetails | null>;
     market(criteria: Required<CardSearchRequest>, reviews: readonly ListingReview[], signal?: AbortSignal): Promise<MarketComparison[]>;
     /** What one printing sells for in each condition. */
-    prices(exact: Required<CardSearchRequest>, criteria: Required<CardSearchRequest>, signal?: AbortSignal): Promise<ConditionPrices | null>;
+    prices(exact: Required<CardSearchRequest>, criteria: Required<CardSearchRequest>, signal?: AbortSignal): Promise<KnownPrices | null>;
     marketDeadline(milliseconds: number): AbortSignal;
     destination(): string | null;
     now(): Date;
@@ -192,7 +192,7 @@ function reasonFor(candidate: Candidate, total: number, only = false): string {
 /** The copies to show, best buy first (final-order.ts), and every compared copy in that order. `lost`: how many of the shown ones turned
  * out to be gone. Their places stay empty, so a weaker copy never fills in for a better one. */
 export function recommendations(pool: readonly Candidate[], criteria: Required<CardSearchRequest>,
-    pricesOf: (candidate: Candidate) => ConditionPrices | null = () => null, lost = 0): { picks: DealRecommendation[]; order: string[] } {
+    pricesOf: (candidate: Candidate) => KnownPrices | null = () => null, lost = 0): { picks: DealRecommendation[]; order: string[] } {
     const order = finalOrder(pool, pricesOf, isModernSet(criteria.set)).map(({ row }) => row);
     const picks = shownOf(order, Math.max(1, MOST_PICKS - lost)).map((candidate, index): DealRecommendation => {
         const total = candidate.review.refreshedTerms!.total!;
@@ -284,7 +284,7 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                 : reviews.filter(row => row.listingId === result.recommendations[0]?.listingId);
             let marketUnavailable = false;
             /** What each copy's own printing sells for in each condition. */
-            const pricesOf = new Map<string, ConditionPrices | null>(), printingOf = (review: ListingReview) => {
+            const pricesOf = new Map<string, KnownPrices | null>(), printingOf = (review: ListingReview) => {
                 const exact = marketPrinting(criteria, review);
                 return exact && { exact, key: `${exact.edition}|${exact.finish}` };
             };
@@ -325,10 +325,9 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                 return result;
             }
             // Phase 3: order the assessed copies by what each is likely worth for its cost.
-            const sold = (key: string) => pricesFromSales(result.marketComparisons.find(row => row.grader === "raw" && `${row.identity.edition}|${row.identity.finish}` === key), isModernSet(criteria.set));
             const lost = new Set<string>();
             const choose = (pool: Candidate[]) => {
-                const chosen = recommendations(pool, criteria, row => { const key = printingOf(row.review)?.key; return key ? pricesOf.get(key) ?? sold(key) : null; }, lost.size);
+                const chosen = recommendations(pool, criteria, row => copyPrices(printingOf(row.review)?.key, pricesOf, criteria.edition), lost.size);
                 sentComparisons.set(result, [...sentComparisons.get(result) ?? [], { order: chosen.order, copies: pool.map(row => ({ id: row.details.id,
                     total: row.review.refreshedTerms!.total, psa: row.review.conditionAssessment!.grade, cgc: row.review.conditionAssessment!.cgcGrade ?? null })) }]);
                 return chosen;
