@@ -1,7 +1,7 @@
 import { auditSearch, beginAudit, type RunMetrics } from "../db/search-audit.ts";
 import { referenceForChoice } from "../db/catalog-images.ts";
 import { SpendingLeaseError } from "../lib/spending-lease.ts";
-import { recoverFinalistQuote } from "../ebay/listings.ts";
+import { readSellerPage, recoverFinalistQuote } from "../ebay/listings.ts";
 import { configuredShippingZip, shippingSource } from "../ebay/shipping-destination.ts";
 import { activeSellerPrivacy } from "../ebay/seller-privacy.ts";
 import type { CardSearchRequest, CardSearchResponse } from "../../shared/card-search.ts";
@@ -152,6 +152,17 @@ function comparisonFailure(error: unknown): Error {
     return new Error(aiSpendingFailure(error) ? "Analysis is paused by the app’s spending controls. Your saved results are retained."
         : "The deal comparison could not finish. Your reviewed listings remain available.");
 }
+/** An eBay read the search can do without. A failed one gives nothing, so it cannot turn a missing delivery cost into zero. */
+async function optionalLookup<T>(signal: AbortSignal, read: () => Promise<T>): Promise<T | null> {
+    try {
+        return await read();
+    } catch (error) {
+        signal.throwIfAborted();
+        if (error instanceof SpendingLeaseError || error instanceof StorageUnavailableError || ebayBudgetFailure(error)?.reason === "ACCOUNTING" ||
+            error instanceof EbayAuthenticationError || ebayRateLimited(error)) throw offerFailure(error);
+        return null;
+    }
+}
 const rethrow = (wrap: (error: unknown) => Error) => (error: unknown): never => { throw wrap(error); };
 
 export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = {}, shutdownSignal?: AbortSignal) {
@@ -160,18 +171,14 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
 
     function services(searchId: string, restored: boolean): WorkflowServices {
         return {
-            ...(deps.replay!() === "off" && { recover: async (id: string, fingerprint: string, signal: AbortSignal) => {
-                try {
+            ...(deps.replay!() === "off" && {
+                recover: (id: string, fingerprint: string, signal: AbortSignal) => optionalLookup(signal, async () => {
                     const detail = await recoverFinalistQuote(id, fingerprint, signal);
                     return detail ? currentTerms(detail, new Date().toISOString(), configuredShippingZip()) : null;
-                } catch (error) {
-                    signal.throwIfAborted();
-                    if (error instanceof SpendingLeaseError || error instanceof StorageUnavailableError || ebayBudgetFailure(error)?.reason === "ACCOUNTING" ||
-                        error instanceof EbayAuthenticationError || ebayRateLimited(error)) throw offerFailure(error);
-                    // Optional quote failure cannot turn missing delivery into zero.
-                    return null;
-                }
-            } }),
+                }),
+                sellerCondition: (id: string, fingerprint: string, signal: AbortSignal) => optionalLookup(signal, async () =>
+                    (await readSellerPage(id, fingerprint, signal))?.details.cardCondition ?? null),
+            }),
             graded: (_data, emit, signal) => deps.graded(searchId, emit, signal),
             review: async (listing, criteria, mode, signal, receiptOnly) => {
                 const body = { listingId: listing.id, searchId, criteria, mode };
