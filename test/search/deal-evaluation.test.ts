@@ -2079,3 +2079,15 @@ test("a copy without a grade number is compared by its condition", async () => {
         Object.assign(f.reviews.get(listingId)!.conditionAssessment!, { condition, grade: null, cgcGrade: null });
     assert.equal((await f.evaluate(request(rows.map(row => row.id)))).recommendations[0]!.listingId, id(1), "near mint for less leads");
 });
+
+test("a copy seen properly that replaces a sold pick comes ahead of one whose photos show too little", async () => {
+    const rows = [1, 2, 3, 4, 5, 6, 7].map(index => listing(index, 100 + index));
+    for (const gone of [[1], [1, 2]]) {
+        const f = fixture(rows, [6, 6, 6, 6, 4, 6, 6], { select: async () => ({ picks: [1, 2, 3, 4, 5].map(index => pick(id(index), "quality-for-price", null, null)) }),
+            finalist: async (listingId: string) => ({ ...rows.find(row => row.id === listingId)!, ...(gone.some(index => id(index) === listingId) && { availability: "UNAVAILABLE" as const }) }) });
+        f.reviews.get(id(5))!.cautiousGrade = true;
+        const picks = (await f.evaluate(request(rows.map(row => row.id)))).recommendations.map(row => row.listingId);
+        assert.ok(picks.includes(id(6)), "the backup is shown");
+        assert.equal(picks.indexOf(id(5)), picks.includes(id(5)) ? picks.length - 1 : -1, "and the barely shown one is last");
+    }
+});

@@ -36,7 +36,8 @@ test("a card its seller listed twice keeps its cheaper listing, delivery counted
     for (const title of ["Blissey 2/64 Neo Revelation", "Pichu 12/111 Neo Genesis", "Dark Charizard 4/82 Team Rocket", "Alakazam 1/110 Legendary Collection"]) {
         assert.deepEqual(left({ title, price: 32 }, { title: `${title} Holo`, price: 30 }), ["a"], title);
         assert.deepEqual(left({ title, price: 30, shipping: 9 }, { title, price: 32, shipping: 0 }), ["a"], "the delivered price decides");
-        assert.deepEqual(left({ title, price: 30, shipping: null }, { title, price: 32, shipping: 0 }), ["b"], "or the asking price without a delivery cost");
+        assert.deepEqual(left({ title, price: 30, shipping: null }, { title, price: 32, shipping: 0 }), ["a"], "a known delivered price stays: the other could cost more to ship, or never say");
+        assert.deepEqual(left({ title, price: 30, shipping: null }, { title, price: 32, shipping: null }), ["b"], "the asking price when neither says");
         assert.deepEqual(left({ title }, { title, seller: "two" }), ["a", "b"], "two sellers can't both have it");
     }
     assert.deepEqual(left({ seller: null }, { seller: null }), ["a", "b"], "an unknown seller proves nothing");

@@ -21,12 +21,16 @@ export class EbaySearchBudgetError extends EbayBudgetError {}
 export const EBAY_SEARCH_CALL_CAP = 30;
 /** Delivery lookups one search may spend on copies that eBay returned without a delivery cost. */
 export const DELIVERY_LOOKUP_CAP = 20;
-/** Calls kept for the last price reads and for the copies that replace a pick. Scyther 10/64, December 27: six ran out, and four picks
- * were shown instead of five. In 43 saved searches two fewer delivery lookups lost none of the best copies. */
-const FINAL_CALLS = 8;
+/** Calls kept for final checks and replacements. Scyther 10/64, December 27: these ran out and four picks were shown, but the first pick
+ * had come from the very last lookup. So finding the best copy goes before filling the fifth place. */
+const FINAL_CALLS = 6;
 /** A delivery lookup refused before it was sent, because the search has no eBay calls left for one. It says nothing about the listing. */
 export class NoLookupsLeftError extends EbaySearchBudgetError {
     constructor() { super("Optional shipping lookup unavailable.", "QUOTA"); }
+}
+/** This search already asked eBay about this listing. The others can still be asked. */
+export class AlreadyLookedUpError extends EbaySearchBudgetError {
+    constructor() { super("This listing was already looked up.", "QUOTA"); }
 }
 export class EbaySearchCapError extends EbaySearchBudgetError {
     constructor() {
@@ -88,7 +92,8 @@ export function createSearchBrowseBudget({ directory }: { directory: string }) {
                         if (recoveryId !== undefined) {
                             const key = createHash("sha256").update(recoveryId).digest("hex");
                             const attempts = ledger.recoveries ?? [];
-                            if (!capped || attempts.includes(key) || attempts.length >= DELIVERY_LOOKUP_CAP || ledger.used >= EBAY_SEARCH_CALL_CAP - FINAL_CALLS)
+                            if (attempts.includes(key)) throw new AlreadyLookedUpError();
+                            if (!capped || attempts.length >= DELIVERY_LOOKUP_CAP || ledger.used >= EBAY_SEARCH_CALL_CAP - FINAL_CALLS)
                                 throw new NoLookupsLeftError();
                             ledger.recoveries = [...attempts, key];
                         }

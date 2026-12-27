@@ -98,7 +98,7 @@ export interface GradeStep extends Partial<Pick<Prospect, "best" | "clean" | "mo
     /** Why it was left alone, and since when. Gone once it matters again. */
     skip?: { at: number; stage: "look" | "check" | "delivery" | "grade"; why: Settled };
     /** The lookup of a missing delivery cost. No start means it was never asked for, "no-calls" that eBay was never reached. */
-    delivery?: { ready: number; start?: number; end?: number; result?: "quoted" | "no-quote" | "price-changed" | "gone" | "failed" | "no-calls" };
+    delivery?: { ready: number; start?: number; end?: number; result?: "quoted" | "no-quote" | "price-changed" | "gone" | "failed" | "no-calls" | "asked-before" };
 }
 /** Its seller's words, or five graded copies worth more for their price than it could be. */
 export type Settled = "ruled-out" | "beaten";

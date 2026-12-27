@@ -124,9 +124,9 @@ export const RAW_FIRST_LOOK_WORKERS = 24;
 /** First looks finished before a crowded or misleading focused page opens the broader search. */
 const BROADEN_AFTER = 22;
 export interface WorkflowServices {
-    /** The copy's offer with its delivery cost, null when eBay has none, or "no-calls" when the search may not ask eBay again.
+    /** The copy's offer with its delivery cost, null when eBay has none, "no-calls" when the search may not ask eBay again, or "asked-before" when it asked about this copy already.
      * With `open` the listing itself is read even when its delivery cost is known, for what its seller chose in the condition box. */
-    recover?(id: string, fingerprint: string, signal: AbortSignal, open?: boolean): Promise<ListingReview["refreshedTerms"] | null | "no-calls">;
+    recover?(id: string, fingerprint: string, signal: AbortSignal, open?: boolean): Promise<ListingReview["refreshedTerms"] | null | "no-calls" | "asked-before">;
     graded?(data: CardSearchResponse, emit: (event: GradedEvent) => void, signal: AbortSignal): Promise<GradedOutcome>;
     review(listing: SearchListing, criteria: CardSearchRequest, mode: ListingReviewMode, signal: AbortSignal, receiptOnly?: boolean): Promise<ListingReview>;
     refresh(listing: SearchListing, criteria: CardSearchRequest, signal: AbortSignal): Promise<ListingOfferRefresh>;
@@ -516,6 +516,8 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
                     signal.throwIfAborted();
                     // Nothing was asked, so this isn't the copy's fault, and asking for the others would be refused too.
                     if (live === "no-calls") { lookupsLeft = false; metrics.attempted--; lookedUp.delete(row.id); answered("no-calls"); return; }
+                    // Only this copy is left alone: no call was used, and the others can still be asked about.
+                    if (live === "asked-before") { metrics.attempted--; answered("asked-before"); return; }
                     answered(!live || live.availability !== "ACTIVE" ? "gone" : live.price !== review.refreshedTerms!.price ? "price-changed" :
                         live.shippingDestination !== data.shippingDestination || live.shipping == null || live.total == null ? "no-quote" : "quoted");
                     if (!live || live.availability !== "ACTIVE" || live.price !== review.refreshedTerms!.price ||

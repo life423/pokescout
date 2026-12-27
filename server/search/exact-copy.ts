@@ -20,12 +20,15 @@ export type GalleryListing = Pick<ListingDetails, "id" | "images" | "title" | "c
 const copyMark = (title: string) => /(?:#\s*|\bcopy\s+#?)(\d{1,2}|[a-z])\b(?!\s*\/)/i.exec(title)?.[1]?.toLowerCase() ?? null;
 
 /** The cheaper of two listings that offer one real card twice: the same seller, the same photos, and nothing that tells two copies apart.
- * Null when they may be different copies. The delivered price decides, or the asking price while a delivery cost is missing. */
+ * Null when they may be different copies. The one with a known delivered price stays, the cheaper one when both have it.
+ * Without any, the asking price decides. */
 function sameCardTwice(listings: readonly GalleryListing[]): GalleryListing | null {
     const [a, b] = listings;
     if (listings.length !== 2 || !a || !b || !a.seller || a.seller !== b.seller || a.buyingOption !== "FIXED_PRICE" || b.buyingOption !== "FIXED_PRICE" ||
         copyMark(a.title) !== copyMark(b.title) || sellerCeiling(a.title, a.condition) !== sellerCeiling(b.title, b.condition)) return null;
-    const delivered = a.shipping !== null && b.shipping !== null, cost = (row: GalleryListing) => (row.price ?? Infinity) + (delivered ? row.shipping! : 0);
+    const delivered = (row: GalleryListing) => row.price !== null && row.shipping !== null;
+    if (delivered(a) !== delivered(b)) return delivered(a) ? a : b;
+    const cost = (row: GalleryListing) => (row.price ?? Infinity) + (row.shipping ?? 0);
     return cost(a) < cost(b) || cost(a) === cost(b) && a.id < b.id ? a : b;
 }
 

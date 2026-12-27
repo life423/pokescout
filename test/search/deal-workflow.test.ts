@@ -2126,3 +2126,14 @@ test("a graded search asks once what its slab sells for, never waits for the ans
     }
     assert.ok(warn.mock.calls.some(call => call.arguments[0] === "Recent sales not shown"));
 });
+
+test("a copy this search already asked eBay about is skipped alone, and the other lookups go on", async () => {
+    // A resumed search remembers in its saved count which listings it asked about, but starts with an empty list of its own.
+    const f = harness(Array.from({ length: 12 }, () => card())), criteria = exact(card()), lookups = undelivered(f), recover = f.services.recover!, gradeSteps = new Map<string, GradeStep>();
+    let calls = 0;
+    f.services.recover = async (...args) => ++calls <= 2 ? "asked-before" : recover(...args);
+    regraded(f, f.rows.map(() => ["moderately-played", 4]), criteria);
+    await runDealWorkflow(f.data, criteria, f.services, f.events, new AbortController().signal, { gradeSteps });
+    const results = [...gradeSteps.values()].map(step => step.delivery?.result);
+    assert.deepEqual([calls, lookups.length, results.filter(result => result === "quoted").length, results.filter(result => result === "asked-before").length], [12, 10, 10, 2]);
+});

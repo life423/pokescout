@@ -219,6 +219,8 @@ function moreWornInPhotos(row: Candidate, other: Candidate): boolean {
 /** Photos that hide the corners and edges, or leave out a side. The copy keeps the condition they do show, which proves little about the rest. */
 const barelySeen = ({ review }: Candidate) => Boolean(review.cautiousGrade) || !recommendable(review);
 const damaged = ({ review }: Candidate) => review.conditionAssessment!.condition === "damaged";
+/** Sound copies seen properly come first, then the ones whose photos show too little, and damaged ones last. */
+const standing = (row: Candidate) => damaged(row) ? 2 : Number(barelySeen(row));
 // A limited view is not damage. Keep the offer in the comparison, but
 // don't let price or a grade shortcut override better evidence.
 function showsLess(challenger: Candidate, baseline: Candidate) {
@@ -522,11 +524,10 @@ export function recommendations(value: unknown, candidates: Candidate[], criteri
         }
     }
     // Damaged copies come last, and before them the ones whose photos show too little: neither goes ahead of a sound copy seen properly.
-    const rank = (row: Candidate) => damaged(row) ? 2 : Number(barelySeen(row));
-    choices.sort((a, b) => rank(a) - rank(b));
+    choices.sort((a, b) => standing(a) - standing(b));
     const beaten = (row: Candidate) => strongerOffers(row, candidates, criteria, count).length;
-    if (rank(choices[0]!)) {
-        const [seen] = candidates.filter(row => !rank(row)).map(row => ({ row, beatenBy: beaten(row) })).sort((a, b) => a.beatenBy - b.beatenBy || byQuality(a.row, b.row));
+    if (standing(choices[0]!)) {
+        const [seen] = candidates.filter(row => !standing(row)).map(row => ({ row, beatenBy: beaten(row) })).sort((a, b) => a.beatenBy - b.beatenBy || byQuality(a.row, b.row));
         if (seen) choices.unshift(seen.row);
     }
     for (const choice of choices) place(choice);
@@ -534,7 +535,7 @@ export function recommendations(value: unknown, candidates: Candidate[], criteri
         const remaining = candidates.filter(row => !placed.has(row.details.id)).map(row => ({
             row, beatenBy: beaten(row),
         }));
-        remaining.sort((a, b) => rank(a.row) - rank(b.row) || a.beatenBy - b.beatenBy || byQuality(a.row, b.row));
+        remaining.sort((a, b) => standing(a.row) - standing(b.row) || a.beatenBy - b.beatenBy || byQuality(a.row, b.row));
         for (const { row } of remaining) place(row);
     }
     // The first pick stays first. A best buy that is missing takes the last place another copy holds.
@@ -973,7 +974,7 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                 const remaining = pool.filter(row => !attemptedFinalists.has(row.details.id));
                 const backups = deterministic ? ranked(remaining).map(row => ({ row })) : remaining.map(row => ({
                     row, beaten: strongerOffers(row, remaining, criteria, 5).length,
-                })).sort((a,b) => a.beaten - b.beaten || gradeOf(b.row) - gradeOf(a.row) ||
+                })).sort((a,b) => standing(a.row) - standing(b.row) || a.beaten - b.beaten || gradeOf(b.row) - gradeOf(a.row) ||
                     a.row.review.refreshedTerms!.total! - b.row.review.refreshedTerms!.total!);
                 let filled = 0;
                 const known = verifiedReviews.length;
@@ -1011,15 +1012,14 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                 droppedFinalists.set(result, dropped);
                 result.excludedListingIds.push(...dropped.filter(id => !result.excludedListingIds.includes(id)));
             }
-            const assessments = new Map(pool.map(row => [row.details.id, row.review.conditionAssessment!]));
-            // A replacement may be sound even if an earlier pick is damaged.
+            const assessments = new Map(pool.map(row => [row.details.id, row.review.conditionAssessment!])), places = new Map(pool.map(row => [row.details.id, standing(row)]));
+            // A replacement may be sound, or shown properly, even if an earlier pick isn't.
             // Preserve value order within each group, including all-damaged searches.
             if (deterministic) {
                 const order = ranked(pool.filter(row => confirmedIds.has(row.details.id))).map(row => row.details.id);
                 verified.sort((a,b) => order.indexOf(a.listingId) - order.indexOf(b.listingId));
             } else if (criteria.grader === "raw") {
-                const damaged = (pick: DealRecommendation) => assessments.get(pick.listingId)!.condition === "damaged";
-                verified.sort((a, b) => Number(damaged(a)) - Number(damaged(b)));
+                verified.sort((a, b) => places.get(a.listingId)! - places.get(b.listingId)!);
                 // If the winner disappeared, give its replacement the same
                 // price check, using only offers that passed the live read.
                 if (verified.length && verified[0]!.listingId !== selected.picks[0]?.listingId) {

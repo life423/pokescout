@@ -7,7 +7,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { createSearchBrowseBudget, EBAY_SEARCH_CALL_CAP, EbaySearchCapError, searchCapReached } from "../../server/ebay/search-budget.ts";
+import { AlreadyLookedUpError, createSearchBrowseBudget, EBAY_SEARCH_CALL_CAP, EbaySearchCapError, NoLookupsLeftError, searchCapReached } from "../../server/ebay/search-budget.ts";
 import { EbayBudgetError } from "../../server/ebay/daily-budget.ts";
 import { ROOT } from "../../server/lib/paths.ts";
 
@@ -242,15 +242,14 @@ test("[critical:verification] parallel optional raw verification leaves ten call
     assert.equal(daily, 30);
 });
 
-test("delivery lookups leave eight calls: five shown copies read live, and three that take a lost one's place", async t => {
-    const directory = await fs.mkdtemp(path.join(os.tmpdir(), "lookup-calls-"));
+test("asking twice about one listing refuses only that listing, before and after the lookups run out", async t => {
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), "asked-before-"));
     t.after(() => fs.rm(directory, { recursive: true, force: true }));
-    const budget = createSearchBrowseBudget({ directory }), daily = async () => {};
-    // Scyther 10/64, December 27: six result pages, then lookups until only six calls were left. The seventh final read was refused.
-    for (let page = 0; page < 6; page++) await budget.reserve("crowded", daily);
-    let lookups = 0;
-    try { for (; ; lookups++) await budget.reserve("crowded", daily, undefined, { recoveryId: String(lookups) }); } catch { /* No lookups left. */ }
-    assert.equal(lookups, 16);
-    for (let read = 0; read < 8; read++) await budget.reserve("crowded", daily);
-    await assert.rejects(budget.reserve("crowded", daily), EbaySearchCapError);
+    const daily = async () => {}, ask = (recoveryId: string) => createSearchBrowseBudget({ directory }).reserve("resumed", daily, undefined, { recoveryId });
+    await ask("one");
+    await assert.rejects(ask("one"), AlreadyLookedUpError);
+    await ask("two");
+    for (let n = 2; n < 20; n++) await ask(`more-${n}`);
+    await assert.rejects(ask("one"), AlreadyLookedUpError);
+    await assert.rejects(ask("new"), NoLookupsLeftError);
 });
