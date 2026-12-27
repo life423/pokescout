@@ -1,7 +1,7 @@
 import type { RawOffer } from "./raw-rank.ts";
 import { titleCondition } from "../value/condition.ts";
 import { trackMarket } from "../value/market-calibration.ts";
-import { agreeingNotes, SELLER_CREASE, sellerDamageWarning, withinSellerCeiling, withinSeveralCopies } from "../../shared/condition-wording.ts";
+import { agreeingNotes, SELLER_CREASE, sellerDamageWarning, withinSellerCeiling } from "../../shared/condition-wording.ts";
 import { observe, type Observation } from "../db/observations.ts";
 import { finalistForecast, rememberPaidPage, type VerifiedPeer } from "../value/market-evidence.ts";
 import { droppedFinalists, sentComparisons } from "../db/search-audit.ts";
@@ -128,8 +128,8 @@ function leftOutReason({ details, review }: Candidate, criteria: Required<CardSe
     const { excluded, reasons } = inspectDetailsForReview(details, criteria, now, review.resolvedIdentity, photosShowNoStamp(review.printingAssessment, review.photos));
     return excluded || reasons.length ? `listing details: ${reasons.join(" ")}`.slice(0, 300) : "quote";
 }
-/** The review with its photo grade held to what the live listing allows: its seller's "Heavily played" or "Damaged", and several copies for sale.
- * Search results give neither. Machamp 8/102, December 25: the best pick said "Moderately played" beside its seller's "Heavily played". */
+/** The review with its photo grade held to what the live listing allows: its seller's "Heavily played" or "Damaged".
+ * Search results don't give it. Machamp 8/102, December 25: the best pick said "Moderately played" beside its seller's "Heavily played". */
 export function forListing(review: ListingReview, details: ListingDetails): ListingReview {
     const seen = review.conditionAssessment;
     // Words that rule a copy out are judged against the grade its photos earned.
@@ -137,8 +137,7 @@ export function forListing(review: ListingReview, details: ListingDetails): List
     const sellers = withinSellerCeiling(seen, details.title, details.cardCondition), capped = sellers === seen ? seen : agreeingNotes(sellers);
     const told = unseenCrease([details.title, ...details.conditionNotes], capped) && !capped.summary.includes(SELLER_CREASE)
         ? { ...capped, summary: `${capped.summary} ${SELLER_CREASE}`.trim() } : capped;
-    const held = withinSeveralCopies(told, details.copies, details.title, details.cardCondition);
-    return held === seen ? review : { ...review, conditionAssessment: held, ...(capped !== seen && { photoAssessment: review.photoAssessment ?? seen }) };
+    return told === seen ? review : { ...review, conditionAssessment: told, ...(capped !== seen && { photoAssessment: review.photoAssessment ?? seen }) };
 }
 const dollars = (value: number) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(value);
 const conditionText = (candidate: Candidate) => candidate.review.conditionAssessment!.condition!.replace(/-/g, " ");
@@ -403,7 +402,7 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                     const review = criteria.grader === "raw" ? forListing(prior.review, details) : prior.review;
                     const moved = { ...prior, held: undefined, details, review: { ...review, refreshedTerms: terms } };
                     const before = prior.review.refreshedTerms, repriced = terms.price !== before?.price || terms.shipping !== before?.shipping;
-                    if (review !== prior.review) console.info("listing-lowers-grade", { searchId, listingId: details.id, copies: details.copies, seller: details.cardCondition, before: gradeOf(prior), after: gradeOf(moved) });
+                    if (review !== prior.review) console.info("listing-lowers-grade", { searchId, listingId: details.id, seller: details.cardCondition, before: gradeOf(prior), after: gradeOf(moved) });
                     // A search result doesn't always say what the listing does about the card's condition.
                     const told = [prior.details, details].map(row => mostItCanBe({ details: row, review: prior.review }));
                     if ((repriced || review !== prior.review || told[0] !== told[1]) && current(moved, criteria, destination, receivedAt.getTime())) {

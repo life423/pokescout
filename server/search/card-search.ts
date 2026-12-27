@@ -26,7 +26,7 @@ import { saveSearchInventory, saveSearchWorkPlan } from "./search-work-plan.ts";
 import { loadListingImages, FULL_LISTING_PHOTO_LIMIT } from "./listing-images.ts";
 import { sellerImageUrls as sellerImages } from "../ebay/image-urls.ts";
 import { benchmarkEvidence } from "./benchmark-evidence.ts";
-import { unprovenCopy } from "./exact-copy.ts";
+import { sharedGalleries, unprovenCopy } from "./exact-copy.ts";
 
 // Three Browse pages (600 listings) form the retrieval pool: one call per 200 listings.
 // Every request also counts toward the search's hard cap (EBAY_SEARCH_CALL_CAP).
@@ -150,7 +150,7 @@ function summaryExclusion(item: SearchItem, now: number, ungraded: boolean): str
     if (!item.buyingOptions?.includes("FIXED_PRICE") || item.buyingOptions.includes("AUCTION")) return "not-fixed-price";
     if (excludedTitle(item.title)) return "excluded-title";
     if (item.itemEndDate && !(Date.parse(item.itemEndDate) > now)) return "ended-or-invalid-end-time";
-    if (ungraded && unprovenCopy({ images: photosIn(item), buyingOption: "FIXED_PRICE" })) return "one-photo";
+    if (ungraded && unprovenCopy({ images: photosIn(item), buyingOption: "FIXED_PRICE", title: item.title })) return photosIn(item).length === 1 ? "one-photo" : "photos-of-another-copy";
     return null;
 }
 function aspect(details: ListingDetails, ...names: string[]): string | null {
@@ -448,7 +448,8 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
     const summariesMs = Math.round(performance.now() - started);
     const at = dependencies.now(), checkedAt = at.toISOString();
     const all = [...unique.values()];
-    const excluded = (item: SearchItem) => summaryExclusion(item, at.getTime(), request.grader === "raw");
+    const shared = request.grader === "raw" ? sharedGalleries(all.map(item => ({ id: item.itemId, images: photosIn(item) }))) : null;
+    const excluded = (item: SearchItem) => summaryExclusion(item, at.getTime(), request.grader === "raw") ?? (shared?.has(item.itemId) ? "photos-of-another-copy" : null);
     const summaries = all.filter(item => !excluded(item))
         .map(item => fromSummary(item, checkedAt, dependencies.quoteShipping));
     const ids = identityCandidateIds(summaries, summaries.map(listing => listing.id), request);

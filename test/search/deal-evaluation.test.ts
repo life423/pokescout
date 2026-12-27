@@ -1050,24 +1050,12 @@ test("a copy whose shipping fell at its live read is compared again at the new p
     }
 });
 
-test("a listing with several copies for sale can't lead on the grade of the one in its photos", async () => {
-    // Alakazam 1/110 920165486022, December 25: graded 9 and sold as lightly played, with 4 for sale. Search results don't give the number.
-    for (const [title, grade, condition] of [[" LP", 6, "lightly-played"], ["", 7, "near-mint"]] as const) for (const looks of [false, true]) {
-        const rows = [1, 2, 3].map(index => ({ ...listing(index, 100 + index), ...(index === 1 && { title: listing(1, 101).title + title }), images: [0, 1, 2].map(n => `https://i.ebayimg.com/images/g/c${index}p${n}/s-l1600.jpg`) }));
-        const live: string[] = [];
-        const f = fixture(rows, [9, 8, 8], {
-            finalist: async (listingId: string) => { live.push(listingId); return { ...rows.find(row => row.id === listingId)!, ...(listingId === id(1) && { copies: 4 }) }; },
-            // All its photos still show a 9.
-            everyPhoto: async (_search: string, listingId: string) => ({ ...f.reviews.get(listingId)!, strongGradePhotos: [1, 2, 3] }) });
-        for (const [key, value] of f.reviews) f.reviews.set(key, { ...value, reviewedPhotoCount: 3, availablePhotoCount: 3, ...(looks && { strongGrade: true, strongGradePhotos: [1, 2] }) });
-        const result = await f.evaluate(request(rows.map(row => row.id)));
-        const held = result.verifiedReviews!.findLast(row => row.listingId === id(1))!;
-        assert.deepEqual([held.conditionAssessment!.grade, held.conditionAssessment!.condition], [grade, condition]);
-        assert.match(held.conditionAssessment!.summary, title ? /The seller calls it lightly played/ : /The seller has several of these/);
-        assert.equal(result.recommendations[0]!.listingId, id(2), `${condition}, all photos ${looks}`);
-        assert.equal(result.evidence.find(row => row.listingId === id(1))!.key, dealEvidenceKey(held), "the page accepts the lower grade");
-        assert.equal(new Set(live).size, live.length, "no copy is read twice");
-    }
+test("a listing with several copies for sale is left out: its photos show only one of them", async () => {
+    // Alakazam 1/110 920165486022, December 25: graded 9 with 4 for sale. Search results don't give the number.
+    const rows = [1, 2, 3].map(index => listing(index, 100 + index));
+    const f = fixture(rows, [9, 8, 8], { finalist: async (listingId: string) => ({ ...rows.find(row => row.id === listingId)!, ...(listingId === id(1) && { copies: 4 }) }) });
+    const result = await f.evaluate(request(rows.map(row => row.id)));
+    assert.deepEqual(result.recommendations.map(row => row.listingId).sort(), [id(2), id(3)]);
 });
 
 test("a pick that is gone leaves its place empty, so no weaker copy fills in for it, and one copy is always shown", async () => {
