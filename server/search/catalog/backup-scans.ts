@@ -25,6 +25,12 @@ export function reprintKey({ set, name, number }: Printed) {
     return collection && words && number ? [collection, words, number.split("/")[0]!.trim().replace(/^0+(?=\d)/, "")].join("/") : undefined;
 }
 export const reprintScan = (card: Printed) => { const key = reprintKey(card); return key ? urls(scans.reprints.get(key)) : undefined; };
+/** The local checklist keys include the name and numerator printed on all 55 Classic Collection cards. */
+export function hasClassicPrinting(card: Pick<Printed, "name" | "number">, anniversary: "25" | "30") {
+    const set = anniversary === "25" ? "Celebrations Classic Collection" : "30th Classic Collection";
+    const key = reprintKey({ name: card.name, number: card.number, set });
+    return key !== undefined && scans.reprints.has(key);
+}
 
 /** Fill in a catalog card's missing picture, or its missing backup when another catalog named the card. */
 export function withBackupScan<T extends CatalogChoice>(card: T): T {
