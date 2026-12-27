@@ -480,6 +480,8 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, onStar
         event?.preventDefault();
         const input = selection?.fields ?? form;
         if (!input.name.trim() || busy && !selection) return;
+        // The same search is still running and only its connection was lost: show that one instead of paying for it twice.
+        if (!selection && askedSearch()?.searchId && submitted === JSON.stringify(form)) { await (canReattach ? continueWorkflow() : resumeSearch()); return; }
         const shownWords = boxText.trim();
         if (budgetError) { focusOption("price"); return; }
         if (searchForm.current && !searchForm.current.reportValidity()) return;

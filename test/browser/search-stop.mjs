@@ -39,6 +39,7 @@ async function open(t, { stopAnswers = [], lose = false, listing = false } = {})
             return answer === "offline" ? route.abort() : route.fulfill({ status: answer, body: "" });
         }
         if (url.pathname === "/api/card-search/run/continue") {
+            if (state.down) return route.abort();
             state.watches.push(route.request().postDataJSON());
             return route.fulfill({ contentType: "application/x-ndjson", headers: { "X-Search-Id": cards.Jirachi }, body: [found, { type: "outcome", outcome: { criteria: found.criteria, reviews: {}, status: "complete", canContinue: false,
                 evaluation: null, note: "There were no copies to compare.", groups: [] } }].map(event => JSON.stringify(event) + "\n").join("") });
@@ -60,7 +61,7 @@ async function open(t, { stopAnswers = [], lose = false, listing = false } = {})
                 const body = JSON.parse(init.body);
                 window.runs.push(body);
                 if (lose) return new Promise((_, reject) => { window.lose = () => reject(new TypeError("Failed to fetch")); init.signal.addEventListener("abort", () => reject(new Error("aborted"))); });
-                return Promise.resolve(new Response(new ReadableStream({ start(controller) { if (first) controller.enqueue(new TextEncoder().encode(first)); init.signal.addEventListener("abort", () => controller.error(new Error("aborted"))); } }),
+                return Promise.resolve(new Response(new ReadableStream({ start(controller) { window.cut = () => controller.error(new TypeError("network error")); if (first) controller.enqueue(new TextEncoder().encode(first)); init.signal.addEventListener("abort", () => controller.error(new Error("aborted"))); } }),
                     { headers: { "Content-Type": "application/x-ndjson", "X-Search-Id": cards[body.name] } }));
             };
             const { React, createRoot } = await import("/test/browser/raw-fixture.jsx");
@@ -154,6 +155,36 @@ test("a search whose answer was lost is found again by its turn, on this page or
         await page.getByText("There were no copies to compare.").first().waitFor();
         assert.deepEqual(state.stops, []);
         assert.deepEqual(state.errors, []);
+    }
+});
+
+test("pressing Find for the card already being searched never pays for it twice, and after Stop it starts again", async t => {
+    for (const listing of [false, true]) {
+        const { page, state, press, runs, stopped } = await open(t, { listing });
+        await press("Jirachi");
+        const [first] = await runs(1), find = page.locator("form button[type=submit]");
+        if (listing) await page.getByText("Comparing current listings").first().waitFor();
+        assert.ok(await find.isDisabled(), "a second tap does nothing while it runs");
+        // The connection is gone for good, though the server goes on searching.
+        state.down = true;
+        await page.evaluate(() => window.cut());
+        while (!await page.getByRole("button", { name: "Resume Jirachi search" }).isVisible()) { await page.evaluate(() => window.dispatchEvent(new Event("online"))); await page.waitForTimeout(50); }
+        state.down = false;
+        await find.click();
+        await page.getByText("There were no copies to compare.").first().waitFor();
+        assert.equal(state.watches.length, 1);
+        assert.equal(state.watches[0].searchId, cards.Jirachi);
+        assert.equal((await runs(1)).length, 1, "the search that was running is shown, with no new one");
+        assert.deepEqual(state.stops, []);
+        assert.deepEqual(state.errors, []);
+        // One the person stopped starts fresh.
+        await press("Claydol");
+        const [, second] = await runs(2);
+        await page.getByRole("button", { name: /^Stop/ }).first().click();
+        assert.deepEqual(await stopped(1), [{ page: first.page, turn: second.turn }]);
+        await find.click();
+        const [, , third] = await runs(3);
+        assert.deepEqual([third.name, third.turn > second.turn], ["Claydol", true]);
     }
 });
 
