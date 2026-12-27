@@ -1,3 +1,4 @@
+import { searchEstimate } from "./search-estimate.ts";
 import { CONDITION_NAMES, valueConditionForFilter } from "../../../../shared/photo-grade.ts";
 import type { RawConditionFilter } from "../../../../shared/card-search.ts";
 import { catalogPhotosForEdition, isAppImage, isOneEditionSet, isVerifiedCatalogPhoto, referenceEdition } from "../../../../shared/catalog-photo.ts";
@@ -906,6 +907,10 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, onStar
     const editionLabel = editionLabels[form.edition] ?? form.edition;
     const bestPick = freshResults && recommendations[0] ? pickedPrinting(reviewStates[recommendations[0].listing.id]?.result) : null;
     const pickSales = freshResults ? salesLikePick(dealEvaluation?.marketComparisons ?? [], bestPick) : [];
+    const match = pickSales[0];
+    const estimate = !busy && completion === "complete" && !searchStopped && match &&
+        (graded ? match.grader === slab.grader && match.grade === slab.grade : match.grader === "raw")
+        ? searchEstimate(pickSales, bestPick) : null;
     // The value shown is for a copy like the best pick: its condition, and its printing where the search left that open.
     const pricedPick = freshResults ? valuedPick : null;
     const valueEdition = form.edition === "first-edition" || form.edition === "shadowless" || form.edition === "unlimited" ? form.edition : pricedPick?.edition;
@@ -1125,6 +1130,21 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, onStar
         {!pickFirst && <>{stoppedSpots}{copyOnPage}</>}
         {result && !choosingPrinting && !(error && !completion && !recommendations.length) && <section className={styles.results} aria-label="Search results">
             <div className={styles.resultsHeader}><div><h2 ref={resultsHeading} tabIndex={-1}>{busy ? recommendations.length ? graded ? "Verified copies so far" : "Leading" : "Comparing current listings" : !freshResults ? "Previous search results" : ranked?.recommendations.length ? completion === "complete" ? "Your best deals" : graded ? "Verified copies" : "Copies that passed" : remaining.length ? "Listings found" : graded ? "No verified match" : incompleteRaw ? "Search incomplete" : form.condition === "mint" ? "No Mint copy passed the checks" : "No matching listing in this search"}</h2>{!earlyBest && <p>{result.query}</p>}</div><p className={styles.timestamp} hidden={earlyBest}>Checked {time(result.checkedAt)}<br />{result.searched.toLocaleString("en-US")} listings read</p></div>
+            {pickSales.length > 0 && <details className={styles.searchCoverage}>
+                <summary className={estimate ? styles.estimate : undefined}>
+                    {estimate && <span>Estimated sale price <strong>{money(estimate.price)}</strong></span>}
+                    <span>{estimate ? estimate.salesUsed : "Recent"} {graded ? `${slab.grader} ${slab.grade}` : CONDITION_NAMES[bestPick!.condition!]} sales{!estimate && " for this printing"}</span>
+                </summary>
+                {estimate && <p>For the top pick’s printing. Recent eBay sales carry more weight.</p>}
+                <p>{graded ? "Sales are grouped by printing, grading company and grade. Sale prices may exclude shipping." : "Only ungraded sales whose title gives the same condition as the best pick. Sale prices may exclude shipping."}</p>
+                {pickSales.map(comparison => <section key={JSON.stringify([comparison.identity, comparison.grader, comparison.grade])} aria-label={`${comparison.grader === "raw" ? CONDITION_NAMES[bestPick!.condition!] : comparison.label}, ${comparison.identity.set}, ${comparison.identity.edition}`}>
+                    <h3>{comparison.grader === "raw" ? CONDITION_NAMES[bestPick!.condition!] : comparison.label} · {money(comparison.median)} median</h3>
+                    <p>{comparison.identity.name} · {comparison.identity.set} · {comparison.identity.number} · {isOneEditionSet(comparison.identity.set) ? "" : `${{ unlimited: "Unlimited", "first-edition": "1st Edition", shadowless: "Shadowless" }[comparison.identity.edition]} · `} {{ holo: "Holo", "non-holo": "Non-holo", "reverse-holo": "Reverse holo" }[comparison.identity.finish]}</p>
+                    <p>{comparison.sampleSize} recorded sale{comparison.sampleSize === 1 ? "" : "s"} · last {comparison.periodDays} days · checked {time(comparison.checkedAt)}</p>
+                    {comparison.grader !== "raw" && <p>{comparison.note}</p>}
+                    <ul>{comparison.sales.slice(0, 3).map(sale => <li key={sale.id}><a href={sale.url} target="_blank" rel="noopener noreferrer">{money(sale.price)} · {new Date(sale.soldAt).toLocaleDateString()} · {sale.title}</a></li>)}</ul>
+                </section>)}
+            </details>}
             {(changed || destinationChanged || !resultCriteria) && <p className={styles.notice} role="status">{destinationChanged ? "Shipping destination changed." : "Your search details have changed."} Search again for updated results.</p>}
             {result.priceRange && <p className={styles.appliedBudget}>Price range: {priceRangeLabel(result.priceRange)} total · before tax</p>}
             <p className={styles.resultNotice}>{!freshResults ? "These results belong to the previous search. Search again to compare your updated selection." : ranked?.recommendations.length ? graded ? busy ? "These copies passed the label and shipping checks. Prices may change as we check more offers." : "Matching copies are ranked by price with shipping, before tax." : busy ? `Still checking ${stillToCheck.count && stillToCheck.label !== "not checked" ? `${stillToCheck.count} more ${stillToCheck.count === 1 ? "copy" : "copies"}` : "prices"}, so a better one may take its place.` : `Prices include shipping, before tax. We judge condition from the seller’s photos.${searchStopped ? "" : " We rechecked these prices at the end of the search."}` : busy ? "Your best deals appear here once the matching copies are checked." : remaining.length ? "Open a listing to see its seller photos and completed analysis." : graded ? (setAside.length ? "Review the listings set aside below to see why they didn’t qualify." : "No copy of this printing and grade passed every check.") : incompleteRaw ? keptBeforeStop ? "Checking stopped before the best deals were picked. The copies checked so far are above." : "No offer was verified before checking stopped." : result.priceRange ? "No listing matched this card and price range." : "No matching offers passed the photo and price checks."}</p>
@@ -1145,17 +1165,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, onStar
                 {!busy && deferredCount > 0 && <p>We saw the asking price only for {deferredCount} other {deferredCount === 1 ? "listing" : "listings"}. Shipping and photos were not verified.</p>}
                 {!busy && priceOnlyCount > 0 && <p>We checked prices and shipping for {priceOnlyCount} other {priceOnlyCount === 1 ? "listing" : "listings"} without reviewing the photos.</p>}
             </details>
-            {pickSales.length > 0 && <details className={styles.searchCoverage}>
-                <summary>Recent {graded ? `${slab.grader} ${slab.grade}` : CONDITION_NAMES[bestPick!.condition!]} sales for this printing</summary>
-                <p>{graded ? "Sales are grouped by printing, grading company and grade. Sale prices may exclude shipping." : "Only ungraded sales whose title gives the same condition as the best pick. Sale prices may exclude shipping."}</p>
-                {pickSales.map(comparison => <section key={JSON.stringify([comparison.identity, comparison.grader, comparison.grade])} aria-label={`${comparison.grader === "raw" ? CONDITION_NAMES[bestPick!.condition!] : comparison.label}, ${comparison.identity.set}, ${comparison.identity.edition}`}>
-                    <h3>{comparison.grader === "raw" ? CONDITION_NAMES[bestPick!.condition!] : comparison.label} · {money(comparison.median)} median</h3>
-                    <p>{comparison.identity.name} · {comparison.identity.set} · {comparison.identity.number} · {isOneEditionSet(comparison.identity.set) ? "" : `${{ unlimited: "Unlimited", "first-edition": "1st Edition", shadowless: "Shadowless" }[comparison.identity.edition]} · `} {{ holo: "Holo", "non-holo": "Non-holo", "reverse-holo": "Reverse holo" }[comparison.identity.finish]}</p>
-                    <p>{comparison.sampleSize} recorded sale{comparison.sampleSize === 1 ? "" : "s"} · last {comparison.periodDays} days · checked {time(comparison.checkedAt)}</p>
-                    {comparison.grader !== "raw" && <p>{comparison.note}</p>}
-                    <ul>{comparison.sales.slice(0, 3).map(sale => <li key={sale.id}><a href={sale.url} target="_blank" rel="noopener noreferrer">{money(sale.price)} · {new Date(sale.soldAt).toLocaleDateString()} · {sale.title}</a></li>)}</ul>
-                </section>)}
-            </details>}
+
             {!busy && remaining.length > 0 && <div className={styles.candidates}><button type="button" className={styles.candidateToggle} aria-expanded={candidatesOpen} aria-controls="candidate-listings" onClick={() => setCandidatesOpen(!candidatesOpen)}><span>{remaining.length} other checked {remaining.length === 1 ? "copy" : "copies"}</span><span aria-hidden="true">{candidatesOpen ? "−" : "+"}</span></button>{candidatesOpen && <div id="candidate-listings" className={styles.otherListings}>{remaining.slice(0, shownCandidates).map(item => <ListingCard key={item.id} {...otherCard(item)} />)}</div>}</div>}
             {!busy && graded && setAside.length > 0 && <details className={styles.searchCoverage}><summary>{setAside.length} {setAside.length === 1 ? "listing" : "listings"} set aside</summary><p>These listings lacked a usable label, did not match the printing or fell outside your search settings.</p><ul>{setAside.map(item => <li key={item.id}><a href={item.url} target="_blank" rel="noopener noreferrer">{item.title}</a>{reviewStates[item.id]?.result?.warnings[0] && <p>{reviewStates[item.id]!.result!.warnings[0]}</p>}</li>)}</ul></details>}
             {!busy && !incompleteRaw && !recommendations.length && !remaining.length && <div className={styles.noResults}><span className={styles.noResultsIcon}><SearchIcon /></span><p>{graded ? "Try the card name with its set and printed number." : result.priceRange ? "Try widening the price range or changing the condition to see more listings." : "Check the selected printing and condition, or search a shorter card name."}</p><button type="button" className={`${styles.textButton} ${styles.nextStep}`} onClick={() => searchField.current?.focus()}>Edit the search</button></div>}
