@@ -1638,7 +1638,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                     return settled === prior && capped.photoAssessment === prior.photoAssessment ? prior : dependencies.save(searchId, criteria, capped, photoEvidence);
                 }
                 // One picture added twice is still one photo.
-                const unproven = graded || photoCoverage.failed || photoCoverage.omitted ? null : unprovenCopy({ images: images.map(image => image.url), buyingOption: details.buyingOption });
+                const unproven = graded || photoCoverage.failed || photoCoverage.omitted ? null : unprovenCopy({ ...details, images: images.map(image => image.url) });
                 if (unproven) {
                     identityTriage = "rejected";
                     return finish({ ...priorIdentity, summary: unproven, eligibleForComparison: false }, unknownCondition(unproven), "assessed", "condition");

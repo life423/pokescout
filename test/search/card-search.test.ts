@@ -18,8 +18,8 @@ const heldBack = (result: { excluded: boolean; reasons: string[] }) => !result.e
 const id = (n: number) => `v1|${120000000000 + n}|0`;
 function summary(n: number, price = 10, shipping = 2): SearchItem {
     return { itemId: id(n), title: "Pokemon Eevee Jungle 51/64 Unlimited Non-Holo NM", buyingOptions: ["FIXED_PRICE"], price: { value: String(price), currency: "USD" },
-        shippingOptions: [{ shippingCost: { value: String(shipping), currency: "USD" } }], image: { imageUrl: "https://i.ebayimg.com/images/g/fixture/s-l500.jpg" },
-        additionalImages: [{ imageUrl: "https://i.ebayimg.com/images/g/back/s-l500.jpg" }] };
+        shippingOptions: [{ shippingCost: { value: String(shipping), currency: "USD" } }], image: { imageUrl: `https://i.ebayimg.com/images/g/fixture${n}/s-l500.jpg` },
+        additionalImages: [{ imageUrl: `https://i.ebayimg.com/images/g/back${n}/s-l500.jpg` }] };
 }
 function details(n: number, overrides: Partial<ListingDetails> = {}): ListingDetails {
     return { id: id(n), title: summary(n).title, url: `https://www.ebay.com/itm/${120000000000 + n}`, images: [],
@@ -161,7 +161,7 @@ test("unknown, stale and foreign-currency summary quotes remain in the detail pl
 test("a listing with one photo never enters an ungraded search, however good its title, and one whose photos eBay left out is still opened", async () => {
     const one = (n: number, over = {}) => ({ ...summary(n), additionalImages: undefined, ...over });
     // The same picture in two sizes is one photo.
-    const twice = one(1, { additionalImages: [{ imageUrl: "https://i.ebayimg.com/images/g/fixture/s-l1600.jpg" }] });
+    const twice = one(1, { additionalImages: [{ imageUrl: "https://i.ebayimg.com/images/g/fixture1/s-l1600.jpg" }] });
     const result = await runCardSearch(request, deps([one(0), twice, one(2, { image: undefined }), summary(3)]).dependencies);
     assert.deepEqual(result.identityCandidateIds, [id(2), id(3)]);
     assert.equal(result.excluded, 2);
@@ -171,6 +171,13 @@ test("a listing with one photo never enters an ungraded search, however good its
     for (const inspected of [inspectListingPreflight(single, request, at.getTime()), inspectDetailsForReview(single, request, at.getTime())])
         assert.deepEqual(inspected, { excluded: true, reasons: ["The listing has only one photo."] });
     assert.equal(inspectListingPreflight({ ...single, buyingOption: "AUCTION" }, request, at.getTime()).reasons.includes("The listing has only one photo."), false);
+});
+
+test("listings whose photos may be of another copy never enter an ungraded search", async () => {
+    const same = { image: summary(0).image, additionalImages: summary(0).additionalImages };
+    const rows = [summary(0), { ...summary(1), ...same }, { ...summary(2), title: summary(2).title + " (stock photo)" }, summary(3)];
+    assert.deepEqual((await runCardSearch(request, deps(rows).dependencies)).identityCandidateIds, [id(3)]);
+    assert.deepEqual(inspectListingPreflight(details(3, { copies: 2 }), request, at.getTime()), { excluded: true, reasons: ["The seller has several of these, so the one you get may not be the one in the photos."] });
 });
 
 test("known low-feedback summaries are excluded while absent, blank and invalid history stays unknown", async () => {
