@@ -524,12 +524,11 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
                 identities.splice(0, identities.length, ...first, ...queue.filter(row => !first.has(row)));
             }
             if (seen.size > prior) {
-                // A copy with no delivery cost needs two photos and a usable item price to become a pick.
+                // A copy with no delivery cost needs a usable item price to become a pick.
                 // Its reason is kept with the search's results; it was never checked, so progress doesn't show it.
                 const undeliverable = (row: SearchListing) => !looksUpDelivery() || row.total != null ? null
                     : row.price == null || row.price <= 0 ? "eBay gave no price for this listing."
-                    : criteria.maxPrice != null && row.price > criteria.maxPrice ? "The item price alone is above your price range."
-                    : (row.images?.length ?? 0) < 2 ? "The listing has one photo and no delivery cost." : null;
+                    : criteria.maxPrice != null && row.price > criteria.maxPrice ? "The item price alone is above your price range." : null;
                 identities.splice(0, identities.length, ...identities.filter(row => {
                     if (reviews[row.id]?.result) return !undeliverable(row);
                     const unusable = undeliverable(row), reason = unusable ?? titleNamesOtherCard(row, criteria);

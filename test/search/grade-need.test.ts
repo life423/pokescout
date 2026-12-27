@@ -62,9 +62,7 @@ test("a low first grade limits what an unlabelled copy could be worth, and never
     assert.equal(settled(firstGrade(3, 130), cheapWorn.slice(0, 4)), false, "still graded when fewer than five can be shown");
 });
 
-test("one photo proves a heavily played copy at best, and a crease in the title a played one", () => {
-    const one = prospect({ title: "Pichu 12/111 NM", condition: "", images: ["https://i.ebayimg.com/images/g/one/s-l1600.jpg"] }, 5000, any);
-    assert.deepEqual([one.best, one.most], [0, copy("HP", 50).most]);
+test("a crease in the title proves a played copy at best", () => {
     assert.equal(copy("small crease", 50).best, 1);
 });
 

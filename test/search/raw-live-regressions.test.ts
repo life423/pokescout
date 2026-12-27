@@ -64,7 +64,7 @@ const cards = [
 ] as const;
 const details: ListingDetails = {
     id: "v1|120000000001|0", title: "Example", url: "https://www.ebay.com/itm/120000000001",
-    images: ["https://i.ebayimg.com/images/g/fixture/s-l1600.jpg"], price: 0, shipping: 0, shippingDestination: null,
+    images: ["https://i.ebayimg.com/images/g/fixture/s-l1600.jpg", "https://i.ebayimg.com/images/g/back/s-l1600.jpg"], price: 0, shipping: 0, shippingDestination: null,
     buyingOption: "FIXED_PRICE", bids: 0, endTime: null, availability: "ACTIVE",
     seller: { username: "fixture", feedbackPercentage: 99.9, feedbackScore: 100 },
     condition: "Ungraded", cardCondition: null, conditionNotes: [], aspects: {}

@@ -948,28 +948,6 @@ test("a full assessment outside the requested condition is excluded while the ot
     assert.deepEqual(outcome.evaluation!.evaluatedListingIds, [f.rows[1]!.id]);
 });
 
-test("a copy with one photo is checked only while a heavily played one could be a pick, and then stays in the comparison", async () => {
-    for (const others of [2, 8]) {
-        const f = harness(Array.from({ length: others + 1 }, () => card())), review = f.services.review, one = f.rows[0]!;
-        // The cheapest copy, and its title promises near mint. One photo can't prove that.
-        one.images = [one.image!]; one.title += " NM"; one.price = one.total = 80;
-        f.rows.forEach((row, i) => { if (i) row.images = [row.image!, row.image! + "?back"]; });
-        f.services.review = async (...args) => {
-            const value = await review(...args);
-            return args[0].id === one.id ? { ...value, availablePhotoCount: 1, reviewedPhotoCount: 1, photoCoverage: { attempted: 1, failed: 0, omitted: 0, duplicates: 0 } } : value;
-        };
-        const asked = regraded(f, f.rows.map(() => ["near-mint", 8]), exact(card())), grade = f.services.regrade!;
-        f.services.regrade = async (...args) => {
-            const strong = await grade(...args), checked = f.completed[args[0].id]!.result!;
-            return args[0].id === one.id ? withCautiousGrade({ ...checked, conditionAssessment: { ...checked.conditionAssessment!, coverage: { front: true, back: false, surface: true } } }, exact(card()), null) : strong;
-        };
-        const result = await runDealWorkflow(f.data, exact(card()), f.services, f.events, new AbortController().signal);
-        assert.equal(result.status, "complete");
-        assert.equal(asked.includes(one.id), others < 5, `${others} others`);
-        assert.equal(result.evaluation!.evaluatedListingIds.includes(one.id), others < 5, `${others} others`);
-    }
-});
-
 test("an unusable per-card assessment excludes that listing without stopping other cards or buying a repair", async () => {
     for (const failure of ["invalid-response", "no-usable-photos"] as const) {
         const f = harness([card(), card()]), review = f.services.review;
@@ -1636,15 +1614,14 @@ for (const late of [false, true]) test("every copy without a delivery cost gets 
 });
 
 test("a copy with no delivery cost that can't become a pick says why instead of vanishing", async () => {
-    const f = harness(Array.from({ length: 4 }, () => card())), lookups = undelivered(f);
-    const [onePhoto, tooDear, unpriced, fine] = f.rows;
-    onePhoto!.images = onePhoto!.images!.slice(0, 1);
+    const f = harness(Array.from({ length: 3 }, () => card())), lookups = undelivered(f);
+    const [tooDear, unpriced, fine] = f.rows;
     tooDear!.price = 120;
     unpriced!.price = null;
     const outcome = await runDealWorkflow(f.data, { ...exact(card()), maxPrice: 110 }, f.services, f.events, new AbortController().signal);
-    assert.deepEqual([onePhoto, tooDear, unpriced].map(row => outcome.reviews[row!.id]?.error),
-        ["The listing has one photo and no delivery cost.", "The item price alone is above your price range.", "eBay gave no price for this listing."]);
-    for (const row of [onePhoto, tooDear, unpriced]) assert.deepEqual([outcome.reviews[row!.id]?.screened, outcome.reviews[row!.id]?.otherCard], [true, undefined]);
+    assert.deepEqual([tooDear, unpriced].map(row => outcome.reviews[row!.id]?.error),
+        ["The item price alone is above your price range.", "eBay gave no price for this listing."]);
+    for (const row of [tooDear, unpriced]) assert.deepEqual([outcome.reviews[row!.id]?.screened, outcome.reviews[row!.id]?.otherCard], [true, undefined]);
     assert.deepEqual(Object.keys(f.completed), [fine!.id], "progress shows only checked copies");
     assert.deepEqual([...new Set(f.calls.filter(call => call.id).map(call => call.id))], [fine!.id], "none of them costs a photo check");
     assert.deepEqual(lookups, [fine!.id]);

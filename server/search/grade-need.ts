@@ -87,7 +87,7 @@ export const onlyOneCondition = (criteria: Pick<CardSearchRequest, "condition">)
     !["any", "exclude-damaged", "lightly-played-or-better", "moderately-played-or-better"].includes(criteria.condition ?? "any");
 
 /** What a copy could turn out to be, from its title and, once there is one, its full check. */
-export function prospect(listing: Pick<SearchListing, "title" | "condition" | "images">, cents: number, criteria: Wanted, review?: ListingReview): Prospect {
+export function prospect(listing: Pick<SearchListing, "title" | "condition">, cents: number, criteria: Wanted, review?: ListingReview): Prospect {
     const { title, condition } = listing, modern = isModernSet(criteria.set ?? "");
     if (sellerRulesOut(title, condition, criteria)) return { cents, most: 0, likely: 0, best: 0, claimed: false, ruledOut: true };
     // Every copy that fits a search for one condition is as good as the next. The others may still fit, whatever their titles say.
@@ -96,8 +96,8 @@ export function prospect(listing: Pick<SearchListing, "title" | "condition" | "i
     const assessment = review?.conditionAssessment;
     // A first grade that counted the printed e-Reader logo as damage says nothing.
     const first = assessment && !(criteria.set && blamesReaderLogo(assessment, criteria.set)) ? assessment.grade : null;
-    /** The lowest of these is the most the copy can be. One photo proves a heavily played copy at best, and wear that a holder hides a played one. */
-    const limits: (Kind | null)[] = [word, listing.images?.length === 1 ? "heavily-played" : null, sellerDisclosesCardCrease([title]) ? "moderately-played" : null,
+    /** The lowest of these is the most the copy can be. Wear that a holder hides proves a played copy at best. */
+    const limits: (Kind | null)[] = [word, sellerDisclosesCardCrease([title]) ? "moderately-played" : null,
         !claimed && review && hiddenInHolder(review) ? "moderately-played" : null];
     const limit = limits.reduce<Kind>((low, next) => next && (KIND_ORDER.indexOf(next) > KIND_ORDER.indexOf(low)) ? next : low, "near-mint");
     const usual = USUAL_GRADE[modern ? "modern" : "older"];

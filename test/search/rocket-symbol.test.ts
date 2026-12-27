@@ -5,7 +5,7 @@ import { parseCardSearch } from "../../server/search/card-search.ts";
 
 const at = "2026-12-23T06:25:00.000Z";
 const details: any = { id: "v1|120000000018|0", title: "Dark Alakazam 18/82 Rare Team Rocket Unlimited MP", url: "https://www.ebay.com/itm/120000000018",
-    images: ["https://i.ebayimg.com/images/g/rocket1/s-l1600.jpg"], price: 9, shipping: 0, shippingDestination: null, buyingOption: "FIXED_PRICE", bids: 0, endTime: null,
+    images: ["https://i.ebayimg.com/images/g/rocket1/s-l1600.jpg", "https://i.ebayimg.com/images/g/back/s-l1600.jpg"], price: 9, shipping: 0, shippingDestination: null, buyingOption: "FIXED_PRICE", bids: 0, endTime: null,
     seller: { username: "fixture", feedbackPercentage: 100, feedbackScore: 1000 }, condition: "Ungraded", cardCondition: null, conditionNotes: [], availability: "ACTIVE", aspects: {}, retrievedAt: at };
 const criteria = parseCardSearch({ name: "Dark Alakazam", number: "18/82", set: "Team Rocket", finish: "non-holo", edition: "unlimited", condition: "any" });
 const card: any = { id: "tcgdex:base5-18", catalogId: "base5-18", name: "Dark Alakazam", number: "18/82", set: "Team Rocket", source: "tcgdex", finishes: ["non-holo"],
