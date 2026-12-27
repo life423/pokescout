@@ -411,8 +411,9 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
     const nextLookups = () => {
         const ready = readyForDelivery(), room = Math.min(DELIVERY_GROUP, DELIVERY_LOOKUP_CAP - metrics.attempted), next = ready.slice(0, room);
         if (onlyOneCondition(criteria) || ready.length <= room) return next;
-        const chance = (row: SearchListing) => cleanChance(outlook(row));
-        const cleanest = [...ready].sort((a, b) => chance(b) - chance(a) || byLowestCost(a, b))[0]!;
+        const chance = (row: SearchListing) => cleanChance(outlook(row)), photos = (row: SearchListing) => row.images?.length ?? 0;
+        // Of equally likely ones, the copy whose photos show more of it leaves less to guess.
+        const cleanest = [...ready].sort((a, b) => chance(b) - chance(a) || photos(b) - photos(a) || byLowestCost(a, b))[0]!;
         return next.includes(cleanest) ? next : [...next.slice(0, room - 1), cleanest];
     };
     const checkedForDelivery = new Set<string>();
