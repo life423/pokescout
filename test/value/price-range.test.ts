@@ -64,6 +64,15 @@ test("the chance of a good buy falls as the cost rises, from near certain to non
     assert.ok(sure(.05) > sure(.2));
 });
 
+test("a copy that could be several conditions has a wider likely value than one that is surely the middle one", () => {
+    const open = copyWorth(plan, 90), sure = copyWorth({ LP: { ...plan.LP, chance: 1 } }, 90);
+    assert.ok(width(open.market) > width(sure.market) && width(open.sale) > width(sure.sale));
+    for (const { market, sale: single, middle } of [open, sure]) assert.ok(single.low < market.low && market.low < middle && middle < market.high && market.high < single.high);
+    // Each end leaves out one sale in ten, and half of the sales are above the middle.
+    for (const [price, share] of [[open.sale.low, .9], [open.middle, .5], [open.sale.high, .1], [0, 1], [9000, 0]] as const) assert.ok(Math.abs(open.sellsAbove(price) - share) < 1e-6, String(price));
+    assert.ok(Math.abs(copyWorth(plan, open.market.low).aboveCost - .9) < 1e-6);
+});
+
 test("chances that don't add up to one are shared out, and a copy with nothing known is refused", () => {
     assert.equal(cents(copyWorth({ NM: { chance: 1, price: 150, errors }, LP: { chance: 1, price: 100, errors } }, 90).expected), 125);
     for (const [possible, cost] of [[{}, 90], [plan, 0], [{ NM: { chance: 0, price: 1, errors } }, 90], [{ NM: { chance: 1, price: NaN, errors } }, 90]] as const) assert.throws(() => copyWorth(possible, cost), RangeError);

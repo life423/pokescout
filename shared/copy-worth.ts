@@ -16,6 +16,11 @@ export interface CopyWorth {
     aboveCost: number;
     /** What the buyer stands to lose if the condition is worse than hoped: how far the cost is above each condition's price, by its chance. */
     downside: number;
+    /** Where the market value likely is, and where one sale likely lands: 80 times in 100, and as often above as below. */
+    market: { low: number; high: number };
+    sale: { low: number; high: number };
+    /** The chance that one sale brings in more than `price`, such as the price where a resale breaks even. */
+    sellsAbove(price: number): number;
 }
 
 /** How errors of size 1 are spread, learned from past prices: `LEVELS` is the share of errors below each. */
@@ -47,17 +52,25 @@ export function copyWorth(possible: Partial<Record<ConditionCode, PossibleCondit
     if (!(total > 0) || !(cost > 0) || all.some(({ price, errors }) => !(price > 0) || !(errors.market > 0) || !(errors.sale > 0)))
         throw new RangeError("A copy needs a cost, and a chance, a price and its likely error for a condition.");
     const average = (of: (condition: PossibleCondition) => number) => all.reduce((sum, item) => sum + item.chance * of(item), 0) / total;
-    const soldBelow = (price: number) => average(item => shareBelow(SALE_ERRORS, Math.log(price / item.price) / item.errors.sale));
-    // The middle price is between the ends every condition's sales can reach; halve the gap until it is found.
-    let low = Math.min(...all.map(({ price, errors }) => price * Math.exp(errors.sale * 2 * SALE_ERRORS[0]))), high = Math.max(...all.map(({ price, errors }) => price * Math.exp(errors.sale * 2 * SALE_ERRORS.at(-1)!)));
-    for (let step = 0; step < 60; step++) {
-        const between = Math.sqrt(low * high);
-        if (soldBelow(between) < 0.5) low = between; else high = between;
-    }
+    const below = (errors: readonly number[], size: keyof PriceRanges["errors"], price: number) => average(item => shareBelow(errors, Math.log(price / item.price) / item.errors[size]));
+    /** The price that `share` of the outcomes stay below. It is between the ends any condition can reach; halve the gap until it is found. */
+    const priceAt = (errors: readonly number[], size: keyof PriceRanges["errors"], share: number) => {
+        const reach = (end: number) => all.map(item => item.price * Math.exp(item.errors[size] * 2 * end));
+        let low = Math.min(...reach(errors[0]!)), high = Math.max(...reach(errors.at(-1)!));
+        for (let step = 0; step < 60; step++) {
+            const between = Math.sqrt(low * high);
+            if (below(errors, size, between) < share) low = between; else high = between;
+        }
+        return Math.sqrt(low * high);
+    };
+    const likely = (errors: readonly number[], size: keyof PriceRanges["errors"]) => ({ low: priceAt(errors, size, 0.1), high: priceAt(errors, size, 0.9) });
     return {
         expected: average(({ price }) => price),
-        middle: Math.sqrt(low * high),
-        aboveCost: 1 - average(({ price, errors }) => shareBelow(MARKET_ERRORS, Math.log(cost / price) / errors.market)),
+        middle: priceAt(SALE_ERRORS, "sale", 0.5),
+        aboveCost: 1 - below(MARKET_ERRORS, "market", cost),
         downside: average(({ price }) => Math.max(0, cost - price)),
+        market: likely(MARKET_ERRORS, "market"),
+        sale: likely(SALE_ERRORS, "sale"),
+        sellsAbove: price => price > 0 ? 1 - below(SALE_ERRORS, "sale", price) : 1,
     };
 }
