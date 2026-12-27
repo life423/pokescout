@@ -30,6 +30,17 @@ function shareBelow(errors: readonly number[], error: number): number {
     return Math.max(0, Math.min(1, share));
 }
 
+/** What working a price out from another condition's adds to its likely error, in log steps. On modern cards one condition away is
+ * nearly as good as a price of its own; on older cards how far away it is made little difference. */
+const FILLED = { older: 0.128, modernNext: 0.04, modernFurther: 0.23 } as const;
+/** The likely error of a price worked out from the nearest condition that has one, by the usual gap. `from`: that condition's own. */
+export function filledErrors(from: PriceRanges["errors"], known: ConditionCode, filled: ConditionCode, modern: boolean): PriceRanges["errors"] {
+    const steps = Math.abs(CONDITION_CODES.indexOf(known) - CONDITION_CODES.indexOf(filled));
+    const extra = steps === 0 ? 0 : !modern ? FILLED.older : steps === 1 ? FILLED.modernNext : FILLED.modernFurther;
+    return { market: Math.hypot(from.market, extra), sale: Math.hypot(from.sale, extra) };
+}
+
+/** `cost` and every price have to count shipping the same way: with a delivered cost, prices that include what shipping usually comes to. */
 export function copyWorth(possible: Partial<Record<ConditionCode, PossibleCondition>>, cost: number): CopyWorth {
     const all = CONDITION_CODES.flatMap(code => possible[code] && possible[code].chance > 0 ? [possible[code]] : []);
     const total = all.reduce((sum, { chance }) => sum + chance, 0);
