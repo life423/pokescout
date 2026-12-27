@@ -50,7 +50,7 @@ test("the search box keeps an identified card's full title without changing the 
                         grader: "raw", condition: "any", ...body.overrides } } });
             }
             if (url.pathname === "/api/card-search/run") {
-                const criteria = route.request().postDataJSON(); runs.push(criteria);
+                const { page: _page, turn, ...criteria } = route.request().postDataJSON(); runs.push(criteria);
                 const data = { searchId: "offline", shippingDestination: "12345", query: criteria.name, searched: 15, detailChecks: 0, verified: [], candidates: [],
                     checkedAt: new Date().toISOString() };
                 const end = withPick ? finished(criteria, data) : { data, outcome: { criteria, evaluation: null, reviews: {}, groups: [], status: "no-listings", note: "" } };
