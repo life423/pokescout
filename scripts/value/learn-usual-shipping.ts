@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 import { curveAt } from "../../shared/usual-shipping.ts";
-import { drawCurve, fitShipping, shippingPoints, type ShippingSeen } from "../../server/value/usual-shipping-fit.ts";
+import { behind, drawCurve, fitShipping, shippingPoints, type ShippingSeen } from "../../server/value/usual-shipping-fit.ts";
 
 // Learns the usual shipping at each price from saved listings and checks it on cards it didn't learn from.
 //   node --import tsx scripts/value/learn-usual-shipping.ts --asks asks.ndjson.gz [--by item] [--save]
@@ -27,7 +27,10 @@ const rows = asks.filter(ask => priceOf(ask) > 0).map((ask): ShippingSeen => ({ 
 const fit = fitShipping(rows), points = shippingPoints(rows), money = (value: number) => `$${value.toFixed(2)}`;
 console.log(`${read.length} rows, ${rows.length} usable, ${fit.listings} listings with a quoted amount, ${fit.cards} cards, ${fit.free} free, ${fit.unknown} unknown, middle ${money(fit.middle)}`);
 console.log("points  squared miss on cards left out");
-for (const { points: count, error, spread } of fit.scores) console.log(`${String(count).padStart(6)}  ${error.toFixed(3)} (give or take ${spread.toFixed(3)})${count === fit.chosen ? "  chosen" : ""}`);
+for (const score of fit.scores) {
+    const { gap, margin } = behind(score, fit.best);
+    console.log(`${String(score.points).padStart(6)}  ${score.error.toFixed(3)}, ${gap.toFixed(3)} behind the best (give or take ${margin.toFixed(3)})${score.points === fit.chosen ? "  chosen" : ""}`);
+}
 console.log(fit.curve.map(point => `${money(point.price)}: ${money(point.shipping)}`).join("   "));
 
 // Every card is priced by a line drawn without it.

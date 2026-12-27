@@ -68,7 +68,7 @@ export function drawCurve(points: readonly Point[], count: number): ShippingCurv
 }
 
 const FOLDS = 5, MOST_POINTS = 8;
-export interface CurveScore { points: number; /** Mean squared miss in dollars on cards left out. */ error: number; spread: number }
+export interface CurveScore { points: number; /** Mean squared miss in dollars on cards left out. */ error: number; /** The same for each card, in one order for every line. */ each: number[] }
 
 /** Each line's miss on cards it never saw. The cards are dealt into the folds in order of name, so a run repeats exactly. */
 export function scoreCurves(points: readonly Point[]): CurveScore[] {
@@ -82,16 +82,23 @@ export function scoreCurves(points: readonly Point[]): CurveScore[] {
                     misses.set(point.card, (misses.get(point.card) ?? 0) + point.weight * (point.y - curveAt(curve, Math.exp(point.x))) ** 2);
             }
         } catch { return []; }
-        const each = [...misses.values()], error = each.reduce((sum, value) => sum + value, 0) / each.length;
-        return [{ points: count, error, spread: Math.sqrt(each.reduce((sum, value) => sum + (value - error) ** 2, 0) / each.length / each.length) }];
+        const each = cards.map(card => misses.get(card)!);
+        return [{ points: count, error: each.reduce((sum, value) => sum + value, 0) / each.length, each }];
     });
 }
 
-/** The simplest line that does as well as the best one, within the best one's own margin of error. */
+/** How much more a line misses by than another on the same cards, and that difference's margin of error. Cards differ far more from
+ * each other than two lines do on one card, so only the difference card by card can tell the lines apart. */
+export function behind(line: CurveScore, best: CurveScore) {
+    const gaps = line.each.map((value, index) => value - best.each[index]!), gap = gaps.reduce((sum, value) => sum + value, 0) / gaps.length;
+    return { gap, margin: Math.sqrt(gaps.reduce((sum, value) => sum + (value - gap) ** 2, 0)) / gaps.length };
+}
+
+/** The simplest line that can't be told apart from the best one. */
 export function fitShipping(rows: readonly ShippingSeen[]) {
     const points = shippingPoints(rows), scores = scoreCurves(points);
     if (!scores.length) throw new Error("Too few listings to learn the usual shipping.");
-    const best = scores.reduce((a, b) => b.error < a.error ? b : a), chosen = scores.find(score => score.error <= best.error + best.spread)!;
-    return { curve: drawCurve(points, chosen.points), chosen: chosen.points, scores, listings: points.length, cards: new Set(points.map(point => point.card)).size,
+    const best = scores.reduce((a, b) => b.error < a.error ? b : a), chosen = scores.find(score => { const { gap, margin } = behind(score, best); return gap <= margin; })!;
+    return { curve: drawCurve(points, chosen.points), chosen: chosen.points, best, scores, listings: points.length, cards: new Set(points.map(point => point.card)).size,
         unknown: new Set(rows.filter(row => row.shipping === null).map(row => row.itemId)).size, free: points.filter(point => point.y === 0).length, middle: median(points.map(point => point.y)) };
 }
