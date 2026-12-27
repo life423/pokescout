@@ -48,8 +48,9 @@
 .viewerHead h2 { font-size: var(--text-md); font-weight: 700; }
 .viewerFoot button { min-width: var(--tap); min-height: var(--tap); padding: 0 var(--space-4); border: 1px solid var(--border-control); border-radius: var(--radius-pill); background: var(--surface-panel); color: var(--text); font: inherit; font-size: var(--text-sm); font-weight: 650; cursor: pointer; }
 .viewerFoot button[aria-pressed="true"] { border-color: var(--chosen); background: var(--chosen-fill); color: var(--chosen); }
-.viewerPhoto { display: grid; overflow: auto; overscroll-behavior: contain; }
-.viewerPhoto > button { display: grid; place-items: center; width: 100%; height: 100%; padding: 0; border: 0; background: none; cursor: zoom-in; }
+/* The photo takes the room there is. Without a fixed row it grows to its own height, past a phone held sideways. */
+.viewerPhoto { display: grid; grid-template: 100% / 100%; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.viewerPhoto > button { display: grid; grid-template: 100% / 100%; place-items: center; width: 100%; height: 100%; padding: 0; border: 0; background: none; cursor: zoom-in; }
 .viewerPhoto > button[data-large] { width: 250%; height: 250%; cursor: zoom-out; }
 .viewerPhoto img { width: 100%; height: 100%; object-fit: contain; }
 .heroPhoto { display: block; width: 100%; aspect-ratio: 63 / 88; object-fit: cover; border-radius: var(--radius-card); box-shadow: var(--lift); background: var(--surface-image); }

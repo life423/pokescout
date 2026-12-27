@@ -84,7 +84,7 @@ button.size { min-height: var(--tap); }
 .sheet li[data-verdict="pass"] .label { color: var(--stage-pick); }
 .sheet li[data-verdict="pass"] .thumb::after {
     content: "✓"; position: absolute; bottom: -4px; right: -3px; display: grid; place-items: center;
-    width: 17px; height: 17px; border-radius: 50%; font-size: var(--text-xs); font-weight: 800;
+    width: 17px; height: 17px; border-radius: 50%; font-size: calc(var(--text-xs) / var(--text-zoom, 1)); line-height: 1; font-weight: 800;
     background: var(--stage-pick); color: var(--on-deal); box-shadow: 0 0 0 2px var(--layer-2);
 }
 .sheet li[data-verdict="pass"][data-unquoted] .label { color: var(--warning); }

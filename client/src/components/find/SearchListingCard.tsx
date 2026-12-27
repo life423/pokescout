@@ -612,7 +612,7 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
         // An enlarged photo and a panel around the card close themselves.
         if (event.key !== "Escape" || !expanded || framed || event.defaultPrevented || (event.target as Element).closest("dialog")) return;
         event.preventDefault(); toggle();
-    }} className={`${styles.card} ${topPick ? styles.best : leading ? styles.leading : ""} ${foil.sheen}`} data-reveal={reveal || undefined} data-play={reveal || undefined} data-expanded={expanded} data-why={explained ? true : undefined}
+    }} className={`${styles.card} ${topPick ? styles.best : leading ? styles.leading : ""} ${foil.sheen}`} data-reveal={reveal || undefined} data-play={reveal || undefined} data-expanded={expanded} data-framed={framed || undefined} data-why={explained ? true : undefined}
         data-pick={asPick || undefined} aria-labelledby={explained || leading ? `${headlineId} ${titleId} ${totalId}` : shownBadge ? `${badgeId} ${titleId} ${totalId}` : titleId}>
         {outcome && !shownBadge && !explained && !leading && <div className={`${styles.outcome} ${styles[outcome.tone]}`} role="status" aria-atomic="true">
             {review?.loading ? <span className={styles.spinner} aria-hidden="true" /> : showBest && outcome.tone === "positive" ? <StatusIcon tone="deal" /> : null}

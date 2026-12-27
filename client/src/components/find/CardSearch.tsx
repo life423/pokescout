@@ -53,6 +53,7 @@ import { listingChatReady, selectedReference, interpretationText, photoCheckNote
 import { applyListingSnapshot, excludedReview, rankOffers, type PrintingGroup, type RecentSales, type ReviewEntry, type WorkflowStatus } from "../../../../shared/search-pipeline.ts";
 import { PHOTO_GRADES_SHOWN } from "../../../../shared/photo-grades.ts";
 import { usesGradedQueue } from "../../../../shared/graded-queue.ts";
+import { useHeldPlace } from "./held-place.ts";
 import { finishedSearch, pendingSearch, rememberSearch, resumeLabel, SearchInterrupted, stopSearchRun, streamSearchRun, type SearchRunHandlers } from "./search-run.ts";
 import { type CardSearchRequest, type CardSearchResponse, type SearchListing } from "../../../../shared/card-search.ts";
 import type { SearchPlan, CatalogChoice } from "../../../../shared/search-plan.ts";
@@ -915,6 +916,8 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
     const showSummary = !busy && Boolean(result && displayedCompletion && freshResults);
     const photoChecked = Object.values(reviewStates).filter(entry => entry.result?.photos.length).length;
     // Once a search starts the heading folds away, so the search box and progress sit at the top at every width.
+    const intro = useRef<HTMLDivElement>(null);
+    useHeldPlace(intro);
     const folded = busy || Boolean(result) || engaged && Boolean(boxText || openOption || document.activeElement === searchField.current);
     // Progress sits above the results; a finished summary comes after them in the page (beside them on wide screens).
     const statusBlock = <>
@@ -956,7 +959,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
     const copyOnPage = !phone && openCard && !openInPlace && <div className={styles.openCopy}>
             <ListingCard key={openCard.listing.id} {...openCard} openRequest={0} onClose={closeOnPage} /></div>;
     return <section className={styles.root} aria-label="Pokémon card search">
-        <div className={styles.introFold} data-folded={folded || undefined} inert={folded}><div className={styles.introInner}><div className={styles.intro}>
+        <div ref={intro} className={styles.introFold} data-folded={folded || undefined} inert={folded}><div className={styles.introInner}><div className={styles.intro}>
             <div>
                 <h2>Find the best <span className={styles.heroFoil} {...foilTilt}>copy.</span></h2>
                 <p className={styles.description}>{slab ? `Compare offers for the same printing in ${slab.grader} ${slab.grade}, including shipping.` : "Compare seller photos, card condition and the total with shipping."}</p>
@@ -976,7 +979,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, recent
                     closeOption();
                 }
             }}>
-            <SearchBox boxRef={searchBar} fieldRef={searchField} text={boxText} words={words} prompts={suggesting ? [] : prompts} covers={suggesting ? [] : covers} list={suggesting ? finish.list : undefined} ready={!busy && !result && !suggesting && searchedName.length > 2} open={openOption} onEngage={engage} onOpen={openChoices} onText={text => { finish.start(); update("name", text); }}>
+            <SearchBox topWhenLow boxRef={searchBar} fieldRef={searchField} text={boxText} words={words} prompts={suggesting ? [] : prompts} covers={suggesting ? [] : covers} list={suggesting ? finish.list : undefined} ready={!busy && !result && !suggesting && searchedName.length > 2} open={openOption} onEngage={engage} onOpen={openChoices} onText={text => { finish.start(); update("name", text); }}>
                 <SearchButton graded={graded} busy={busy} stage={phase} work={work}
                     partial={completion === "partial" || completion === "limited"} picks={recommendations.length} onStop={cancel} onShowPicks={() => { resultsHeading.current?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth", block: "start" }); resultsHeading.current?.focus({ preventScroll: true }); }} />
             </SearchBox>
