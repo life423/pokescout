@@ -24,7 +24,8 @@ import { benchmarkEvidence, localBenchmarkEvidence, type BenchmarkEvidence } fro
 import { searchRecordings, type RecordedJob, type SearchRecording, type SearchRecordings } from "./search-recordings.ts";
 import { currentTerms, reviewListing, refreshListingOffer, ListingReviewError, CONDITION_PHOTO_LIMIT } from "./listing-review.ts";
 import { createRoom } from "../lib/concurrency.ts";
-import { evaluateCurrentDeals } from "./deal-evaluation.ts";
+import { conditionPrices } from "./condition-prices.ts";
+import { evaluateCurrentDeals, marketPrinting } from "./deal-evaluation.ts";
 import { gradeStrongly } from "./strong-grade.ts";
 import { saveAskingPrices } from "./asking-prices.ts";
 import { admitSearchReview, loadSearchInventory, saveSearchInventory, saveSearchWorkPlan } from "./search-work-plan.ts";
@@ -90,6 +91,7 @@ export interface SearchRunDependencies {
     refresh: typeof refreshListingOffer;
     compare: typeof evaluateCurrentDeals;
     regrade: typeof gradeStrongly;
+    prices: typeof conditionPrices;
     graded: typeof selectGradedOffers;
     inventory: typeof loadSearchInventory;
     asks: typeof saveAskingPrices;
@@ -109,7 +111,7 @@ export interface SearchRunDependencies {
     failed?: (searchId: string, criteria: CardSearchRequest, reason: string) => void;
 }
 const defaults: SearchRunDependencies = { search: searchCards, review: reviewListing, admit: admitSearchReview, refresh: refreshListingOffer,
-    compare: evaluateCurrentDeals, regrade: gradeStrongly, graded: selectGradedOffers, inventory: loadSearchInventory, asks: saveAskingPrices, sales: recentSales, workers: SEARCH_REVIEW_WORKERS,
+    compare: evaluateCurrentDeals, regrade: gradeStrongly, prices: conditionPrices, graded: selectGradedOffers, inventory: loadSearchInventory, asks: saveAskingPrices, sales: recentSales, workers: SEARCH_REVIEW_WORKERS,
     recordings: searchRecordings, replay: () => replayMode(), record: () => recordingEnabled(), speed: () => replaySpeed() };
 
 /** Photos that full checks may hold in memory at once, over all searches. Each is about half a megabyte and is held
@@ -195,6 +197,10 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
             // Both full-size photos stay in memory while the grade runs.
             regrade: (listing, signal) => photoRoom(2, () => deps.regrade(searchId, listing.id, signal))
                 .catch(error => { signal.throwIfAborted(); throw reviewFailure(error); }),
+            prices: async (criteria, review, signal) => {
+                const wanted = parseCardSearch(criteria), exact = marketPrinting(wanted, review);
+                return exact ? deps.prices(exact, wanted, signal) : undefined;
+            },
             compare: async (criteria, listingIds, signal) => {
                 if (!listingIds.length) return null;
                 const compare = () => deps.compare({ searchId, criteria, listingIds }, signal);
