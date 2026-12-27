@@ -47,6 +47,9 @@ const grade = { id: uuid(9), status: "graded", retake: null, card: { name: "Umbr
 const served = item => ({ ...item, ...(item.kind === "find" && { imageUrl: `/api/history/${item.id}/picture` }), ...current(item, Date.parse(NOW)).result && { result: current(item, Date.parse(NOW)).result }, ...(item.also && { also: served(item.also) }) });
 const kindsOf = item => [item.kind, ...item.also ? [item.also.kind] : []];
 
+/** What Find was asked to read, without which page asked. */
+const words = ({ bodies }) => { const { page: _page, turn: _turn, ...asked } = bodies["/api/card-search/interpret"]; return asked; };
+
 async function open(t, { width, touch = false, height = width < 700 ? 844 : 1300, query = "?view=history", scale = 1, flip = true }) {
     const server = await fixtureServer(t, { flip });
     const browser = await chromium.launch({ channel: "chrome" });
@@ -338,7 +341,7 @@ test("Find deals now asks for exactly what was asked before, and only then", asy
     await page.getByRole("button", { name: "Find deals now" }).click();
     await page.waitForFunction(() => document.title.includes("Find a card"));
     await page.waitForTimeout(500);
-    assert.deepEqual(state.bodies["/api/card-search/interpret"], { input: "Charizard", defaults: {},
+    assert.deepEqual(words(state), { input: "Charizard", defaults: {},
         overrides: { number: "4/102", set: "Base Set", finish: "holo", condition: "near-mint", edition: "unlimited", maxPrice: "450" } });
     assert.equal(state.calls.filter(call => call === "POST /api/card-search/interpret").length, 1);
     await page.goBack();
@@ -351,7 +354,7 @@ test("Find deals now asks for exactly what was asked before, and only then", asy
     await page.getByRole("button", { name: "Search again" }).click();
     await page.waitForFunction(() => document.title.includes("Find a card"));
     await page.waitForTimeout(500);
-    assert.deepEqual(state.bodies["/api/card-search/interpret"], { input: "Haunter", defaults: { grade: "9" }, overrides: { number: "6/62", set: "Fossil", grader: "PSA" } });
+    assert.deepEqual(words(state), { input: "Haunter", defaults: { grade: "9" }, overrides: { number: "6/62", set: "Fossil", grader: "PSA" } });
     await page.goBack(); await page.goBack();
 
     // Check value opens the very printing, with nothing to look up first.
@@ -499,7 +502,7 @@ test("A card whose price was checked is searched for in that printing and condit
     await page.getByRole("button", { name: "Find deals now" }).click();
     await page.waitForFunction(() => document.title.includes("Find a card"));
     await page.waitForTimeout(500);
-    assert.deepEqual(state.bodies["/api/card-search/interpret"], { input: "Gengar", defaults: {}, overrides: { number: "5/62", set: "Fossil", finish: "holo", condition: "near-mint", edition: "unlimited" } });
+    assert.deepEqual(words(state), { input: "Gengar", defaults: {}, overrides: { number: "5/62", set: "Fossil", finish: "holo", condition: "near-mint", edition: "unlimited" } });
     assert.deepEqual(errors, []);
 });
 

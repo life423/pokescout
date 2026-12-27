@@ -53,7 +53,8 @@ import { listingChatReady, selectedReference, interpretationText, photoCheckNote
 import { applyListingSnapshot, excludedReview, rankOffers, type PrintingGroup, type RecentSales, type ReviewEntry, type WorkflowStatus } from "../../../../shared/search-pipeline.ts";
 import { PHOTO_GRADES_SHOWN } from "../../../../shared/photo-grades.ts";
 import { usesGradedQueue } from "../../../../shared/graded-queue.ts";
-import { finishedSearch, pendingSearch, rememberSearch, resumeLabel, SearchInterrupted, stopSearchRun, streamSearchRun, type SearchRunHandlers } from "./search-run.ts";
+import { finishedSearch, pendingSearch, rememberSearch, resumeLabel, SearchInterrupted, streamSearchRun, type SearchRunHandlers } from "./search-run.ts";
+import { askedIsOver, askedSearch, finishStops, nextTurn, noteAsked, stopSearch, thisPage } from "./stop-search.ts";
 import { type CardSearchRequest, type CardSearchResponse, type SearchListing } from "../../../../shared/card-search.ts";
 import type { SearchPlan, CatalogChoice } from "../../../../shared/search-plan.ts";
 import { DEFAULT_SHIPPING_PLACE, validShippingZip, type ShippingZip } from "../../../../shared/shipping-zip.ts";
@@ -230,8 +231,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, onStar
     const galleryRequests = useRef(new Map<string, AbortController>());
     const [resultCriteria, setResultCriteria] = useState<(SearchInput & { year: number }) | null>(null);
     const controller = useRef<AbortController | null>(null);
-    /** The run being followed, named by the server before its first listing. While one is still on its way there, Stop waits for the name. */
-    const runId = useRef<string>(undefined), sending = useRef<AbortController | null>(null), unwanted = useRef(new WeakSet<AbortController>());
+    const [stopTrouble, setStopTrouble] = useState(false);
     const searchField = useRef<HTMLTextAreaElement>(null);
     const searchForm = useRef<HTMLFormElement>(null);
     const optionPanel = useRef<HTMLDivElement>(null);
@@ -373,7 +373,10 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, onStar
         ? { criteria: { ...form, name: form.name.trim(), set: filledSet, year: 0 } as unknown as CardSearchRequest, auctionHours: listingType === "auction" ? auctionWindow.current : undefined } : null;
     const suggesting = !openOption && !busy && suggestions.length > 0 && !cardSets.picks.some(pick => pick.exact);
     function suggest({ value }: Suggestion) { finish.stop(); update("name", value); searchField.current?.focus(); }
+    /** The page forgets the search it was showing. One still running would go on spending unseen, so it is stopped. */
     function clearReviews() {
+        const running = askedSearch();
+        if (running) void stopSearch(running);
         // Auctions found for the last card, filters or ZIP never stay under changed ones, and neither does its error.
         auctions.reset(); setError(""); setOpenId(null); setOpenInList(null); setValueOpen(false); setFavoriteValue(null);
         setSearchCost(null); setSearchBuild(undefined);
@@ -486,7 +489,10 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, onStar
         clearReviews(); setCompletion(null); setCanContinue(true); setPlannedChecks(0); setSkipped({ looks: 0, checks: 0 }); setCheckedPhotos([]); setAutoReviewNote("");
         if (selectedCatalogId || plan?.choices.length === 1) setChoicesOpen(false);
         controller.current?.abort();
-        const request = new AbortController(); controller.current = request; runId.current = undefined;
+        const request = new AbortController(); controller.current = request;
+        const turn = nextTurn();
+        noteAsked({ turn, card: input.name.trim() });
+        let accepted = false, interrupted = false;
         const current = ++seq.current;
         closeKeyboard();
         startClock(Date.now());
@@ -512,7 +518,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, onStar
                 }
                 if (filledSet) { defaults.set = filledSet; delete overrides.set; }
                 const understood = await fetch("/api/card-search/interpret", { method: "POST", headers: { "Content-Type": "application/json", "X-Pokemon-Flipper": "1" },
-                    body: JSON.stringify({ input: originalIntent.current ? interpretationText(originalIntent.current, body.name) : splitTitle(body.name, titleParts.current).rest, defaults, overrides }), signal: request.signal });
+                    body: JSON.stringify({ page: await thisPage(), turn, input: originalIntent.current ? interpretationText(originalIntent.current, body.name) : splitTitle(body.name, titleParts.current).rest, defaults, overrides }), signal: request.signal });
                 const prepared: SearchPlan & { error?: string } = await understood.json();
                 if (understood.status === 402 && current === seq.current && !request.signal.aborted) {
                     setLimitNote(prepared.error || "No searches are available right now.");
@@ -555,7 +561,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, onStar
                     .finally(() => gate?.onSearchSent());
                 return;
             }
-            const started = await executeRun("run", { ...body, preparationId }, body as unknown as CardSearchRequest, request, current,
+            const started = await executeRun("run", { ...body, turn, preparationId }, body as unknown as CardSearchRequest, request, current,
                 (_batch, { finish = body.finish }) => {
                     // The server fills in the finish of a card that was printed in only one.
                     if (finish !== body.finish) {
@@ -563,26 +569,32 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, onStar
                         setSubmitted(previous => JSON.stringify({ ...JSON.parse(previous), finish }));
                     }
                     setResultCriteria({ ...body, finish }); setCandidatesOpen(false);
-                }, () => gate?.onSearchSent());
+                }, () => gate?.onSearchSent(), () => { accepted = true; });
             // Out of searches for today is a calm note, not an error.
             if (started.kind === "refused") { if (current === seq.current) setLimitNote(started.message); return; }
             // Move focus when the completed results render. A later frame can
             // otherwise take focus back after the user starts editing again.
             if (current === seq.current) setCompletedRunToFocus(current);
         } catch (cause) {
+            interrupted = cause instanceof SearchInterrupted;
             if (current === seq.current && !request.signal.aborted) {
                 // Cut off before its first listing: it can still be picked up instead of run again.
                 if (!workflow.current) setResumeId(pendingSearch());
                 setError(cause instanceof Error ? cause.message : "Could not reach the app. Try again.");
             }
-        } finally { if (current === seq.current) setBusy(false); }
+        } finally {
+            if (current === seq.current) setBusy(false);
+            // A page being closed leaves it running, to be found again. One that never got its answer can't be shown, so it mustn't run.
+            const own = askedSearch();
+            if (own?.turn === turn && !accepted && !(own.sent && request.signal.aborted)) { if (interrupted) void stopSearch(own); else askedIsOver(turn); }
+        }
     }
     function cancel() {
-        const running = runId.current ?? workflow.current?.data.searchId, request = controller.current;
-        // Hanging up now would leave a search nobody can stop, so this one is stopped as soon as the server names it.
-        if (!running && request && sending.current === request) { unwanted.current.add(request); controller.current = null; }
-        else { stopSearchRun(running); request?.abort(); }
-        seq.current++;
+        controller.current?.abort();
+        const current = ++seq.current, trouble = (value: boolean) => { if (current === seq.current) setStopTrouble(value); };
+        setStopTrouble(false);
+        const running = askedSearch();
+        if (running) void stopSearch(running, () => trouble(true)).then(() => trouble(false));
         stopPendingListingRequests(galleryRequests.current, chatRequests.current, setGalleryStates);
         setBusy(false); setReviewBusyIds([]); setError(""); setCompletion(null); setSearchStopped(true);
     }
@@ -631,22 +643,19 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, onStar
     }
     /** Follow one server search run and draw its events. The server reviews,
      * prices and ranks; this only updates what the page shows. */
-    async function executeRun(route: "run" | "run/continue", body: object, initialCriteria: CardSearchRequest, request: AbortController, current: number,
-        onFirstBatch?: (data: SearchResult, criteria: CardSearchRequest) => void, onResponse?: () => void) {
+    async function executeRun(route: "run" | "run/continue", body: { turn?: number; searchId?: string; [detail: string]: unknown }, initialCriteria: CardSearchRequest, request: AbortController, current: number,
+        onFirstBatch?: (data: SearchResult, criteria: CardSearchRequest) => void, onResponse?: () => void, onAccepted?: () => void) {
         const active = () => current === seq.current && !request.signal.aborted;
         let criteria = initialCriteria, first = true;
-        runId.current = undefined; sending.current = request;
+        const { turn = nextTurn() } = body, known = (searchId?: string) => noteAsked({ turn, searchId, card: criteria.name || askedSearch()?.card, sent: true });
+        known(body.searchId);
         const handlers: SearchRunHandlers = {
-            accepted: id => {
-                if (unwanted.current.has(request)) { stopSearchRun(id); request.abort(); return false; }
-                if (!active()) return false;
-                runId.current = id;
-                return true;
-            },
+            accepted: id => { known(id); onAccepted?.(); },
             preview: evaluation => { if (active()) setDealEvaluation(evaluation); },
             sales: sales => { if (active()) setRecentSales(sales); },
             skipped: (looks, checks) => { if (active()) setSkipped({ looks, checks }); },
             batch: (batch, batchCriteria) => { if (active()) {
+                known(batch.searchId);
                 criteria = batchCriteria;
                 const same = workflow.current?.data.searchId === batch.searchId;
                 const retained = same ? workflow.current!.reviews : {};
@@ -698,13 +707,17 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, onStar
             } },
         };
         setInterruptedId(null);
-        const result = await streamSearchRun(route, body, handlers, request.signal, onResponse).catch(cause => {
+        const page = await thisPage();
+        const result = await streamSearchRun(route, { ...body, page, turn }, handlers, request.signal, onResponse).catch(cause => {
+            // Anything but a lost connection is the server's word that it isn't running.
+            if (!request.signal.aborted && !(cause instanceof SearchInterrupted && !cause.ended)) askedIsOver(turn);
             if (active() && workflow.current && (cause instanceof SearchInterrupted || pendingSearch() === workflow.current.data.searchId)) {
                 setInterruptedId(workflow.current.data.searchId);
                 setReviewBusyIds([]);
             }
             throw cause;
         });
+        askedIsOver(turn);
         if (active() && result.kind === "stopped") {
             setReviewBusyIds([]); setCompletion(null); setSearchStopped(true);
         }
@@ -725,15 +738,18 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, onStar
      * `watchOnly` never starts new checks: when the server no longer has the run, the button to resume it stays.
      * One that had already `finished` here comes back or, if it can't, leaves the start screen as it is. */
     async function resumeSearch(watchOnly = false, finished: string | null = null) {
-        const searchId = resumeId ?? finished;
-        if (!searchId || busy) return;
+        const searchId = pendingSearch() ?? finished, asked = askedSearch();
+        // Watched under the turn it was asked for with. When the page closed before the answer, that is all there is to find it by.
+        const known = watchOnly && asked?.sent && (!searchId || asked.searchId === searchId) ? asked : null;
+        if (asked && !asked.sent) askedIsOver(asked.turn);
+        if (!searchId && !known || busy) return;
         const current = ++seq.current, request = new AbortController();
         controller.current = request;
         startClock(null);
         setBusy(true); setError(""); setPhase("searching");
         try {
-            await executeRun("run/continue", { searchId, ...(watchOnly && { follow: true }) }, { ...initial, year: 0 } as unknown as CardSearchRequest, request, current, (data, criteria) => {
-                if (data.shippingDestination !== knownZip.current) { stopSearchRun(data.searchId); request.abort(); setError("The delivery ZIP changed. Run a new search for current prices."); return; }
+            await executeRun("run/continue", { ...(known && { turn: known.turn }), ...(searchId && { searchId }), ...(watchOnly && { follow: true }) }, { ...initial, year: 0 } as unknown as CardSearchRequest, request, current, (data, criteria) => {
+                if (data.shippingDestination !== knownZip.current) { clearReviews(); request.abort(); setError("The delivery ZIP changed. Run a new search for current prices."); return; }
                 const fields = fieldsFor(criteria);
                 setResumeId(null); setForm(fields); setSubmitted(JSON.stringify(fields));
                 if (fields.set && fields.number) setBoxWords({ name: fields.name, set: fields.set, number: fields.number, year: criteria.year });
@@ -748,10 +764,15 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, onStar
     }
     // A page opened again during a search, or soon after it finished, picks it up by itself, unless it was opened to run another.
     const pickedUp = useRef(false);
+    useEffect(finishStops, []);
     useEffect(() => {
         if (pickedUp.current || zip === undefined || gate?.signedOut) return;
         pickedUp.current = true;
-        if (!form.name && !busy && !result && !start && !startQuery) void resumeSearch(true, resumeId ? null : finishedSearch());
+        if (!form.name && !busy && !result && !start && !startQuery) void thisPage().then(() => {
+            // A duplicated tab has let go of the search it was copied with.
+            setResumeId(pendingSearch());
+            return resumeSearch(true, pendingSearch() ? null : finishedSearch());
+        });
     }, [zip, gate?.signedOut]);
     async function continueWorkflow(selected?: PrintingGroup) {
         const saved = workflow.current;
@@ -1089,7 +1110,8 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, onStar
         </section>}
         {!pickFirst && finishedSpots}
         {!busy && freshResults && (completion === "partial" && canContinue && (graded || !dealEvaluation?.recommendations.length) || searchStopped) && workflow.current && <button type="button" className={`${styles.textButton} ${styles.nextStep}`} onClick={() => void continueWorkflow()}>Finish checking</button>}
-        {searchStopped && <p className={styles.notice} role="status">Search stopped. Completed analysis is retained; continue or start a new search.</p>}
+        {searchStopped && <p className={styles.notice} role="status">{stopTrouble ? "The server hasn't confirmed the stop, so this search may still be running. Trying again until it does."
+            : "Search stopped. Completed analysis is retained; continue or start a new search."}</p>}
         {limitNote && <p className={styles.limitNote} role="status">{limitNote}</p>}
         {error && <div className={styles.error} role="alert"><strong><StatusIcon tone="error" />Search update</strong><p>{error}</p>
             {!busy && (canReattach || resumeId || form.name.trim()) && <button type="button" className={`${styles.textButton} ${styles.nextStep}`}
