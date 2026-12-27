@@ -7,7 +7,7 @@ import type { ConditionCode } from "../../shared/photo-grade.ts";
 import { setKey, setSearchNames } from "../../shared/sets.ts";
 import { canonicalCatalogName } from "../identity/catalog-name.ts";
 import { excludedTitle, wrongForm } from "../search/card-search.ts";
-import { checkSales, namesNumber, namesReprint } from "../value/clean.ts";
+import { checkSales, namesNumber, namesReprint, ownWords } from "../value/clean.ts";
 import { namesCard, titleEdition } from "../value/printing.ts";
 
 // Which exact card and condition each listing is, from its title alone. The rules that decide
@@ -35,17 +35,9 @@ export type FlipKind = { kind: "raw" } | Extract<ValueTarget, { kind: "graded" }
 export interface MatchedListing { printing: CardPrinting; condition: ConditionCode | null; stated: boolean; /** Its photos passed. */ checked?: boolean; image: string | null; listing: FlipListing }
 
 const MIN_FEEDBACK = 95;
-// Later prints that carry the original card's name and number.
-const REPRINT = /\b(?:celebrations?|ccc|classic collection|anniversary|25th|world championships?|championship deck)\b/i;
 
 /** The seller is pointing at a flaw the title won't name. */
 const WARNING = /\b(?:please read|must read|(?:see|read) (?:desc\w*|photos?|pics?|pictures?|notes?)|as[\s-]is|flaws?|flawed|scratch\w*|dent(?:s|ed)?|bends?|stain\w*|whitening)\b/i;
-/** Novelty copies of famous cards, sold under the real card's number. */
-const NOVELTY = /\b(?:gold(?:en)?[\s-]*(?:foil|metal|plated|card)|24k|metal|novelty|fan[\s-]?made)\b/i;
-// Spellings the sale rules miss.
-const OTHER_LANGUAGE = /\b(?:portug\w*|brazil\w*|jap|jpn?|dutch|polish|russian)\b|[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}\p{Script=Hangul}]/iu;
-/** Japanese set codes, such as SV2a, S12a, SM8b and M2a. English codes and card numbers have no letter after the digits. */
-const JAPANESE_SET = /\b(?:sv|sm|s|m)\d{1,2}[a-z]\b/i;
 /** A copy asking under this share of its card's usual price is almost never that card in that condition. */
 export const TOO_CHEAP = 0.4;
 
@@ -69,7 +61,6 @@ function editionFits(title: string, edition: CardPrinting["edition"]): boolean {
 }
 /** Base Set cards were reprinted under the same number, so the title has to place the card in 1999. */
 function originalFits(title: string, set: string): boolean {
-    if (REPRINT.test(title) && !REPRINT.test(set)) return false;
     if (setKey(set) !== "base set") return true;
     return !namesReprint(title, set) && /\b(?:base|1999|wotc|wizards|unlimited|shadowless|1st)\b/i.test(title);
 }
@@ -81,8 +72,8 @@ function finishFits(title: string, finish: CardPrinting["finish"]): boolean {
 }
 function fits(title: string, printing: CardPrinting): boolean {
     const name = canonicalCatalogName(printing.name);
-    if (!namesCard(words(title), name) || wrongForm(title, name) || !namesPrinting(title, printing) || !finishFits(title, printing.finish)) return false;
-    return !NOVELTY.test(title) && !OTHER_LANGUAGE.test(title) && !JAPANESE_SET.test(title) && editionFits(title, printing.edition) && originalFits(title, printing.set);
+    if (!namesCard(words(title), name) || wrongForm(title, name) || !namesPrinting(title, printing) || !finishFits(ownWords(title, printing), printing.finish)) return false;
+    return editionFits(title, printing.edition) && originalFits(title, printing.set);
 }
 /** A listing in the shape the sale checks read. */
 function asSale(item: FlipItem, id: number, day: string): SoldSale {

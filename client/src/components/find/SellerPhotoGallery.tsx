@@ -155,7 +155,7 @@ export function SellerPhotoGallery({ images, title, captions = {}, loading = fal
         {url ? <>
             {/* Above the photos: they differ in height, and Next has to stay under the finger. */}
             {urls.length > 2 && controls()}
-            <div className={styles.pair}>{shown.map((photo, offset) => <PairPhoto key={photo} url={photo} caption={captions[normalizedPhoto(photo)]}
+            <div className={styles.pair} data-first-photo={urls.length === allUrls.length && first === 0 || undefined}>{shown.map((photo, offset) => <PairPhoto key={photo} url={photo} caption={captions[normalizedPhoto(photo)]}
                 stage={offset === 0} title={title} position={first + offset + 1} count={urls.length} onEnlarge={() => { choose(first + offset); setOpen(true); }} />)}</div>
             {views && views.length > 1 && <div className={styles.views} role="group" aria-label="Show photos">{views.map(option => <button key={option.key} type="button"
                 aria-pressed={(view?.key ?? "all") === option.key} onClick={() => onView?.(option.key)}>{option.label}<span>{option.urls.length}</span></button>)}</div>}

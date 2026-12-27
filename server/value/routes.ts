@@ -1,4 +1,5 @@
-import { confirmScan } from "../db/observations.ts";
+import { confirmScan, observe } from "../db/observations.ts";
+import type { QuoteProjection } from "./final-quote.ts";
 import { savedPictures } from "../db/saved-card-pictures.ts";
 import { Router, type Request, type Response } from "express";
 import { CardScanUnreadable, readCardPhoto, scanForValue } from "./scan.ts";
@@ -90,7 +91,9 @@ async function sendPrintings(req: Request, res: Response, signal: AbortSignal, f
     if (!signal.aborted) res.end();
 }
 
-export function valueRoutes(deps = { value: valueCard, prices: cardPrices, find: findCardForValue, listed: findListedCard, printings: printingOptions, volume: cardVolume, history: conditionHistory, creditsLeft: pkmnPricesCreditsLeft, scan: scanForValue }, history?: Pick<PastSearches, "save">, prefer: Prefer = savedPictures.prefer) {
+export function valueRoutes(deps = { value: valueCard, prices: cardPrices, find: findCardForValue, listed: findListedCard,
+    printings: printingOptions, volume: cardVolume, history: conditionHistory, creditsLeft: pkmnPricesCreditsLeft, scan: scanForValue },
+    history?: Pick<PastSearches, "save">, prefer: Prefer = savedPictures.prefer, saveQuote: (project: QuoteProjection) => void = observe) {
     const router = Router();
     /** The answer as this page shows it. What history keeps stays as it was: other places read it too. */
     const shown = <T extends { printing: CardValue["printing"] }>(value: T): T => ({ ...value, printing: { ...value.printing, image: prefer(value.printing, value.printing.image) } });
@@ -113,6 +116,7 @@ export function valueRoutes(deps = { value: valueCard, prices: cardPrices, find:
         if (!target || typeof catalogId !== "string") { res.status(400).json({ error: "Choose a card and a grade or condition." }); return; }
         const signal = abortOnClose(res);
         const stream = req.get("accept") === "application/x-ndjson";
+        let final: QuoteProjection | undefined;
         const onPrimary = (value: CardValue) => {
             if (signal.aborted) return;
             // Called again once older sales are in, when the headers are already on their way.
@@ -121,12 +125,19 @@ export function valueRoutes(deps = { value: valueCard, prices: cardPrices, find:
         };
         try {
             const value = await deps.value({ catalogId, finish: finishOf(req.body?.finish), firstEdition: req.body?.firstEdition === true,
+                onFinalQuote: project => { final = project; },
                 target, deeper: true, ...(req.body?.older === true && { older: true }), ...(req.body?.salesLater === true && { salesLater: true }), ...(stream && { onPrimary }) }, signal);
             if (signal.aborted) return;
             if (history && req.body?.remember === true) void remember(history, res.locals.account?.id, () => valueRecord(value, new Date()));
+            // A partial stream can still end with a 200. Only a successful
+            // final write constitutes a forecast, regardless of "remember".
+            res.once("finish", () => {
+                if (final && !signal.aborted && res.statusCode === 200) saveQuote(final);
+            });
             if (res.headersSent) res.end(JSON.stringify({ sold: value.sold, pokescout: value.pokescout, tcgplayer: value.tcgplayer }) + "\n");
             else res.json(shown(value));
         } catch (error) {
+            final = undefined;
             if (!res.headersSent) { failure(res, error, signal); return; }
             // The page keeps the sales it already has, so the log is the only place this shows.
             if (!signal.aborted) console.error("Card value stopped after its first sales:", error instanceof Error ? error.message : error);

@@ -1,4 +1,4 @@
-import type { CardPrinting, ConditionClass, SoldSale } from "../../shared/market-value.ts";
+import type { CardPrinting, CheckedSale, ConditionClass, SoldSale } from "../../shared/market-value.ts";
 import { CONDITION_STEP } from "../../shared/pokescout-price.ts";
 import { namesNumber } from "./clean.ts";
 
@@ -12,7 +12,7 @@ import { namesNumber } from "./clean.ts";
 //    as if every copy were Near Mint: otherwise a clean Unlimited copy looks as dear as a worn 1st Edition.
 
 export type Edition = "first-edition" | "shadowless" | "unlimited";
-export type PrintingCall = { ok: true; from: "title" | "label" | "default" } | { ok: false; reason: "wrong-card" | "unclear-printing" };
+export type PrintingCall = { ok: true; from: "title" | "label" | "default" } | { ok: false; reason: "wrong-card" | "unclear-printing"; mismatch?: CheckedSale["mismatch"] };
 
 export function titleEdition(title: string): Edition | null {
     if (/\b(?:1st|first)[\s-]*ed(?:ition|\.)?\b/i.test(title)) return "first-edition";
@@ -61,24 +61,29 @@ export function decidePrintings(sales: readonly SoldSale[], printing: CardPrinti
     const named = (sale: SoldSale) => titleEdition(sale.title) ?? edition(sale);
     for (const sale of sales) {
         // First, is it this card at all: PKMNPrices pinned it to this card, or the title names its name or number.
-        if (!isThisCard(sale, printing)) { calls.set(sale.id, { ok: false, reason: "wrong-card" }); continue; }
+        if (!isThisCard(sale, printing)) { calls.set(sale.id, { ok: false, reason: "wrong-card", mismatch: "not-named" }); continue; }
         // A premium quote requires explicit title evidence, even on a provider-labeled row.
         if (own(printing) === "first-edition" && (titleEdition(sale.title) !== "first-edition"
             || /\b(?:unlimited|shadowless|no[\s-]shadow|(?:not|non)[\s-]*(?:1st|first))\b/i.test(sale.title))) {
-            calls.set(sale.id, { ok: false, reason: "wrong-card" });
+            calls.set(sale.id, { ok: false, reason: "wrong-card", mismatch: "another-edition" });
             continue;
         }
         const said = named(sale);
         // The title names an edition: that settles it, but a label of another finish is still another card.
-        if (said) { calls.set(sale.id, matches(said, printing) && (!sale.variant || sameFinish(sale.variant, printing.variant)) ? { ok: true, from: "title" } : { ok: false, reason: "wrong-card" }); continue; }
+        if (said) {
+            const fits = matches(said, printing);
+            calls.set(sale.id, fits && (!sale.variant || sameFinish(sale.variant, printing.variant)) ? { ok: true, from: "title" } : { ok: false, reason: "wrong-card", mismatch: fits ? "finish" : "another-edition" });
+            continue;
+        }
         if (sale.variant) {
             // Another edition's label, or another finish's (an unfiltered read brings the reverse holos too).
-            if (labelEdition(sale.variant, printing) !== own(printing) || !sameFinish(sale.variant, printing.variant)) { calls.set(sale.id, { ok: false, reason: "wrong-card" }); continue; }
+            const fits = labelEdition(sale.variant, printing) === own(printing);
+            if (!fits || !sameFinish(sale.variant, printing.variant)) { calls.set(sale.id, { ok: false, reason: "wrong-card", mismatch: fits ? "finish" : "another-edition" }); continue; }
             calls.set(sale.id, { ok: true, from: "label" });
             continue;
         }
         // Unlabeled with a silent title: Unlimited by default; never a 1st Edition or a Shadowless copy.
-        calls.set(sale.id, own(printing) === "unlimited" ? { ok: true, from: "default" } : { ok: false, reason: own(printing) === "first-edition" ? "wrong-card" : "unclear-printing" });
+        calls.set(sale.id, own(printing) === "unlimited" ? { ok: true, from: "default" } : own(printing) === "first-edition" ? { ok: false, reason: "wrong-card", mismatch: "another-edition" } : { ok: false, reason: "unclear-printing" });
     }
     // The price check on that default: the premium printing's sales and this printing's confirmed ones, three of each at least.
     if (premium(printing)) {

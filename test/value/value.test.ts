@@ -131,6 +131,33 @@ const darkCharizard: CardPrinting = { catalogId: "pkmnprices-26320", cardId: 263
     edition: null, variant: "Unlimited Holofoil", image: null };
 const dark = (price: number, title: string, extra: Partial<SoldSale> = {}) => sale(price, "2026-12-10", { title: `Dark Charizard 4/82 ${title}`, variant: null, attribution: "unknown", ...extra });
 
+test("a word in the card's own name or set says nothing about its condition", () => {
+    const tears = ["Misty's Tears", "Gym Challenge"];
+    for (const title of ["Misty's Tears 118/132 Gym Challenge", "MISTY\u2019S TEARS 118/132 1st Edition", "Mistys Tears 118/132", "Misty Tears - Gym Challenge", "Misty's Tears Pok\u00e9mon Misty's Tears"])
+        assert.equal(titleCondition(title, tears), null, title);
+    assert.equal(titleCondition("Misty's Tears 118/132 Near Mint", tears), "NM");
+    assert.equal(titleCondition("Misty's Tears 118/132 LP", tears), "LP");
+    // The same word outside the name is still a flaw.
+    assert.equal(titleCondition("Misty's Tears 118/132 NM small tear", tears), "DMG");
+    assert.equal(titleCondition("Misty's Tears 118/132 has tears", tears), "DMG");
+    assert.equal(titleCondition("Charizard 4/102 Base Set corner tear", ["Charizard", "Base Set"]), "DMG");
+    // The catalog's additions to a name aren't in titles, a set's words go too, and a one-word name goes once.
+    assert.equal(titleCondition("Poor Clefairy H9 NM", ["Poor Clefairy (H9)", "Aquapolis"]), "NM");
+    assert.equal(titleCondition("Mew 5 Bent Horizons NM", ["Mew", "SV: Bent Horizons"]), "NM");
+    assert.equal(titleCondition("Torn 5/90 torn", ["Torn", "Base Set"]), "DMG");
+    // A number that ends the name or set still tells hit points from Heavily Played.
+    const numbered = ["Pikachu - 225", "SV: Scarlet & Violet 151"];
+    for (const title of ["Pikachu 225 HP", "Pikachu HP 225", "Pikachu Scarlet & Violet 151 HP 60", "Pikachu Scarlet & Violet 151 HP"])
+        assert.equal(titleCondition(title, numbered), null, title);
+    assert.equal(titleCondition("Pikachu 225 Scarlet & Violet 151 Heavily Played", numbered), "HP");
+    assert.equal(titleCondition("HP Pikachu 225", numbered), "HP");
+    assert.equal(titleCondition("Pikachu 225 60 HP HP condition", numbered), "HP");
+    // In the sales a price rests on, too.
+    const card: CardPrinting = { ...printing, name: "Misty's Tears", number: "118/132", set: "Gym Challenge", finish: "non-holo", variant: "Unlimited" };
+    const sales = [sale(20, "2026-12-10", { title: "Misty's Tears 118/132 Near Mint", variant: "Unlimited" }), sale(9, "2026-12-10", { title: "Misty's Tears 118/132 creased", variant: "Unlimited" })];
+    assert.deepEqual(checkSales(sales, card, raw("any")).map(row => row.condition).sort(), ["DMG", "NM"]);
+});
+
 test("printing layer: unlabeled sales with a silent title are Unlimited, titles settle the rest both ways", () => {
     const sales = [dark(180, "Holo"), dark(190, "Holo LP"), dark(520, "1st Edition Holo"), dark(200, "Unlimited Holo"), dark(185, "Holo", { variant: "Unlimited Holofoil", attribution: "exact" }),
         dark(500, "Holo", { variant: "1st Edition Holofoil", attribution: "exact" }), dark(210, "Unlimited Holo", { variant: "1st Edition Holofoil", attribution: "exact" }),
@@ -139,21 +166,21 @@ test("printing layer: unlabeled sales with a silent title are Unlimited, titles 
     const call = (index: number) => calls.get(sales[index]!.id);
     assert.deepEqual(call(0), { ok: true, from: "default" });
     assert.deepEqual(call(1), { ok: true, from: "default" });
-    assert.deepEqual(call(2), { ok: false, reason: "wrong-card" });
+    assert.deepEqual(call(2), { ok: false, reason: "wrong-card", mismatch: "another-edition" });
     assert.deepEqual(call(3), { ok: true, from: "title" });
     assert.deepEqual(call(4), { ok: true, from: "label" });
-    assert.deepEqual(call(5), { ok: false, reason: "wrong-card" });
+    assert.deepEqual(call(5), { ok: false, reason: "wrong-card", mismatch: "another-edition" });
     // A label that contradicts the title goes to the title's printing.
     assert.deepEqual(call(6), { ok: true, from: "title" });
-    assert.deepEqual(call(7), { ok: false, reason: "wrong-card" });
+    assert.deepEqual(call(7), { ok: false, reason: "wrong-card", mismatch: "finish" });
     // The 1st Edition printing takes only sales that say so.
     const first = decidePrintings(sales, { ...darkCharizard, edition: "first-edition", variant: "1st Edition Holofoil" });
-    assert.deepEqual(first.get(sales[0]!.id), { ok: false, reason: "wrong-card" });
+    assert.deepEqual(first.get(sales[0]!.id), { ok: false, reason: "wrong-card", mismatch: "another-edition" });
     assert.deepEqual(first.get(sales[2]!.id), { ok: true, from: "title" });
-    assert.deepEqual(first.get(sales[5]!.id), { ok: false, reason: "wrong-card" });
+    assert.deepEqual(first.get(sales[5]!.id), { ok: false, reason: "wrong-card", mismatch: "another-edition" });
     // A title read names an edition in wording the rules miss.
     const read = decidePrintings([sales[0]!], darkCharizard, () => "first-edition");
-    assert.deepEqual(read.get(sales[0]!.id), { ok: false, reason: "wrong-card" });
+    assert.deepEqual(read.get(sales[0]!.id), { ok: false, reason: "wrong-card", mismatch: "another-edition" });
 });
 
 test("printing layer: a silent unlabeled sale priced like the 1st Edition is unclear", () => {
@@ -189,7 +216,7 @@ test("printing layer: Shadowless takes an unlabeled sale only when its title say
     const calls = decidePrintings(sales, shadowless);
     assert.deepEqual(calls.get(sales[0]!.id), { ok: true, from: "title" });
     assert.deepEqual(calls.get(sales[1]!.id), { ok: false, reason: "unclear-printing" });
-    assert.deepEqual(calls.get(sales[2]!.id), { ok: false, reason: "wrong-card" });
+    assert.deepEqual(calls.get(sales[2]!.id), { ok: false, reason: "wrong-card", mismatch: "another-edition" });
 });
 
 test("the same title selling again for less still counts (no seller to tell a relist apart); duplicates count once; a sale needs its listing link", () => {
@@ -355,7 +382,7 @@ test("audit fixes: hit points don't hide a condition, another Pokemon under an e
     const venusaur = sale(400, "2026-12-01", { title: "1999 Pokemon 1st Edition Venusaur Holo", variant: null, attribution: "unknown" });
     const charizard = sale(9000, "2026-12-01", { title: "1999 Pokemon 1st Edition Charizard Holo", variant: null, attribution: "unknown" });
     const calls = decidePrintings([venusaur, charizard], first);
-    assert.deepEqual(calls.get(venusaur.id), { ok: false, reason: "wrong-card" });
+    assert.deepEqual(calls.get(venusaur.id), { ok: false, reason: "wrong-card", mismatch: "not-named" });
     assert.equal(calls.get(charizard.id)!.ok, true);
     assert.equal(mixedPrice([{ condition: "NM", price: 100 }], { NM: 0.6, DMG: 0.4 }), null);
     assert.equal(mixedPrice([{ condition: "NM", price: 100 }, { condition: "DMG", price: 40 }], { NM: 0.6, DMG: 0.4 }), 76);
