@@ -76,7 +76,7 @@ export function scoreKind(rows: readonly PastSale[], kind: SaleType, rules: Kind
     const guesses = mine.map(row => predict(row, rules[kind])), off = mine.map((row, index) => guesses[index]! / row.actual - 1);
     return { kind, sales: mine.length, cards: new Set(mine.map(row => row.card)).size,
         typical: quantile(off.map(Math.abs), weights, 0.5), logMiss: mean(mine.map((row, index) => Math.abs(Math.log(guesses[index]! / row.actual))), weights),
-        lean: quantile(off, weights, 0.5), over25: mean(off.map(value => value > 0.25 ? 1 : 0), weights), ninetieth: quantile(off.map(Math.abs), weights, 0.9),
+        lean: quantile(off, weights, 0.5), over25: mean(off.map(value => value >= 0.25 ? 1 : 0), weights), ninetieth: quantile(off.map(Math.abs), weights, 0.9),
         dollars: quantile(mine.map((row, index) => Math.abs(guesses[index]! - row.actual)), weights, 0.5) };
 }
 

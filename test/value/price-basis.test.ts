@@ -5,7 +5,7 @@ import { curveAt, usualShipping, withUsualShipping } from "../../shared/usual-sh
 import { drawCurve, fitShipping, shippingPoints, type ShippingSeen } from "../../server/value/usual-shipping-fit.ts";
 
 test("shipping nobody quoted stays unknown and is never free", () => {
-    for (const missing of [null, undefined, NaN, -1, Infinity]) assert.deepEqual(shippingFrom(missing), { known: false });
+    for (const missing of [null, undefined, NaN, -1, -0.001, 0.001, Infinity, 1e300]) assert.deepEqual(shippingFrom(missing), { known: false });
     assert.deepEqual(shippingFrom(0), { known: true, cents: 0 });
     assert.equal(deliveredPrice(itemPrice(2_000), shippingFrom(null)), null);
 });

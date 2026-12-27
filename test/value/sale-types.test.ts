@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { CheckedSale, SaleType } from "../../shared/market-value.ts";
+import { netProceeds } from "../../shared/price-basis.ts";
 import { saleEstimates } from "../../shared/price-estimates.ts";
 import { kindPrice, offerShare, type KindRules } from "../../shared/sale-type-prices.ts";
 import { fitKinds, fitOffers, gain, PLAIN_RULES, scoreKind, type PastSale } from "../../server/value/sale-type-fit.ts";
@@ -53,13 +54,30 @@ test("a score counts coverage, lean and the share priced far too high", () => {
     assert.deepEqual(better, { gain: 0, low: 0, high: 0 });
 });
 
+const LEARNED = { through: "2026-12-10", rules: RULES, offers: { usual: { older: 0.25, modern: 0.2 }, half: 4 } };
+
 test("the shown price is never moved, and every estimate says what kind of amount it is", () => {
-    const all = saleEstimates({ market: 100, era: "older", sales: [], day: DAY, rules: RULES })!;
+    const all = saleEstimates({ kind: "raw", market: 100, era: "older", sales: [], day: DAY, learned: LEARNED })!;
     assert.deepEqual(all.standard, { basis: "market-value", cents: 10_000 });
     assert.equal(all.standardDelivered.cents, 10_000 + all.standardDelivered.usualShippingCents);
     assert.equal(all.negotiated.cents, 9_000);
-    assert.equal(all.auction.cents, 8_000);
-    assert.equal(all.quickSale.basis, "net-proceeds");
-    assert.ok(all.quickSale.cents < all.auction.cents + all.standardDelivered.usualShippingCents);
-    assert.equal(saleEstimates({ market: 0, era: "older", sales: [], day: DAY }), null);
+    assert.equal(saleEstimates({ kind: "raw", market: 0, era: "older", sales: [], day: DAY, learned: LEARNED }), null);
+});
+
+test("an auction keeps the auction page's share, and a quick sale counts no shipping the buyer may pay", () => {
+    const all = saleEstimates({ kind: "raw", market: 100, era: "older", sales: [sale("auction", 20)], day: DAY, learned: LEARNED })!;
+    assert.equal(all.auction.cents, 9_100);
+    assert.deepEqual(all.quickSale, netProceeds(all.auction, "raw"));
+});
+
+test("a slab gets no estimate, because everything here was learned from ungraded cards", () => {
+    assert.equal(saleEstimates({ kind: "graded", market: 1000, era: "older", sales: [], day: DAY, learned: LEARNED }), null);
+});
+
+test("a past day can't use rules or sales that came later, or on the same day", () => {
+    assert.throws(() => saleEstimates({ kind: "raw", market: 100, era: "older", sales: [], day: "2026-12-01" }), RangeError);
+    assert.throws(() => saleEstimates({ kind: "raw", market: 100, era: "older", sales: [], day: LEARNED.through, learned: LEARNED }), RangeError);
+    const before = [sale("best_offer_accepted", 70)], after = [...before, sale("best_offer_accepted", 5, 0), sale("best_offer_accepted", 5, -3)];
+    const at = (sales: CheckedSale[]) => saleEstimates({ kind: "raw", market: 100, era: "older", sales, day: DAY, learned: LEARNED });
+    assert.deepEqual(at(after), at(before));
 });

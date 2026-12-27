@@ -28,9 +28,10 @@ export interface KindPrice {
     sales: number;
 }
 
-/** What a copy sells for by one way of selling. `sales` are one condition's (salesToPrice), and only those up to `day` count. */
+/** What a copy sells for by one way of selling. `sales` are one condition's (salesToPrice). Only those from before `day`
+ * count: a sale's date has no time, so one from the same day may have come later. */
 export function kindPrice(kind: SaleType, market: number, era: Era, sales: readonly CheckedSale[], day: string, rules: KindRules): KindPrice {
-    const rule = rules[kind], own = pickSales(sales.filter(sale => sale.saleType === kind && sale.soldOn <= day), day).used, sold = priceOn(own, day);
+    const rule = rules[kind], own = pickSales(sales.filter(sale => sale.saleType === kind && sale.soldOn < day), day).used, sold = priceOn(own, day);
     const usual = rule.usual[era], share = sold && rule.half !== null ? sold.count / (sold.count + rule.half || 1) : 0;
     const price = market * Math.exp(share ? usual + share * (Math.log(sold!.price / market) - usual) : usual);
     return { kind, price, sales: own.length };
@@ -39,10 +40,10 @@ export function kindPrice(kind: SaleType, market: number, era: Era, sales: reado
 /** How often Buy It Now listings end in an accepted offer. `half` is as in KindRule. */
 export interface OfferRule { usual: Record<Era, number>; half: number | null }
 
-/** The chance that a card's next Buy It Now sale ends in an accepted offer, from sales already finished. This is known before a
+/** The chance that a card's next Buy It Now sale ends in an accepted offer, from sales finished before `day`. This is known before a
  * sale, unlike whether that sale will be one of them. */
 export function offerShare(sales: readonly CheckedSale[], day: string, era: Era, { usual, half }: OfferRule): number {
     if (half === null) return usual[era];
-    const { used } = pickSales(sales.filter(sale => sale.soldOn <= day && (sale.saleType === "fixed_price" || sale.saleType === "best_offer_accepted")), day);
+    const { used } = pickSales(sales.filter(sale => sale.soldOn < day && (sale.saleType === "fixed_price" || sale.saleType === "best_offer_accepted")), day);
     return (used.filter(sale => sale.saleType === "best_offer_accepted").length + half * usual[era]) / (used.length + half);
 }

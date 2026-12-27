@@ -52,7 +52,7 @@ for (const [low, high] of [[0, 10], [10, 20], [20, 50], [50, 100], [100, 250], [
 const compared = asks.filter(ask => ask.worth && ask.shipping !== null && without.has(String(ask.cardId)));
 if (compared.length) {
     const share = (below: (ask: Ask & { worth: number; shipping: number }) => boolean) => `${(100 * compared.filter(ask => below(ask as never)).length / compared.length).toFixed(1)}%`;
-    console.log(`\nCopies below their worth, of ${compared.length}: ${share(ask => ask.itemPrice + ask.shipping < ask.worth)} today, ` +
+    console.log(`\nCopies below their worth, of ${compared.length}: ${share(ask => ask.itemPrice + ask.shipping < ask.worth)} the old way (cost with shipping, worth without), ` +
         `${share(ask => ask.itemPrice + ask.shipping < ask.worth + curveAt(without.get(String(ask.cardId))!, ask.worth))} with the usual shipping, ${share(ask => ask.itemPrice < ask.worth)} with shipping left out of both`);
 }
 interface Sold { itemId: string; cardId: string | number | null; salePrice: number; shipping: number | null; saleType: string; graded?: boolean; soldOn?: string }

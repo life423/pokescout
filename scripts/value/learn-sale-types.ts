@@ -2,13 +2,14 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 import type { CheckedSale, SaleType } from "../../shared/market-value.ts";
 import { SELLING_KINDS } from "../../shared/sale-type-prices.ts";
-import { daysBetween, weightedMedian } from "../../shared/sale-price.ts";
+import { daysBetween, weightedMedian, WINDOWS } from "../../shared/sale-price.ts";
 import { AUCTION_FACTOR } from "../../shared/auctions/predict.ts";
+import { US_SALES_ENOUGH } from "../../server/value/clean.ts";
 import { cardWeights, fitKinds, fitOffers, gain, PLAIN_RULES, scoreKind, type PastSale } from "../../server/value/sale-type-fit.ts";
 
 // Learns how far straight Buy It Now sales, accepted offers and auctions land from our price, and checks it on sales it didn't learn from.
 //   node --import tsx scripts/value/learn-sale-types.ts --rows rows2.json --sales past-sales.json.gz --until 2026-12-22 [--leave-out ids.json] [--save]
-// `rows` holds each past sale with the price we would have given the day before, `sales` each card's checked sales. Saved files only:
+// `sales` may hold only sales that passed the product checks (wrong cards, lots and duplicates out). `rows` holds each past sale with the price we would have given the day before, `sales` each card's checked sales. Saved files only:
 // nothing is looked up. Only the learned numbers go into the app, never a sale.
 
 interface Row { card: string; variant: string; modern: boolean; c: string; day: string; id: number; p: number; live: number | null }
@@ -34,10 +35,9 @@ const until = need("until"), leaveOut = option("leave-out");
 const leftOut = new Set<number>(leaveOut ? read(leaveOut) : []);
 const ungraded = (read(need("sales")).lines as Line[]).filter(line => line.kind === "raw");
 const lines = new Map(ungraded.map(line => [keyOf(line.catalogId, line.variant), line.sales.filter(sale => sale.titleRead !== false && !leftOut.has(sale.id))]));
-/** Check value's own rule: once enough US sellers sold copies in half a year, sales from abroad are left out. */
-const HOME_ENOUGH = 20, HALF_YEAR = 180;
+/** Check value's own rule: once enough US sellers sold copies in its longest window, sales from abroad are left out. */
 const homeFirst = (sales: CheckedSale[], day: string) =>
-    sales.filter(sale => sale.sellerCountry === "US" && daysBetween(sale.soldOn, day) <= HALF_YEAR).length >= HOME_ENOUGH ? sales.filter(sale => !sale.sellerCountry || sale.sellerCountry === "US") : sales;
+    sales.filter(sale => sale.sellerCountry === "US" && daysBetween(sale.soldOn, day) <= WINDOWS.at(-1)!).length >= US_SALES_ENOUGH ? sales.filter(sale => !sale.sellerCountry || sale.sellerCountry === "US") : sales;
 const seen = new Set<number>(), rows: Tested[] = [];
 for (const row of read(need("rows")) as Row[]) {
     if (row.live === null || row.day > until || leftOut.has(row.id) || seen.has(row.id)) continue;

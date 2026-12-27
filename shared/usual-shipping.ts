@@ -18,6 +18,9 @@ export function curveAt(curve: ShippingCurve, price: number): number {
     return low.shipping + (high.shipping - low.shipping) * Math.log(price / low.price) / Math.log(high.price / low.price);
 }
 
+/** The newest sale behind the line. A price for a past day may not use it: it knows what came later. */
+export const SHIPPING_LEARNED_THROUGH = learned.through;
+
 /** The usual shipping in dollars for an ungraded card worth this much, for any worth above zero. Not rounded: worth plus this never
  * falls as worth rises. */
 export const usualShipping = (worth: number, curve: ShippingCurve = learned.curve) => curveAt(curve, worth);
