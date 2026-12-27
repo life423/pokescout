@@ -210,7 +210,7 @@ test("an ungraded search shows its best copy so far, keeps it when stopped, and 
             const beat = page.getByRole("region", { name: "Cards to beat" }), [best, under] = await Promise.all([card.first().boundingBox(), beat.boundingBox()]);
             assert.ok(best.y + best.height <= under.y, "the best pick is still above the other conditions");
             assert.ok(await page.evaluate(() => document.querySelector("li[data-key]").compareDocumentPosition(document.querySelector("[data-spots]")) & Node.DOCUMENT_POSITION_FOLLOWING), "and the keyboard reaches it first");
-            const down = page.getByRole("button", { name: "See the cheapest in each condition" });
+            const down = page.getByRole("button", { name: "Compare copies by condition" });
             assert.equal(await down.count(), width < 640 ? 1 : 0, "only a phone needs a way down to them");
             if (stays) {
                 if (width < 640) {
