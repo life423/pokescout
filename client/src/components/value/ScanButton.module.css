@@ -2,7 +2,9 @@
 .scan { display: flex; min-width: 0; border-radius: var(--radius-card); background: var(--primary); color: var(--on-primary); }
 .scan button { border: 0; border-radius: inherit; background: none; color: inherit; font: inherit; cursor: pointer; }
 .scan button:hover { background: var(--primary-hover); }
-.scan button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.scan[data-small] button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.scan:not([data-small]) button:focus { outline: none; }
+.scan:not([data-small]) button:focus-visible :is(strong, .minimize > span) { text-decoration: underline 3px; text-underline-offset: 3px; }
 .scan svg { flex: none; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; }
 
 .open { display: flex; flex: 1; align-items: center; gap: var(--space-3); min-width: 0; min-height: 76px; padding: var(--space-3) 0 var(--space-3) var(--space-4); text-align: left; }

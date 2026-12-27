@@ -72,6 +72,9 @@ test("Find keeps the search explicit when the scanner expands, fails or offers m
     await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "detached" });
     await minimize.waitFor();
+    await page.waitForFunction(() => document.activeElement?.matches("button:focus-visible") && document.activeElement.querySelector("strong"));
+    assert.equal(await scan.evaluate(el => getComputedStyle(el).outlineStyle), "none");
+    assert.equal(await scan.locator("strong").evaluate(el => getComputedStyle(el).textDecorationLine), "underline");
     await checkBorder();
     for (const width of [320, 768, 1366, 390]) {
         await page.setViewportSize({ width, height: 844 });
