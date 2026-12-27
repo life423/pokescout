@@ -195,13 +195,17 @@ function possiblePhotoFold(words: string): boolean {
         /\b(?:reflection|glare|print line|scratch|sleeve|scuff) or (?:a |an )?(?:(?:faint|slight|light|small|minor|subtle|thin) )?(?:card )?fold\b/.test(words);
 }
 
+/** Said of a mark that ends at the card, which is how the grader tells a crease in the card from a line in its holder or
+ * behind it: "a crease crosses the corner without continuing into the background". It denies nothing about the crease. */
+const STOPS_AT_CARD = /,?\s*(?:\b(?:and|but|that|which)\s+)?\b(?:(?:do|does|did)(?: not|n['’]t)|without|with no|no)\s+(?:(?:visibl[ey]|clear(?:ly)?|obvious(?:ly)?)\s+)?(?:continu|exten)\w*\s+(?:in|into|onto|to|across|past)\s+the\s+(?:background|backdrop|holder|sleeve|toploader|surface behind it)\b/gi;
+
 // Photo prose only. Keep negative lists together, but separate "crease,
 // no dents" and "no creases, possible bend" into independent claims.
 function photoStructure(text: string): "confirmed" | "unresolved" | "none" {
     let unresolved = false;
     // Qualifiers about how far a known crease extends, lost colour or
     // visibility from the other side do not negate the crease itself.
-    const parts = separateDamageClaims(text).split(/[.!;]|(?<=\?)|\b(?:but|however|although|though)\b|,\s*(?=(?:no|without|possible|potential|suspected|not visible from)\b)|\band\s+(?=(?:(?:a |an )?(?:possible|potential|suspected|confirmed)\b|a (?:visible|clear|crease|bend|fold)\b|(?:may|might|could) (?:reach|extend|continue)\b))|\bwithout (?=colou?r loss\b)/i);
+    const parts = separateDamageClaims(text.replace(STOPS_AT_CARD, "")).split(/[.!;]|(?<=\?)|\b(?:but|however|although|though)\b|,\s*(?=(?:no|without|possible|potential|suspected|not visible from)\b)|\band\s+(?=(?:(?:a |an )?(?:possible|potential|suspected|confirmed)\b|a (?:visible|clear|crease|bend|fold)\b|(?:may|might|could) (?:reach|extend|continue)\b))|\bwithout (?=colou?r loss\b)/i);
     for (const part of parts) {
         const words = photoClaim(part);
         if (possiblePhotoFold(words)) {
