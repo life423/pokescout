@@ -5,7 +5,7 @@ import test from "node:test";
 import { createHash } from "node:crypto";
 import type { ListingDetails } from "../../server/ebay/listings.ts";
 import type { ConditionAssessment } from "../../shared/listing-review.ts";
-import { validateConditionAssessment } from "../../server/search/listing-condition.ts";
+import { recommendable, validateConditionAssessment } from "../../server/search/listing-condition.ts";
 import { listingSourceFingerprint } from "../../server/search/listing-source.ts";
 import { createListingReviewer as createRealListingReviewer, createOfferRefresher as createRealOfferRefresher, selectReviewPhotos } from "../../server/search/listing-review.ts";
 import { originalPrinting } from "./printing-fixture.ts";
@@ -115,21 +115,21 @@ test("one full call resolves identity, answers a seller condition gap and report
     await assert.rejects(reviewer({ ...input, mode: "unknown" })); assert.equal(calls, 1);
 });
 
-test("missing condition evidence never produces a complete assessment or fabricated number", async () => {
+test("a copy shown from the front only gets no number and can't be recommended", async () => {
     const reviewer = createListingReviewer({ ready: async () => {}, details: async () => details,
         images: async values => values.map(url => ({ url, dataUrl: "fixture" })), read: async () => ({ ...reading(), conditionAssessment: { ...assessment(), grade: null, coverage: { front: true, back: false, surface: false } } }) });
     const result = await reviewer({ ...input, mode: "deep" });
-    assert.equal(result.verdict, "likely-match"); assert.equal(result.reviewStatus, "insufficient-evidence");
+    assert.equal(result.verdict, "likely-match"); assert.equal(recommendable(result), false);
     assert.equal(result.conditionAssessment?.grade, null);
 });
 
-test("a useful full condition assessment without a number stays visible but cannot become a recommendation", async () => {
+test("a full condition assessment without a number is as good as one with it", async () => {
     const reviewer = createListingReviewer({ ready: async () => {}, details: async () => details,
         images: async values => values.map(url => ({ url, dataUrl: "fixture" })),
         read: async () => ({ ...reading(), conditionAssessment: { ...assessment(), grade: null, confidence: "medium" } }) });
     const result = await reviewer({ ...input, mode: "deep" });
-    assert.equal(result.reviewStatus, "insufficient-evidence"); assert.equal(result.conditionAssessment?.grade, null);
-    assert.equal(result.eligibleForComparison, false); assert.equal(result.needsFullReview, false);
+    assert.equal(result.reviewStatus, "complete"); assert.equal(result.conditionAssessment?.grade, null);
+    assert.equal(result.eligibleForComparison, true); assert.equal(result.needsFullReview, false);
 });
 
 test("AI-observed wear cannot pass a Near mint filter just because the seller claimed Near mint", async () => {

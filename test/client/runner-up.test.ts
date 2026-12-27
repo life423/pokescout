@@ -17,8 +17,8 @@ test("another copy says how its condition and price compare with the best pick",
 test("two copies under the same condition are never called better or worse, only told apart by what differs", () => {
     assert.equal(besideBestPick({ total: 309.86, assessment: assessment("lightly-played", 7, "trace") }, best), "Less corner wear than the best pick, for $10.00 more");
     assert.equal(besideBestPick({ total: 309.86, assessment: assessment("lightly-played", 7) }, best), "Same condition as the best pick, for $10.00 more");
-    // Its corners look worse while its grade is higher: naming them would contradict the ranking.
-    assert.equal(besideBestPick({ total: 309.86, assessment: assessment("lightly-played", 7, "major") }, best), "Same condition as the best pick, for $10.00 more");
+    // The number has no say: worse corners are named beside a higher one.
+    assert.equal(besideBestPick({ total: 309.86, assessment: assessment("lightly-played", 7, "major") }, best), "More corner wear than the best pick, and $10.00 more");
 });
 
 test("slabs and copies without a price say only what is known", () => {

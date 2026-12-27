@@ -1,5 +1,6 @@
 import { compareCardNumbers, normalizeCardNumber } from "../../shared/card-number.ts";
 import { type CardSearchRequest, matchesRawCondition } from "../../shared/card-search.ts";
+import { severity, worseThan } from "../../shared/condition-decision.ts";
 import { heavyPlayWord, listedAsDamaged, sellerCeiling, sellerConditionClass } from "../../shared/condition-wording.ts";
 import { anyCondition, supportedReview } from "../../shared/deals.ts";
 import type { ConditionAssessment, ListingReview } from "../../shared/listing-review.ts";
@@ -35,8 +36,8 @@ export const sellerNamesDamage = (notes: readonly string[]) =>
 /** The seller names a crease that the photo grade didn't find. */
 export const unseenCrease = (notes: readonly string[], assessment: ConditionAssessment | undefined) =>
     sellerDisclosesCardCrease(notes) && !assessment?.findings.some(observedCrease);
-/** The best grade a creased card can have. A copy graded this low already counts as worn enough for the crease its seller names. */
-const CREASED_BEST = 4;
+/** The best condition a creased card can have. A copy this worn already counts as worn enough for the crease its seller names. */
+const CREASED_BEST = "moderately-played";
 
 /** The seller's own words that rule a copy out, for the server log. */
 export const damagingWords = (notes: readonly string[]) =>
@@ -45,7 +46,7 @@ export const damagingWords = (notes: readonly string[]) =>
 /** Whether the seller's words leave a copy's photo grade believable. They never set a grade. */
 export function sellerWordsAllow({ title, cardCondition, conditionNotes }: Pick<ListingDetails, "title" | "cardCondition" | "conditionNotes">, review: ListingReview): boolean {
     const assessment = review.conditionAssessment, notes = [title, ...conditionNotes];
-    if (sellerNamesDamage(notes) || unseenCrease(notes, assessment) && (assessment?.grade ?? 10) > CREASED_BEST) return false;
+    if (sellerNamesDamage(notes) || unseenCrease(notes, assessment) && (!assessment?.condition || worseThan(CREASED_BEST, assessment.condition))) return false;
     // A strong grade outweighs the seller's general condition words.
     if (review.strongGrade) return true;
     if (unresolvedEdgeMark(review, title, cardCondition)) return false;
@@ -63,12 +64,12 @@ export function sellerWordsAllow({ title, cardCondition, conditionNotes }: Pick<
  * otherwise a Near Mint search could spend every strong grade on the cheapest worn copies. */
 export function sellerSaysOutside(title: string, label: string | null | undefined, criteria: Pick<CardSearchRequest, "condition">): boolean {
     // A creased card is at best moderately played.
-    const fits = (condition: string, grade: number) => matchesRawCondition(criteria.condition, { condition, grade });
-    if (sellerDisclosesCardCrease([title]) && !["moderately-played", "heavily-played", "damaged"].some(condition => fits(condition, 4))) return true;
+    const fits = (condition: string) => matchesRawCondition(criteria.condition, { condition });
+    if (sellerDisclosesCardCrease([title]) && !["moderately-played", "heavily-played", "damaged"].some(fits)) return true;
     const field = sellerConditionClass(label), says = title.replace(/\d+\s*\/\s*\d+/g, "");
     const claimed = listedAsDamaged(title, label) ? "damaged" : heavyPlayWord(title) || heavyPlayWord(label ?? "") || field === "heavily-played" ? "heavily-played"
         : field === "moderately-played" || /\b(?:MP|moderately[ -]played)\b/i.test(says) && !/\b(?:no|not|or|to|NM|LP|lightly played)\b|\//i.test(says) ? "moderately-played" : null;
-    return claimed !== null && !fits(claimed, 4);
+    return claimed !== null && !fits(claimed);
 }
 
 /** No photo grade could put this copy among the picks: its seller names damage that keeps it out, or calls it worse than the
@@ -76,10 +77,10 @@ export function sellerSaysOutside(title: string, label: string | null | undefine
  * a Near Mint search paid for strong grades of copies titled "DMG" and "HP Damaged". */
 export function sellerRulesOut(title: string, label: string | null | undefined, criteria: Pick<CardSearchRequest, "condition">): boolean {
     if (sellerNamesDamage([title])) return true;
-    // The photos show the crease and it counts as damage, or they don't and the copy is only kept at a grade of 4 or less.
-    if (sellerDisclosesCardCrease([title]) && !["moderately-played", "heavily-played", "damaged"].some(condition => matchesRawCondition(criteria.condition, { condition, grade: 4 }))) return true;
+    // The photos show the crease and it counts as damage, or they don't and the copy is only kept when it is moderately played or worse.
+    if (sellerDisclosesCardCrease([title]) && !["moderately-played", "heavily-played", "damaged"].some(condition => matchesRawCondition(criteria.condition, { condition }))) return true;
     const ceiling = sellerCeiling(title, label), worse = ["near-mint", "lightly-played", "moderately-played", "heavily-played", "damaged"];
-    return ceiling !== null && !worse.slice(worse.indexOf(ceiling)).some(condition => matchesRawCondition(criteria.condition, { condition, grade: condition === "near-mint" ? 8 : 4 }));
+    return ceiling !== null && !worse.slice(worse.indexOf(ceiling)).some(condition => matchesRawCondition(criteria.condition, { condition }));
 }
 
 /** The seller's title says this copy fits the one condition searched for. The app's grade still decides whether it does.
@@ -90,14 +91,14 @@ export function sellerSaysWithin(title: string, label: string | null | undefined
     const says = title.replace(/\d+\s*\/\s*\d+/g, ""), field = sellerConditionClass(label);
     if (/\b(?:not|no|non|isn'?t|almost|nearly)\s+(?:quite\s+)?(?:near[ -]?mint|nm|mint|lp|mp)\b/i.test(says)) return false;
     const claims = [
-        ...(listedAsDamaged(title, label) ? [["damaged", 1] as const] : []),
-        ...(heavyPlayWord(title) || heavyPlayWord(label ?? "") || field === "heavily-played" ? [["heavily-played", 2] as const] : []),
-        ...(/\b(?:MP|moderately[ -]played)\b/i.test(says) || field === "moderately-played" ? [["moderately-played", 4] as const] : []),
-        ...(/\b(?:LP|lightly[ -]played)\b/i.test(says) || field === "lightly-played" ? [["lightly-played", 6] as const] : []),
+        ...(listedAsDamaged(title, label) ? ["damaged"] : []),
+        ...(heavyPlayWord(title) || heavyPlayWord(label ?? "") || field === "heavily-played" ? ["heavily-played"] : []),
+        ...(/\b(?:MP|moderately[ -]played)\b/i.test(says) || field === "moderately-played" ? ["moderately-played"] : []),
+        ...(/\b(?:LP|lightly[ -]played)\b/i.test(says) || field === "lightly-played" ? ["lightly-played"] : []),
     ];
     // A title such as "LP/NM" promises no more than its lower word. Few titles say Mint, so a Mint search starts with Near mint ones too.
     if (!claims.length && /\b(?:near[ -]?mint|NM|mint)\b/i.test(says)) return ["mint", "near-mint", "mint-or-near-mint", "lightly-played-or-better", "moderately-played-or-better"].includes(wanted);
-    return claims.length > 0 && matchesRawCondition(wanted, { condition: claims[0]![0], grade: claims[0]![1] });
+    return claims.length > 0 && matchesRawCondition(wanted, { condition: claims[0]! });
 }
 
 /** The same finished check with its condition left out, and with a stand-in for a grade it could not give. The stand-in only
@@ -106,7 +107,7 @@ export function beforeGrade(review: ListingReview): ListingReview {
     if (!review.gradeOpen) return anyCondition(review);
     const { gradeOpen: _, unsettled: __, ...rest } = review;
     return { ...rest, eligibleForComparison: !review.awaitingDelivery, reviewStatus: "complete", conditionStatus: "complete",
-        cautiousGrade: true, conditionAssessment: { ...review.conditionAssessment!, condition: "damaged", grade: 1, cgcGrade: 1 } };
+        cautiousGrade: true, conditionAssessment: { ...review.conditionAssessment!, condition: "damaged", grade: null, cgcGrade: null } };
 }
 /** The full check confirmed the card, printing and offer, whatever its grade said. */
 export function confirmedCard(review: ListingReview | undefined, criteria: CardSearchRequest): review is ListingReview {
@@ -146,13 +147,15 @@ export function wholePair(whole: WholePhotos, [front, back]: [number, number], r
 /** The grader was sent a part of the card, or the other side, where the whole front or back belongs. */
 const wrongPhoto = (problems: readonly string[] = []) => problems.some(problem => problem === "cropped" || problem === "wrong-side");
 
-/** A copy graded this high is near mint, so all its photos are looked at before it is called one. */
-const NEAR_MINT_GRADE = 7;
+/** All the photos of a copy are looked at before it is called near mint. */
+const nearMint = (assessment: ConditionAssessment | null) => assessment?.condition != null && severity(assessment.condition) === 0;
 
 /** The same finished check with the strong grade in place of the first one. */
-export function withStrongGrade(review: ListingReview, criteria: CardSearchRequest, graded: ConditionAssessment, photos: readonly number[]): ListingReview {
-    const conditionAssessment = { ...graded, findings: graded.findings.map(item => ({ ...item, photoIndices: item.photoIndices.map(index => photos[index - 1]!) })) };
-    return normalizeSavedCondition(criteria, { ...beforeGrade(review), conditionAssessment, cautiousGrade: undefined, photoAssessment: undefined, strongGrade: true });
+export function withStrongGrade(review: ListingReview, criteria: CardSearchRequest, graded: ConditionAssessment, photos: readonly number[], read?: ConditionAssessment, cropped = false): ListingReview {
+    /** The same answer with the listing's own photo numbers. */
+    const numbered = (answer: ConditionAssessment) => ({ ...answer, findings: answer.findings.map(item => ({ ...item, photoIndices: item.photoIndices.map(index => photos[index - 1]!) })) });
+    return normalizeSavedCondition(criteria, { ...beforeGrade(review), conditionAssessment: numbered(graded), readAssessment: read && numbered(read), cornersCropped: cropped || undefined,
+        cautiousGrade: undefined, photoAssessment: undefined, strongGrade: true });
 }
 /** The same check with the best condition the photos prove, for a copy the strong grader can't settle. */
 export const withCautiousGrade = (review: ListingReview, criteria: CardSearchRequest, strong?: ConditionAssessment | null, problems?: readonly string[]) =>
@@ -174,7 +177,7 @@ const look = { images: loadListingImages, grade: gradeListingPhotos, whole: whol
  * close-up, and a mark seen in a single photo passes for a reflection. A better grade that never saw them doesn't count. `assessment` is missing when no grade came back. `numbers` are the collector
  * numbers it read, each from the photos alone. `everyPhoto` looks at all the photos whatever
  * the two sides show, or at as many as the search can still pay for. */
-export async function strongLook(review: ListingReview, searchId: string, signal: AbortSignal, deps: typeof look = look, everyPhoto = false): Promise<{ assessment?: ConditionAssessment; photos: readonly number[]; status: string; problems?: string[]; numbers?: string[] }> {
+export async function strongLook(review: ListingReview, searchId: string, signal: AbortSignal, deps: typeof look = look, everyPhoto = false): Promise<{ assessment?: ConditionAssessment; /** The answer before any rule of ours. */ read?: ConditionAssessment; cropped?: boolean; photos: readonly number[]; status: string; problems?: string[]; numbers?: string[] }> {
     const { listingId } = review;
     const load = async (photos: readonly number[]) => {
         const urls = photos.flatMap(index => review.photos.find(photo => photo.index === index)?.url ?? []);
@@ -208,10 +211,13 @@ export async function strongLook(review: ListingReview, searchId: string, signal
         if (more) { photos = more; more.forEach(index => sent.add(index)); images = await load(photos); result = await ask(images); }
     }
     const before = review.photoAssessment ?? review.conditionAssessment, worn = wornPhotos(before);
-    /** A better grade than the first check's, given without all the photos in which that check saw wear. */
-    const unseen = () => (usable(result)?.grade ?? 0) > (before?.grade ?? (review.gradeOpen ? 0 : 10)) && worn.some(index => !sent.has(index));
+    /** A better condition than the first check's, given without all the photos in which that check saw wear. */
+    const unseen = () => {
+        const now = usable(result)?.condition, first = before?.condition ?? (review.gradeOpen ? "damaged" : "near-mint");
+        return now != null && worseThan(first, now) && worn.some(index => !sent.has(index));
+    };
     let closeUps = [...new Set([...worn, ...review.photos.map(photo => photo.index)])].filter(index => !photos.includes(index)).slice(0, MAX_CLOSE_UPS);
-    if (photos.length === 2 && closeUps.length && (everyPhoto || (usable(result)?.grade ?? 0) >= NEAR_MINT_GRADE || unseen())) {
+    if (photos.length === 2 && closeUps.length && (everyPhoto || nearMint(usable(result)) || unseen())) {
         try {
             let all = [...photos, ...closeUps], views = await load(all), second: typeof result = null;
             for (;;) try { second = await ask(views); break; } catch (error) {
@@ -232,7 +238,8 @@ export async function strongLook(review: ListingReview, searchId: string, signal
     if (unsorted && result?.status !== "graded" && wrongPhoto(result?.retake?.problems)) return { photos, status: MIXED_PHOTOS, problems: result?.retake?.problems };
     if (unseen()) return { photos, status: "unseen-wear" };
     if (result?.status !== "graded" || !result.assessment) return { photos, status: result?.status ?? "no-photo", problems: result?.retake?.problems };
-    return { photos, status: "graded", numbers, assessment: images && await cornersHidden(images) ? withoutCorners(result.assessment) : result.assessment };
+    const cropped = Boolean(images && await cornersHidden(images));
+    return { photos, status: "graded", numbers, read: result.read ?? undefined, cropped, assessment: cropped ? withoutCorners(result.assessment) : result.assessment };
 }
 
 const live = { ...look, marks: printedMarks, foil: foilFinish, mark: reverseByMark, plain: plainCard, printing: lookupFinishPrinting, read: readReviewContext, save: saveReviewContext };
@@ -302,11 +309,11 @@ export function createStrongGrader(overrides: Partial<typeof live> = {}, everyPh
             return null;
         };
         try {
-            const { assessment, photos, status, problems, numbers = [] } = await strongLook(saved.review, searchId, signal, deps, everyPhoto);
+            const { assessment, read, cropped, photos, status, problems, numbers = [] } = await strongLook(saved.review, searchId, signal, deps, everyPhoto);
             // A listing with one photo has no second side to send, which settles its condition. Other photos that didn't load may load next time.
             if (!assessment && (before || status === MIXED_PHOTOS || status === "no-photo" && saved.review.photos.length > 1 || showsNoSingleCard(problems))) return ungraded(status, problems);
             // An extra photo that only made the grader less sure takes nothing away from the grade it gave before.
-            if (before && assessment && assessment.confidence === "low" && (assessment.grade ?? 0) >= (before.grade ?? 0)) return null;
+            if (before && assessment && assessment.confidence === "low" && !(assessment.condition && before.condition && worseThan(assessment.condition, before.condition))) return null;
             const wanted = saved.criteria.number ?? saved.review.resolvedCriteria?.number;
             const otherHp = async (hps: number[], number: string) => {
                 const card = await deps.printing(saved.criteria.name, number, signal).catch(() => { signal.throwIfAborted(); return undefined; });
@@ -374,12 +381,11 @@ export function createStrongGrader(overrides: Partial<typeof live> = {}, everyPh
                 if (seen && seen !== finish) return await deps.save(searchId, saved.criteria, anotherCard(saved.review, "finish", seen,
                     seen === "holo" ? "Holo: this is not the reverse holo." : seen === "non-holo" ? "Non-holo: this card has no foil." : "Reverse holo: this is not the holo."));
             }
-            const strong = assessment && { ...withStrongGrade(saved.review, saved.criteria, assessment, photos), strongGradePhotos: [...photos] };
-            // A grade and condition that contradict each other are no grade.
-            if (strong?.conditionAssessment?.grade && recommendable(strong) && !hiddenInHolder(saved.review)) return await deps.save(searchId, saved.criteria, strong);
-            if (before && !strong?.conditionAssessment?.grade) return ungraded("contradictory");
+            const strong = assessment && { ...withStrongGrade(saved.review, saved.criteria, assessment, photos, read, cropped), strongGradePhotos: [...photos] };
+            if (strong?.conditionAssessment?.condition && recommendable(strong) && !hiddenInHolder(saved.review)) return await deps.save(searchId, saved.criteria, strong);
+            if (before && !strong?.conditionAssessment?.condition) return ungraded("contradictory");
             const review = { ...withCautiousGrade(saved.review, saved.criteria, assessment, problems), strongGradePhotos: [...photos] };
-            console.info("strong-grade-cautious", { searchId, listingId, status, problems, first: saved.review.conditionAssessment?.grade, strong: assessment?.grade, grade: review.conditionAssessment?.grade });
+            console.info("strong-grade-cautious", { searchId, listingId, status, problems, first: saved.review.conditionAssessment?.condition, strong: assessment?.condition, condition: review.conditionAssessment?.condition });
             return await deps.save(searchId, saved.criteria, review);
         } catch (error) {
             signal.throwIfAborted();

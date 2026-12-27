@@ -39,11 +39,11 @@ test("a pick gives only true reasons to buy it, never its wear", () => {
     assert.deepEqual(explained(6, 8).reasons, ["Cheapest of these copies with shipping"]);
     assert.deepEqual(explained(8, 6).reasons, ["Cheapest of these copies with shipping", "Best condition of these copies"]);
     assert.deepEqual(explained(6, 8, [pick]).reasons, ["The only copy that passed every check"]);
-    // The same word on both cards leaves only the wear to compare, and a copy shown in better condition rules out both.
-    assert.deepEqual(explained(8, 7).reasons, ["Cheapest of these copies with shipping", "Least wear of these copies"]);
+    // Two copies in the same condition are equal, whatever number stands beside either.
+    assert.deepEqual(explained(9, 7).reasons, ["Cheapest of these copies with shipping"]);
     const seller = explainPicks([{ listing: pick }], [pick, other], { a: review(8, "lightly-played"), b: review(7, "near-mint") }, 42).get("a")!;
     assert.deepEqual(seller.reasons, ["Cheapest of these copies with shipping"]);
-    // A dearer pick says what the extra money buys, and nothing at all when a cheaper copy graded as high.
+    // A dearer pick says what the extra money buys, and nothing at all when a cheaper copy is in the same condition.
     const dear = listing("a", 80);
     assert.deepEqual(explained(8, 6, [dear, other], [{ listing: dear }]).reasons, ["Cheapest in this condition or better", "Best condition of these copies"]);
     assert.deepEqual(explained(7, 7, [dear, other], [{ listing: dear }]).reasons, []);

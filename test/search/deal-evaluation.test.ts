@@ -292,10 +292,11 @@ test("[critical:creaseTitle] a seller title declaring a crease cannot become an 
     }
 });
 
-test("[critical:disclosure] a disclosed crease needs a positive photo finding or a grade a creased card can have, not a negated mention", async () => {
+test("[critical:disclosure] a disclosed crease needs a positive photo finding or wear a creased card can have, not a negated mention", async () => {
     const row = listing();
-    for (const [detail, grade, expected] of [["No crease is visible; there is wear.", 5, 0], ["No crease is visible; there is heavy wear.", 3, 1], ["A crease crosses the back.", 3, 1]] as const) {
-        const f = fixture([row], [grade], { finalist: async () => ({ ...row, retrievedAt: at, conditionNotes: ["Seller description: There is a crease on the card"] }) });
+    for (const [detail, condition, expected] of [["No crease is visible; there is wear.", "lightly-played", 0], ["No crease is visible; there is heavy wear.", "moderately-played", 1], ["A crease crosses the back.", "damaged", 1]] as const) {
+        const f = fixture([row], [8], { finalist: async () => ({ ...row, retrievedAt: at, conditionNotes: ["Seller description: There is a crease on the card"] }) });
+        f.reviews.get(row.id)!.conditionAssessment!.condition = condition;
         f.reviews.get(row.id)!.conditionAssessment!.findings = [{ area: "back", detail, severity: "major", photoIndices: [2] },
             { area: "edges", detail: "Edge wear is visible.", severity: "moderate", photoIndices: [2] }];
         const result = await f.evaluate(request([row.id]));
@@ -307,6 +308,7 @@ test("a worn copy whose seller names a tiny crease stays in the running, and the
     // Milotic ex 398418511908, December 26: graded 4 at $399, it was left out while a $673.53 copy graded 4 became a pick.
     const base = listing(), row = { ...base, title: `${base.title} (Very Small Border Crease)` };
     const f = fixture([row], [4], { finalist: async () => ({ ...row, retrievedAt: at }) });
+    f.reviews.get(row.id)!.conditionAssessment!.condition = "moderately-played";
     const result = await f.evaluate(request([row.id]));
     assert.deepEqual(result.recommendations.map(item => item.listingId), [row.id]);
     assert.match(result.verifiedReviews!.at(-1)!.conditionAssessment!.summary, /Seller mentions a crease or dent\.$/);
@@ -402,9 +404,9 @@ test("only owner-saved receipts for identical criteria can authorize comparison"
     const result = await evaluate(request());
     assert.equal(result.status, "insufficient-evidence"); assert.deepEqual(result.evaluatedListingIds, []);
 });
-test("missing numeric grade, initial-only evidence or unresolved printing cannot be a deal", async () => {
+test("missing condition, initial-only evidence or unresolved printing cannot be a deal", async () => {
     for (const edit of [{ mode: "initial" }, { printingStatus: "unresolved" }, { printingStatus: "conflicting" }, { unresolvedFields: ["edition"] },
-        { analysisOutcome: "invalid-response" }, { conditionAssessment: { ...review(listing()).conditionAssessment, grade: null } },
+        { analysisOutcome: "invalid-response" }, { conditionAssessment: { ...review(listing()).conditionAssessment, condition: null } },
         { reviewedPhotoCount: 1 }, { conditionStatus: "not-reviewed" }]) {
         const f = fixture([listing()], [8]);
         Object.assign(f.reviews.get(id(1))!, edit);
@@ -1091,7 +1093,6 @@ test("a back edge obscured by a stand on white cannot establish a full near-mint
     assert.equal(rawOffer(row, "seller")?.limitedViews, false);
     const limited = rawOffer({ ...row, backBorderRisk: "interrupted" }, "seller");
     assert.equal(limited?.limitedViews, true);
-    assert.equal(limited?.psa, 8);
     assert.equal(limited?.band, "NM");
 });
 
@@ -1219,13 +1220,13 @@ test("a seller's Heavily played read only at the last price check still lowers t
         return { result, picks: result.recommendations.map(row => {
             const review = reviews.findLast(item => item.listingId === row.listingId) ?? f.reviews.get(row.listingId)!;
             assert.equal(result.evidence.find(item => item.listingId === row.listingId)!.key, dealEvidenceKey(review), "the page accepts the grade shown");
-            return [row.listingId, review.conditionAssessment!.condition, review.conditionAssessment!.grade, review.photoAssessment?.grade];
+            return [row.listingId, review.conditionAssessment!.condition, review.photoAssessment?.condition];
         }), checked: f.checked };
     };
     const hp = "Heavily played (Poor)", lp = "Lightly played (Excellent)";
     const tie = await shown([hp, lp, lp], [1.49, 1.49, 1.49]);
     assert.deepEqual(tie.picks.map(row => row[0]), [id(2), id(3), id(1)], "it no longer leads at the same price");
-    assert.deepEqual(tie.picks[2]!.slice(1), ["heavily-played", 4, 6], "the photo grade is kept beside it");
+    assert.deepEqual(tie.picks[2]!.slice(1), ["heavily-played", "lightly-played"], "the photo condition is kept beside it");
     assert.equal(new Set(tie.checked).size, tie.checked.length, "no copy is read twice");
     // Every seller says it: no pick is lost.
     assert.deepEqual((await shown([hp, hp, hp], [1.49, 2.49, 3.49])).picks.map(row => row[1]), ["heavily-played", "heavily-played", "heavily-played"]);

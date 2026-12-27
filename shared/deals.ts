@@ -114,10 +114,9 @@ export function supportedQuality(review: ListingReview, criteria: CardSearchRequ
     }
     const c = review.conditionAssessment;
     if (!matchesRawCondition(criteria?.condition, c)) return null;
-    if (!c?.condition || !Object.hasOwn(conditionOrder, c.condition) || c.grade === null || !Number.isInteger(c.grade) || c.grade < 1 || c.grade > 10 ||
+    if (!c?.condition || !Object.hasOwn(conditionOrder, c.condition) ||
         review.identityAnalysis === "full-photo-assessment" && !review.cautiousGrade && !c.findings.some(finding => finding.severity !== "unassessable" && finding.photoIndices.length > 0)) return null;
-    if (review.identityAnalysis === "full-photo-assessment" && (typeof c.cgcGrade !== "number" || c.cgcGrade < 1 || c.cgcGrade > 10 || !Number.isInteger(c.cgcGrade * 2))) return null;
-    return conditionOrder[c.condition] * 11 + c.grade;
+    return conditionOrder[c.condition];
 }
 
 /** A seller-text correction never suppresses contradictory photographed facts. */
@@ -177,7 +176,7 @@ export function applyOfferRefresh(review: ListingReview, refresh: ListingOfferRe
     const sameEvidence = review.listingId === refresh.listingId && Boolean(review.sourceFingerprint) && review.sourceFingerprint === refresh.sourceFingerprint;
     const concerns = !sameEvidence ? ["Seller details changed. Check this listing again before comparing this offer."] : unresolvedRefreshReasons(review, refresh.reasons);
     return { offerChecked: sameEvidence && refresh.offerAvailable, result: { ...review, refreshedTerms: refresh.refreshedTerms,
-        ...(!sameEvidence && { conditionAssessment: undefined, reviewStatus: "insufficient-evidence" as const, photos: [] }),
+        ...(!sameEvidence && { conditionAssessment: undefined, photoAssessment: undefined, readAssessment: undefined, reviewStatus: "insufficient-evidence" as const, photos: [] }),
         eligibleForComparison: review.eligibleForComparison === true && sameEvidence && refresh.offerAvailable,
         warnings: [...new Set([...review.warnings, ...concerns])], remainingQuestions: [...new Set([...(review.remainingQuestions ?? []), ...concerns])] } };
 }

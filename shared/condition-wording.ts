@@ -1,3 +1,6 @@
+import { decideCondition, worseThan, type ConditionGroup } from "./condition-decision.ts";
+import type { AiCardCondition } from "./listing-review.ts";
+
 // Card condition comes only from the phase 2 photo assessment. These helpers keep
 // the seller's condition wording out of every AI request, so the photos decide alone.
 
@@ -25,7 +28,7 @@ export function withoutConditionSpecifics(aspects: Record<string, string>): Reco
     return Object.fromEntries(Object.entries(aspects).filter(([key]) => !/condition/i.test(key)));
 }
 
-type ConditionClass = "mint" | "near-mint" | "lightly-played" | "moderately-played" | "heavily-played" | "damaged";
+type ConditionClass = AiCardCondition;
 /** Card shops also write "DM" for damaged: in capitals, right after the card number or on its own at the end or before a dash or bracket.
  * With a word of asking beside it, it means a message. Dragon Majesty shortens to it too. */
 const DM = /(?:(?<=[\d\])]\s*)\bDM\b|\bDM\b(?=\s*(?:$|[-–,/|)\]])))/g, DRAGON_MAJESTY = /dragon majesty|\d\s*\/\s*70\b/i;
@@ -88,7 +91,7 @@ export function agreesWithSeller(label: string | null | undefined, condition: st
         condition === "mint" && claimed === "near-mint" && /\bor better\b/i.test(label ?? "");
 }
 
-type Graded = { condition: ConditionClass | null; grade: number | null; cgcGrade?: number | null; summary: string };
+type Assessed = { condition: ConditionClass | null; grade?: number | null; cgcGrade?: number | null; closeTo?: ConditionClass | null; summary: string };
 /** A mixed title counts as the better of its words: "HP/DMG" as heavily played, "LP/MP" as lightly played, "NM/LP" as near mint. */
 const CLEAN_CLAIM = /\b(?:near[ -]?mint|nm|mint)\b/i, LIGHT_CLAIM = /\b(?:light(?:ly)?[ -]play(?:ed)?|lp)\b/i, MODERATE_CLAIM = /\b(?:moderate(?:ly)?[ -]play(?:ed)?|mp)\b/i;
 const NEAR_MINT_CLAIM = /\b(?:near[ -]?mint|nm)\b/i;
@@ -96,9 +99,7 @@ const NEAR_MINT_CLAIM = /\b(?:near[ -]?mint|nm)\b/i;
 const ROOM_FOR_MINT = /\b(?:near[ -]?mint|nm)\+?\s*(?:(?:or|and|&)\s*(?:better|up|above)|(?:[-/]|to|or)\s*(?:mint|mt|m)\b)|\b(?:gem|pack[ -]?fresh)\b|(?<!near[ -]?)\bmint\b/i;
 /** "MP or better" leaves the copy room to be better than it says, and so does "Excellent" on its own. */
 const OPEN_CLAIM = /\bexcellent\b|\b(?:played|play|lp|mp)\+?\s*(?:or|and|&)\s*(?:better|up|above)\b/i;
-/** The highest PSA and CGC grades the photo rules allow a copy in each condition. */
-const CEILING_GRADES = { "near-mint": [8, 8.5], "lightly-played": [6, 6.5], "moderately-played": [5, 5.5], "heavily-played": [4, 4.5], damaged: [3, 3] } as const;
-type SellerCeiling = keyof typeof CEILING_GRADES;
+type SellerCeiling = ConditionGroup;
 const WORST_FIRST: (ConditionClass | null)[] = ["damaged", "heavily-played", "moderately-played", "lightly-played", "near-mint"];
 const NO_CLAIM = /\b(?:not|no|non|isn'?t|never)\s+(?:quite\s+)?(?:near[ -]?mint|nm|mint|lp|mp)\b/gi;
 /** "Poor" and "Fair" are conditions below played, and eBay calls heavily played "Poor". Both also describe a price, a photo or the centering,
@@ -132,10 +133,10 @@ const DENIED = /\b(?:not|no|never|below|under|than|short of|out of|from|without|
 /** "Whitening keeps it out of near mint", below a near mint grade: the next condition up is what it is kept out of. */
 const KEPT_OUT = new RegExp(`\\b((?:keeps?|kept|holds?|held)\\b[^.!?;,]{0,30}?\\b(?:out of|below|short of|from)\\s+(?:an?\\s+)?)(${CLASS_NAME})\\b`, "i");
 const NEXT_UP: Record<string, string> = { "near-mint": "mint", "lightly-played": "near mint", "moderately-played": "lightly played", "heavily-played": "moderately played" };
-/** The grade settles the condition, so the notes that explain it can't sum the card up as another one.
+/** The condition is settled, so the notes that explain it can't sum the card up as another one.
  * Only that name changes: the wear the notes describe stays as it was read. */
-export function agreeingNotes<T extends Graded & { findings: { detail: string }[] }>(assessment: T): T {
-    const condition = assessment.grade === null ? null : assessment.condition;
+export function agreeingNotes<T extends Assessed & { findings: { detail: string }[] }>(assessment: T): T {
+    const { condition } = assessment;
     if (!condition) return assessment;
     const agree = (text: string) => text.split(/(?<=[.!?;])(?=\s)/).map(clause => /^\s*The seller calls it /.test(clause) ? clause
         : clause.replace(KEPT_OUT, (phrase, before: string, name: string) => className(name) !== condition || !NEXT_UP[condition] ? phrase
@@ -151,20 +152,29 @@ export function agreeingNotes<T extends Graded & { findings: { detail: string }[
     return summary === assessment.summary && findings.every((item, index) => item === assessment.findings[index]) ? assessment : { ...assessment, summary, findings };
 }
 
-/** Said of a copy whose seller names a crease that our photo grade didn't find, so the buyer isn't surprised by it. */
+/** Said of a copy whose seller names a crease that our photo check didn't find, so the buyer isn't surprised by it. */
 export const SELLER_CREASE = "Seller mentions a crease or dent.";
 
 const SELLER_CALLS = /\s*The seller calls it (?:near mint|(?:lightly|moderately|heavily) played|damaged)(?: at best)?, so it isn’t shown as better than that\./g;
-/** A copy its seller calls near mint, played or damaged is never shown as better than that. No seller's word raises a grade. */
-export function withinSellerCeiling<T extends Graded>(assessment: T, title: string, label?: string | null): T {
-    const ceiling = assessment.condition && assessment.grade ? sellerCeiling(title, label) : null;
-    if (!ceiling) return assessment;
-    const [psa, cgc] = CEILING_GRADES[ceiling], shown = WORST_FIRST.indexOf(assessment.condition);
-    const lower = shown >= 0 && shown < WORST_FIRST.indexOf(ceiling) ? assessment.condition : ceiling;
-    const cgcGrade = typeof assessment.cgcGrade === "number" ? Math.min(assessment.cgcGrade, cgc) : assessment.cgcGrade;
-    if (lower === assessment.condition && assessment.grade! <= psa && cgcGrade === assessment.cgcGrade) return assessment;
+
+const SELLER_CALLED = /The seller calls it (near mint|(?:lightly|moderately|heavily) played|damaged)/;
+/** The newest condition known from the seller's box. A search page often says only "Ungraded" where the listing names one, so what an
+ * earlier look at the listing found still counts, and so does the word its notes gave. */
+export const knownBox = (labels: readonly (string | null | undefined)[], notes: string): string | null =>
+    labels.find(label => sellerConditionClass(label)) ?? SELLER_CALLED.exec(notes)?.[1] ?? null;
+
+/** The condition this listing's copy counts as: what its photos show, held to its seller's word, with eBay's condition box deciding a copy
+ * on the line between two conditions. The seller's word never raises a copy whose photos clearly show more wear. */
+export function withinSellerCeiling<T extends Assessed>(assessment: T, title: string, label?: string | null): T {
+    const ceiling = sellerCeiling(title, label), seen = assessment.condition;
+    const condition = decideCondition({ photos: seen, closeTo: assessment.closeTo, box: sellerConditionClass(label), ceiling });
+    if (condition === seen || !condition || !seen) return assessment;
+    // The box settled a close call for the better, or for the worse without being a limit.
+    if (!ceiling || condition !== ceiling || !worseThan(condition, seen) && seen !== "mint") return { ...assessment, condition };
     const reason = `The seller calls it ${ceiling.replace("-", " ")}${ceiling === "moderately-played" ? " at best" : ""}, so it isn’t shown as better than that.`;
-    return { ...assessment, condition: lower, grade: Math.min(assessment.grade!, psa), ...(cgcGrade !== undefined && { cgcGrade }),
-        // A search result can give the title's word and the listing itself a lower one. Only the lower is said.
-        summary: `${assessment.summary.replace(SELLER_CALLS, "")} ${reason}`.trim() };
+    // A search result can give the title's word and the listing itself a lower one. Only the lower is said.
+    return { ...assessment, condition, summary: `${assessment.summary.replace(SELLER_CALLS, "")} ${reason}`.trim() };
 }
+
+/** The photo check's own summary, without what our rules added about the listing. */
+export const withoutListingNotes = (summary: string) => summary.replace(SELLER_CALLS, "").replaceAll(SELLER_CREASE, "").replace(/\s{2,}/g, " ").trim();

@@ -54,12 +54,11 @@ export async function cornersHidden(images: readonly string[]): Promise<boolean>
     return faces.every(Boolean) && faces.includes("front") && faces.includes("back");
 }
 
-/** A grade from photos that hide the corners and edges: at most lightly played, and nothing said about what wasn't seen. */
+/** A condition from photos that hide the corners and edges: at most lightly played, and nothing said about what wasn't seen. */
 export function withoutCorners(assessment: ConditionAssessment): ConditionAssessment {
-    const { condition, grade, cgcGrade } = assessment;
+    const { condition } = assessment;
     const summary = assessment.summary.split(/(?<=[.!?])\s+/).filter(sentence => !/\b(?:corner|edge|perimeter)/i.test(sentence)).join(" ");
     return { ...assessment, summary: summary || "The photos are cropped inside the card's border.",
         findings: assessment.findings.filter(item => item.area !== "corners" && item.area !== "edges"),
-        condition: condition === "mint" || condition === "near-mint" ? "lightly-played" : condition,
-        grade: grade && Math.min(grade, 6), ...(cgcGrade !== undefined && { cgcGrade: cgcGrade && Math.min(cgcGrade, 6.5) }) };
+        condition: condition === "mint" || condition === "near-mint" ? "lightly-played" : condition };
 }

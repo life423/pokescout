@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import { matchesRawCondition, type CardSearchRequest } from "../../shared/card-search.ts";
-import { CONDITION_OUTSIDE_SEARCH, type ListingReview } from "../../shared/listing-review.ts";
-import { agreeingNotes, withinSellerCeiling } from "../../shared/condition-wording.ts";
+import { CONDITION_OUTSIDE_SEARCH, type ConditionAssessment, type ListingReview } from "../../shared/listing-review.ts";
+import { agreeingNotes, knownBox, withinSellerCeiling, withoutListingNotes } from "../../shared/condition-wording.ts";
+import { anyCondition } from "../../shared/deals.ts";
 import { readRecentCache, writeRecentCache } from "../lib/cache.ts";
 import { StorageUnavailableError } from "../storage/index.ts";
 import { createKeyedLock } from "../lib/keyed-lock.ts";
@@ -11,6 +12,8 @@ import { setKey } from "../../shared/sets.ts";
 import { sameCatalogName } from "../identity/catalog-name.ts";
 import { normalizedPhoto } from "../../shared/listing-evidence.ts";
 import { identityEvidenceStrength } from "./identity-receipt.ts";
+import { withWearLimits } from "../grading/photo-grade.ts";
+import { withoutCorners } from "./cropped-photos.ts";
 import { validateConditionAssessment } from "./listing-condition.ts";
 
 /** Private proof of downloaded bytes, separate from the AI's inspected sample. */
@@ -23,7 +26,7 @@ export function withheldFullReview(review: ListingReview): boolean {
     return review.mode === "deep" && review.identityAnalysis === "full-photo-assessment" &&
         review.analysisOutcome === "assessed" && review.reviewStage === "condition" &&
         review.conditionStatus === "insufficient-evidence" && review.reviewStatus === "insufficient-evidence" &&
-        !review.eligibleForComparison && review.conditionAssessment?.grade === null;
+        !review.eligibleForComparison && review.conditionAssessment?.condition === null;
 }
 
 export function repeatsWithheldReview(previous: ReviewContext, criteria: CardSearchRequest, fingerprint: string,
@@ -154,19 +157,26 @@ export async function readReviewContext(searchId: string, listingId: string): Pr
     return { criteria: saved.criteria, review: normalizeSavedCondition(saved.criteria, saved.review), ...(saved.photoEvidence && { photoEvidence: saved.photoEvidence }) };
 }
 
-/** Apply today's consistency safeguards and the seller's "Heavily played" or "Damaged" (or a mix such as "MP/HP") to retained photo findings
- * without buying a new reading or allowing an old condition filter to remain eligible. */
+/** What the photos show, worked out again from the AI's own answer. Copies checked before that answer was kept start from their saved
+ * photo condition, without what our rules had added to its notes. A copy whose photos showed no condition stays that way. */
+function photoCondition(review: ListingReview): ConditionAssessment {
+    const saved = review.photoAssessment ?? review.conditionAssessment!;
+    if (review.cautiousGrade) return saved;
+    const read = review.conditionAssessment!.condition && review.readAssessment;
+    const checked = validateConditionAssessment(read || { ...saved, summary: withoutListingNotes(saved.summary) || saved.summary }, review.photos.length, [], "search");
+    const limited = read && review.strongGrade ? withWearLimits(checked) : checked;
+    return agreeingNotes(read && review.cornersCropped ? withoutCorners(limited) : limited);
+}
+
+/** The condition this copy counts as today, from saved photo findings and the seller's current words, without buying a new reading. A copy left out
+ * for its condition comes back when it now fits the search, and one that no longer fits is left out. */
 export function normalizeSavedCondition(criteria: CardSearchRequest, review: ListingReview): ListingReview {
     const parsed = parseCardSearch(criteria);
     if (parsed.grader !== "raw" || !review.conditionAssessment) return review;
-    const photos = review.cautiousGrade ? review.conditionAssessment
-        : agreeingNotes(validateConditionAssessment(review.conditionAssessment, review.photos.length, [], "search"));
-    const capped = withinSellerCeiling(photos, review.listingSnapshot?.title ?? "", review.listingSnapshot?.condition);
-    const conditionAssessment = capped === photos ? photos : agreeingNotes(capped);
-    const condition = conditionAssessment.condition;
-    const matches = matchesRawCondition(parsed.condition, conditionAssessment);
-    const eligibleForComparison = review.eligibleForComparison && Boolean(condition) && matches;
-    const outside = review.eligibleForComparison && Boolean(condition) && !matches;
-    return { ...review, conditionAssessment, eligibleForComparison, ...(conditionAssessment !== photos && { photoAssessment: photos }), ...(outside && { warnings: [...review.warnings ?? [], CONDITION_OUTSIDE_SEARCH],
-        remainingQuestions: [...review.remainingQuestions ?? [], CONDITION_OUTSIDE_SEARCH] }) };
+    const photos = photoCondition(review), held = withinSellerCeiling(photos, review.listingSnapshot?.title ?? "", knownBox([review.listingSnapshot?.condition], review.conditionAssessment.summary));
+    const conditionAssessment = held === photos ? photos : agreeingNotes(held);
+    const { photoAssessment: _, ...open } = anyCondition(review), known = Boolean(conditionAssessment.condition);
+    const matches = matchesRawCondition(parsed.condition, conditionAssessment), outside = known && !matches && (open.eligibleForComparison || Boolean(review.awaitingDelivery) || (review.warnings ?? []).includes(CONDITION_OUTSIDE_SEARCH));
+    return { ...open, conditionAssessment, eligibleForComparison: open.eligibleForComparison && known && matches, ...(conditionAssessment !== photos && { photoAssessment: photos }),
+        ...(outside && { warnings: [...open.warnings ?? [], CONDITION_OUTSIDE_SEARCH], remainingQuestions: [...open.remainingQuestions ?? [], CONDITION_OUTSIDE_SEARCH] }) };
 }
