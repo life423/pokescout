@@ -313,6 +313,8 @@ p.questions { padding-left: 0; }
 .card[data-framed] .openHead { flex-wrap: wrap; gap: var(--space-1) var(--space-3); }
 .card[data-expanded="true"] .layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); padding: var(--space-4);
     grid-template-areas: "head" "photos" "info" "price" "details" "more"; }
+/* A little closer together there, so the whole price shows before any scrolling. */
+.card[data-framed][data-expanded="true"] .layout { gap: var(--space-3); padding-top: var(--space-3); }
 .card[data-expanded="true"] :is(.body, .details:not([hidden])) { display: contents; }
 .card[data-expanded="true"] .photoButton { display: none; }
 .openHead { grid-area: head; display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
