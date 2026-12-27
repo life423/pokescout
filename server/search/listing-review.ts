@@ -13,7 +13,7 @@ import { lookupFinishPrinting } from "./catalog/catalog.ts";
 import { foilFinish, isFoilFinish, reverseByMark, reverseInPhotos, soldInBothFoils } from "./foil-area.ts";
 import { createHash } from "node:crypto";
 import { normalizeCardNumber, sameCardNumber } from "../../shared/card-number.ts";
-import { DETAILS_MAX_AGE_HOURS, getCurrentOfferDetails, getListingDetails, readSellerPage, searchSummaryDetails, type ListingDetails } from "../ebay/listings.ts";
+import { DETAILS_MAX_AGE_HOURS, getCurrentOfferDetails, getListingDetails, photosFromListing, readSellerPage, searchSummaryDetails, type ListingDetails } from "../ebay/listings.ts";
 import { ebayBudgetFailure } from "../ebay/daily-budget.ts";
 import { SpendingLeaseError } from "../lib/spending-lease.ts";
 import { badCase, caseWarning, sellerHolderIssue } from "../ebay/holder.ts";
@@ -26,6 +26,7 @@ import { runPublicListingAnalysis, StructuredAiResponseError, TEXT_MODEL, PREVIO
 import { aiSpending, aiSpendingFailure, AiSpendingError, SearchCostLimitError } from "../ai/spending.ts";
 import { assertSqlStorageReady, StorageUnavailableError } from "../storage/index.ts";
 import { ebayReuseHours, inspectDetailsForReview, inspectListingPreflight, parseCardSearch, searchListingFromDetails, limitSearchDetails, SearchInputError } from "./card-search.ts";
+import { unprovenCopy } from "./exact-copy.ts";
 import { meetsSellerFeedbackFloor } from "../../shared/search-candidates.ts";
 import { loadListingImages, safeListingImageUrl, sizedListingImageUrl, FULL_LISTING_PHOTO_LIMIT, REVIEW_PHOTO_RENDITION, TRIAGE_PHOTO_RENDITION, type ListingImage } from "./listing-images.ts";
 import { listingSourceFingerprint } from "./listing-source.ts";
@@ -1053,6 +1054,9 @@ export const refreshListingOffer = createOfferRefresher();
 async function searchDetails(id: string, signal?: AbortSignal, fromSearch?: boolean): Promise<ListingDetails> {
     const summary = await searchSummaryDetails(id);
     if (fromSearch && summary) return summary;
+    // eBay may leave the photos out of a search result. Then the listing itself says how many there are, before any check is paid for.
+    const opened = fromSearch ? await photosFromListing(id, signal) : null;
+    if (opened) return opened;
     if (fromSearch) throw new ListingReviewError("This listing's saved search evidence is unavailable.");
     return limitSearchDetails(async () => {
         signal?.throwIfAborted();
@@ -1633,8 +1637,14 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                     const capped = normalizeSavedCondition(criteria, { ...settled, checkedAt: at, listingSnapshot });
                     return settled === prior && capped.photoAssessment === prior.photoAssessment ? prior : dependencies.save(searchId, criteria, capped, photoEvidence);
                 }
-                // One photo rarely shows both sides, so an ungraded copy that has no other can only count as worn (cautious-grade.ts).
-                // Photos that failed to load may load next time, and a slab's grade is on its label: neither gets a condition check.
+                // One picture added twice is still one photo.
+                const unproven = graded || photoCoverage.failed || photoCoverage.omitted ? null : unprovenCopy({ images: images.map(image => image.url), buyingOption: details.buyingOption });
+                if (unproven) {
+                    identityTriage = "rejected";
+                    return finish({ ...priorIdentity, summary: unproven, eligibleForComparison: false }, unknownCondition(unproven), "assessed", "condition");
+                }
+                // An auction's only photo can prove no more than a worn copy (cautious-grade.ts). Photos that failed to load may load next time,
+                // and a slab's grade is on its label: neither gets a condition check.
                 if (images.length < 2 && (graded || photoCoverage.failed > 0 || photoCoverage.omitted > 0)) return finish({ ...priorIdentity, summary: "Only one seller photo is available, so the back of the card is not shown. No condition check was run.",
                     eligibleForComparison: false }, unknownCondition("Only one seller photo is available; the back of the card is not shown."), "no-usable-photos", "condition");
                 // Prior guesses are not part of the public body. Changing the

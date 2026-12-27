@@ -8,7 +8,7 @@ import { agreeingNotes } from "../../shared/condition-wording.ts";
 
 // Right copies that Find left out of the searches of December 25.
 const at = "2026-12-25T16:45:00.000Z";
-const listing = (title: string): any => ({ id: "v1|120000000095|0", title, url: "https://www.ebay.com/itm/120000000095", images: ["https://i.ebayimg.com/images/g/missed1/s-l1600.jpg"],
+const listing = (title: string): any => ({ id: "v1|120000000095|0", title, url: "https://www.ebay.com/itm/120000000095", images: ["https://i.ebayimg.com/images/g/missed1/s-l1600.jpg", "https://i.ebayimg.com/images/g/back/s-l1600.jpg"],
     price: 9, shipping: 0, shippingDestination: null, buyingOption: "FIXED_PRICE", bids: 0, endTime: null, seller: { username: "fixture", feedbackPercentage: 100, feedbackScore: 1000 },
     condition: "Ungraded", cardCondition: null, conditionNotes: [], availability: "ACTIVE", aspects: {}, retrievedAt: at });
 const photo = (field: string, value: string, evidence = value) => ({ field, value, source: "photo", photoIndex: 1, evidence });

@@ -16,7 +16,7 @@ const at = "2026-11-27T19:00:00.000Z";
 const createListingReviewer: typeof createRealListingReviewer = (overrides = {}) => createRealListingReviewer({ save: async (_search, _criteria, review) => review, ...overrides });
 const criteria = parseCardSearch({ name: "Mewtwo", number: "10/102", set: "Base Set", year: 1999, edition: "unlimited", finish: "holo" });
 const details: ListingDetails = { id: "v1|120000000001|0", title: "1999 Mewtwo 10/102 Base Set Unlimited Holo", url: "https://www.ebay.com/itm/120000000001",
-    images: ["https://i.ebayimg.com/images/g/fixture/s-l1600.jpg"], price: 25, shipping: 4, shippingDestination: null, buyingOption: "FIXED_PRICE", bids: 0, endTime: null,
+    images: ["https://i.ebayimg.com/images/g/fixture/s-l1600.jpg", "https://i.ebayimg.com/images/g/back/s-l1600.jpg"], price: 25, shipping: 4, shippingDestination: null, buyingOption: "FIXED_PRICE", bids: 0, endTime: null,
     seller: { username: "fixture", feedbackPercentage: 99.9, feedbackScore: 100 }, condition: "Ungraded", cardCondition: "Near mint or better", conditionNotes: [], availability: "ACTIVE",
     aspects: { "Card Name": "Mewtwo", "Card Number": "10/102", Set: "Base Set", "Year Manufactured": "1999" } };
 const photo = (field: IdentityField, value: string) => ({ field, value, source: "photo" as const, photoIndex: 1, evidence: `Readable ${field}: ${value}` });
@@ -311,7 +311,7 @@ test("review refreshes server-selected listing/photos and retains original usage
     let reads = 0;
     const review = createListingReviewer({ ready: async () => {}, now: () => new Date(at),
         details: async id => { assert.equal(id, details.id); assert.deepEqual(getProviderContext(), { searchId, listingId: id }); return details; },
-        images: async urls => { assert.deepEqual(urls, details.images); return [{ url: urls[0]!, dataUrl: "data:image/jpeg;base64,fixture" }]; },
+        images: async urls => { assert.deepEqual(urls, details.images.slice(0, 1)); return [{ url: urls[0]!, dataUrl: "data:image/jpeg;base64,fixture" }]; },
         read: async body => { reads++; assert.deepEqual(getAiUsageContext(), { searchId, listingId: details.id, rawSearch: true });
             assert.match(body.instructions, /untrusted data/); assert.doesNotMatch(body.prompt, /criteria|requested/);
             assert.equal(body.images.length, 1); return reading(); },
@@ -327,7 +327,7 @@ test("unavailable photos and incompatible refreshed listing do not spend AI", as
     const overrides = { ready: async () => {}, now: () => new Date(at), images: async () => { downloads++; return []; }, read: async () => { ai++; return reading(); } };
     assert.equal((await createListingReviewer({ ...overrides, details: async () => details })(input)).verdict, "unclear");
     assert.equal((await createListingReviewer({ ...overrides, details: async () => ({ ...details, availability: "UNAVAILABLE" }) })(input)).verdict, "conflicting-evidence");
-    assert.equal(ai, 0); assert.equal(downloads, 1);
+    assert.equal(ai, 0); assert.equal(downloads, 2, "each of the two photos is tried");
 });
 
 test("a first look that stays invalid after one more try is left open without inventing photo evidence", async () => {

@@ -18,7 +18,8 @@ const heldBack = (result: { excluded: boolean; reasons: string[] }) => !result.e
 const id = (n: number) => `v1|${120000000000 + n}|0`;
 function summary(n: number, price = 10, shipping = 2): SearchItem {
     return { itemId: id(n), title: "Pokemon Eevee Jungle 51/64 Unlimited Non-Holo NM", buyingOptions: ["FIXED_PRICE"], price: { value: String(price), currency: "USD" },
-        shippingOptions: [{ shippingCost: { value: String(shipping), currency: "USD" } }], image: { imageUrl: "https://i.ebayimg.com/images/g/fixture/s-l500.jpg" } };
+        shippingOptions: [{ shippingCost: { value: String(shipping), currency: "USD" } }], image: { imageUrl: "https://i.ebayimg.com/images/g/fixture/s-l500.jpg" },
+        additionalImages: [{ imageUrl: "https://i.ebayimg.com/images/g/back/s-l500.jpg" }] };
 }
 function details(n: number, overrides: Partial<ListingDetails> = {}): ListingDetails {
     return { id: id(n), title: summary(n).title, url: `https://www.ebay.com/itm/${120000000000 + n}`, images: [],
@@ -79,7 +80,7 @@ test("a short first-edition page broadens from the first relevance and cheapest 
 });
 
 test("discovery keeps provider relevance and deduplicates IDs without price, photo or seller-adjective ranking", async () => {
-    const first = { ...summary(0, 9999), title: "Pokemon Eevee mint gem investment", image: undefined };
+    const first = { ...summary(0, 9999), title: "Pokemon Eevee mint gem investment", image: undefined, additionalImages: undefined };
     const result = await runCardSearch(request, deps([first, summary(1, 1), summary(0, 2), summary(2, 500)]).dependencies);
     assert.deepEqual(result.candidates.map(row => row.id), [id(0), id(1), id(2)]);
     assert.deepEqual(result.identityCandidateIds, [id(0), id(1), id(2)]);
@@ -145,7 +146,7 @@ test("hosted Golbat preserves two pages and records the failed price page withou
 
 test("unknown, stale and foreign-currency summary quotes remain in the detail plan under explicit price bounds", async () => {
     const rows = [summary(0, 1, 0), summary(1, 9999, 500), { ...summary(2), shippingOptions: [] },
-        { ...summary(3), price: undefined, image: undefined },
+        { ...summary(3), price: undefined, image: undefined, additionalImages: undefined },
         { ...summary(4), shippingOptions: [{ shippingCost: { value: "4", currency: "GBP" } }] }];
     const result = await runCardSearch(parseCardSearch({ ...input, minPrice: 10, maxPrice: 20 }), deps(rows).dependencies);
     assert.deepEqual(result.identityCandidateIds, rows.map(row => row.itemId));
@@ -155,6 +156,21 @@ test("unknown, stale and foreign-currency summary quotes remain in the detail pl
     assert.equal(result.candidates[3]!.total, null);
     assert.equal(result.candidates[4]!.shipping, null);
     assert.equal(result.best, null);
+});
+
+test("a listing with one photo never enters an ungraded search, however good its title, and one whose photos eBay left out is still opened", async () => {
+    const one = (n: number, over = {}) => ({ ...summary(n), additionalImages: undefined, ...over });
+    // The same picture in two sizes is one photo.
+    const twice = one(1, { additionalImages: [{ imageUrl: "https://i.ebayimg.com/images/g/fixture/s-l1600.jpg" }] });
+    const result = await runCardSearch(request, deps([one(0), twice, one(2, { image: undefined }), summary(3)]).dependencies);
+    assert.deepEqual(result.identityCandidateIds, [id(2), id(3)]);
+    assert.equal(result.excluded, 2);
+    const slabs = await runCardSearch(parseCardSearch({ ...input, condition: "any", grader: "PSA", grade: "9" }), deps([one(0)]).dependencies);
+    assert.deepEqual(slabs.identityCandidateIds, [id(0)], "a slab's label is on its front");
+    const single = details(0, { images: ["https://i.ebayimg.com/images/g/fixture/s-l1600.jpg"] });
+    for (const inspected of [inspectListingPreflight(single, request, at.getTime()), inspectDetailsForReview(single, request, at.getTime())])
+        assert.deepEqual(inspected, { excluded: true, reasons: ["The listing has only one photo."] });
+    assert.equal(inspectListingPreflight({ ...single, buyingOption: "AUCTION" }, request, at.getTime()).reasons.includes("The listing has only one photo."), false);
 });
 
 test("known low-feedback summaries are excluded while absent, blank and invalid history stays unknown", async () => {

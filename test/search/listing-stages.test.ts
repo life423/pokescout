@@ -638,28 +638,23 @@ test("both condition modes and repeat searches reuse one target-independent comb
     assert.equal(JSON.stringify(prompt).includes("criteria"), false);
 });
 
-test("an exact raw Buy It Now copy with one photo is checked like any other and counts as heavily played", async () => {
-    // Nidoqueen 23/64, December 25: four of these were left out unseen because "a condition check needs two views".
-    const summary = { ...details, fromSearchSummary: true, images: details.images.slice(0, 1) }, front = condition();
-    const seen = { ...identity(), printingAssessment: { ...originalPrinting(), observations: [...originalPrinting().observations,
-        { feature: "variant-stamp", value: "absent", photoIndices: [1], evidence: "The artwork and border have no extra stamp." }] } } as ReturnType<typeof identity>;
-    const cache = analysisCache(request => request.schemaName !== "listing_full_assessment_v2" ? seen :
-        fullOutput(seen, { ...front, condition: null, grade: null, cgcGrade: null, coverage: { ...front.coverage, back: false },
-            findings: front.findings.filter(item => item.area !== "back").map(item => ({ ...item, photoIndices: [1] })) }));
-    const reviewer = createListingReviewer({ ...base, ...receiptStore(), ...cache, details: async () => summary });
-    const first = await reviewer(input);
-    assert.deepEqual([first.preflightExcluded, first.identityTriage, first.needsFullReview], [undefined, "plausible", true]);
-    const full = await reviewer({ ...input, mode: "deep" });
-    assert.deepEqual([full.gradeOpen, full.conditionAssessment?.grade, full.eligibleForComparison], [true, null, false]);
-    assert.equal(cache.calls.length, 2, "no closer look: there is no other photo");
-    const kept = await createStrongGrader({ read: async () => ({ criteria, review: full }), save: async (_id, _criteria, value) => value,
-        marks: async () => ({ number: criteria.number!, hp: null }), grade: async () => assert.fail("a second side is needed") })(input.searchId, input.listingId, new AbortController().signal);
-    assert.deepEqual([kept?.conditionAssessment?.grade, kept?.conditionAssessment?.condition, kept?.cautiousGrade, kept?.eligibleForComparison], [3, "heavily-played", true, true]);
+test("a Buy It Now copy with one photo costs no check, also when a second one turns out to be the same picture", async () => {
+    const cache = analysisCache(), one = { ...details, fromSearchSummary: true, images: details.images.slice(0, 1) };
+    const report = await createListingReviewer({ ...base, ...receiptStore(), ...cache, details: async () => one })(input);
+    assert.deepEqual([report.preflightExcluded, report.identityTriage, report.eligibleForComparison], [true, "rejected", false]);
+    assert.match(report.warnings.join(" "), /only one photo/);
+    assert.equal(cache.calls.length, 0);
+    const same = createListingReviewer({ ...base, ...receiptStore(), ...cache, details: async () => ({ ...details, images: details.images.slice(0, 2) }),
+        images: async urls => Object.assign(await base.images(urls.slice(0, 1)), { audit: { attempted: urls.length, failed: 0, omitted: 0, duplicates: urls.slice(1).map(url => ({ url, duplicateOf: urls[0]! })) } }) as never });
+    await same(input);
+    const full = await same({ ...input, mode: "deep" });
+    assert.deepEqual([full.analysisOutcome, full.identityTriage, full.eligibleForComparison], ["assessed", "rejected", false]);
+    assert.equal(cache.calls.length, 1, "only the first look, which reads one photo, was paid for");
 });
 
 test("one sampled photo, unresolved printing and download failures stay on their existing paths", async () => {
     for (const scenario of ["preview", "broad", "fallback", "unavailable"]) {
-        const count = scenario === "preview" || scenario === "fallback" ? 2 : 1;
+        const count = 2;
         const summary = { ...details, fromSearchSummary: true, images: details.images.slice(0, count) };
         const cache = analysisCache();
         const reviewer = createListingReviewer({ ...base, ...cache, details: async () => summary,
@@ -674,7 +669,7 @@ test("one sampled photo, unresolved printing and download failures stay on their
 });
 
 test("a condition check is one combined call, and waits when a one-photo view is only what loaded", async () => {
-    for (const count of [1, 2, 3]) {
+    for (const count of [2, 3]) {
         const cache = analysisCache(request => request.schemaName !== "listing_full_assessment_v2" ? identity() :
             fullOutput(identity(), { ...condition(), findings: condition().findings.map(item => ({ ...item, photoIndices: [Math.min(item.photoIndices[0]!, count)] })) }));
         const reviewer = createListingReviewer({ ...base, ...receiptStore(), ...cache, details: async () => ({ ...details, images: details.images.slice(0, count) }) });

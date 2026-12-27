@@ -508,13 +508,16 @@ function updateSummaries<T>(scope: string, update: (save: (rows: SummaryPage) =>
         return once("lease", acquire);
     });
 }
+/** Copies whose search result came without photos. */
+const unpictured = new Set<string>();
 export async function rememberSearchSummaries(items: readonly unknown[] | undefined) {
     const at = Date.now();
     const scope = summaryScope(), added: SummaryPage = {};
     for (const [id, entry] of searchSummaries) if (at - entry.at > SUMMARY_MAX_AGE_MS) searchSummaries.delete(id);
     for (const item of items ?? []) {
         const value = item as EbayItem;
-        if (typeof value?.itemId !== "string" || !/^v1\|\d{9,15}\|0$/.test(value.itemId) || !value.title || !photosOf(value).length) continue;
+        if (typeof value?.itemId !== "string" || !/^v1\|\d{9,15}\|0$/.test(value.itemId) || !value.title) continue;
+        if (!photosOf(value).length) { if (scope) unpictured.add(summaryKey(scope, value.itemId)); continue; }
         // Browse search returns live listings only; getItem confirms availability before any pick.
         try {
             const details = toListingDetails(value);
@@ -609,6 +612,27 @@ function validRecovery(held: ListingDetails, live: ListingDetails, zip: string |
         !live.fromSearchSummary && age >= 0 && age <= OFFER_QUOTE_MAX_AGE_MS &&
         live.price === held.price && live.price != null && live.price > 0 && live.shipping != null &&
         Number.isFinite(live.shipping) && live.shipping >= 0 && listingSourceFingerprint(live) === listingSourceFingerprint(held);
+}
+
+/** The whole listing of a copy whose search result came without photos. It shares the delivery lookups' allowance, and stands in for
+ * the search result from then on. Null for any other copy, and when no call is left for it. */
+export async function photosFromListing(id: string, signal?: AbortSignal): Promise<ListingDetails | null> {
+    const scope = summaryScope();
+    if (!unpictured.delete(summaryKey(scope, id)) || replayIgnoresCacheAge() || (await ebayUsage())?.braking) return null;
+    let live: ListingDetails;
+    try { live = toListingDetails(await ebayGet<EbayItem>("/buy/browse/v1/item/" + encodeURIComponent(id), { signal, recoveryId: id })); }
+    catch (error) {
+        signal?.throwIfAborted();
+        if (error instanceof EbayBudgetError && error.reason === "QUOTA" || error instanceof EbayError && [404, 410].includes(error.status)) return null;
+        throw error;
+    }
+    await updateSummaries(scope, async save => {
+        const rows = await readCache<SummaryPage>(summaryCacheKey(scope), 1) ?? {};
+        rows[id] = { details: live, at: Date.now() };
+        await save(rows);
+        searchSummaries.set(summaryKey(scope, id), rows[id]);
+    }, signal);
+    return live;
 }
 
 /** Seller pages one search may open to settle copies its photos left open. They share the delivery lookups'

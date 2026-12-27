@@ -10,7 +10,7 @@ const card: any = { id: "tcgdex:sv08.5-156", catalogId: "sv08.5-156", name: "Syl
     exclusiveFinish: "holo", sourceUrl: "https://api.tcgdex.net/v2/en/cards/sv08.5-156" };
 function review(stamp: [string, string], issues: string[] = []) {
     const details: any = { id: "v1|120000000020|0", title: "Sylveon ex 156/131 Prismatic Evolutions Holo NM", url: "https://www.ebay.com/itm/120000000020",
-        images: ["https://i.ebayimg.com/images/g/pre1/s-l1600.jpg"], price: 300, shipping: 0, shippingDestination: null, buyingOption: "FIXED_PRICE", bids: 0, endTime: null,
+        images: ["https://i.ebayimg.com/images/g/pre1/s-l1600.jpg", "https://i.ebayimg.com/images/g/back/s-l1600.jpg"], price: 300, shipping: 0, shippingDestination: null, buyingOption: "FIXED_PRICE", bids: 0, endTime: null,
         seller: { username: "fixture", feedbackPercentage: 100, feedbackScore: 1000 }, condition: "Ungraded", cardCondition: null, conditionNotes: [], availability: "ACTIVE", aspects: {}, retrievedAt: at };
     const photo = (field: string, value: string) => ({ field, value, source: "photo", photoIndex: 1, evidence: value });
     return reconcileListingReading({ observations: [photo("name", "Sylveon ex"), photo("number", "156/131"), photo("language", "English"), photo("finish", "holo"),
