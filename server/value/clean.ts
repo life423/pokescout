@@ -123,16 +123,6 @@ export function needsRead(sales: readonly SoldSale[], printing: CardPrinting, ta
     return sales.filter(sale => !titleCondition(sale.title, [printing.name, printing.set]) && identityProblem(sale, printing, target) === null);
 }
 
-/** The share of anniversary reprints among a printing's checked sales from which an unchecked one can't be taken for the original. */
-const REPRINTS_TOO_MANY = 0.1;
-/** Whether an old card's sales are mixed with its anniversary reprint's. The two share a name and number, and sellers copy the old set and
- * year, so only pictures tell. An unchecked sale then waits for its own: it isn't rejected, and its price is never the reason. */
-export function mixedWithReprint(sales: readonly SoldSale[], printing: CardPrinting, target: ValueTarget, reads: ReadonlyMap<number, TitleRead>, records: ReadonlyMap<number, SaleRecord>): boolean {
-    if (target.kind !== "raw") return false;
-    const shown = sales.flatMap(sale => { const shows = records.get(sale.id)?.shows; return shows && !findProblem(sale, printing, target, reads.get(sale.id)) ? [shows] : []; });
-    return shown.includes("reprint") && shown.filter(what => what === "reprint").length >= REPRINTS_TOO_MANY * shown.length;
-}
-
 /** Filters 1 and 2, the printing call and each raw sale's condition. Sales come back newest first. `records`: what a sale's own page says. */
 export function checkSales(input: readonly SoldSale[], printing: CardPrinting, target: ValueTarget, reads: ReadonlyMap<number, TitleRead> = new Map(),
     records: ReadonlyMap<number, SaleRecord> = new Map()): CheckedSale[] {
@@ -147,7 +137,6 @@ export function checkSales(input: readonly SoldSale[], printing: CardPrinting, t
         return stated.get(sale.id) ?? inferred ?? "unknown";
     };
     const problems = new Map(items.map(sale => [sale.id, findProblem(sale, printing, target, reads.get(sale.id), records.get(sale.id))]));
-    const mixed = mixedWithReprint(items, printing, target, reads, records);
     const printings = decidePrintings(items, printing, sale => reads.get(sale.id)?.edition ?? null, records, conditionOf);
     const seenItems = new Set<string>();
     const checked: CheckedSale[] = items.map(sale => {
@@ -157,7 +146,6 @@ export function checkSales(input: readonly SoldSale[], printing: CardPrinting, t
         if (call && !call.ok) return { ...base, reason: call.reason, ...(call.mismatch && { mismatch: call.mismatch }), graph: false };
         const problem = problems.get(sale.id);
         if (problem) return { ...base, ...problem, graph: false };
-        if (mixed && !records.get(sale.id)?.shows) return { ...base, reason: "unclear-printing" as const, mismatch: "reprint-unconfirmed" as const, graph: false };
         const key = sale.itemId ?? `id:${sale.id}`;
         if (seenItems.has(key)) return { ...base, reason: "duplicate" as const, graph: false };
         seenItems.add(key);

@@ -27,7 +27,7 @@ import type { CatalogChoice } from "../../shared/search-plan.ts";
 import type { ListedCard } from "../../shared/movers/types.ts";
 import type { CardPrices, CardPrinting, CardValue, CheckedSale, ConditionEstimate, ConditionPrice, DailyPrice, DailyVolume, DropReason, SoldSale, ValueTarget } from "../../shared/market-value.ts";
 import { CONDITION_CODES, valueConditionForFilter } from "../../shared/photo-grade.ts";
-import { checkSales, needsRead, mixedWithReprint } from "./clean.ts";
+import { checkSales, needsRead } from "./clean.ts";
 import { finalQuote, type QuoteProjection } from "./final-quote.ts";
 import { rememberEstimateSales } from "./flow-quote.ts";
 import { READ_BATCH, readTitles } from "./condition.ts";
@@ -215,13 +215,11 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
                 otherSaleIds: (raw ? anySales : checked).filter((sale, index) => !checked[index]!.counted && (sale.counted || LISTED.has(sale.reason))).map(sale => sale.id),
                 salesCoverage: { sampled: sales.length, complete, ...(rows !== undefined && rows < OLDER.most && { older: true }) }, tcgplayer, conditions, mix: raw ? conditionMix(anySales) : {}, checkedAt: new Date().toISOString(), notes: [] };
             // Our own price: from the sales now, then with the market price of each condition JustTCG has one for, once it answers.
-            // Mixed with a reprint, a condition none of whose sales is known to be this card has no price: TCGplayer's number alone is too little there.
-            const mixed = mixedWithReprint(usable, printing, request.target, reads, records);
             const priced = (market: readonly ConditionPrice[]) => {
                 if (request.target.kind === "graded") result.pokescout = pokescoutPrice(request.target, salesToPrice(checked), today, null);
                 else if (request.target.condition !== "any") {
                     const condition = request.target.condition, salesOf = (code: ConditionCode) => salesIn.get(code) ?? [], modern = isModernSet(printing.set);
-                    const price = mixed && !salesOf(condition).length ? null : pokescoutPriceInOrder(condition, salesOf, today, code => mixed && !salesOf(code).length ? null : market.find(row => row.condition === code)?.price ?? null, modern);
+                    const price = pokescoutPriceInOrder(condition, salesOf, today, code => market.find(row => row.condition === code)?.price ?? null, modern);
                     result.pokescout = price?.nearby ? { ...price, nearby: { ...price.nearby, days: nearbyDays(condition, salesOf, price.nearby, today, modern) } } : price;
                 }
             };

@@ -136,17 +136,6 @@ test("a condition with no sales of its own is priced from the ones beside it, ne
     assert.ok(Math.abs(nm.price - lp.price / .68) < lp.price * .05, `${nm.price} from ${lp.price}`);
 });
 
-test("on a printing mixed with a reprint, a condition with no sale known to be this card has no price", async () => {
-    const row = parseSale(fixture("charizard-base-raw.json").data[0])!;
-    const sales = ["LP", "LP", "LP", "LP", "NM"].map((label, index) => ({ ...row, id: index + 1, itemId: String(100000000000 + index), title: "Charizard 4/102 " + label, price: index < 3 ? 400 : 90 }));
-    const lookup = async (condition: "NM" | "LP", shows: ("this card" | "reprint")[]) => (await valueCard({ catalogId: "pkmnprices-12927", target: { kind: "raw", condition }, today: "2026-12-18" }, undefined,
-        { get: async () => fixture("charizard-base-detail.json"), sales: { load: async () => ({ sales, complete: true }) } as any, read: async () => ({ reads: new Map(), failed: false }), label: async () => null, log: async () => {},
-            records: async () => new Map(shows.map((what, index) => [index + 1, { edition: null, graded: false, shows: what }] as const)) })).pokescout?.price ?? null;
-    assert.equal(await lookup("NM", ["this card", "this card", "this card"]), 400, "no reprint seen: priced as always, never under a more worn copy");
-    assert.equal(await lookup("NM", ["this card", "this card", "this card", "reprint"]), null);
-    assert.equal(await lookup("LP", ["this card", "this card", "this card", "reprint"]), 400);
-});
-
 test("targets: conditions, graders, half grades and qualifier tiers", () => {
     assert.deepEqual(parseTarget({ kind: "raw", condition: "LP" }), { kind: "raw", condition: "LP" });
     assert.deepEqual(parseTarget({ kind: "raw", condition: "any" }), { kind: "raw", condition: "any" });

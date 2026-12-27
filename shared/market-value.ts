@@ -42,7 +42,7 @@ export interface CheckedSale extends SoldSale {
     counted: boolean;
     reason: DropReason | null;
     /** What exactly makes it another card, where `reason` covers several. */
-    mismatch?: Mismatch | "another-number" | "another-edition" | "base-set-2" | "not-named" | "edition-unconfirmed" | "other-in-picture" | "reprint-unconfirmed";
+    mismatch?: Mismatch | "another-number" | "another-edition" | "base-set-2" | "not-named" | "edition-unconfirmed" | "other-in-picture";
     note: string | null;
     graph: boolean;
     /** A raw sale's condition, and where it came from: the title's own words, or a read of the title. Null on graded cards. */
