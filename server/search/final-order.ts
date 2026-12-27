@@ -5,7 +5,8 @@ import { CONDITION_CODES, type ConditionCode } from "../../shared/photo-grade.ts
 import { CONDITION_STEP, MODERN_STEP } from "../../shared/pokescout-price.ts";
 import { sellerDisclosesCardCrease } from "../ebay/card-damage.ts";
 import type { ListingDetails } from "../ebay/listings.ts";
-import { chances, limitOf, type Kind } from "./likely-worth.ts";
+import { copyChances } from "./copy-chances.ts";
+import { chances, limited, limitOf, type Kind } from "./likely-worth.ts";
 import { writtenOn } from "./listing-condition.ts";
 
 // The order of the final picks: what a copy is likely worth, less what its buyer stands to lose, for each dollar it costs.
@@ -18,7 +19,7 @@ export const CAUTION = 1;
 /** Dollars this printing sells for in each condition. */
 export type ConditionPrices = Record<ConditionCode, number>;
 export interface Scored { score: number; value: number; downside: number }
-export interface Offer { details: Pick<ListingDetails, "id" | "title" | "cardCondition" | "conditionNotes">; review: Pick<ListingReview, "conditionAssessment" | "photoAssessment" | "refreshedTerms"> }
+export interface Offer { details: Pick<ListingDetails, "id" | "title" | "cardCondition" | "conditionNotes">; review: Pick<ListingReview, "conditionAssessment" | "photoAssessment" | "refreshedTerms" | "strongGrade"> }
 
 const WORST_FIRST: Kind[] = ["damaged", "heavily-played", "moderately-played", "lightly-played", "near-mint"];
 /** What the photos earned, before the seller's word lowered it. */
@@ -56,9 +57,15 @@ export function fillPrices(known: Partial<Record<ConditionCode, number>>, modern
     })) as ConditionPrices;
 }
 
+/** What the photos leave possible. The first check's grade says less, so it only counts by itself. */
+function chancesOf(offer: Offer): number[] {
+    const photos = seen(offer), grade = photos.grade ?? 1;
+    return limited(offer.review.strongGrade ? copyChances({ ...photos, grade }) : chances(grade, null), mostItCanBe(offer));
+}
+
 /** The score of one copy. Its photos leave more than one condition possible, up to the most it can be. */
 export function scoreCopy(offer: Offer, prices: ConditionPrices, caution = CAUTION): Scored {
-    const chance = chances(seen(offer).grade ?? 1, mostItCanBe(offer)), cost = costOf(offer);
+    const chance = chancesOf(offer), cost = costOf(offer);
     let value = 0, downside = 0;
     CONDITION_CODES.forEach((code, index) => {
         value += chance[index]! * prices[code];
