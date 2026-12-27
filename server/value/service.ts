@@ -201,9 +201,14 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
             // Our own price: from the sales now, then with the market price of each condition JustTCG has one for, once it answers.
             const priced = (market: readonly ConditionPrice[]) => {
                 if (request.target.kind === "graded") result.pokescout = pokescoutPrice(request.target, salesToPrice(checked), today, null);
-                else if (request.target.condition !== "any") {
+                else {
                     const condition = request.target.condition, salesOf = (code: ConditionCode) => salesIn.get(code) ?? [], modern = isModernSet(printing.set);
-                    const price = pokescoutPriceInOrder(condition, salesOf, today, code => market.find(row => row.condition === code)?.price ?? null, modern);
+                    result.everyCondition = Object.fromEntries(CONDITION_CODES.flatMap(code => {
+                        const price = pokescoutPriceInOrder(code, salesOf, today, code => market.find(row => row.condition === code)?.price ?? null, modern);
+                        return price ? [[code, price]] : [];
+                    }));
+                    if (condition === "any") return;
+                    const price = result.everyCondition[condition] ?? null;
                     result.pokescout = price?.nearby ? { ...price, nearby: { ...price.nearby, days: nearbyDays(condition, salesOf, price.nearby, today, modern) } } : price;
                 }
             };
