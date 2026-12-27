@@ -21,8 +21,9 @@ export class EbaySearchBudgetError extends EbayBudgetError {}
 export const EBAY_SEARCH_CALL_CAP = 30;
 /** Delivery lookups one search may spend on copies that eBay returned without a delivery cost. */
 export const DELIVERY_LOOKUP_CAP = 20;
-/** Calls kept for final checks and replacements. Searches have used three or fewer. */
-const FINAL_CALLS = 6;
+/** Calls kept for the last price reads and for the copies that replace a pick. Scyther 10/64, December 27: six ran out, and four picks
+ * were shown instead of five. In 43 saved searches two fewer delivery lookups lost none of the best copies. */
+const FINAL_CALLS = 8;
 /** A delivery lookup refused before it was sent, because the search has no eBay calls left for one. It says nothing about the listing. */
 export class NoLookupsLeftError extends EbaySearchBudgetError {
     constructor() { super("Optional shipping lookup unavailable.", "QUOTA"); }

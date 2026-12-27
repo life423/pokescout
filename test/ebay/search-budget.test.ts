@@ -241,3 +241,16 @@ test("[critical:verification] parallel optional raw verification leaves ten call
     await assert.rejects(a.reserve("raw", reserve), EbaySearchCapError);
     assert.equal(daily, 30);
 });
+
+test("delivery lookups leave eight calls: five shown copies read live, and three that take a lost one's place", async t => {
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), "lookup-calls-"));
+    t.after(() => fs.rm(directory, { recursive: true, force: true }));
+    const budget = createSearchBrowseBudget({ directory }), daily = async () => {};
+    // Scyther 10/64, December 27: six result pages, then lookups until only six calls were left. The seventh final read was refused.
+    for (let page = 0; page < 6; page++) await budget.reserve("crowded", daily);
+    let lookups = 0;
+    try { for (; ; lookups++) await budget.reserve("crowded", daily, undefined, { recoveryId: String(lookups) }); } catch { /* No lookups left. */ }
+    assert.equal(lookups, 16);
+    for (let read = 0; read < 8; read++) await budget.reserve("crowded", daily);
+    await assert.rejects(budget.reserve("crowded", daily), EbaySearchCapError);
+});
