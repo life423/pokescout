@@ -1290,6 +1290,7 @@ test("a saved case passes, breaks, or is known to fail", () => {
     assert.equal(ask(wrong).outcome, "broken");
     assert.equal(ask({ ...wrong, knownFailing: true }).outcome, "known failing");
     assert.match(ask({ first: [number(2)] }).faults[0]!, /nobody has judged/);
+    assert.deepEqual(ask({ first: [], notSettled: true }), { card: "Made-up Mewtwo", faults: [`$100 (${number(1)}) leads`], outcome: "not settled" });
     assert.match(ask({ inFive: [number(9)] }).faults[0]!, /never compared/);
     // Pinsir 9/64, December 26: a copy its seller chose "Moderately played" for led a search for lightly played or better.
     const played = rows.map((details, index) => ({ ...details, ...(!index && { cardCondition: "Moderately played (Very good)" }) }));

@@ -25,12 +25,14 @@ export interface FindCase {
     inFive?: string[];
     /** The case fails today. It is reported and stops nothing. */
     knownFailing?: boolean;
+    /** Nobody has settled which copy is right. What leads is reported and stops nothing. */
+    notSettled?: boolean;
     criteria: Required<CardSearchRequest>;
     /** What the card sold for in each condition at the time. Without them only the usual gaps between conditions are known. */
     prices?: Partial<Record<ConditionCode, number>>;
     copies: Parameters<typeof recommendations>[0];
 }
-export interface CaseResult { card: string; faults: string[]; outcome: "passes" | "known failing" | "broken" | "fixed" }
+export interface CaseResult { card: string; faults: string[]; outcome: "passes" | "known failing" | "broken" | "fixed" | "not settled" }
 
 const itemNumber = (id: string) => id.split("|")[1] ?? id;
 
@@ -47,6 +49,7 @@ export function checkCase(item: FindCase): CaseResult {
     else if (item.worse?.includes(first)) faults.add(`${name(first)} leads, a worse buy`);
     else if (!item.first.includes(first)) faults.add(`${name(first)} leads, and nobody has judged it`);
     for (const id of item.inFive ?? []) if (compared.has(id) && !picks.includes(id)) faults.add(`${name(id)} is not in the five`);
+    if (item.notSettled) return { card: item.card, faults: [first ? `${name(first)} leads` : "nothing is shown"], outcome: "not settled" };
     const outcome = faults.size ? item.knownFailing ? "known failing" : "broken" : item.knownFailing ? "fixed" : "passes";
     return { card: item.card, faults: [...faults], outcome };
 }
@@ -61,7 +64,7 @@ function main(folder: string) {
     });
     for (const { card, outcome, faults } of results) console.log(`${outcome.toUpperCase().padEnd(15)}${card}${faults.length ? `: ${faults.join("; ")}` : ""}`);
     const count = (outcome: CaseResult["outcome"]) => results.filter(result => result.outcome === outcome).length;
-    console.log(`\n${results.length} cases: ${count("passes") + count("fixed")} pass, ${count("known failing")} known failing, ${count("broken")} broken.`);
+    console.log(`\n${results.length} cases: ${count("passes") + count("fixed")} pass, ${count("known failing")} known failing, ${count("not settled")} not settled, ${count("broken")} broken.`);
     if (count("fixed")) console.log("Remove knownFailing from the fixed ones, so they can't break again unseen.");
     if (count("broken")) process.exitCode = 1;
 }
