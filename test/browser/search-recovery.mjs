@@ -103,7 +103,8 @@ test("a page opened again brings its search back by itself, running or finished,
                 return route.fulfill({ json: { input: typed, criteria, year: 1999, source: "ai", notes: [], choices: [card], requiresReview: false, catalogStatus: "matched" } });
             }
             if (url.pathname === "/api/card-search/run/continue") {
-                calls.push(route.request().postDataJSON());
+                const { page: _page, turn, ...body } = route.request().postDataJSON();
+                calls.push(body);
                 return held ? route.fulfill({ contentType: "application/x-ndjson", headers: { "X-Search-Id": searchId }, body: stream([batch, reviewEvent(id(1), assessed), outcome]) })
                     : route.fulfill({ status: 409, json: { error: "This search is no longer running." } });
             }
@@ -183,11 +184,12 @@ test("a search is known from its first answer: a reload before any listing finds
                 return route.fulfill({ json: { input: typed, criteria, year: 1999, source: "ai", notes: [], choices: [card], requiresReview: false, catalogStatus: "matched" } });
             }
             if (url.pathname === "/api/card-search/run/continue") {
-                calls.push(route.request().postDataJSON());
+                const { page: _page, turn, ...body } = route.request().postDataJSON();
+                calls.push(body);
                 return act.endsWith("lost it") ? route.fulfill({ status: 409, json: { error: "This search is no longer running." } })
                     : route.fulfill({ contentType: "application/x-ndjson", headers: { "X-Search-Id": searchId }, body: stream([batch, reviewEvent(id(1), assessed), outcome]) });
             }
-            if (url.pathname === "/api/card-search/run/stop") { stops.push(route.request().postDataJSON().searchId); return route.fulfill({ status: 204, body: "" }); }
+            if (url.pathname === "/api/card-search/run/stop") { stops.push(route.request().postDataJSON()); return route.fulfill({ status: 204, body: "" }); }
             if (url.pathname.startsWith("/api/")) return route.fulfill({ json: { mode: "off", zip: "12345", signInRequired: false, searches: null, account: null, available: true, costUsd: 0, entries: [] } });
             return route.continue();
         });
@@ -199,7 +201,7 @@ test("a search is known from its first answer: a reload before any listing finds
                 // Taken by the server, but without a listing yet.
                 window.fetch = (input, init) => {
                     if (!String(input).endsWith("/api/card-search/run")) return realFetch(input, init);
-                    window.runs++;
+                    window.runs++; window.turn = JSON.parse(init.body).turn;
                     return new Promise((resolve, reject) => {
                         init.signal.addEventListener("abort", () => reject(new Error("aborted")));
                         window.answer = () => resolve(new Response(new ReadableStream({ start(controller) { init.signal.addEventListener("abort", () => controller.error(new Error("aborted"))); } }),
@@ -228,9 +230,9 @@ test("a search is known from its first answer: a reload before any listing finds
             assert.equal(await page.evaluate(() => window.runs), 0, "nothing starts by itself");
         } else {
             await page.getByRole("button", { name: /^Stop/ }).first().click();
-            if (act.includes("before")) { await page.waitForTimeout(150); assert.deepEqual(stops, []); await page.evaluate(() => window.answer()); }
             for (let i = 0; i < 40 && !stops.length; i++) await page.waitForTimeout(50);
-            assert.deepEqual(stops, [searchId], "Stop reaches a search that has no listings yet");
+            assert.equal(stops.length, 1);
+            assert.equal(stops[0].turn, await page.evaluate(() => window.turn), "Stop reaches a search that has no listings yet, or no answer");
             await mount();
             await box.waitFor(); await page.waitForTimeout(300);
             assert.deepEqual(calls, [], "a stopped search doesn't come back");
@@ -274,7 +276,7 @@ test("stopping a raw search early after keeping copies does not claim no offer w
             return route.fulfill({ json: { input: "1999 Base Set Poliwrath", criteria: rawCriteria, year: 1999, source: "ai", notes: [], choices: [card], requiresReview: false, catalogStatus: "matched" } });
         }
         if (url.pathname === "/api/card-search/run/stop") {
-            stops.push(route.request().postDataJSON().searchId);
+            stops.push(route.request().postDataJSON().turn);
             // The phone is offline for the first try and the site restarts during the second.
             return stops.length === 1 ? route.abort() : route.fulfill({ status: stops.length === 2 ? 503 : 204, body: "" });
         }
@@ -286,6 +288,7 @@ test("stopping a raw search early after keeping copies does not claim no offer w
         const realFetch = window.fetch.bind(window);
         window.fetch = (input, init) => {
             if (String(input).endsWith("/api/card-search/run")) {
+                window.turn = JSON.parse(init.body).turn;
                 const body = new ReadableStream({
                     start(controller) {
                         controller.enqueue(new TextEncoder().encode(chunk));
@@ -310,6 +313,6 @@ test("stopping a raw search early after keeping copies does not claim no offer w
     assert.equal(await page.getByText("No offer was verified before checking stopped.").count(), 0);
     for (let n = 0; n < 100 && stops.length < 3; n++) await page.waitForTimeout(50);
     await page.waitForTimeout(500);
-    assert.deepEqual(stops, [searchId, searchId, searchId], "Stop is sent again until the server has it, then no more");
+    assert.deepEqual(stops, Array(3).fill(await page.evaluate(() => window.turn)), "Stop is sent again until the server has it, then no more");
     assert.deepEqual(errors, []);
 });

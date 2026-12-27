@@ -176,7 +176,7 @@ test("Mint search waits for one photographed printing before reporting a result"
                 return stream([{ type: "batch", criteria, data }, { type: "outcome", outcome }]);
             }
             if (url.pathname === "/api/card-search/run/continue") {
-                const body = route.request().postDataJSON();
+                const { page: _page, turn, ...body } = route.request().postDataJSON();
                 selections.push(body);
                 // Lost request before the server received a choice. Reattaching
                 // should replay the picker on the same run, never start another.
@@ -231,7 +231,8 @@ test("Mint search waits for one photographed printing before reporting a result"
             await page.keyboard.press("Enter");
         } else await option.tap();
         if (width === 448) {
-            await page.getByRole("button", { name: /^Resume .*search$/ }).tap();
+            // The page looks for its search again by itself.
+            while (selections.length < 2) await page.waitForTimeout(50);
             await checkPicker();
             assert.equal(await page.getByRole("region", { name: "Search results" }).count(), 0);
             await option.tap();
@@ -243,7 +244,7 @@ test("Mint search waits for one photographed printing before reporting a result"
         await button(choice === base ? "Finish Holo" : "Finish Reverse holo").waitFor();
         assert.deepEqual(searches, ["mint"]);
         const request = { searchId: data.searchId, selected: choice.key };
-        assert.deepEqual(selections, width === 448 ? [request, { searchId: data.searchId }, request] : [request]);
+        assert.deepEqual(selections, width === 448 ? [request, { searchId: data.searchId, follow: true }, request] : [request]);
         assert.deepEqual(errors, []);
         await page.close();
     }
@@ -266,7 +267,7 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
             if (url.pathname === "/") return route.fulfill({ contentType: "text/html",
                 body: '<meta name="viewport" content="width=device-width,initial-scale=1"><div id="root"></div>' });
             if (url.pathname === "/api/card-search/run/stop") {
-                stopRequests.push(route.request().postDataJSON().searchId);
+                stopRequests.push(route.request().postDataJSON().turn);
                 return route.fulfill({ status: 204 });
             }
             if (url.pathname === "/api/card-search/details") galleryRequests.push(route.request().postDataJSON().listingId);
@@ -395,12 +396,12 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
                 }));
             }
             const original = window.fetch;
-            window.searchRequests = [];
+            window.searchRequests = []; window.attempts = [];
             // The server lost the search, so the page can't pick it up again by itself.
             window.fetch = (url, options) => url !== "/api/card-search/run/continue" ? original(url, options) :
                 JSON.parse(options.body).follow ? Promise.resolve(new Response("{}", { status: 409 })) :
                 Promise.resolve(new Response(new ReadableStream({ start(controller) {
-                    window.searchRequests.push(JSON.parse(options.body).searchId);
+                    window.searchRequests.push(JSON.parse(options.body).searchId); window.attempts.push(JSON.parse(options.body).turn);
                     const send = event => controller.enqueue(new TextEncoder().encode(JSON.stringify(event) + "\n"));
                     const batch = count => send({ type: "batch", criteria, data: { ...data,
                         identityCandidateIds: Array.from({ length: count }, (_, i) => i ? String(i) : id) } });
@@ -447,7 +448,7 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
             await page.getByRole("button", { name: "Finish checking" }).tap({ timeout: 3000 });
             await page.waitForFunction(() => window.searchRequests.length === 2, null, { timeout: 3000 });
             assert.deepEqual(await page.evaluate(() => window.searchRequests), ["offline", "offline"]);
-            assert.deepEqual(stopRequests, stop === "manual" ? ["offline"] : []);
+            assert.deepEqual(stopRequests, stop === "manual" ? await page.evaluate(() => [window.attempts[0]]) : []);
             await page.evaluate(() => window.finishFixture());
             await page.getByText(/No recommendation from this search/).waitFor({ timeout: 3000 });
             assert.deepEqual(errors, []);
