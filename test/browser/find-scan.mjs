@@ -37,7 +37,7 @@ test("Find keeps the search explicit when the scanner expands, fails or offers m
     });
     const scan = page.getByRole("button", { name: /^Scan a card/ });
     const find = page.locator("form:has(#card-name) button[type=submit]");
-    const expand = page.getByRole("button", { name: "Expand Scan" });
+    const camera = page.getByRole("button", { name: "Camera", exact: true });
     await scan.waitFor();
     for (const width of [320, 768, 1366, 390]) {
         await page.setViewportSize({ width, height: 844 });
@@ -46,25 +46,37 @@ test("Find keeps the search explicit when the scanner expands, fails or offers m
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
         if (process.env.POKESCOUT_SHOTS) await page.screenshot({ path: process.env.POKESCOUT_SHOTS + "/find-" + width + ".png" });
     }
-    assert.equal(await expand.innerText(), "");
-    await expand.tap();
+    const label = await scan.boundingBox(), end = await camera.boundingBox();
+    assert.ok(end.x - label.x - label.width > 44);
+    await page.touchscreen.tap((label.x + label.width + end.x) / 2, label.y + label.height / 2);
+    assert.equal(await page.getByRole("dialog").count(), 0);
+    assert.ok(await camera.isVisible());
     const minimize = page.getByRole("button", { name: "Minimize Scan" });
+    const dialog = page.getByRole("dialog");
+    for (const action of [() => camera.tap(), () => scan.press("Enter"), () => scan.tap({ position: { x: 12, y: 22 } })]) {
+        await action();
+        await dialog.waitFor();
+        await page.keyboard.press("Escape");
+        await dialog.waitFor({ state: "detached" });
+        await minimize.tap();
+        await camera.waitFor();
+    }
+    await scan.tap();
+    await dialog.waitFor();
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "detached" });
     await minimize.waitFor();
     for (const width of [320, 768, 1366, 390]) {
         await page.setViewportSize({ width, height: 844 });
-        const left = await scan.boundingBox(), right = await minimize.boundingBox();
-        const frame = await page.locator("form:has(#card-name) > div").first().boundingBox();
-        assert.ok(Math.abs(left.x - frame.x - (frame.x + frame.width - right.x - right.width)) <= 1, "equal scanner insets at " + width);
+        await page.waitForFunction(() => {
+            const frame = document.querySelector("#card-name").closest("form").firstElementChild.getBoundingClientRect();
+            const bar = document.querySelector("[aria-label=\"Minimize Scan\"]").parentElement.getBoundingClientRect();
+            return Math.abs(bar.left - frame.left - (frame.right - bar.right)) <= 1;
+        });
     }
     if (process.env.POKESCOUT_SHOTS) await page.screenshot({ path: process.env.POKESCOUT_SHOTS + "/expanded.png" });
     await minimize.tap();
-    await expand.waitFor();
-    await expand.press("Enter");
-    await minimize.press("Enter");
-    await scan.tap();
-    await page.getByRole("dialog").waitFor();
-    await page.keyboard.press("Escape");
-    await page.getByRole("dialog").waitFor({ state: "detached" });
+    await camera.waitFor();
     const photo = { name: "card.png", mimeType: "image/png", buffer: await readFile("client/public/favorites/base1-4.png") };
     const input = page.locator("form:has(#card-name) input[capture]");
     await input.setInputFiles(photo);
@@ -73,6 +85,7 @@ test("Find keeps the search explicit when the scanner expands, fails or offers m
     await input.setInputFiles(photo);
     await page.waitForFunction(() => document.querySelector("#card-name").value.includes("Charizard"));
     assert.equal(asked.length, 0);
+    await minimize.waitFor();
     await page.getByRole("button", { name: "New search" }).tap();
     options = [card, { ...card, firstEdition: true, edition: "first-edition" }];
     await input.setInputFiles(photo);

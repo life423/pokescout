@@ -8,7 +8,7 @@ import { editionLabels, finishLabels } from "./search-fields.ts";
 import styles from "./FindScan.module.css";
 
 /** Only identifies a card. Find is still the only way to submit the deal search. */
-export function FindScan({ large, setLarge, onPick }: { large: boolean; setLarge: (large: boolean) => void; onPick: (card: PrintingOption) => void }) {
+export function FindScan({ again, large, setLarge, onPick }: { again: boolean; large: boolean; setLarge: (large: boolean) => void; onPick: (card: PrintingOption) => void }) {
     const [camera, setCamera] = useState(false);
     const [reading, setReading] = useState(false);
     const [error, setError] = useState("");
@@ -20,6 +20,7 @@ export function FindScan({ large, setLarge, onPick }: { large: boolean; setLarge
     useEffect(() => () => active.current?.abort(), []);
     const focus = () => requestAnimationFrame(() => row.current?.querySelector("button")?.focus({ preventScroll: true }));
     function start() {
+        setLarge(true);
         if (liveCameraAvailable()) setCamera(true);
         else capture.current?.click();
     }
@@ -59,25 +60,23 @@ export function FindScan({ large, setLarge, onPick }: { large: boolean; setLarge
         {error && <p role="alert">{error}</p>}
         {choices && <div role="group" aria-label="Choose a printing" className={styles.choices}>
             <strong>{choices.otherSet ? "Different set detected. Check the match." : "Which printing?"}</strong>
-            {choices.options.map((card, index) => <button type="button" key={index} onClick={() => onPick(card)}>
+            {choices.options.map((card, index) => <button type="button" key={index} onClick={() => { setChoices(null); onPick(card); }}>
                 {card.image && <img src={card.image} alt="" loading="lazy" />}
                 <span>{card.name} · {card.number}<small>{[card.set, card.firstEdition ? "1st Edition" : card.edition && editionLabels[card.edition], finishLabels[card.finish]].filter(Boolean).join(" · ")}</small></span>
             </button>)}
         </div>}
         {reading ? <div className={styles.line}><span role="status">Reading card…</span>
             <button type="button" onClick={() => { active.current?.abort(); setReading(false); focus(); }}>Cancel</button></div>
-            : large ? <div className={styles.large}><ScanButton small={false} again={!!choices || !!error} onScan={start} onMinimize={() => { setLarge(false); focus(); }} /></div>
+            : large ? <div className={styles.large}><ScanButton small={false} again={again || !!choices || !!error} onScan={start} onMinimize={() => { setLarge(false); focus(); }} /></div>
             : <div className={styles.line}>
-                <button type="button" className={styles.expand} aria-label="Expand Scan" title="Expand Scan" onClick={() => { setLarge(true); focus(); }}>
-                    <svg viewBox="0 0 28 28" aria-hidden="true">
-                        <path d="M5 10V5h5m8 18h5v-5M19 9l6-6m-5 0h5v5M9 19l-6 6m5 0H3v-5" />
-                        <rect x="10" y="8.5" width="8" height="11" rx="1" />
-                    </svg>
-                </button>
                 <button type="button" className={styles.scan} onClick={start}>
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M4 8V4h4m8 0h4v4m0 8v4h-4M8 20H4v-4" />
+                        <rect x="8.5" y="7" width="7" height="10" rx="1" />
+                    </svg>
                     {choices || error ? "Scan again" : "Scan a card"}
-                    <span aria-hidden="true" className={styles.camera}>Camera ›</span>
                 </button>
+                <button type="button" onClick={start} aria-label="Camera"><span className={styles.camera}>Camera ›</span></button>
             </div>}
     </div>;
 }
