@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { copyChances } from "../../server/search/copy-chances.ts";
+import { betterShares, copyChances } from "../../server/search/copy-chances.ts";
 
 type Finding = Parameters<typeof copyChances>[0]["findings"][number];
 const mark = (area: Finding["area"], detail: string, severity: Finding["severity"]): Finding => ({ area, detail, severity, photoIndices: [1] });
@@ -40,4 +40,10 @@ test("a low grade with no wear written down on its back is not taken for a clean
 test("the learned numbers stay as they were tested", () => {
     near(copyChances({ grade: 8, cgcGrade: 8.5, findings: [mark("corners", "A tiny touch at a back corner.", "trace")] }), [0.888, 0.028, 0.059, 0.014, 0.010]);
     near(copyChances({ grade: 4, cgcGrade: 4, findings: [mark("edges", "Whitening along the back edges.", "moderate"), mark("corners", "Worn front corners.", "minor")] }), [0.109, 0.510, 0.282, 0.070, 0.030]);
+});
+
+test("the refits are sure about a clean card and not about which side of a line a 6 is on", () => {
+    assert.ok(betterShares({ grade: 9, cgcGrade: 9.5, findings: [] })[0]! > 0.95);
+    const six = betterShares({ grade: 6, cgcGrade: 6.5, findings: [mark("edges", "Whitening along the back edges.", "moderate"), mark("corners", "Worn front corners.", "minor")] })[0]!;
+    assert.ok(six > 0.05 && six < 0.95, `${six}`);
 });

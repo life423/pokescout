@@ -684,7 +684,8 @@ test("a copy whose seller's words keep it out of the search costs no photo check
 
 test("grading stops once cheaper graded copies already match the best a dearer one could be", async () => {
     const f = harness(Array.from({ length: 60 }, () => card())), criteria = exact(card());
-    f.rows.forEach((row, i) => { row.price = row.total = 100 + 3 * i; });
+    // The sellers chose no condition: on the line, a "near mint" would count these as near mint.
+    f.rows.forEach((row, i) => { row.price = row.total = 100 + 3 * i; row.condition = "Ungraded"; });
     const asked = regraded(f, f.rows.map(() => ["lightly-played", 6]), criteria);
     const outcome = await runDealWorkflow(f.data, criteria, f.services, f.events, new AbortController().signal, { workers: 1 });
     assert.equal(outcome.status, "complete");

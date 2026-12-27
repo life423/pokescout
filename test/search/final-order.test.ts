@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { conditionPrices, pricesFromSales } from "../../server/search/condition-prices.ts";
-import { fillPrices, finalOrder, mostItCanBe, scoreCopy, shownOf, sound, type Offer } from "../../server/search/final-order.ts";
+import { fillPrices, finalOrder, mostItCanBe, scoreCopy, settled, shownOf, sound, type Offer } from "../../server/search/final-order.ts";
 import { chances } from "../../server/search/likely-worth.ts";
 import { parseCardSearch } from "../../server/search/card-search.ts";
 
@@ -104,4 +104,31 @@ test("without that record, five sales that name their condition set the scale, a
     assert.equal(pricesFromSales(market(sales.slice(1)), false), null);
     assert.equal(pricesFromSales(market(sales.map(sale => ({ ...sale, condition: null }))), false), null);
     assert.equal(pricesFromSales(undefined, false), null);
+});
+
+test("on the line between two conditions the one chosen in eBay's box decides, and nowhere else", () => {
+    // Andrew, December 26: "if they are on the line we go with what the seller checked on the ebay listing box".
+    const line = { chances: [0.4, 0.38, 0.12, 0.06, 0.04], sure: [0.6, 1, 1, 1] }, near = (got: number[], want: number[]) => got.forEach((chance, i) => assert.ok(Math.abs(chance - want[i]!) < 1e-9, `${got}`));
+    near(settled(line, "Near mint or better"), [0.78, 0, 0.12, 0.06, 0.04]);
+    near(settled(line, "Lightly played (Excellent)"), [0, 0.78, 0.12, 0.06, 0.04]);
+    // Neither of the two, or nothing chosen.
+    for (const box of ["Moderately played (Very good)", "Ungraded", null]) near(settled(line, box), line.chances);
+    // Measured as clearly one of them, never measured, or two conditions that aren't neighbors.
+    near(settled({ ...line, sure: [0.97, 1, 1, 1] }, "Lightly played (Excellent)"), line.chances);
+    near(settled({ ...line, sure: null }, "Near mint or better"), line.chances);
+    near(settled({ chances: [0.4, 0.1, 0.38, 0.08, 0.04], sure: [0.6, 0.5, 0.6, 1] }, "Near mint or better"), [0.4, 0.1, 0.38, 0.08, 0.04]);
+});
+
+test("a copy sold as lightly played that surely looks near mint ranks above other lightly played ones, never as near mint", () => {
+    const strong = (copy: Offer) => ({ ...copy, review: { ...copy.review, strongGrade: true } }) as Offer, light = { label: "Lightly played (Excellent)" };
+    const better = strong(offer("better", 71, 9, light)), other = strong(offer("other", 69, 5, { ...light, findings: [{ area: "edges", detail: "Whitening along the back edges.", severity: "moderate", photoIndices: [1] }] })), clean = strong(offer("clean", 71, 9)), prices = { NM: 100, LP: 70, MP: 66, HP: 60, DMG: 50 };
+    assert.ok(scoreCopy(other, prices).score > scoreCopy(better, prices).score, "as lightly played copies the cheaper one wins");
+    assert.deepEqual(order([other, better], prices), ["better", "other"]);
+    assert.deepEqual(order([other, better, clean], prices), ["clean", "better", "other"]);
+    assert.deepEqual(order([other, strong(offer("better", 140, 9, light))], prices), ["other", "better"], "not at any price");
+    // Latias & Latios-GX 170/181, December 26: $2,800 for an 8 was judged a worse buy than $2,425 for a 7, both sold as lightly played.
+    assert.deepEqual(order([strong(offer("dear", 2800, 8, light)), strong(offer("cheap", 2425.03, 7, light))], fillPrices({ NM: 2700 }, true)), ["cheap", "dear"]);
+    // One that costs less but was sold as moderately played stays where it is.
+    const played = strong(offer("played", 40, 8, { label: "Moderately played (Very good)" }));
+    assert.deepEqual(order([played, better], prices), ["played", "better"]);
 });

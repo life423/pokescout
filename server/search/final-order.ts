@@ -1,11 +1,11 @@
-import { sellerCeiling } from "../../shared/condition-wording.ts";
+import { sellerCeiling, sellerConditionClass } from "../../shared/condition-wording.ts";
 import { conditionOrder } from "../../shared/deals.ts";
 import type { ListingReview } from "../../shared/listing-review.ts";
 import { CONDITION_CODES, type ConditionCode } from "../../shared/photo-grade.ts";
 import { CONDITION_STEP, MODERN_STEP } from "../../shared/pokescout-price.ts";
 import { sellerDisclosesCardCrease } from "../ebay/card-damage.ts";
 import type { ListingDetails } from "../ebay/listings.ts";
-import { copyChances } from "./copy-chances.ts";
+import { betterShares, copyChances } from "./copy-chances.ts";
 import { chances, limited, limitOf, type Kind } from "./likely-worth.ts";
 import { writtenOn } from "./listing-condition.ts";
 
@@ -21,7 +21,7 @@ export type ConditionPrices = Record<ConditionCode, number>;
 export interface Scored { score: number; value: number; downside: number }
 export interface Offer { details: Pick<ListingDetails, "id" | "title" | "cardCondition" | "conditionNotes">; review: Pick<ListingReview, "conditionAssessment" | "photoAssessment" | "refreshedTerms" | "strongGrade" | "cautiousGrade"> }
 
-const WORST_FIRST: Kind[] = ["damaged", "heavily-played", "moderately-played", "lightly-played", "near-mint"];
+const WORST_FIRST: Kind[] = ["damaged", "heavily-played", "moderately-played", "lightly-played", "near-mint"], BEST_FIRST = WORST_FIRST.toReversed();
 /** What the photos earned, before the seller's word lowered it. */
 const seen = ({ review }: Offer) => (review.photoAssessment ?? review.conditionAssessment)!;
 export const costOf = ({ review }: Offer) => review.refreshedTerms!.total!;
@@ -57,16 +57,34 @@ export function fillPrices(known: Partial<Record<ConditionCode, number>>, modern
     })) as ConditionPrices;
 }
 
-/** What the photos leave possible. The first check's grade says less, and a cautious one stands for photos nobody could read, so those
- * only count by themselves: marks nobody wrote down are no sign of a clean card. */
-function chancesOf(offer: Offer): number[] {
-    const photos = seen(offer), grade = photos.grade ?? 1;
-    return limited(offer.review.strongGrade && !offer.review.cautiousGrade ? copyChances({ ...photos, grade }) : chances(grade, null), mostItCanBe(offer));
+/** What the photos leave possible, before any word of the seller's. `sure` is how sure the measurements are that each condition is likelier
+ * than the next worse one, 0 to 1, or null where that was never measured. Whatever judges the photos only has to fill this in. */
+export interface Judged { chances: number[]; sure: number[] | null }
+/** The first check's grade says less, and a cautious one stands for photos nobody could read, so those only count by themselves: marks
+ * nobody wrote down are no sign of a clean card. */
+function judged({ review }: Offer, { grade, ...photos } = seen({ review } as Offer)): Judged {
+    return grade && review.strongGrade && !review.cautiousGrade ? { chances: copyChances({ ...photos, grade }), sure: betterShares({ ...photos, grade }) }
+        : { chances: chances(grade ?? 1, null), sure: null };
 }
 
+/** The measurements call it one way in fewer than 19 of 20 refits. */
+const SURE = 0.95;
+/** On the line between two conditions, the one the seller chose in eBay's condition box decides (Andrew, December 26, 2026). A copy is on
+ * the line when its two likeliest conditions are neighbors and what we measured can't say which is likelier. */
+export function settled({ chances: each, sure }: Judged, box: string | null | undefined): number[] {
+    const [first, second] = each.map((_, index) => index).sort((a, b) => each[b]! - each[a]!) as [number, number];
+    const better = Math.min(first, second), worse = Math.max(first, second), share = sure?.[better];
+    if (share === undefined || worse - better !== 1 || share > SURE || share < 1 - SURE) return [...each];
+    const word = sellerConditionClass(box), chosen = word === "mint" ? 0 : BEST_FIRST.indexOf(word as Kind);
+    if (chosen !== better && chosen !== worse) return [...each];
+    return each.map((chance, index) => index === chosen ? each[better]! + each[worse]! : index === better || index === worse ? 0 : chance);
+}
+/** Its seller calls it lightly played, which is the most it counts as, but its photos are surely more likely near mint. */
+const lookBetter = (offer: Offer) => mostItCanBe(offer) === "lightly-played" && (judged(offer).sure?.[0] ?? 0) > SURE;
+
 /** The score of one copy. Its photos leave more than one condition possible, up to the most it can be. */
-export function scoreCopy(offer: Offer, prices: ConditionPrices, caution = CAUTION): Scored {
-    const chance = chancesOf(offer), cost = costOf(offer);
+export function scoreCopy(offer: Offer, prices: ConditionPrices, caution = CAUTION, limit = mostItCanBe(offer)): Scored {
+    const chance = limited(settled(judged(offer), offer.details.cardCondition), limit), cost = costOf(offer);
     let value = 0, downside = 0;
     CONDITION_CODES.forEach((code, index) => {
         value += chance[index]! * prices[code];
@@ -80,10 +98,21 @@ export function scoreCopy(offer: Offer, prices: ConditionPrices, caution = CAUTI
  * for the money, but say nothing about a loss. */
 export function finalOrder<Row extends Offer>(rows: readonly Row[], pricesOf: (row: Row) => ConditionPrices | null, modern: boolean): (Scored & { row: Row })[] {
     const shares = modern ? MODERN_STEP : CONDITION_STEP, prices = rows.map(pricesOf), priced = prices.every(price => price !== null);
-    return rows.map((row, index) => ({ row, sound: sound(row), ...scoreCopy(row, priced ? prices[index]! : shares, priced ? CAUTION : 0) }))
+    const caution = priced ? CAUTION : 0, scaleOf = (index: number) => priced ? prices[index]! : shares;
+    const order = rows.map((row, index) => ({ row, scale: scaleOf(index), sound: sound(row), ...scoreCopy(row, scaleOf(index), caution) }))
         .sort((a, b) => Number(b.sound) - Number(a.sound) || b.score - a.score || a.downside - b.downside || costOf(a.row) - costOf(b.row) ||
-            (a.row.details.id < b.row.details.id ? -1 : a.row.details.id > b.row.details.id ? 1 : 0))
-        .map(({ row, score, value, downside }) => ({ row, score, value, downside }));
+            (a.row.details.id < b.row.details.id ? -1 : a.row.details.id > b.row.details.id ? 1 : 0));
+    // A copy that looks better than its seller's "lightly played" passes the lightly played ones right ahead of it when it is the better
+    // buy by its photos alone. It never passes any other copy that way: its worth stays that of a lightly played one.
+    const byPhotos = ({ row, scale }: typeof order[number]) => scoreCopy(row, scale, caution, null).score;
+    for (let from = 1; from < order.length; from++) {
+        const copy = order[from]!;
+        if (!copy.sound || !lookBetter(copy.row)) continue;
+        let to = from;
+        while (to > 0 && mostItCanBe(order[to - 1]!.row) === "lightly-played" && !lookBetter(order[to - 1]!.row) && byPhotos(copy) > byPhotos(order[to - 1]!)) to--;
+        order.splice(to, 0, ...order.splice(from, 1));
+    }
+    return order.map(({ row, score, value, downside }) => ({ row, score, value, downside }));
 }
 
 /** The copies to show, in their order: the best ones, with room kept for the best clean copy and for the best worn one that costs
