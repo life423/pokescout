@@ -15,7 +15,7 @@ test("a past price is kept only for the days it changed", () => {
 });
 
 test("each English printing, condition and grade is one row, and an expired price stays marked", () => {
-    const rows = priceRows([card(1, raw("a", null), slab("b"), raw("c", 9, { language: "Japanese" }), { id: "d", condition: "Damaged", printing: "Normal", markets: [{}] })] as never);
+    const rows = priceRows([card(1, raw("a", null), slab("b"), raw("c", 9, { language: "Japanese" }), raw("box", 99, { condition: "Sealed" }), { id: "d", condition: "Damaged", printing: "Normal", markets: [{}] })] as never);
     assert.deepEqual(rows.map(row => [row.sourceId, row.condition, row.company, row.grade, row.qualifier, row.price, row.status, row.lastPrice]),
         [["a", "Near Mint", null, null, null, null, "expired", 40], ["b", null, "PSA", 9, "OC", 300, "current", 40]]);
     assert.deepEqual([rows[0]!.sales7, rows[0]!.sales30], [0, 4]);
