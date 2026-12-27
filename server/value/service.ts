@@ -218,7 +218,8 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
             priced([]);
             return { result, unread, usable, conditions, estimate, priced, salesIn };
         };
-        let shown = false;
+        let shown = false, preliminary: number | null | undefined;
+        const showFirst = (value: CardValue) => { if (preliminary === undefined) preliminary = value.pokescout?.price ?? null; request.onPrimary?.(value); };
         // A saved list can hold sales from before its cursor, so what is held counts too, and a step that brings nothing new is the last.
         let failed = answers.some(answer => answer.failed);
         const readOlder = async (most: number): Promise<boolean> => {
@@ -248,7 +249,7 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
             if (!shown && request.onPrimary) {
                 const { result } = answer();
                 result.sold = await soldSummaries(result, null);
-                request.onPrimary(result);
+                showFirst(result);
                 shown = true;
             }
             // A saved list ahead of its cursor is catching up on sales it holds, so it goes a short step at a time.
@@ -276,7 +277,7 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
             data: { printing: projectPrinting(printing), variant: printing.variant, target: request.target, checkedAt: result.checkedAt,
                 price: estimate.price, salesUsed: estimate.salesUsed, conditions, tcgplayer } }));
         const primaryDone = performance.now();
-        if (opinion || shown) request.onPrimary?.(result);
+        if (request.onPrimary && (opinion || shown)) showFirst(result);
         let market: ConditionPrice[] = [];
         if (opinion) {
             result.sold = await soldSummaries(result, opinion);
@@ -296,7 +297,7 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
         // is an abstention and must still count towards coverage.
         if (request.onFinalQuote && standalone && !request.today && result.pokescout !== undefined && replayMode() === "off") {
             const lookup = getProviderContext().searchId ?? randomUUID();
-            request.onFinalQuote(() => finalQuote(result, { lookup, pricingDay: today, unread, market, salesIn }, new Date().toISOString()));
+            request.onFinalQuote(() => finalQuote(result, { lookup, pricingDay: today, unread, market, salesIn, preliminary }, new Date().toISOString()));
         }
         console.info("value-timing-ms", JSON.stringify({ detail: Math.round(detailDone - start),
             sales: Math.round(salesDone - detailDone), titles: Math.round(titlesDone - salesDone),

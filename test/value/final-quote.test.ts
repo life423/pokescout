@@ -60,6 +60,9 @@ test("one final price per successful JSON or streamed answer includes the reconc
     assert.equal(table, "value_snapshots");
     assert.deepEqual([data.kind, data.version, data.formulaVersion], ["value-final-quote", 1, 1]);
     assert.deepEqual([data.price, data.salesOnlyPrice, data.marketUsed, data.basis], [last.pokescout.price, 90, 120, "buy-it-now"]);
+    assert.equal(data.preliminary, 100, "the price shown first stays beside the final one");
+    assert.deepEqual([data.newestDays, data.range], [1, null]);
+    assert.ok(data.spread > 0.1 && data.spread < 0.2);
     assert.deepEqual(data.marketInputs.map(m => m.condition), ["NM"], "daily-only LP was not used by the formula");
     assert.deepEqual(data.used.map(s => s.id), [5, 4, 3, 2, 1]);
     assert.equal(data.used.at(-1).saleType, "best_offer_accepted");
@@ -71,6 +74,7 @@ test("one final price per successful JSON or streamed answer includes the reconc
     const json = await (await post(false, { salesLater: true })).json();
     assert.equal(rows.length, 2);
     assert.equal(rows[1]!.data.price, json.pokescout.price);
+    assert.equal(rows[1]!.data.preliminary, undefined, "a plain answer shows nothing first");
     assert.notEqual(rows[0]!.key, rows[1]!.key);
     assert.equal(quotes, 2, "saving adds no requests");
 });
