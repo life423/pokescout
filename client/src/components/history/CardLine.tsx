@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { flushSync } from "react-dom";
 import { listingsShown, type HistoryEntry, type PastSearch } from "../../../../shared/history.ts";
 import { targetLabel } from "../../../../shared/market-value.ts";
 import { CONDITION_NAMES } from "../../../../shared/photo-grade.ts";
@@ -67,7 +68,7 @@ function Section({ title, note, action, onAction, children }: { title: string; n
 }
 
 function Deals({ entry, search: { criteria, copies }, actions, onLeft }: { entry: HistoryEntry; search: Saved<"find">; actions: HistoryActions; onLeft: (id: string, left: Left) => void }) {
-    const [deals, setDeals] = useState<DealsNow | null>(null), found = entry.result.kind === "find" ? entry.result.copies : 0;
+    const openOne: OpenOne = useRef(null), [deals, setDeals] = useState<DealsNow | null>(null), found = entry.result.kind === "find" ? entry.result.copies : 0;
     useEffect(() => {
         if (!copies.length) return;
         const controller = new AbortController();
@@ -95,17 +96,34 @@ function Deals({ entry, search: { criteria, copies }, actions, onLeft }: { entry
     return <>
         <Ask title={says.title} range={range} quiet={deals.best} onFind={start}>{says.text}</Ask>
         {deals.left.length > 0 && <Section title={dealCount(deals.left.length)} note={deals.read ? "checked just now" : `from ${at}`}>
-            {deals.best && <Best {...deals.left[0]!} />}
-            {rows.length > 0 && <ul className={styles.rows}>{rows.map(({ copy, change }) => <li key={copy.itemId}><Opens>
+            {deals.best && <Best {...deals.left[0]!} openOne={openOne} />}
+            {rows.length > 0 && <ul className={styles.rows}>{rows.map(({ copy, change }) => <li key={copy.itemId}><Opens openOne={openOne}>
                 <summary><CopyPhoto url={copy.imageUrl} /><span><b>{nameOf(copy)}</b>{PHOTO_GRADES_SHOWN && !copy.slab && copy.psa !== null && <small>PSA {copy.psa}, our photo grade</small>}{change !== 0 && <small data-moved>{changeText(change)}</small>}</span><span className={styles.cost}><strong>{price(copy.totalCents)}</strong><Down /></span></summary>
                 {open => <div>{open && <Evidence copy={copy} />}<p>{copy.title}</p><p>With shipping, before tax.</p><EbayLink quiet url={copy.url} label={`View on eBay: ${nameOf(copy)}, ${price(copy.totalCents)}`} /></div>}</Opens></li>)}</ul>}
         </Section>}
     </>;
 }
-/** Its photos are asked for only once it's opened. */
-function Opens({ children, ...more }: { children: [ReactNode, (open: boolean) => ReactNode]; className?: string }) {
-    const [open, setOpen] = useState(false);
-    return <details {...more} onToggle={event => { if (event.target === event.currentTarget) setOpen(event.currentTarget.open); }}>{children[0]}{children[1](open)}</details>;
+/** Closes the deal that is open now, if one is. */
+type OpenOne = RefObject<(() => void) | null>;
+/** Its photos are asked for only once it's opened. Opening one closes the one before it, and it stays where it was on screen. */
+function Opens({ openOne, children, ...more }: { openOne: OpenOne; children: [ReactNode, (open: boolean) => ReactNode]; className?: string }) {
+    const [open, setOpen] = useState(false), close = useRef(() => setOpen(false)).current;
+    function turn(next: boolean) {
+        if (next && openOne.current !== close) { openOne.current?.(); openOne.current = close; }
+        else if (!next && openOne.current === close) openOne.current = null;
+        setOpen(next);
+    }
+    return <details {...more} open={open} onToggle={event => { if (event.target === event.currentTarget && event.currentTarget.open !== open) turn(event.currentTarget.open); }}
+        onClick={event => {
+            const element = event.currentTarget;
+            if ((event.target as Element).closest("summary")?.parentElement !== element) return;
+            event.preventDefault();
+            const before = element.getBoundingClientRect().top;
+            flushSync(() => turn(!open));
+            // The page scrolls on a phone, the panel beside the list where there is room for one.
+            for (let box: Element | null = element; box; box = box.parentElement) if (box === document.scrollingElement || box.scrollHeight > box.clientHeight && /auto|scroll/.test(getComputedStyle(box).overflowY))
+                box.scrollTop += element.getBoundingClientRect().top - before;
+        }}>{children[0]}{children[1](open)}</details>;
 }
 type Copy = DealsNow["left"][number]["copy"];
 const nameOf = ({ slab, condition, title }: Copy) => slab ?? (condition && (conditionNames as Record<string, string>)[condition]) ?? title;
@@ -132,14 +150,14 @@ function Evidence({ copy: { title, condition, photos = [], notes } }: { copy: Co
     </div>;
 }
 
-function Best({ copy, change }: DealsNow["left"][number]) {
+function Best({ copy, change, openOne }: DealsNow["left"][number] & { openOne: OpenOne }) {
     return <div className={styles.best}>
         <span className={styles.badge}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8l4.500 4L12 5l4.500 7L21 8l-2 11H5L3 8Z" /></svg>Best pick</span>
         <CopyPhoto url={copy.imageUrl} />
         <div><b>{nameOf(copy)}</b>{PHOTO_GRADES_SHOWN && !copy.slab && copy.psa !== null && <span className={styles.grades} aria-label="Our photo grade"><i>PSA {copy.psa}</i>{copy.cgc !== null && <i>CGC {copy.cgc}</i>}</span>}
             <strong>{price(copy.totalCents)}</strong><small>with shipping, before tax</small>{change !== 0 && <small data-moved>{changeText(change)}</small>}</div>
         <a href={copy.url} target="_blank" rel="noopener noreferrer" aria-label={`View on eBay: best pick, ${price(copy.totalCents)}`}>View on eBay</a>
-        {hasEvidence(copy) && <Opens className={styles.evidence}><summary><span>Photos and condition</span><Down /></summary>{open => open && <Evidence copy={copy} />}</Opens>}
+        {hasEvidence(copy) && <Opens openOne={openOne} className={styles.evidence}><summary><span>Photos and condition</span><Down /></summary>{open => open && <Evidence copy={copy} />}</Opens>}
     </div>;
 }
 

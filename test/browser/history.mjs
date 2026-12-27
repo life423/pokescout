@@ -480,8 +480,25 @@ for (const width of [390, 2560]) test(`A deal still for sale keeps every photo a
     assert.ok(await overflow() <= 0);
     await page.waitForTimeout(150);
     await shot("card-photos-row");
-    // A deal saved before photos were kept still opens.
-    await page.getByText("$439.99").click();
+    // Opening one closes the one before it and stays where it was on screen, by mouse and by keyboard. A deal saved before photos were kept still opens.
+    const summary = text => page.locator("details > summary").filter({ hasText: text }), top = target => target.evaluate(el => el.getBoundingClientRect().top);
+    const isOpen = () => page.evaluate(() => [...document.querySelectorAll("details[open] > summary")].map(el => el.textContent));
+    const best = summary("Photos and condition"), middle = summary("$428"), last = summary("$439.99");
+    for (const [target, how] of [[last, "click"], [middle, "click"], [best, "Enter"], [last, "Enter"], [middle, "Space"]]) {
+        await target.scrollIntoViewIfNeeded();
+        if (how !== "click") await target.focus();
+        const before = await top(target);
+        await (how === "click" ? target.click() : page.keyboard.press(how));
+        const tops = await target.evaluate(async el => { const tops = []; for (let i = 0; i < 20; i++) { await new Promise(requestAnimationFrame); tops.push(el.getBoundingClientRect().top); } return tops; });
+        // With the tall one closed everything above may fit, and then there is nothing left to scroll.
+        const atTop = await target.evaluate(el => { for (let box = el; box; box = box.parentElement) if (box.scrollTop > 0) return false; return true; });
+        assert.ok(tops.every(each => Math.abs(each - before) < 2 || atTop && each < before && each === tops[0]), `${how}: it stays at ${before}: ${tops.map(Math.round)}`);
+        assert.deepEqual(await isOpen(), [await target.textContent()], `${how}: only this one is open`);
+        assert.ok(await target.evaluate(el => el === document.activeElement), `${how}: the keyboard stays on it`);
+    }
+    await page.keyboard.press("Enter");
+    assert.deepEqual(await isOpen(), [], "pressing the open one closes it");
+    await last.click();
     await page.getByRole("link", { name: "View on eBay: Near mint, $439.99" }).waitFor();
     // One that is gone takes its photos and notes with it.
     state.now = now("gone", 42_800, 43_999);
