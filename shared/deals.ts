@@ -77,8 +77,6 @@ export interface DealEvaluation {
     checkedAt: string;
     basis: "current-offer-comparison";
     recommendations: DealRecommendation[];
-    /** Diagnostics only: unsupported optional model choices are not shown. */
-    omittedAlternativeCount?: number;
     evaluatedListingIds: string[];
     excludedListingIds: string[];
     evidence: DealEvidenceSnapshot[];

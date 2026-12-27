@@ -133,6 +133,8 @@ export interface NearbyPrice { price: number; lastSale: string; from: { conditio
 export interface CardValue {
     /** Absent for any condition, and null when nothing has sold and no market price is known. */
     pokescout?: PokescoutPrice | null;
+    /** Raw cards: our own price for every condition that has one. */
+    everyCondition?: Partial<Record<ConditionCode, PokescoutPrice>>;
     pokescoutDays?: EstimateDay[];
     sold?: SoldSummary[];
     printing: CardPrinting;

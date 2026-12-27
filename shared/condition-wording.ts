@@ -152,8 +152,9 @@ export function agreeingNotes<T extends Graded & { findings: { detail: string }[
 }
 
 /** Said of a copy whose seller names a crease that our photo grade didn't find, so the buyer isn't surprised by it. */
-export const SELLER_CREASE = "Seller mentions a crease.";
+export const SELLER_CREASE = "Seller mentions a crease or dent.";
 
+const SELLER_CALLS = /\s*The seller calls it (?:near mint|(?:lightly|moderately|heavily) played|damaged)(?: at best)?, so it isn’t shown as better than that\./g;
 /** A copy its seller calls near mint, played or damaged is never shown as better than that. No seller's word raises a grade. */
 export function withinSellerCeiling<T extends Graded>(assessment: T, title: string, label?: string | null): T {
     const ceiling = assessment.condition && assessment.grade ? sellerCeiling(title, label) : null;
@@ -164,7 +165,8 @@ export function withinSellerCeiling<T extends Graded>(assessment: T, title: stri
     if (lower === assessment.condition && assessment.grade! <= psa && cgcGrade === assessment.cgcGrade) return assessment;
     const reason = `The seller calls it ${ceiling.replace("-", " ")}${ceiling === "moderately-played" ? " at best" : ""}, so it isn’t shown as better than that.`;
     return { ...assessment, condition: lower, grade: Math.min(assessment.grade!, psa), ...(cgcGrade !== undefined && { cgcGrade }),
-        summary: assessment.summary.includes(reason) ? assessment.summary : `${assessment.summary} ${reason}`.trim() };
+        // A search result can give the title's word and the listing itself a lower one. Only the lower is said.
+        summary: `${assessment.summary.replace(SELLER_CALLS, "")} ${reason}`.trim() };
 }
 
 /** With several copies for sale, the photos show one of them and the buyer may get another. So the listing counts as near mint

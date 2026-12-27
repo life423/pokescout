@@ -38,12 +38,12 @@ export class SearchCostLimitError extends AiSearchAllowanceError {
 
 // Preparation and the resulting listing search share one ledger entry.
 // All ceilings are cumulative, including outstanding reservations.
-export type SearchSpendStage = "prepare" | "review" | "verify" | "best-deal" | "compare" | "chat" | "grade" | "mint" | "value" | "titles";
+export type SearchSpendStage = "prepare" | "review" | "verify" | "best-deal" | "chat" | "grade" | "mint" | "value" | "titles";
 export const STAGE_CEILINGS = {
     prepare: 0.01,
     review: 0.20,
     verify: 0.23,
-    // All the photos of the copy about to be shown as the best deal: up to this, or a Find search's own dollar less the same margin.
+    // All the photos of the copies about to be shown: up to this, or a Find search's own dollar less the same margin.
     "best-deal": 0.235,
     compare: 0.25,
     chat: 0.25,
@@ -75,16 +75,19 @@ export function aiSpendingFailure(error: unknown): AiSpendingError | null {
 export const AI_SEARCH_HARD_CAP_USD = 5;
 /** Raw work and graded Find searches, including administrators', stop at this amount. Only an ungraded Find search may go further. */
 export const RAW_SEARCH_HARD_CAP_USD = STAGE_CEILINGS.compare;
-/** Leave room for the final comparison after photo reviews stop. */
+/** Leave room for the last photo looks after photo reviews stop. */
 export const RAW_REVIEW_CAP_USD = STAGE_CEILINGS.review;
 /** An ungraded Find search may cost up to this while its time limit is off (December 23 decision),
  * so one with hundreds of listings can check them all. The goal is still 25 cents. */
 export const FIND_SEARCH_CAP_USD = 1;
-/** The saved scope decides, so later chat and other processes keep the search's own limit. Photo work stops a little
- * earlier, to leave room for the final comparison. */
+/** What a Find search keeps back from its other photo checks, so every copy it is about to show is graded from all its photos first.
+ * Each look costs about five cents. In 60 saved searches the five had fewer than two such copies on average, and never more than five. */
+export const FINAL_PHOTOS_USD = 0.2;
+/** The saved scope decides, so later chat and other processes keep the search's own limit. Photo work stops
+ * earlier, to leave room for the last looks. */
 const rawCapFor = (account: Account | undefined, stage?: SearchSpendStage) => {
-    const cap = account?.buyNow && account.rawSearch && !account.learning ? FIND_SEARCH_CAP_USD : RAW_SEARCH_HARD_CAP_USD;
-    return money(stage === "review" || stage === "verify" ? cap - (RAW_SEARCH_HARD_CAP_USD - RAW_REVIEW_CAP_USD)
+    const find = account?.buyNow && account.rawSearch && !account.learning, cap = find ? FIND_SEARCH_CAP_USD : RAW_SEARCH_HARD_CAP_USD;
+    return money(stage === "review" || stage === "verify" ? cap - (find ? FINAL_PHOTOS_USD : RAW_SEARCH_HARD_CAP_USD - RAW_REVIEW_CAP_USD)
         : stage === "best-deal" ? cap - (RAW_SEARCH_HARD_CAP_USD - STAGE_CEILINGS["best-deal"]) : cap);
 };
 // USD per million tokens for the models this app calls.
@@ -124,12 +127,12 @@ export function aiTier(): AiTier {
     return tier === "standard" || tier === "flex" ? tier : "fast";
 }
 /** Keep the model and evidence but skip the Fast premium for raw photo
- * checks and the final comparison, which can have a large input, and for an
+ * checks and the last photo looks, which can have a large input, and for an
  * in-person grade, which took about 8 seconds on either tier.
  * An explicitly configured Flex run keeps its usual fallback behavior. */
 export function requestTier(context: AiUsageContext, stage?: SearchSpendStage): AiTier {
     const tier = aiTier();
-    return tier === "fast" && (stage === "grade" || stage === "mint" || context.rawSearch && (stage === "review" || stage === "verify" || stage === "best-deal" || stage === "compare")) ? "standard" : tier;
+    return tier === "fast" && (stage === "grade" || stage === "mint" || context.rawSearch && (stage === "review" || stage === "verify" || stage === "best-deal")) ? "standard" : tier;
 }
 // "batch" is OpenAI's Batch API (overnight pre-grading): half the standard price.
 const TIER_PRICE: Record<string, number> = { flex: 0.5, batch: 0.5, priority: 2, fast: 2 };

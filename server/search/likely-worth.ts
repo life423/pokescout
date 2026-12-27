@@ -19,11 +19,15 @@ function below(z: number): number {
         t * (0.31938153 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429))));
     return z > 0 ? 1 - tail : tail;
 }
+/** The same chances for a copy that can be no better than `limit`: the ones above it move down to it. */
+export function limited(each: readonly number[], limit: Kind | null): number[] {
+    const cap = limit ? KINDS.indexOf(limit) : 0;
+    return each.map((chance, index) => index < cap ? 0 : index === cap ? each.slice(0, cap + 1).reduce((sum, value) => sum + value, 0) : chance);
+}
 /** The chance that a copy our photos grade `grade` is really in each condition, best first. */
 export function chances(grade: number, limit: Kind | null): number[] {
     const middle = REAL.start + REAL.perGrade * grade, under = LOWEST.map(lowest => below((lowest - middle) / REAL.off));
-    const each = KINDS.map((_, index) => (index ? under[index - 1]! : 1) - (under[index] ?? 0)), cap = limit ? KINDS.indexOf(limit) : 0;
-    return each.map((chance, index) => index < cap ? 0 : index === cap ? each.slice(0, cap + 1).reduce((sum, value) => sum + value, 0) : chance);
+    return limited(KINDS.map((_, index) => (index ? under[index - 1]! : 1) - (under[index] ?? 0)), limit);
 }
 /** What the copy is worth on average, as a share of a near mint one. */
 export const likelyWorth = (grade: number, limit: Kind | null, modern: boolean) =>

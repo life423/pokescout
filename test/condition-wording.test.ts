@@ -2,6 +2,14 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { agreeingNotes, agreesWithSeller, listedAsDamaged, sellerCeiling, sellerConditionClass, sellerWarningText, withinSellerCeiling, withoutConditionSpecifics, withoutConditionWording } from "../shared/condition-wording.ts";
 
+test("a title that says LP on a listing marked moderately played leaves one note, the lower one", () => {
+    // Venusaur 30/165, December 26: the page said both "lightly played" and "moderately played at best".
+    const title = "Venusaur 30/165 Holo MP/LP", photos = { condition: "near-mint" as const, grade: 8, cgcGrade: 8, summary: "Light whitening." };
+    const search = withinSellerCeiling(photos, title), live = withinSellerCeiling(search, title, "Moderately played (Very good)");
+    assert.deepEqual([search.condition, live.condition], ["lightly-played", "moderately-played"], "MP/LP leaves room for LP");
+    assert.equal(live.summary, "Light whitening. The seller calls it moderately played at best, so it isn’t shown as better than that.");
+});
+
 test("condition words leave the title, card identity stays", () => {
     assert.equal(withoutConditionWording("Charizard ex 199/165 151 NM/M Pack Fresh"), "Charizard ex 199/165 151");
     assert.equal(withoutConditionWording("Alakazam 1/102 Base Set Holo 80 HP LP"), "Alakazam 1/102 Base Set Holo 80 HP");
