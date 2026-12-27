@@ -55,6 +55,9 @@ export function recordFindPrices(data: CardSearchResponse, outcome: WorkflowOutc
         if (usual) rows.push({ role: "worth", source: "graded-preview", ...usualEvidence.get(usual), price: usual.usual });
         else rows.push({ ...details(0), role: "worth", price: null, basis: null, salesUsed: 0, used: [],
             reason: !lead ? "no-final-pick" : !criteria.grader || criteria.grader === "raw" ? "no-raw-valuation" : "no-usual-price" });
-        return rows;
+        // A pick whose own page didn't settle its printing still says what was searched for.
+        const { name, number, set, edition, finish } = criteria;
+        const searched = { name, number, set, edition, finish };
+        return rows.map(row => ({ ...row, searched }));
     }, write);
 }
