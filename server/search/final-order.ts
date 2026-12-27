@@ -75,12 +75,19 @@ export function scoreCopy(offer: Offer, prices: ConditionPrices, caution = CAUTI
     return { score: 100 * (value - caution * downside) / cost, value, downside };
 }
 
+/** What a copy counts as worth when its own printing has no price: the least any priced printing of this card in the search sells for in
+ * each condition, so not knowing never raises it. Null when no printing has a price. */
+function leastPrices(prices: readonly (ConditionPrices | null)[]): ConditionPrices | null {
+    const known = prices.filter(price => price !== null);
+    return known.length ? Object.fromEntries(CONDITION_CODES.map(code => [code, Math.min(...known.map(price => price[code]))])) as ConditionPrices : null;
+}
+
 /** Best buy first. Equal scores go to the lower downside, then the lower cost, then the item number, so the same facts always give
- * the same order. When any copy's printing has no price, only the usual shares compare them all: those still order the copies by value
- * for the money, but say nothing about a loss. */
+ * the same order. A copy whose printing has no price takes its own place and never moves the others. With no price for any copy, only the
+ * usual shares compare them: those still order the copies by value for the money, but say nothing about a loss. */
 export function finalOrder<Row extends Offer>(rows: readonly Row[], pricesOf: (row: Row) => ConditionPrices | null, modern: boolean): (Scored & { row: Row })[] {
-    const shares = modern ? MODERN_STEP : CONDITION_STEP, prices = rows.map(pricesOf), priced = prices.every(price => price !== null);
-    return rows.map((row, index) => ({ row, sound: sound(row), ...scoreCopy(row, priced ? prices[index]! : shares, priced ? CAUTION : 0) }))
+    const prices = rows.map(pricesOf), least = leastPrices(prices), shares = modern ? MODERN_STEP : CONDITION_STEP;
+    return rows.map((row, index) => ({ row, sound: sound(row), ...scoreCopy(row, prices[index] ?? least ?? shares, least ? CAUTION : 0) }))
         .sort((a, b) => Number(b.sound) - Number(a.sound) || b.score - a.score || a.downside - b.downside || costOf(a.row) - costOf(b.row) ||
             (a.row.details.id < b.row.details.id ? -1 : a.row.details.id > b.row.details.id ? 1 : 0))
         .map(({ row, score, value, downside }) => ({ row, score, value, downside }));
