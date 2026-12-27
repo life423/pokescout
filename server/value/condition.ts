@@ -32,7 +32,9 @@ const NOT_THE_CARD = new RegExp([
 const DAMAGED = new RegExp(String.raw`\b(?:${BROKEN}|poor)\b`, "i"), FLAWED = new RegExp(String.raw`\b(?:${MARKED})\b`, "i");
 
 /** A title without the card's own name and set, however the seller punctuates them: the "Tears" of "Misty's Tears" is no damage.
- * Only the whole name goes, so "Misty's Tears, small tear" still names one. A one-word name goes once. */
+ * Only the whole name goes, so "Misty's Tears, small tear" still names one. A one-word name goes once.
+ * Its numbers stay, or the "HP" in "Pikachu 225 HP" would lose its hit points and read as Heavily Played.
+ * A comma stands for each word, so "HP Pikachu 225" doesn't close up into "HP 225". */
 function withoutOwnNames(title: string, names: readonly string[]): string {
     const plain = (text: string) => text.normalize("NFKD").replace(/[\u0300-\u036f]/g, "");
     return names.reduce((rest, name) => {
@@ -40,7 +42,7 @@ function withoutOwnNames(title: string, names: readonly string[]): string {
         const words = plain(name).toLowerCase().replace(/\([^)]*\)/g, " ").replace(/^[a-z0-9]+:/, "").match(/[a-z0-9]+/g);
         if (!words) return rest;
         const phrase = words.map((word, index) => index && word === "s" ? "(?:[^a-z0-9]*s)?" : `${index ? "[^a-z0-9]*" : ""}${word}`).join("");
-        return rest.replace(new RegExp(`(?<![a-z0-9])${phrase}(?![a-z0-9])`, words.length > 1 ? "gi" : "i"), " ");
+        return rest.replace(new RegExp(`(?<![a-z0-9])${phrase}(?![a-z0-9])`, words.length > 1 ? "gi" : "i"), words.map(word => /^\d+$/.test(word) ? word : ",").join(" "));
     }, plain(title));
 }
 
