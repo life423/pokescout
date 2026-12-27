@@ -21,10 +21,12 @@ import { keepTitleRead, savedTitleReads } from "./sales-db.ts";
 const BROKEN = String.raw`dmg|damaged|creas(?:e[sd]?|ing)|bends?|bent|water damage|torn|tears?|rips?|ripped`;
 const MARKED = String.raw`dent(?:s|ed)?|ding(?:s|ed)?|indents?|indentations?|peel(?:s|ing|ed)?|stain(?:s|ed)?|scratch(?:es|ed)?`;
 const FLAW = `(?:${BROKEN}|${MARKED})`;
+/** What a "no ..." list may also name. These say nothing by themselves, but "no folds or creases" has to be read to its end. */
+const DENIED = String.raw`(?:${BROKEN}|${MARKED}|fold(?:s|ed|ing)?|whitening|scuff(?:s|ed|ing)?|scratching|marks?|wear|chip(?:s|ped|ping)?|damage|writing|ink|holes?|flaws?|defects?)`;
 const FLAW_ADJECTIVE = String.raw`(?:(?:major|visible|big|bad|deep|heavy|obvious|noticeable|surface|corner|edge)\s+)?`;
 const NOT_THE_CARD = new RegExp([
-    String.raw`\b(?:no|not|non|never|zero|without|w\s?o|free (?:of|from))[\s-]+${FLAW_ADJECTIVE}${FLAW}\b(?:\s*(?:,|&|\+|\band\b|\bor\b|\bnor\b)?\s*${FLAW_ADJECTIVE}${FLAW}\b)*`,
-    String.raw`\b${FLAW}[\s-]+free\b`,
+    String.raw`\b(?:no|not|non|never|zero|without|w\s?o|free (?:of|from))[\s-]+${FLAW_ADJECTIVE}${DENIED}\b(?:(?:\s*(?:,|&|\+|\band\b|\bor\b|\bnor\b))*\s*${FLAW_ADJECTIVE}${DENIED}\b)*`,
+    String.raw`\b${DENIED}(?:\s*(?:&|\+|\band\b|\bor\b)\s*${DENIED})*[\s-]+free\b`,
     // A pack is ripped open: "pack fresh rip".
     String.raw`\b(?:pack[\s-]+fresh|fresh|pack)[\s-]+rips?\b`,
     String.raw`\b${FLAW}\s+(?:sleeve|case|holder|slab|top\s?loader|packaging|box)\b`,

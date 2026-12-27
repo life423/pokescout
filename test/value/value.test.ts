@@ -64,6 +64,16 @@ test("titles state conditions plainly, and hedges count as the lower one", () =>
     assert.equal(titleCondition("Chansey 3/102 Base Set no creases"), null);
 });
 
+test("a list of what a card doesn't have is read to its end, and a flaw after it still counts", () => {
+    for (const denied of ["no folds or creases", "no folds, creases", "no whitening or creases", "no bends, creases or dents", "no bends, dents, or creases", "without creases", "without folds or creases", "w/o marks or creases",
+        "crease free", "crease-free", "crease and bend free", "no major folds or creases"]) {
+        assert.equal(titleCondition(`Pidgey 57/102 ${denied}`), null, denied);
+        assert.equal(titleCondition(`Pidgey 57/102 LP ${denied}`), "LP", denied);
+    }
+    for (const real of ["no scratches, small crease", "no folds, light crease", "no whitening but creased", "no folds. Crease on back", "no reserve crease", "crease, scratch free"])
+        assert.equal(titleCondition(`Pidgey 57/102 NM ${real}`), "DMG", real);
+});
+
 test("a pack ripped open doesn't make the card Damaged, and a rip in it does", () => {
     assert.equal(titleCondition("Charizard ex 199/165 pack fresh rip NM"), "NM");
     assert.equal(titleCondition("Umbreon VMAX pack fresh rip"), null);
