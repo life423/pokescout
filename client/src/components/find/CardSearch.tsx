@@ -19,6 +19,9 @@ import { coverImages, onlySet } from "./set-picks.ts";
 import type { Suggestion } from "../../../../shared/suggestions.ts";
 import { SuggestionPanel } from "../common/CardPicks.tsx";
 import { useSuggesting, useSuggestions } from "../common/smart-suggest.ts";
+import { FindScan } from "./FindScan";
+import { canScanCards } from "../../photo-capture.ts";
+import type { PrintingOption } from "../../api";
 import { SearchBox, type SearchPrompt } from "./SearchBox";
 import type { ChosenSet } from "./SetPicks.tsx";
 import { SearchChoices } from "./SearchChoices";
@@ -133,6 +136,8 @@ export interface SearchGate {
 export interface SearchStart { criteria: CardSearchRequest; auctionHours?: number; /** Only fill the box: its words have to change first. */ hold?: true }
 
 export function CardSearch({ onShippingSettings, gate, startQuery, start, onStartTaken, recent = favorites => favorites }: { /** Called as `start` or `startQuery` is sent, so it is never given again. */ onStartTaken?: () => void; start?: SearchStart; /** What the start screen shows in place of the favorites, given them to fall back on. */ recent?: (favorites: ReactNode) => ReactNode; onShippingSettings: () => void; gate?: SearchGate; /** A search asked for by another page (Movers' "Find deals now") or before signing in: filled in and run once. */ startQuery?: string }) {
+    const [scanner] = useState(canScanCards);
+    const [largeScan, setLargeScan] = useState(false);
     const [form, setForm] = useState(initial);
     const [openOption, setOpenOption] = useState<ChoiceKind | null>(null);
     const lastOption = useRef<ChoiceKind>("condition");
@@ -447,7 +452,10 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, onStar
         if (pick && !typing) { originalIntent.current = null; if (renamed) setForm(previous => ({ ...previous, name: renamed })); }
         closeOption();
     }
-    function chooseFavorite({ name, number, set, finish }: Favorite) {
+    function fillFromCard(card: Favorite | PrintingOption) {
+        const scan = "catalogId" in card ? card : null;
+        const { name, number, set, finish: cardFinish } = card;
+        finish.stop();
         clearReviews();
         setPlan(null);
         setSelectedCatalogId(null);
@@ -458,8 +466,13 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, onStar
         // The price and a picked condition or grade are the collector's own; everything else belonged to the last card.
         const { minPrice, maxPrice, grader, grade, condition } = shown, kept = picked.current === choiceText("condition", shown);
         manualFields.current = new Set((["minPrice", "maxPrice", ...(kept ? grader === "raw" ? ["condition"] as const : ["grader", "grade"] as const : [])] as const).filter(field => shown[field] !== initial[field] || field === "grade"));
-        setForm({ ...initial, name, number, set, finish, minPrice, maxPrice, ...(kept && { grader, grade, condition }) });
-        searchField.current?.focus();
+        const edition = scan?.firstEdition ? "first-edition" : scan?.edition ?? "any";
+        setForm({ ...initial, name, number, set, finish: cardFinish, edition, minPrice, maxPrice, ...(kept && { grader, grade, condition }) });
+        if (scan) {
+            setBoxWords({ name, set, number, year: undefined });
+            for (const key of ["number", "set", "finish", "edition"] as const) if (key !== "edition" || edition !== "any") changedAfterText.current.add(key);
+            searchBar.current?.querySelector<HTMLButtonElement>("button[type=submit]")?.focus({ preventScroll: true });
+        } else searchField.current?.focus();
     }
     function chooseCard(card: CatalogChoice, pickedFinish?: CatalogChoice["finishes"][number]) {
         if (!plan) return;
@@ -1032,6 +1045,8 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, onStar
             <SearchBox topWhenLow boxRef={searchBar} fieldRef={searchField} text={boxText} words={words} prompts={suggesting ? [] : prompts} covers={suggesting ? [] : covers} list={suggesting ? finish.list : undefined} ready={!busy && !result && !suggesting && searchedName.length > 2} open={openOption} onEngage={engage} onOpen={openChoices} onText={text => { finish.start(); update("name", text); }}>
                 <SearchButton graded={graded} busy={busy} stage={phase} work={work}
                     partial={completion === "partial" || completion === "limited"} picks={recommendations.length} onStop={cancel} onShowPicks={() => { resultsHeading.current?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth", block: "start" }); resultsHeading.current?.focus({ preventScroll: true }); }} />
+                {scanner && !gate?.signedOut && !busy && !result && !plan && !boxText && !openOption &&
+                    <FindScan large={largeScan} setLarge={setLargeScan} onPick={fillFromCard} />}
             </SearchBox>
             {suggesting && <SuggestionPanel id={finish.id} items={suggestions} typed={boxText.trim()} active={finish.active} onPick={suggest} />}
             <div className={styles.slide} data-open={openOption ? "true" : undefined}><div className={styles.slideInner} inert={!openOption}>
@@ -1177,7 +1192,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, onStar
         {showSummary && statusBlock}
         </div>}
         {!result && !busy && !plan && <>
-            {recent(<FavoriteCards onChoose={chooseFavorite} valued={favoriteValue?.id} onValue={gate?.signedOut ? undefined : (card, opener) => {
+            {recent(<FavoriteCards onChoose={fillFromCard} valued={favoriteValue?.id} onValue={gate?.signedOut ? undefined : (card, opener) => {
                 favoriteLink.current = opener;
                 setFavoriteValue(open => open?.id === card.id ? null : card);
             }} />)}

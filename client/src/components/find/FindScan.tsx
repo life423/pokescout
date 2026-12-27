@@ -1,0 +1,79 @@
+import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { scanCardForValue, type CardScanResult, type PrintingOption } from "../../api";
+import { liveCameraAvailable, photoFromFile, type CardPhoto } from "../../photo-capture.ts";
+import { CameraCapture } from "../value/CameraCapture";
+import { ScanButton } from "../value/ScanButton";
+import { SizeIcon } from "../common/SizeIcon.tsx";
+import { editionLabels, finishLabels } from "./search-fields.ts";
+import styles from "./FindScan.module.css";
+
+/** Only identifies a card. Find is still the only way to submit the deal search. */
+export function FindScan({ large, setLarge, onPick }: { large: boolean; setLarge: (large: boolean) => void; onPick: (card: PrintingOption) => void }) {
+    const [camera, setCamera] = useState(false);
+    const [reading, setReading] = useState(false);
+    const [error, setError] = useState("");
+    const [choices, setChoices] = useState<CardScanResult | null>(null);
+    const row = useRef<HTMLDivElement>(null);
+    const capture = useRef<HTMLInputElement>(null);
+    const upload = useRef<HTMLInputElement>(null);
+    const active = useRef<AbortController | null>(null);
+    useEffect(() => () => active.current?.abort(), []);
+    const focus = () => requestAnimationFrame(() => row.current?.querySelector("button")?.focus({ preventScroll: true }));
+    function start() {
+        if (liveCameraAvailable()) setCamera(true);
+        else capture.current?.click();
+    }
+    async function read(source: CardPhoto | File) {
+        setCamera(false);
+        setError("");
+        setChoices(null);
+        active.current?.abort();
+        const request = active.current = new AbortController();
+        setReading(true);
+        focus();
+        try {
+            const photo = source instanceof File ? await photoFromFile(source) : source;
+            if (request.signal.aborted) return;
+            const result = await scanCardForValue(photo.dataUrl, request.signal);
+            if (request.signal.aborted) return;
+            if (!result.options.length) setError("No match found. Scan again or type the card name.");
+            else if (result.options.length === 1 && !result.otherSet) onPick(result.options[0]!);
+            else setChoices(result);
+        } catch (reason) {
+            if (!request.signal.aborted) setError(reason instanceof Error ? reason.message : "Couldn’t read the card. Try again.");
+        } finally {
+            if (!request.signal.aborted) { setReading(false); focus(); }
+        }
+    }
+    function picked(input: HTMLInputElement) {
+        const file = input.files?.[0];
+        input.value = "";
+        if (file) void read(file);
+    }
+
+    return <div className={styles.tray} ref={row}>
+        <input type="file" accept="image/*" hidden ref={capture} capture="environment" onChange={e => picked(e.currentTarget)} />
+        <input type="file" accept="image/*" hidden ref={upload} onChange={e => picked(e.currentTarget)} />
+        {camera && createPortal(<CameraCapture side="front" auto title="Scan a card" onCapture={photo => void read(photo)}
+            onCancel={() => { setCamera(false); focus(); }} onUpload={() => { setCamera(false); upload.current?.click(); }} />, document.body)}
+        {error && <p role="alert">{error}</p>}
+        {choices && <div role="group" aria-label="Choose a printing" className={styles.choices}>
+            <strong>{choices.otherSet ? "Different set detected. Check the match." : "Which printing?"}</strong>
+            {choices.options.map((card, index) => <button type="button" key={index} onClick={() => onPick(card)}>
+                {card.image && <img src={card.image} alt="" loading="lazy" />}
+                <span>{card.name} · {card.number}<small>{[card.set, card.firstEdition ? "1st Edition" : card.edition && editionLabels[card.edition], finishLabels[card.finish]].filter(Boolean).join(" · ")}</small></span>
+            </button>)}
+        </div>}
+        {reading ? <div className={styles.line}><span role="status">Reading card…</span>
+            <button type="button" onClick={() => { active.current?.abort(); setReading(false); focus(); }}>Cancel</button></div>
+            : large ? <ScanButton small={false} again={!!choices || !!error} onScan={start} onMinimize={() => { setLarge(false); focus(); }} />
+            : <div className={styles.line}>
+                <button type="button" className={styles.scan} onClick={start}>
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V4h4m8 0h4v4m0 8v4h-4M8 20H4v-4" /><rect x="8.5" y="7" width="7" height="10" rx="1" /></svg>
+                    {choices || error ? "Scan again" : "Scan a card"}
+                </button>
+                <button type="button" aria-label="Expand Scan" onClick={() => { setLarge(true); focus(); }}><span className={styles.expand}>Expand <SizeIcon to="big" /></span></button>
+            </div>}
+    </div>;
+}
