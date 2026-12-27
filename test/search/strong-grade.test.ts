@@ -97,14 +97,14 @@ test("the seller's title only says which copies are graded first in a search for
         assert.equal(sellerSaysOutside(title, null, { condition }), outside, `${title} ${condition}`);
 });
 
-test("a 9 with one trace of wear stays a 9, and a grade that fails the final check is never replaced with another", () => {
+test("a near mint copy with one trace of wear stays near mint, and so does a mint one whose edges were never described", () => {
     // Nidoking 11/102, December 23: the cheapest near mint copy lost its grade, because a Mint copy needed spotless corners.
     const nine = reading("mint", 9); nine.findings = nine.findings.map(item => item.area === "corners" ? { ...item, severity: "trace" as never } : item);
     const kept = withStrongGrade(checked(), criteria("near-mint"), nine, [2, 1]);
-    assert.deepEqual([kept.conditionAssessment!.grade, kept.conditionAssessment!.cgcGrade, kept.conditionAssessment!.condition, kept.eligibleForComparison], [9, 9.5, "mint", true]);
+    assert.deepEqual([kept.conditionAssessment!.grade, kept.conditionAssessment!.cgcGrade, kept.conditionAssessment!.condition, kept.eligibleForComparison], [9, 9.5, "near-mint", true]);
     const hidden = { ...nine, findings: nine.findings.filter(item => item.area !== "edges") };
-    assert.equal(withStrongGrade(checked(), criteria("near-mint"), hidden, [2, 1]).conditionAssessment!.grade, null, "edges never described");
-    assert.equal(withStrongGrade(checked(), criteria("near-mint"), reading("mint", 9), [2, 1]).conditionAssessment!.grade, 9);
+    assert.equal(withStrongGrade(checked(), criteria("near-mint"), hidden, [2, 1]).conditionAssessment!.condition, "near-mint", "edges never described");
+    assert.equal(withStrongGrade(checked(), criteria("near-mint"), reading("mint", 9), [2, 1]).conditionAssessment!.condition, "mint");
 });
 
 test("a lightly played card stays lightly played at an 8, and its reason says the same", () => {
@@ -176,14 +176,14 @@ test("the whole front and back replace only what was wrong with the pair", () =>
     assert.equal(wholePair({ front: [1], back: [] }, [1, 2], asks("back")), null);
 });
 
-test("a seller's Heavily played lowers the first and the strong grade, and the app's own grade is kept", () => {
+test("a seller's Heavily played lowers the first and the strong condition, and what the photos showed is kept", () => {
     const listed = { ...checked(), listingSnapshot: { title: "Pikachu 58/102 Base Set", condition: "Heavily played (Poor)" } as ListingReview["listingSnapshot"] };
     const first = normalizeSavedCondition(criteria(), listed);
-    assert.deepEqual([first.conditionAssessment!.condition, first.conditionAssessment!.grade, first.photoAssessment!.condition, first.photoAssessment!.grade], ["heavily-played", 4, "near-mint", 7]);
+    assert.deepEqual([first.conditionAssessment!.condition, first.photoAssessment!.condition], ["heavily-played", "near-mint"]);
     assert.equal(first.eligibleForComparison, true, "it stays in a search for any condition");
     assert.deepEqual(normalizeSavedCondition(criteria(), first), first, "reading it again changes nothing");
     const strong = withStrongGrade(first, criteria(), reading("near-mint", 8, "minor"), [2, 1]);
-    assert.deepEqual([strong.conditionAssessment!.grade, strong.photoAssessment!.grade], [4, 8]);
+    assert.deepEqual([strong.conditionAssessment!.condition, strong.photoAssessment!.condition], ["heavily-played", "near-mint"]);
     assert.equal(withStrongGrade(first, criteria(), reading("heavily-played", 3, "moderate"), [2, 1]).photoAssessment, undefined, "an old photo grade never stays beside a new one");
     const nearMint = normalizeSavedCondition(criteria("near-mint"), listed);
     assert.equal(nearMint.eligibleForComparison, false);

@@ -192,29 +192,29 @@ test("[critical:structural] structural damage, obscured surfaces and inconsisten
     assert.equal(validateConditionAssessment({ ...original, summary: "No crease or dent visible." }, 4).grade, 8);
 });
 
-test("[critical:mint] mint requires positive coverage of both faces, surface, corners and edges", () => {
+test("[critical:mint] mint requires positive coverage of both faces, surface, corners and edges, and is near mint without it", () => {
     const clean = assessment().findings.map(item => ({ ...item, severity: "none-visible" as const, detail: "Clear view with no visible wear." }));
     const input = { ...assessment(), condition: "mint", grade: 9, cgcGrade: 9, findings: clean };
     assert.equal(validateConditionAssessment(input, 4).condition, "mint");
     for (const area of ["front", "back", "surface", "edges", "corners"]) {
         const incomplete = validateConditionAssessment({ ...input, findings: clean.filter(item => item.area !== area) }, 4);
-        assert.deepEqual([incomplete.condition, incomplete.grade, incomplete.cgcGrade], [null, null, null], area);
+        assert.equal(incomplete.condition, "near-mint", area);
     }
     assert.equal(validateConditionAssessment({ ...input, findings: [] }, 4).condition, null);
-    assert.equal(validateConditionAssessment({ ...input, coverage: { ...input.coverage, surface: false } }, 4).condition, null);
+    assert.equal(validateConditionAssessment({ ...input, coverage: { ...input.coverage, surface: false } }, 4).condition, "near-mint");
     assert.equal(validateConditionAssessment({ ...input, condition: "lightly-played" }, 4).condition, "lightly-played");
 });
 
-test("[critical:mint] a near mint card stays near mint whatever its number, and only a 9 or 10 is mint", () => {
+test("[critical:mint] a near mint card stays near mint and a mint one mint, whatever its number", () => {
     const clean = assessment().findings.map(item => ({ ...item, severity: "none-visible" as const, detail: "No visible wear." }));
-    for (const grade of [6, 7, 8, 9, 10]) {
+    for (const grade of [null, 6, 7, 8, 9, 10]) for (const seen of ["near-mint", "mint"] as const) {
         const review = { photos: Array(4), eligibleForComparison: true, conditionAssessment: {
-            ...assessment(), grade, cgcGrade: 9, findings: clean,
+            ...assessment(), condition: seen, grade, cgcGrade: 9, findings: clean,
         } } as any;
         for (const condition of ["mint", "near-mint", "mint-or-near-mint", "exclude-damaged"] as const) {
             const checked = normalizeSavedCondition({ name: "Dragonair", grader: "raw", condition }, review);
-            assert.equal(checked.conditionAssessment?.condition, grade >= 9 ? "mint" : "near-mint");
-            assert.equal(checked.eligibleForComparison, condition !== "mint" || grade >= 9);
+            assert.equal(checked.conditionAssessment?.condition, seen);
+            assert.equal(checked.eligibleForComparison, condition !== "mint" || seen === "mint");
         }
     }
 });
@@ -229,9 +229,8 @@ test("[critical:mint] collector filters never fall back to a worse condition, an
         }
         assert.equal(matchesRawCondition(filter, null), false);
     }
-    assert.equal(matchesRawCondition("mint", { condition: "mint", grade: 8 }), false);
-    assert.equal(matchesRawCondition("mint", { condition: "near-mint", grade: 9 }), false);
-    assert.equal(matchesRawCondition("near-mint", { condition: "mint", grade: 8 }), false);
+    assert.equal(matchesRawCondition("mint", { condition: "near-mint", grade: 9 }), false, "the number has no say");
+    for (const grade of [null, 3, 8]) for (const condition of conditions) assert.equal(matchesRawCondition(condition, { condition, grade }), true);
 });
 
 test("[critical:mint] a minor back defect alone prevents a Mint claim without hiding the supported grade", () => {

@@ -1917,7 +1917,7 @@ test("a delivery cost found after the full check makes the same reading comparab
     assert.equal(saved?.review.refreshedTerms?.total, 29);
 });
 
-test("a seller's Heavily played that arrives with the delivery cost still lowers the grade", async () => {
+test("a seller's Heavily played that arrives with the delivery cost still lowers the condition", async () => {
     const reading: any = identity();
     reading.printingAssessment.observations = [...reading.printingAssessment.observations.filter((item: any) => item.feature !== "variant-stamp"),
         { feature: "variant-stamp", value: "absent", photoIndices: [1], evidence: "The artwork and border have no extra stamp." }];
@@ -1932,8 +1932,8 @@ test("a seller's Heavily played that arrives with the delivery cost still lowers
     late = { shipping: 4, cardCondition: "Heavily played (Poor)" };
     for (let round = 0; round < 2; round++) {
         const settled = await reviewer({ ...local, mode: "deep" });
-        assert.equal(settled.conditionAssessment?.grade, 4);
-        assert.equal(settled.photoAssessment?.grade, 8, "what the photos showed is kept");
+        assert.equal(settled.conditionAssessment?.condition, "heavily-played");
+        assert.equal(settled.photoAssessment?.condition, "near-mint", "what the photos showed is kept");
         assert.equal(settled.eligibleForComparison, true);
         assert.deepEqual((await readReviewContext(local.searchId, details.id))?.review.conditionAssessment, settled.conditionAssessment);
     }

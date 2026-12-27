@@ -28,7 +28,7 @@ async function run(labels: string[], edition = "unlimited", set = "Base Set", fi
             attribution: "exact", grade: null, grader: null, grade_qualifier: null };
         return { data: [sale, { ...sale, id: 2, variant: "Holofoil", price: 180, listing_url: "https://www.ebay.com/itm/111111111112" }] };
     };
-    const results = await loadDealMarketComparisons(exact, [{ conditionAssessment: {grade: 8} }], undefined,
+    const results = await loadDealMarketComparisons(exact, [{ conditionAssessment: { condition: "near-mint" } }], undefined,
         { catalog: (q, signal) => resolvePkmnPricesCatalog(q, signal, {get}), get, saveSales, now: () => new Date(now) });
     assert.equal(calls.length, 3 + variants.length, "reuse the original listing catalog detail");
     return { variants, results, exact };
@@ -39,7 +39,7 @@ test("Find uses the actual edition label consistently for the only lookup, displ
     assert.deepEqual(variants, ["Unlimited Holofoil"]);
     assert.deepEqual(results.map(r => r.median), [90]);
     const offer = (id: string) => ({id, seller:id, price:110, shipping:0, total:110, band:"NM", eligible:true,
-        psa:8, surface:0, edges:0, corners:0, destination:"same", quotedAt:now, identity:exact});
+        surface:0, edges:0, corners:0, destination:"same", quotedAt:now, identity:exact});
     const forecast = finalistForecast(now, results, offer("a"), [offer("b")]);
     assert.equal(forecast?.printing.variant, "Unlimited Holofoil");
     assert.equal(forecast?.current, 90);

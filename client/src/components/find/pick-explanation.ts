@@ -31,32 +31,24 @@ const conditionName = (value: string | null | undefined) => value ? value.replac
 function verdictGrade(review: ListingReview | undefined): string | null {
     if (!review) return null;
     if (review.slabLabel) return `${review.slabLabel.grader} ${review.slabLabel.grade} label`;
-    const grade = review.conditionAssessment?.grade;
-    if (typeof grade !== "number") return null;
-    const label = Object.hasOwn(review.conditionAssessment ?? {}, "cgcGrade") ? `our photo grade PSA ${grade}` : `our photo grade ${grade}/10`;
-    const condition = conditionName(review.conditionAssessment?.condition)?.toLowerCase();
-    if (!PHOTO_GRADES_SHOWN) return condition ?? "checked in its photos";
-    return condition ? `${label}, ${condition}` : label;
+    const condition = conditionName(review.conditionAssessment?.condition)?.toLowerCase(), grade = review.conditionAssessment?.grade;
+    if (!condition) return null;
+    if (!PHOTO_GRADES_SHOWN || typeof grade !== "number") return condition;
+    return `our photo grade ${Object.hasOwn(review.conditionAssessment!, "cgcGrade") ? `PSA ${grade}` : `${grade}/10`}, ${condition}`;
 }
-
-const photoGrade = (review: ListingReview | undefined) => review?.slabLabel ? null : review?.conditionAssessment?.grade ?? null;
 
 /** What makes an ungraded pick the better buy among the copies compared: true points only, and none when there are none. */
 function pickReasons(pick: SearchListing, compared: SearchListing[], reviews: Reviews): string[] {
-    const grade = photoGrade(reviews[pick.id]?.result);
-    if (grade === null || pick.total === null) return [];
-    const total = pick.total;
     const shown = (id: string) => reviews[id]?.result?.conditionAssessment?.condition;
-    const others = compared.filter(listing => listing.id !== pick.id).map(listing => ({ total: listing.total!, grade: photoGrade(reviews[listing.id]?.result) ?? 0,
-        worse: !shown(listing.id) || conditionGap(shown(pick.id), shown(listing.id)) < 0, better: conditionGap(shown(pick.id), shown(listing.id)) > 0 }));
+    if (reviews[pick.id]?.result?.slabLabel || !shown(pick.id) || pick.total === null) return [];
+    const total = pick.total;
+    const others = compared.filter(listing => listing.id !== pick.id).map(listing => ({ total: listing.total!,
+        worse: !shown(listing.id) || conditionGap(shown(pick.id), shown(listing.id)) < 0 }));
     if (!others.length) return ["The only copy that passed every check"];
     const reasons: string[] = [];
     if (others.every(other => total <= other.total)) reasons.push("Cheapest of these copies with shipping");
-    // Two copies can carry the same condition on screen and still differ in wear, so "condition" is only said when the words differ.
     else if (others.every(other => total <= other.total || other.worse)) reasons.push("Cheapest in this condition or better");
-    else if (others.every(other => total <= other.total || other.grade < grade)) reasons.push("The copies that cost less have more wear");
-    // A seller's own words can lower what this card shows below a copy with more wear, and then neither is claimed.
-    if (others.every(other => other.grade < grade && !other.better)) reasons.push(others.every(other => other.worse) ? "Best condition of these copies" : "Least wear of these copies");
+    if (others.every(other => other.worse)) reasons.push("Best condition of these copies");
     return reasons;
 }
 

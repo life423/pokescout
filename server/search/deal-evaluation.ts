@@ -89,7 +89,7 @@ function input(value: unknown) {
 export function passesPhotoChecks(details: ListingDetails, review: ListingReview, criteria: Required<CardSearchRequest>, now: number): boolean {
     if (criteria.grader === "raw") {
         const assessment = review.conditionAssessment;
-        if (!recommendable(review) || assessment?.findings.some(observedCrease) && ((assessment.grade ?? 10) > 3 || (assessment.cgcGrade ?? 10) > 3)) return false;
+        if (!recommendable(review) || assessment?.findings.some(observedCrease) && assessment.condition !== "damaged") return false;
         // Check the held title before choosing, and the full seller disclosure on the fresh finalist details.
         if (!sellerWordsAllow(details, review)) return false;
     }
@@ -128,28 +128,27 @@ function leftOutReason({ details, review }: Candidate, criteria: Required<CardSe
     const { excluded, reasons } = inspectDetailsForReview(details, criteria, now, review.resolvedIdentity, photosShowNoStamp(review.printingAssessment, review.photos));
     return excluded || reasons.length ? `listing details: ${reasons.join(" ")}`.slice(0, 300) : "quote";
 }
-/** The review with its photo grade held to what the live listing allows: its seller's "Heavily played" or "Damaged", and several copies for sale.
+/** The review with its condition decided on the live listing: its seller's word there, and several copies for sale.
  * Search results give neither. Machamp 8/102, December 25: the best pick said "Moderately played" beside its seller's "Heavily played". */
 export function forListing(review: ListingReview, details: ListingDetails): ListingReview {
-    const seen = review.conditionAssessment;
-    // Words that rule a copy out are judged against the grade its photos earned.
-    if (!seen || !sellerWordsAllow(details, review)) return review;
-    const sellers = withinSellerCeiling(seen, details.title, details.cardCondition), capped = sellers === seen ? seen : agreeingNotes(sellers);
+    const shown = review.conditionAssessment;
+    // Words that rule a copy out are judged against the condition its photos earned.
+    if (!shown || !sellerWordsAllow(details, review)) return review;
+    // The photos are held to today's words, not to what an older or shorter version of the listing had already made of them.
+    const seen = review.photoAssessment ?? shown, box = details.cardCondition ?? review.listingSnapshot?.condition;
+    const sellers = withinSellerCeiling(seen, details.title, box), capped = sellers === seen ? seen : agreeingNotes(sellers);
     const told = unseenCrease([details.title, ...details.conditionNotes], capped) && !capped.summary.includes(SELLER_CREASE)
         ? { ...capped, summary: `${capped.summary} ${SELLER_CREASE}`.trim() } : capped;
-    const held = withinSeveralCopies(told, details.copies, details.title, details.cardCondition);
-    return held === seen ? review : { ...review, conditionAssessment: held, ...(capped !== seen && { photoAssessment: review.photoAssessment ?? seen }) };
+    const held = withinSeveralCopies(told, details.copies, details.title, box);
+    if (JSON.stringify(held) === JSON.stringify(shown)) return review;
+    const { photoAssessment: _, ...rest } = review;
+    return { ...rest, conditionAssessment: held, ...(capped !== seen && { photoAssessment: seen }) };
 }
 const dollars = (value: number) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(value);
 const conditionText = (candidate: Candidate) => candidate.review.conditionAssessment!.condition!.replace(/-/g, " ");
 const gradeAndPrice = (candidate: Candidate, total: number) => !PHOTO_GRADES_SHOWN ? `Its condition is ${conditionText(candidate)}, at ${dollars(total)} delivered.` : `Our photo grade is ${rawGradeText(candidate)}, ${candidate.review.conditionAssessment!.condition!.replace(/-/g, " ")}, at ${dollars(total)} delivered.`;
 /** "PSA 8". Older saved checks gave one grade out of 10 for no company. Always said with "our photo grade": PSA never saw the card. */
 const rawGradeText = (candidate: Candidate) => { const { grade } = candidate.review.conditionAssessment!; return Object.hasOwn(candidate.review.conditionAssessment!, "cgcGrade") ? `PSA ${grade}` : `${grade}/10`; };
-const cgcGradeOf = (candidate: Candidate): number | null => {
-    const grade = candidate.review.conditionAssessment?.cgcGrade;
-    return typeof grade === "number" && grade >= 1 && grade <= 10 && Number.isInteger(grade * 2) ? grade : null;
-};
-const gradeOf = (candidate: Candidate) => candidate.review.conditionAssessment!.grade!;
 const wear = { "none-visible": 0, trace: 0.5, minor: 1, moderate: 2, major: 3, unassessable: Infinity };
 function visibleWear(row: Pick<Candidate, "review">, area: string) {
     const a = row.review.conditionAssessment!;
@@ -160,7 +159,7 @@ function visibleWear(row: Pick<Candidate, "review">, area: string) {
 
 export function rawOffer(review: ListingReview, seller = review.refreshedTerms?.seller?.username): RawOffer | null {
     const a = review.conditionAssessment, t = review.refreshedTerms;
-    if (!seller || !a?.condition || !a.grade || !a.cgcGrade || !t?.price || !t.total || t.shipping == null ||
+    if (!seller || !a?.condition || !t?.price || !t.total || t.shipping == null ||
         !recommendable(review) || a.findings.some(observedCrease) || a.condition === "damaged") return null;
     const band = ({ "near-mint": "NM", mint: "NM", "lightly-played": "LP", "moderately-played": "MP", "heavily-played": "HP" } as const)[a.condition];
     const level = (area: string) => {
@@ -170,7 +169,7 @@ export function rawOffer(review: ListingReview, seller = review.refreshedTerms?.
     const cited = new Set(a.findings.filter(f => f.severity !== "unassessable").flatMap(f => f.photoIndices));
     const views = review.photos.filter(photo => cited.has(photo.index)).length;
     return { id: review.listingId, seller: seller.toLowerCase(), price: t.price, shipping: t.shipping, total: t.total,
-        band, psa: a.grade, cgc: a.cgcGrade, limitedViews: !!review.backBorderRisk || !a.coverage.surface ||
+        band, mint: a.condition === "mint", limitedViews: !!review.backBorderRisk || !a.coverage.surface ||
             (a.confidence !== "high" && views <= 2), surface: level("surface"), corners: level("corners"), edges: level("edges") };
 }
 
@@ -331,7 +330,7 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
             const choose = (pool: Candidate[]) => {
                 const chosen = recommendations(pool, criteria, row => { const key = printingOf(row.review)?.key; return key ? pricesOf.get(key) ?? sold(key) : null; }, lost.size);
                 sentComparisons.set(result, [...sentComparisons.get(result) ?? [], { order: chosen.order, copies: pool.map(row => ({ id: row.details.id,
-                    total: row.review.refreshedTerms!.total, psa: gradeOf(row), cgc: cgcGradeOf(row) })) }]);
+                    total: row.review.refreshedTerms!.total, psa: row.review.conditionAssessment!.grade, cgc: row.review.conditionAssessment!.cgcGrade ?? null })) }]);
                 return chosen;
             };
             // Second opinion: the stronger model re-grades the copies that lead the order,
@@ -403,7 +402,7 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                     const review = criteria.grader === "raw" ? forListing(prior.review, details) : prior.review;
                     const moved = { ...prior, held: undefined, details, review: { ...review, refreshedTerms: terms } };
                     const before = prior.review.refreshedTerms, repriced = terms.price !== before?.price || terms.shipping !== before?.shipping;
-                    if (review !== prior.review) console.info("listing-lowers-grade", { searchId, listingId: details.id, copies: details.copies, seller: details.cardCondition, before: gradeOf(prior), after: gradeOf(moved) });
+                    if (review !== prior.review) console.info("listing-lowers-grade", { searchId, listingId: details.id, copies: details.copies, seller: details.cardCondition, before: conditionText(prior), after: conditionText(moved) });
                     // A search result doesn't always say what the listing does about the card's condition.
                     const told = [prior.details, details].map(row => mostItCanBe({ details: row, review: prior.review }));
                     if ((repriced || review !== prior.review || told[0] !== told[1]) && current(moved, criteria, destination, receivedAt.getTime())) {
@@ -450,7 +449,7 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                 });
                 signal?.throwIfAborted();
                 console.info("best-deal-photos", { searchId, listingId: row.details.id, best: row.details.id === selected!.picks[0]?.listingId,
-                    before: gradeOf(row), after: graded?.conditionAssessment?.grade ?? null, photos: graded?.strongGradePhotos?.length });
+                    before: conditionText(row), after: graded?.conditionAssessment?.condition ?? null, photos: graded?.strongGradePhotos?.length });
                 // The saved check still holds the price from before the last live read.
                 const seen = graded && forListing({ ...graded, refreshedTerms: row.review.refreshedTerms }, row.details);
                 return seen && dealEvidenceKey(seen) !== dealEvidenceKey(row.review) ? { ...row, review: seen } : null;
@@ -550,7 +549,7 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
             }
             // What each compared copy cost and was graded, and the place it took in the order, so a cheaper copy that wasn't picked can be explained later.
             if (criteria.grader === "raw") console.info("final-comparison", JSON.stringify({ searchId, order: selected.order, copies: pool.map(row => ({ id: row.details.id, total: row.review.refreshedTerms!.total,
-                psa: gradeOf(row), cgc: cgcGradeOf(row), ...(row.review.backBorderRisk && { backEdge: "hard to see" }),
+                condition: row.review.conditionAssessment!.condition, ...(row.review.backBorderRisk && { backEdge: "hard to see" }),
                 pick: result.recommendations.findIndex(pick => pick.listingId === row.details.id) + 1 || undefined })) }));
             result.status = result.recommendations.length ? "complete" : "insufficient-evidence";
             result.notice = result.recommendations.length ? "These picks compare the supported condition and current total of the checked offers. This is a relative buying choice within the search sample, not a resale valuation."
@@ -645,8 +644,8 @@ export async function loadDealMarketComparisons(criteria: Required<CardSearchReq
         signal?.throwIfAborted();
         const printings = new Map<string, { criteria: Required<CardSearchRequest>; groups: Map<string, SaleGroup> }>();
         for (const review of reviews) {
-            const exact = marketPrinting(criteria, review), grade = criteria.grader === "raw" ? review.conditionAssessment?.grade : Number(criteria.grade);
-            if (!exact || !grade || grade < 1 || grade > 10 || criteria.grader === "raw" && !Number.isInteger(grade)) continue;
+            const exact = marketPrinting(criteria, review), grade = Number(criteria.grade);
+            if (!exact || (criteria.grader === "raw" ? !review.conditionAssessment?.condition : !grade || grade < 1 || grade > 10)) continue;
             const key = JSON.stringify([exact.name.toLowerCase(), normalizeCardNumber(exact.number), setKey(exact.set), exact.edition, exact.finish, exact.year]);
             let plan = printings.get(key);
             if (!plan) { plan = { criteria: exact, groups: new Map() }; printings.set(key, plan); }

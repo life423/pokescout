@@ -56,9 +56,10 @@ const text = (value: unknown, max: number) => typeof value === "string" && Boole
 
 /** Preserve observed defects, but never turn missing views or seller adjectives into a numerical grade. */
 export function validConditionShape(input: unknown, photoCount: number): input is ConditionAssessment {
-    if (!record(input) || ![6, 7].includes(Object.keys(input).length) || Object.keys(input).some(key => !["condition", "grade", "cgcGrade", "summary", "confidence", "coverage", "findings"].includes(key)) ||
+    if (!record(input) || Object.keys(input).length < 6 || Object.keys(input).some(key => !["condition", "grade", "cgcGrade", "closeTo", "summary", "confidence", "coverage", "findings"].includes(key)) ||
         input.condition !== null && !CONDITION_LABELS.includes(input.condition as any) || input.grade !== null && (!Number.isInteger(input.grade) || Number(input.grade) < 1 || Number(input.grade) > 10) ||
         Object.hasOwn(input, "cgcGrade") && input.cgcGrade !== null && (typeof input.cgcGrade !== "number" || !Number.isInteger(input.cgcGrade * 2) || input.cgcGrade < 1 || input.cgcGrade > 10) ||
+        input.closeTo != null && !CONDITION_LABELS.includes(input.closeTo as any) ||
         !text(input.summary, CONDITION_LIMITS.summary) || !["high", "medium", "low"].includes(input.confidence as string) || !record(input.coverage) ||
         Object.keys(input.coverage).length !== 3 || !["front", "back", "surface"].every(key => typeof (input.coverage as Record<string, unknown>)[key] === "boolean") ||
         !Array.isArray(input.findings) || input.findings.length > CONDITION_LIMITS.findings) return false;
@@ -83,7 +84,7 @@ export function validateConditionAssessment(input: unknown, photoCount: number, 
     for (const area of ["front", "back", "surface"] as const)
         coverage[area] = requested[area] && findings.some(item => item.area === area && item.severity !== "unassessable");
     const reading: ConditionAssessment = { condition: input.condition, grade: input.grade, ...(Object.hasOwn(input, "cgcGrade") ? { cgcGrade: input.cgcGrade } : {}),
-        summary: input.summary, confidence: input.confidence, coverage, findings };
+        ...(input.closeTo && { closeTo: input.closeTo }), summary: input.summary, confidence: input.confidence, coverage, findings };
     const noGrades = { grade: null, ...(Object.hasOwn(reading, "cgcGrade") ? { cgcGrade: null } : {}) };
     if (issues.includes("stock-photo") || issues.includes("multiple-cards")) return { ...reading, ...noGrades, condition: null, confidence: "low",
         summary: issues.includes("stock-photo") ? "The photos do not establish the condition of the actual copy." : "The photos do not establish one consistent copy." };
@@ -309,7 +310,6 @@ export function conditionFromFindings(findings: ConditionAssessment["findings"])
     return wear.length || findings.some(item => item.severity === "trace") ? "near-mint" : "mint";
 }
 function withinFindings(reading: ConditionAssessment, usage: "grade" | "search"): ConditionAssessment {
-    if (typeof reading.grade !== "number" && reading.condition !== "mint" && !reading.findings.some(observedCrease)) return reading;
     // A face-level wear note may be the only description of a defect. Apply
     // a maximum once, without counting it again as a separate wear area.
     const faceWear = usage === "search" ? reading.findings.filter(f =>
@@ -320,14 +320,12 @@ function withinFindings(reading: ConditionAssessment, usage: "grade" | "search")
     const cgcGrade = typeof reading.cgcGrade === "number" ? Math.min(reading.cgcGrade, ceiling === 3 ? 3 : ceiling + 0.5) : undefined;
     const capped = conditionFromFindings(reading.findings);
     let condition = reading.condition && CONDITION_LABELS.indexOf(reading.condition) > CONDITION_LABELS.indexOf(capped) ? reading.condition : capped;
-    // The number never moves a card to another condition. It only tells a mint copy from the other near mint ones in Find.
-    if (usage === "search" && grade !== null && (condition === "mint" || condition === "near-mint")) condition = grade >= 9 ? "mint" : "near-mint";
+    // Confirmed damage settles the condition, so the copy isn't on the line any more.
+    const { closeTo, ...rest } = reading, line = closeTo && condition === reading.condition ? { closeTo } : {};
+    // Mint takes a look at every part of the card. Without one, the copy is still as clean as near mint.
     if (condition === "mint" && (!reading.coverage.front || !reading.coverage.back || !reading.coverage.surface ||
         !["corners", "edges"].every(area => reading.findings.some(item => item.area === area && item.severity !== "unassessable")) ||
-        reading.findings.some(item => ["front", "back"].includes(item.area) && ["minor", "moderate", "major"].includes(item.severity)))) {
-        return { ...reading, condition: null, grade: null, confidence: "low",
-            ...(Object.hasOwn(reading, "cgcGrade") && { cgcGrade: null }) };
-    }
+        reading.findings.some(item => ["front", "back"].includes(item.area) && ["minor", "moderate", "major"].includes(item.severity)))) condition = "near-mint";
     // Remove only a conflicting conclusion. Retain the actual wear and
     // disclosure wording, including when reopening an already capped record.
     const summary = reading.summary.replace(
@@ -342,5 +340,5 @@ function withinFindings(reading: ConditionAssessment, usage: "grade" | "search")
         (phrase, label: string) => label.toLowerCase().replace(" ", "-") === condition
             ? phrase : /^\s/.test(phrase) ? "." : "",
     ).trim() || "Photo condition: " + condition.replaceAll("-", " ") + ".";
-    return { ...reading, summary, grade, condition, ...(cgcGrade !== undefined && { cgcGrade }) };
+    return { ...rest, ...line, summary, grade, condition, ...(cgcGrade !== undefined && { cgcGrade }) };
 }

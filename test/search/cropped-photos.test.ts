@@ -50,13 +50,13 @@ test("photos that show corners on either side, or another view, are left alone",
     assert.equal(await cornersHidden([]), false);
 });
 
-test("without corners a grade stops at lightly played, never rises, and says nothing about them", () => {
+test("without corners a copy stops at lightly played, never rises, and says nothing about them", () => {
     const seen = (condition: ConditionAssessment["condition"], grade: number | null, summary = "Clean foil. Corners and edges are sharp."): ConditionAssessment => ({ condition, grade, cgcGrade: grade && grade + 0.5, summary, confidence: "medium",
         coverage: { front: true, back: true, surface: true }, findings: (["front", "back", "surface", "corners", "edges"] as const).map(area => ({ area, detail: "Clean " + area, severity: "none-visible" as const, photoIndices: [1] })) });
     const limited = withoutCorners(seen("mint", 9));
-    assert.deepEqual([limited.condition, limited.grade, limited.cgcGrade, limited.summary], ["lightly-played", 6, 6.5, "Clean foil."]);
+    assert.deepEqual([limited.condition, limited.summary], ["lightly-played", "Clean foil."]);
     assert.deepEqual(limited.findings.map(item => item.area), ["front", "back", "surface"]);
     const worn = withoutCorners(seen("moderately-played", 4, "Edges look clean."));
-    assert.deepEqual([worn.condition, worn.grade, worn.cgcGrade, worn.summary], ["moderately-played", 4, 4.5, "The photos are cropped inside the card's border."]);
-    assert.equal(withoutCorners(seen(null, null)).grade, null);
+    assert.deepEqual([worn.condition, worn.summary], ["moderately-played", "The photos are cropped inside the card's border."]);
+    assert.equal(withoutCorners(seen(null, null)).condition, null);
 });

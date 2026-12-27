@@ -13,20 +13,18 @@ export const conditionNames: Record<RawConditionFilter, string> = {
 
 /** Apply to the final, wear-capped assessment, including on restored searches. */
 export function matchesRawCondition(filter: RawConditionFilter = "any", assessment?: {
-    grade: number | null; condition: string | null;
+    condition: string | null;
 } | null): boolean {
     if (filter === "any") return true;
-    if (!assessment?.condition || assessment.grade === null) return false;
-    const { grade, condition } = assessment;
+    if (!assessment?.condition) return false;
+    const { condition } = assessment;
     if (filter === "exclude-damaged") return condition !== "damaged";
     if (filter === "lightly-played" || filter === "moderately-played" || filter === "heavily-played" || filter === "damaged") return condition === filter;
     // Better copies count too. Heavy play and damage never do.
     if (filter === "lightly-played-or-better") return ["mint", "near-mint", "lightly-played"].includes(condition);
     if (filter === "moderately-played-or-better") return ["mint", "near-mint", "lightly-played", "moderately-played"].includes(condition);
-    const mint = grade >= 9 && condition === "mint";
-    const near = condition === "near-mint";
     // A Mint copy is more than a Near Mint search asked for, so it counts there too.
-    return filter === "mint" ? mint : (filter === "near-mint" || filter === "mint-or-near-mint") && (mint || near);
+    return condition === "mint" || condition === "near-mint" && filter !== "mint";
 }
 
 export interface CardSearchRequest {

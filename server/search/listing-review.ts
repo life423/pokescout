@@ -31,6 +31,7 @@ import { loadListingImages, safeListingImageUrl, sizedListingImageUrl, FULL_LIST
 import { listingSourceFingerprint } from "./listing-source.ts";
 import { citeOriginal, enlargedPrint } from "./print-strip.ts";
 import { CONDITION_SCHEMA, DUAL_GRADE_CONDITION_SCHEMA, DUAL_GRADE_CONDITION_INSTRUCTIONS, validateConditionAssessment, unknownCondition, validConditionShape, validDualGradeConditionShape } from "./listing-condition.ts";
+import { worseThan } from "../../shared/condition-decision.ts";
 import { withoutConditionSpecifics, withoutConditionWording } from "../../shared/condition-wording.ts";
 import { FULL_PRINTING_SCHEMA, PRINTING_SCHEMA, validatePrintingAssessment, printingGateForSet, twinHoloGate, withoutReaderLogo, namedOriginal, unknownPrinting, alwaysStamped, observedBaseSetEdition, rawBaseSetEdition, shadowlessYearsOpen, copyrightPrint, anniversaryMarkState, editionStamps, isAnniversarySet } from "./listing-printing.ts";
 import { normalizeSavedCondition, readReviewContext, repeatsWithheldReview, saveReviewContext, withheldFullReview, type ReviewPhotoEvidence } from "./review-context.ts";
@@ -1285,7 +1286,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
             const verifyGrade = async (): Promise<ListingReview> => {
                 const graded = savedContext?.review;
                 if (!graded || graded.sourceFingerprint !== sourceFingerprint || graded.reviewStage !== "condition" || graded.reviewStatus !== "complete" ||
-                    typeof graded.conditionAssessment?.grade !== "number" || images.length < 2) throw new ListingReviewError("Grade this copy before checking its grade again.");
+                    !graded.conditionAssessment?.condition || images.length < 2) throw new ListingReviewError("Grade this copy before checking its grade again.");
                 const output = await readAccepted({ prompt: JSON.stringify({ ...publicEvidence, analysisStage: "condition", analysisMode: "verify",
                     identityEvidence: { name: null, number: null, set: null, release: null, edition: null } }),
                     instructions: FULL_ASSESSMENT_INSTRUCTIONS, schemaName: "listing_full_assessment_v2", schema: LISTING_FULL_ASSESSMENT_SCHEMA,
@@ -1328,7 +1329,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 // A valid rejection must supersede the optimistic reading, including
                 // in the saved context used by the next comparison.
                 if (conflict || uncertain || concerns.length || (invalidConcerns && fresh.condition === "damaged") ||
-                    fresh.condition === null || typeof fresh.grade !== "number" || typeof fresh.cgcGrade !== "number") {
+                    fresh.condition === null) {
                     const rejected: ListingReview = { ...graded, eligibleForComparison: false, checkedAt: at,
                         listingSnapshot, refreshedTerms: freshTerms,
                         photos, reviewedPhotoCount: photos.length, availablePhotoCount, photoCoverage, duplicatePhotos,
@@ -1352,19 +1353,18 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                     return dependencies.save(searchId, criteria, rejected, photoEvidence);
                 }
                 if (invalidConcerns) return graded;
-                // A second look by the same model keeps the stricter of its two grades; a stronger model's grade replaces it.
-                const before = graded.conditionAssessment!;
-                if (!STRONGER_VERIFY && !(fresh.grade < before.grade! || fresh.grade === before.grade && typeof before.cgcGrade === "number" && fresh.cgcGrade < before.cgcGrade)) return graded;
+                // A second look by the same model keeps the worse of its two conditions; a stronger model's condition replaces it.
+                const before = (graded.photoAssessment ?? graded.conditionAssessment)!;
+                if (!STRONGER_VERIFY && !worseThan(fresh.condition, before.condition!)) return graded;
                 if (JSON.stringify(fresh) === JSON.stringify(graded.conditionAssessment)) return graded;
                 // The re-grade reads full-size renditions of the same photos; the saved evidence keeps the first check's copies.
-                return dependencies.save(searchId, criteria, normalizeSavedCondition(criteria, { ...graded, listingSnapshot, conditionAssessment: fresh, photoAssessment: undefined }), savedContext?.photoEvidence ?? photoEvidence);
+                return dependencies.save(searchId, criteria, normalizeSavedCondition(criteria, { ...graded, listingSnapshot, conditionAssessment: fresh, readAssessment: conditionAssessment as ConditionAssessment, photoAssessment: undefined }), savedContext?.photoEvidence ?? photoEvidence);
             };
             /** The extra checks this copy got after its first full reading. */
             const tried = { closerLook: false, sellerPage: false };
             const finish = async (result: ListingReview, assessment = unknownCondition("Condition has not been reviewed yet."),
-                analysisOutcome: NonNullable<ListingReview["analysisOutcome"]> = "assessed", reviewStage: NonNullable<ListingReview["reviewStage"]> = "identity"): Promise<ListingReview> => {
-                const qualitySupported = graded ? Boolean(result.slabLabel) : assessment.condition !== null && Number.isInteger(assessment.grade) &&
-                    assessment.grade! >= 1 && assessment.grade! <= 10 && typeof assessment.cgcGrade === "number" && assessment.cgcGrade >= 1 && assessment.cgcGrade <= 10 && Number.isInteger(assessment.cgcGrade * 2) && assessment.findings.some(finding => finding.severity !== "unassessable");
+                analysisOutcome: NonNullable<ListingReview["analysisOutcome"]> = "assessed", reviewStage: NonNullable<ListingReview["reviewStage"]> = "identity", read?: ConditionAssessment): Promise<ListingReview> => {
+                const qualitySupported = graded ? Boolean(result.slabLabel) : assessment.condition !== null && assessment.findings.some(finding => finding.severity !== "unassessable");
                 const reviewedPhotoCount = result.photos.length;
                 const identityConfirmed = result.verdict === "likely-match" && ["supported", "not-required"].includes(result.printingStatus ?? "") && !result.unresolvedFields?.length;
                 const complete = analysisOutcome === "assessed" && identityConfirmed && (reviewStage === "identity" || resultMode === "deep" && qualitySupported && reviewedPhotoCount > 0);
@@ -1384,7 +1384,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                     conditionStatus: reviewStage === "identity" ? "not-reviewed" : analysisOutcome !== "assessed" ? "failed" :
                         criteria.grader !== "raw" ? "not-required" : qualitySupported ? "complete" : "insufficient-evidence",
                     ...(identityTriage && { identityTriage }),
-                    ...(!graded && { conditionAssessment: assessment }), analysisOutcome, reviewStatus: complete ? "complete" : "insufficient-evidence",
+                    ...(!graded && { conditionAssessment: assessment, ...(read && { readAssessment: read }) }), analysisOutcome, reviewStatus: complete ? "complete" : "insufficient-evidence",
                     ...(identifiedCard && { identifiedCard }),
                     ...(identityConfirmed && identifiedCard && { resolvedCriteria }),
                     eligibleForComparison: Boolean(reviewStage === "condition" && result.eligibleForComparison && complete),
@@ -1614,7 +1614,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 const initial = savedContext?.review;
                 const keepInitial = initial?.mode === "initial" && initial.reviewStage === "identity" &&
                     initial.conditionStatus === "not-reviewed" && initial.identityTriage === "plausible" &&
-                    initial.conditionAssessment?.grade == null && initial.conditionAssessment?.cgcGrade == null &&
+                    !initial.conditionAssessment?.condition &&
                     !initial.preflightExcluded && !initial.conditionConcerns?.length && identityTriage !== "rejected" &&
                     initial.sourceFingerprint === sourceFingerprint && JSON.stringify(savedContext?.criteria) === JSON.stringify(criteria);
                 const prior = keepInitial ? initial : await finish(priorIdentity);
@@ -1625,13 +1625,13 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                     ["set", "number", "finish"].some(field => savedContext.criteria[field as "set" | "number" | "finish"] !== criteria[field as "set" | "number" | "finish"]);
                 if ((!selectedAfterPlausibleTriage && (identityTriage === "rejected" || prior.identityTriage === "rejected")) || prior.conditionConcerns?.length) return prior;
                 if (prior.identityAnalysis === "full-photo-assessment" && prior.mode === "deep" && prior.reviewStage === "condition" &&
-                    prior.reviewStatus === "complete" && typeof prior.conditionAssessment?.cgcGrade === "number" &&
+                    prior.reviewStatus === "complete" && prior.conditionAssessment?.condition &&
                     variantStampState(prior.printingAssessment, prior.photos) === "absent") {
                     // A delivery cost found since the check makes the same finished reading comparable.
                     const settled = withDelivery(prior, freshTerms);
                     // So does the seller's condition, which eBay leaves out of search results: it may lower the grade.
                     const capped = normalizeSavedCondition(criteria, { ...settled, checkedAt: at, listingSnapshot });
-                    return settled === prior && capped.photoAssessment === prior.photoAssessment ? prior : dependencies.save(searchId, criteria, capped, photoEvidence);
+                    return settled === prior && JSON.stringify(capped.conditionAssessment) === JSON.stringify(prior.conditionAssessment) && capped.eligibleForComparison === prior.eligibleForComparison ? prior : dependencies.save(searchId, criteria, capped, photoEvidence);
                 }
                 // One photo rarely shows both sides, so an ungraded copy that has no other can only count as worn (cautious-grade.ts).
                 // Photos that failed to load may load next time, and a slab's grade is on its label: neither gets a condition check.
@@ -1655,7 +1655,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 const readCondition = (output: unknown, reading: Extraction, count = images.length) => {
                     if (!object(output) || !validDualGradeConditionShape(output.conditionAssessment, count)) throw new ListingReviewError("The full condition response is invalid.");
                     const condition = validateConditionReading({ conditionAssessment: output.conditionAssessment, identityConcerns: output.identityConcerns }, count);
-                    return { ...condition, assessment: validateConditionAssessment(condition.assessment, count, reading.issues, "search") };
+                    return { ...condition, read: output.conditionAssessment, assessment: validateConditionAssessment(condition.assessment, count, reading.issues, "search") };
                 };
                 /** The seller's full eBay page. Without it, the closer look still has the photos. */
                 const openPage = async () => {
@@ -1773,7 +1773,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 await saveReading(reading, identifiedCard as CatalogChoice | undefined);
                 // Publish a successful full reading once, with its grade. The
                 // pre-dispatch invalidation and public identity receipt remain durable.
-                let condition: ReturnType<typeof validateConditionReading>;
+                let condition: ReturnType<typeof readCondition>;
                 try { condition = readCondition(output, reading); }
                 catch (error) {
                     if (!(error instanceof ListingReviewError)) throw error;
@@ -1799,9 +1799,9 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                     const card = identifiedCard, copy = identifiedCopy, resolved = resolvedCriteria;
                     identifiedCard = undefined; resolvedCriteria = criteria;
                     const seen = await keepFinish(closer.reading);
-                    // A grade that was already settled stays; the closer look was not aimed at it.
-                    // A lower grade counts, because the closer look can see wear that the first reading missed.
-                    const lower = (closer.condition.assessment.cgcGrade ?? 11) < (condition.assessment.cgcGrade ?? 0);
+                    // A condition that was already settled stays; the closer look was not aimed at it.
+                    // A worse one counts, because the closer look can see wear that the first reading missed.
+                    const closerSaw = closer.condition.assessment.condition, lower = closerSaw && condition.assessment.condition && worseThan(closerSaw, condition.assessment.condition);
                     const settled = !closer.condition.concerns.length && (condition.assessment.condition === null || lower) ? closer.condition : condition;
                     let second = await reconcile({ ...seen, conditionAssessment: settled.assessment }, photos);
                     if (second.verdict !== "likely-match" && seller !== details) {
@@ -1851,7 +1851,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                     if (conflict) { result.verdict = "conflicting-evidence"; result.summary = "The full photo assessment found contradictory card evidence."; }
                     if (condition.concerns.some(item => item.kind === "different-release")) result.printingStatus = "conflicting";
                 }
-                return finish(result, condition.assessment, "assessed", "condition");
+                return finish(result, condition.assessment, "assessed", "condition", condition.read);
             }
 
             // Stage 1 triages plausibility from one lead photo. Missing exact
