@@ -178,7 +178,7 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
                     return detail ? currentTerms(detail, new Date().toISOString(), configuredShippingZip()) : null;
                 }),
                 sellerPage: (id: string, fingerprint: string, signal: AbortSignal) => optionalLookup(signal, async () =>
-                    (await readSellerPage(id, fingerprint, signal))?.details ?? null, true),
+                    (await readSellerPage(id, fingerprint, signal, true))?.details ?? null, true),
             }),
             graded: (_data, emit, signal) => deps.graded(searchId, emit, signal),
             review: async (listing, criteria, mode, signal, receiptOnly) => {
