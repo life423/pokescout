@@ -187,7 +187,9 @@ test("a search opens a few seller pages at most, keeps their delivery cost and l
             estimatedAvailabilities: [{ estimatedAvailabilityStatus: "IN_STOCK" }], localizedAspects: [{ name: "Set", value: "Base Set" }],
             description: "<style>p{}</style><p>Near mint Chansey &amp; sleeve</p>" });
     });
-    const items = Array.from({ length: SELLER_PAGE_CAP + 1 }, (_, index) => item(index));
+    const flat = (value: string) => ({ shippingOptions: [{ shippingCostType: "FIXED", shippingCost: { value, currency: "USD" } }] });
+    // The second result already gives the page's delivery cost, and the third another one.
+    const items = Array.from({ length: SELLER_PAGE_CAP + 1 }, (_, index) => ({ ...item(index), ...(index === 1 && flat("4")), ...(index === 2 && flat("3")) }));
     await rememberSearchSummaries(items);
     const read = async (index: number) => readSellerPage(items[index]!.itemId, listingSourceFingerprint((await searchSummaryDetails(items[index]!.itemId))!));
     const first = await read(0);
@@ -198,6 +200,8 @@ test("a search opens a few seller pages at most, keeps their delivery cost and l
     assert.equal(calls, 1);
     for (let index = 1; index < SELLER_PAGE_CAP; index++) assert.ok(await read(index));
     assert.equal(await read(SELLER_PAGE_CAP), null);
+    assert.equal((await getFinalistDetails(items[1]!.itemId, new AbortController().signal)).aspects.Set, "Base Set", "the final check reuses a page that agrees");
+    assert.equal((await searchSummaryDetails(items[2]!.itemId))?.shipping, 3, "one that disagrees is read again");
     assert.equal(calls, SELLER_PAGE_CAP);
     assert.equal(sellerWords(undefined), "");
 });

@@ -695,32 +695,38 @@ test("grading stops once cheaper graded copies already match the best a dearer o
 
 test("a leading copy its seller calls played no longer hides a cleaner one, and only leaders are read", async () => {
     // Scyther 10/64, December 27: a $34.98 copy graded 9 settled a clean $40.83 one, then fell to 5 because its seller calls it moderately played.
-    const play = async (conditions?: (string | null)[], condition: CardSearchRequest["condition"] = "any", totals = [20, 21, 22, 23, 24, 30, 60]) => {
-        const f = harness(totals.map(() => card())), criteria = { ...exact(card()), condition }, read: number[] = [];
+    const play = async (pages?: ({ cardCondition: string | null; copies?: number } | null)[], totals = [20, 21, 22, 23, 24, 30, 60]) => {
+        const f = harness(totals.map(() => card())), criteria = exact(card()), read: number[] = [];
         f.rows.forEach((row, i) => { row.price = row.total = totals[i]!; });
-        if (conditions) f.services.sellerCondition = async (id, fingerprint) => {
+        if (pages) f.services.sellerPage = async (id, fingerprint) => {
             const at = f.rows.findIndex(row => row.id === id);
             assert.equal(fingerprint, f.rows[at]!.sourceFingerprint);
             read.push(at);
-            return conditions[at] ?? null;
+            return pages[at] ?? null;
         };
         const asked = regraded(f, [["near-mint", 9], ...Array.from({ length: 4 }, () => ["moderately-played", 4] as const), ["near-mint", 8], ["near-mint", 8]], criteria);
         const outcome = await runDealWorkflow(f.data, criteria, f.services, f.events, new AbortController().signal, { workers: 1 });
         assert.equal(outcome.status, "complete");
+        assert.equal(outcome.evaluation?.recommendations.length, 1);
         return { asked: asked.map(id => f.rows.findIndex(row => row.id === id)), read, outcome, rows: f.rows };
     };
-    const five = [0, 1, 2, 3, 4];
+    const five = [0, 1, 2, 3, 4], played = { cardCondition: "Moderately played (Very good)" };
     assert.deepEqual((await play()).asked, five);
-    const worn = await play(["Moderately played (Very good)"]);
+    const worn = await play([played]);
     assert.deepEqual(worn.asked, [...five, 5], "the clean copy it hid, and not one too dear to matter");
     assert.deepEqual(worn.read, [0], "nothing waits because of the next leader");
     assert.equal(worn.outcome.reviews[worn.rows[0]!.id]!.result!.conditionAssessment!.grade, 9, "the final price check lowers the grade that is shown");
-    for (const kind of ["Near mint or better", null]) {
+    // A page that eBay refused, or one that couldn't be read, leaves the search as it was.
+    for (const kind of [{ cardCondition: "Near mint or better" }, { cardCondition: null }, null]) {
         const kept = await play([kind]);
-        assert.deepEqual([kept.asked, kept.read], [five, [0]], `${kind}`);
+        assert.deepEqual([kept.asked, kept.read], [five, [0]], JSON.stringify(kind));
     }
+    // One seller's "or better" leaves room for the grade its photos earned, but with several for sale the buyer may get a played one.
+    const better = { cardCondition: "Lightly played or better" };
+    assert.deepEqual((await play([better])).asked, five);
+    assert.deepEqual((await play([{ ...better, copies: 4 }])).asked, [...five, 5]);
     // Nothing waits because of the leader, so its page isn't read.
-    assert.deepEqual((await play(["Moderately played (Very good)"], "any", [20, 21, 22, 23, 24])).read, []);
+    assert.deepEqual((await play([played], [20, 21, 22, 23, 24])).read, []);
 });
 
 test("a clean copy is graded however many cheap worn ones there are", async () => {
