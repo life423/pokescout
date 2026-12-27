@@ -146,7 +146,7 @@ export function agreeingNotes<T extends Graded & { findings: { detail: string }[
 }
 
 /** Said of a copy whose seller names a crease that our photo grade didn't find, so the buyer isn't surprised by it. */
-export const SELLER_CREASE = "Seller mentions a crease.";
+export const SELLER_CREASE = "Seller mentions a crease or dent.";
 
 /** A copy its seller calls near mint, played or damaged is never shown as better than that. No seller's word raises a grade. */
 export function withinSellerCeiling<T extends Graded>(assessment: T, title: string, label?: string | null): T {

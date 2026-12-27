@@ -210,7 +210,7 @@ test("an ungraded search shows its best copy so far, keeps it when stopped, and 
             await card.getByText("1st Edition · More wear than the best pick, for $9.66 less").waitFor();
             // A condition that only repeats the seller's own word is said calmly, not as a warning.
             await card.getByText("The seller calls it heavily played.").waitFor();
-            await card.getByText("Seller mentions a crease.").first().waitFor();
+            await card.getByText("Seller mentions a crease or dent.").first().waitFor();
             await page.getByRole("region", { name: "Cards to beat" }).getByText("5 weren’t worth opening").waitFor();
             assert.equal(await page.getByText("not checked").count(), 0);
             await results.getByText("What was checked").click();

@@ -8,6 +8,9 @@ import { pathToFileURL } from "node:url";
 import { forListing, recommendations } from "../server/search/deal-evaluation.ts";
 import type { CardSearchRequest } from "../shared/card-search.ts";
 import { supportedQuality } from "../shared/deals.ts";
+import type { ConditionCode } from "../shared/photo-grade.ts";
+import { isModernSet } from "../shared/sets.ts";
+import { fillPrices } from "../server/search/final-order.ts";
 
 export interface FindCase {
     card: string;
@@ -20,14 +23,12 @@ export interface FindCase {
     worse?: string[];
     /** Item numbers that must be somewhere in the five. */
     inFive?: string[];
-    /** Every order must end in the same first pick. */
-    steady?: boolean;
     /** The case fails today. It is reported and stops nothing. */
     knownFailing?: boolean;
     criteria: Required<CardSearchRequest>;
-    /** The orders the AI gave its picks in, one for each run of the search. */
-    orders: string[][];
-    copies: Parameters<typeof recommendations>[1];
+    /** What the card sold for in each condition at the time. Without them only the usual gaps between conditions are known. */
+    prices?: Partial<Record<ConditionCode, number>>;
+    copies: Parameters<typeof recommendations>[0];
 }
 export interface CaseResult { card: string; faults: string[]; outcome: "passes" | "known failing" | "broken" | "fixed" }
 
@@ -38,19 +39,14 @@ export function checkCase(item: FindCase): CaseResult {
         // As in a search, a copy below the condition asked for is never compared.
         .filter(copy => supportedQuality(copy.review, item.criteria) !== null);
     const compared = new Map(pool.map(copy => [itemNumber(copy.details.id), copy]));
-    const faults = new Set<string>(), firsts = new Set<string>();
+    const faults = new Set<string>(), prices = item.prices ? fillPrices(item.prices, isModernSet(item.criteria.set)) : null;
     const name = (id: string) => `$${compared.get(id)?.review.refreshedTerms?.total ?? "?"} (${id})`;
     for (const id of [...item.first, ...item.inFive ?? []]) if (!compared.has(id)) faults.add(`${id} was never compared`);
-    for (const saved of item.orders) {
-        const kept = saved.filter(id => compared.has(itemNumber(id))), order = kept.length ? kept : pool.slice(0, 1).map(copy => copy.details.id);
-        const ordered = { picks: order.map(listingId => ({ listingId, reasonCode: "quality-for-price", comparisonListingId: null, findingIndex: 0 })) };
-        const picks = recommendations(ordered, pool, item.criteria).picks.map(pick => itemNumber(pick.listingId)), first = picks[0]!;
-        firsts.add(first);
-        if (item.worse?.includes(first)) faults.add(`${name(first)} leads, a worse buy`);
-        else if (!item.first.includes(first)) faults.add(`${name(first)} leads, and nobody has judged it`);
-        for (const id of item.inFive ?? []) if (compared.has(id) && !picks.includes(id)) faults.add(`${name(id)} is not in the five`);
-    }
-    if (item.steady && firsts.size > 1) faults.add(`the first pick changes between runs: ${[...firsts].map(name).join(", ")}`);
+    const picks = recommendations(pool, item.criteria, () => prices).picks.map(pick => itemNumber(pick.listingId)), first = picks[0];
+    if (!first) faults.add("nothing is shown");
+    else if (item.worse?.includes(first)) faults.add(`${name(first)} leads, a worse buy`);
+    else if (!item.first.includes(first)) faults.add(`${name(first)} leads, and nobody has judged it`);
+    for (const id of item.inFive ?? []) if (compared.has(id) && !picks.includes(id)) faults.add(`${name(id)} is not in the five`);
     const outcome = faults.size ? item.knownFailing ? "known failing" : "broken" : item.knownFailing ? "fixed" : "passes";
     return { card: item.card, faults: [...faults], outcome };
 }

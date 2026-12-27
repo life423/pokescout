@@ -240,6 +240,12 @@ export function observedCrease(finding: ConditionAssessment["findings"][number])
     return ["trace", "minor", "moderate", "major"].includes(finding.severity) && finding.photoIndices.length > 0 &&
         photoStructure(finding.detail) === "confirmed";
 }
+/** Someone wrote on the card. A name, a price or a letter in ink makes it damaged, whatever its corners look like. */
+export const writtenOn = ({ detail, severity, photoIndices }: ConditionAssessment["findings"][number]) =>
+    severity !== "none-visible" && severity !== "unassessable" && photoIndices.length > 0 &&
+    detail.split(/[.!?;]|\b(?:but|however)\b/i).some(part =>
+        /\b(?:hand-?written|handwriting|writing|pen(?:-like)? (?:marks?|lines?|strokes?)|pen on|ink(?:ed)? (?:marks?|letters?|initials)|marker (?:marks?|lines?|on)|signed|autograph(?:ed)?)\b/i.test(part) &&
+        !/\b(?:no|not|without|never|possible|possibly|may|might|could|if|sleeve|holder|case|toploader|sticker|label|printed|factory)\b/i.test(part));
 const affirmative = (text: string, pattern: RegExp) => text.replace(DENIED_WEAR, "unmarked").split(/[.!?;]|\b(?:but|however)\b/i).some(part => pattern.test(part) &&
     !/\b(?:no|not|without|never|possible|possibly|may|might|could|if)\b/i.test(part));
 const observedHoloScratch = (item: ConditionAssessment["findings"][number]) => item.photoIndices.length > 0 &&
