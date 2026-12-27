@@ -11,7 +11,7 @@ const graded = { name: "Charizard", number: "4/102", set: "Base Set", year: 1999
 
 /** A server whose account check waits for `gate`, so a request can be caught while it is still being accepted. */
 async function serve(t: TestContext) {
-    const state = { gate: undefined as Promise<void> | undefined, holdNextCheck: undefined as Promise<void> | undefined, admitting: 0, begun: 0, running: new Set<string>(), started: [] as string[], checks: 0 };
+    const state = { gate: undefined as Promise<void> | undefined, holdNextCheck: undefined as Promise<void> | undefined, admitting: 0, begun: 0, running: new Set<string>(), started: [] as string[], checks: 0, checking: 0, slow: false };
     const owners = new Map<string, string>(), end = Promise.withResolvers<void>();
     const wait = async () => { state.admitting++; await state.gate; };
     const app = express().use(express.json()).use((req, res, next) => { res.locals.account = { id: req.get("X-Account") ?? "one" }; next(); }).use(cardSearchRoutes({
@@ -31,7 +31,12 @@ async function serve(t: TestContext) {
         run: {
             inventory: (async (searchId: string) => ({ criteria: graded, data: { searchId, query: "Charizard", checkedAt: "2026-11-27T16:00:00Z", shippingDestination: null, totalFound: 0, searched: 0,
                 detailChecks: 0, excluded: 0, verified: [], candidates: [], best: null, identityCandidateIds: [] } })) as any,
-            graded: async () => { state.checks++; return { status: "partial", note: "", evaluation: null }; },
+            graded: async (_search, _emit, signal) => {
+                state.checks++; state.checking++;
+                if (state.slow) await once(signal!, "abort");
+                state.checking--;
+                return { status: "partial", note: "", evaluation: null };
+            },
         },
     }));
     const server = app.listen(0, "127.0.0.1"); await once(server, "listening");
@@ -88,4 +93,61 @@ test("a search that takes another's place stops it, unless both are the same", a
     await post("/run/stop", { attempt: three, keep: four });
     await until(() => state.running.size === 0);
     assert.deepEqual(state.started, [card.name, "Shining Magikarp"]);
+});
+
+test("a Stop that comes late ends only the run it was pressed for", async t => {
+    const { state, post, until, owners } = await serve(t);
+    const searchId = randomUUID(), [one, two, three] = Array.from({ length: 3 }, () => randomUUID());
+    owners.set(searchId, "one"); state.slow = true;
+    const first = post("/run/continue", { searchId, attempt: one });
+    await until(() => state.checking === 1);
+    // The Stop is held up. Going on again joins the run that is still working, so its Stop no longer counts.
+    const second = post("/run/continue", { searchId, attempt: two, instead: one });
+    await (await second).body!.cancel();
+    await post("/run/stop", { attempt: one });
+    await new Promise(resolve => setTimeout(resolve, 50));
+    assert.equal(state.checking, 1);
+    // A Stop that did arrive ends it, and going on starts it again even before it has wound down.
+    await post("/run/stop", { attempt: two });
+    const third = await post("/run/continue", { searchId, attempt: three, instead: two });
+    await until(() => state.checks === 2);
+    await post("/run/stop", { attempt: two }); await post("/run/stop", { attempt: one });
+    await new Promise(resolve => setTimeout(resolve, 50));
+    assert.equal(state.checking, 1, "the newer run goes on");
+    await post("/run/stop", { attempt: three });
+    await until(() => state.checking === 0);
+    await third.text(); await (await first).text();
+});
+
+test("a page that lost the answer finds its search by its own name for it, or can be sure it never starts", async t => {
+    const { state, post, until, id } = await serve(t);
+    const attempt = randomUUID(), gate = Promise.withResolvers<void>(); state.gate = gate.promise;
+    const asking = post("/run", { ...card, attempt });
+    await until(() => state.admitting === 1);
+    assert.equal((await post("/run/continue", { attempt, follow: true })).status, 503, "still being accepted: ask again");
+    gate.resolve();
+    const first = await asking, found = await post("/run/continue", { attempt, follow: true });
+    assert.equal(id(found), id(first));
+    assert.equal((await post("/run/continue", { attempt, follow: true }, "two")).status, 409, "only its own account finds it");
+    const lost = randomUUID();
+    assert.equal((await post("/run/continue", { attempt: lost, follow: true })).status, 409);
+    assert.equal((await post("/run", { ...card, name: "Lost", attempt: lost })).status, 409, "a request that arrives after that doesn't start");
+    assert.deepEqual(state.started, [card.name]);
+    await found.body!.cancel(); await first.body!.cancel();
+    await post("/run/stop", { attempt });
+});
+
+test("a continuation whose answer was lost is found again, and the same request coming late starts nothing", async t => {
+    const { state, post, until, owners } = await serve(t);
+    const searchId = randomUUID(), attempt = randomUUID(), gate = Promise.withResolvers<void>();
+    owners.set(searchId, "one"); state.holdNextCheck = gate.promise;
+    const continuing = post("/run/continue", { searchId, attempt });
+    await until(() => state.admitting === 1);
+    assert.equal((await post("/run/continue", { searchId, attempt, follow: true })).status, 503);
+    gate.resolve();
+    await (await continuing).text();
+    const found = await post("/run/continue", { searchId, attempt, follow: true });
+    assert.equal(found.status, 200); await found.text();
+    await (await post("/run/continue", { searchId, attempt })).text();
+    assert.equal(state.checks, 1);
 });

@@ -86,7 +86,8 @@ async function readyToRetry(seconds: number, signal = new AbortController().sign
  * A lost connection is picked up again by watching the same run, which never starts new checks. */
 export async function streamSearchRun(route: "run" | "run/continue", body: object, handlers: SearchRunHandlers, signal: AbortSignal,
     onResponse?: () => void): Promise<SearchRunResult> {
-    let searchId: string | undefined, tries = 0;
+    const named = "attempt" in body ? { attempt: body.attempt } : null;
+    let searchId = named && "searchId" in body ? String(body.searchId) : undefined, tries = 0;
     const known = (id: string | null) => { if (id) searchId = id; };
     for (;;) {
         let opened = 0, last = 0;
@@ -97,16 +98,18 @@ export async function streamSearchRun(route: "run" | "run/continue", body: objec
                 if (result.kind === "outcome" && !pendingSearch()) rememberFinished(searchId);
                 return result;
             }
-            route = "run/continue"; body = { searchId: result.searchId, from: result.from, follow: true };
+            route = "run/continue"; body = { searchId: result.searchId, from: result.from, follow: true, ...named };
         } catch (error) {
             if (last - opened > STEADY_MS) tries = 0;
             if (!signal.aborted && nothingToResume() && (!(error instanceof SearchInterrupted) || error.ended)) {
                 rememberSearch(null);
                 throw error instanceof SearchInterrupted ? new Error("This search was cut off before it found any listings. Run it again.") : error;
             }
-            if (!(error instanceof SearchInterrupted) || error.ended || !searchId || tries >= RETRY_AFTER.length) throw error;
+            // The server never took it, or lost it before saying so. It has also promised not to start it any more.
+            if (error instanceof SearchInterrupted && error.ended && !searchId && named) throw new Error("The connection was lost before this search started. Run it again.");
+            if (!(error instanceof SearchInterrupted) || error.ended || !searchId && !named || tries >= RETRY_AFTER.length) throw error;
             await readyToRetry(RETRY_AFTER[tries++], signal);
-            route = "run/continue"; body = { searchId, follow: true };
+            route = "run/continue"; body = { ...(searchId && { searchId }), follow: true, ...named };
         }
         onResponse = undefined;
     }
@@ -133,7 +136,8 @@ async function readStream(route: "run" | "run/continue", body: object, handlers:
     onResponse?.();
     // Being asked to wait or a restarting server is not the end of the search.
     const passing = response.status >= 500 || response.status === 429;
-    if (!response.ok && "follow" in body) throw new SearchInterrupted(!passing);
+    // A gateway that gave up says nothing about the search behind it.
+    if (!response.ok && ("follow" in body || "attempt" in body && (response.status === 502 || response.status === 504))) throw new SearchInterrupted(!passing);
     if (!response.ok) {
         const refusal = await response.json().catch(() => null) as { error?: string } | null;
         // Out of searches for today is a calm note, not an error.

@@ -54,7 +54,7 @@ import { applyListingSnapshot, excludedReview, rankOffers, type PrintingGroup, t
 import { PHOTO_GRADES_SHOWN } from "../../../../shared/photo-grades.ts";
 import { usesGradedQueue } from "../../../../shared/graded-queue.ts";
 import { finishedSearch, pendingSearch, rememberSearch, resumeLabel, SearchInterrupted, streamSearchRun, type SearchRunHandlers } from "./search-run.ts";
-import { askedIsOver, askedSearch, finishStops, noteAsked, stopSearch, type AskedSearch } from "./stop-search.ts";
+import { askedIsOver, askedSearch, finishStops, noteAsked, stopSearch, withdrawStop } from "./stop-search.ts";
 import { type CardSearchRequest, type CardSearchResponse, type SearchListing } from "../../../../shared/card-search.ts";
 import type { SearchPlan, CatalogChoice } from "../../../../shared/search-plan.ts";
 import { DEFAULT_SHIPPING_PLACE, validShippingZip, type ShippingZip } from "../../../../shared/shipping-zip.ts";
@@ -231,8 +231,8 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, onStar
     const galleryRequests = useRef(new Map<string, AbortController>());
     const [resultCriteria, setResultCriteria] = useState<(SearchInput & { year: number }) | null>(null);
     const controller = useRef<AbortController | null>(null);
-    /** The search being followed: the page's own name for it from the moment it is sent, and the server's once it answers. */
-    const asked = useRef<AskedSearch>(undefined);
+    /** The request that was last stopped here. Going on after it means a stop that arrives late no longer counts. */
+    const stoppedRun = useRef<string>(undefined);
     const [stopTrouble, setStopTrouble] = useState(false);
     const searchField = useRef<HTMLTextAreaElement>(null);
     const searchForm = useRef<HTMLFormElement>(null);
@@ -374,7 +374,10 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, onStar
         ? { criteria: { ...form, name: form.name.trim(), set: filledSet, year: 0 } as unknown as CardSearchRequest, auctionHours: listingType === "auction" ? auctionWindow.current : undefined } : null;
     const suggesting = !openOption && !busy && suggestions.length > 0 && !cardSets.picks.some(pick => pick.exact);
     function suggest({ value }: Suggestion) { finish.stop(); update("name", value); searchField.current?.focus(); }
-    function clearReviews() {
+    /** The page forgets the search it was showing. One still running would go on spending unseen, so it is stopped unless the `next` one takes its place. */
+    function clearReviews(next = false) {
+        const running = askedSearch();
+        if (running && !next) void stopSearch(running);
         // Auctions found for the last card, filters or ZIP never stay under changed ones, and neither does its error.
         auctions.reset(); setError(""); setOpenId(null); setOpenInList(null); setValueOpen(false); setFavoriteValue(null);
         setSearchCost(null); setSearchBuild(undefined);
@@ -484,13 +487,14 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, onStar
         if (gate?.signedOut) { gate.onSignInNeeded(input.name.trim()); return; }
         const whole = selection ? null : wholeRequest();
         if (whole && searchOnUpdatedPage(whole, "find")) return;
-        clearReviews(); setCompletion(null); setCanContinue(true); setPlannedChecks(0); setSkipped({ looks: 0, checks: 0 }); setCheckedPhotos([]); setAutoReviewNote("");
+        // The page has only room for one search. This one takes the place of any other, or joins it when both ask the same.
+        const last = askedSearch(), attempt = crypto.randomUUID();
+        clearReviews(true); setCompletion(null); setCanContinue(true); setPlannedChecks(0); setSkipped({ looks: 0, checks: 0 }); setCheckedPhotos([]); setAutoReviewNote("");
         if (selectedCatalogId || plan?.choices.length === 1) setChoicesOpen(false);
         controller.current?.abort();
-        const request = new AbortController(); controller.current = request; asked.current = undefined;
-        // The page has only room for one search, so this one takes the place of the last, wherever that was started.
-        const last = askedSearch(), attempt = crypto.randomUUID();
-        let accepted = false;
+        const request = new AbortController(); controller.current = request;
+        noteAsked({ attempt, card: input.name.trim() });
+        let accepted = false, interrupted = false;
         const current = ++seq.current;
         closeKeyboard();
         startClock(Date.now());
@@ -559,7 +563,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, onStar
                     .finally(() => gate?.onSearchSent());
                 return;
             }
-            const started = await executeRun("run", { ...body, attempt, preparationId, ...(last?.attempt && { replaces: last.attempt }) }, body as unknown as CardSearchRequest, request, current,
+            const started = await executeRun("run", { ...body, attempt, preparationId, ...(last?.sent && { replaces: last.attempt }) }, body as unknown as CardSearchRequest, request, current,
                 (_batch, { finish = body.finish }) => {
                     // The server fills in the finish of a card that was printed in only one.
                     if (finish !== body.finish) {
@@ -574,6 +578,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, onStar
             // otherwise take focus back after the user starts editing again.
             if (current === seq.current) setCompletedRunToFocus(current);
         } catch (cause) {
+            interrupted = cause instanceof SearchInterrupted;
             if (current === seq.current && !request.signal.aborted) {
                 // Cut off before its first listing: it can still be picked up instead of run again.
                 if (!workflow.current) setResumeId(pendingSearch());
@@ -582,14 +587,19 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, onStar
         } finally {
             if (current === seq.current) setBusy(false);
             // The server stops the last one as it takes this one. When it never did, the page has still left it behind.
-            if (last && !accepted) void stopSearch({ attempt: last.attempt }, { keep: attempt });
+            if (last && !accepted) void stopSearch(last, { keep: attempt });
+            // A page being closed leaves it running, to be found again. One that never got its answer can't be shown, so it mustn't run.
+            const own = askedSearch();
+            if (own?.attempt === attempt && !accepted && !(own.sent && request.signal.aborted)) { if (interrupted) void stopSearch(own); else askedIsOver(attempt); }
         }
     }
     function cancel() {
         controller.current?.abort();
         const current = ++seq.current, trouble = (value: boolean) => { if (current === seq.current) setStopTrouble(value); };
         setStopTrouble(false);
-        void stopSearch(asked.current ?? { searchId: workflow.current?.data.searchId }, { onTrouble: () => trouble(true) }).then(() => trouble(false));
+        const running = askedSearch();
+        stoppedRun.current = running?.attempt;
+        if (running) void stopSearch(running, { onTrouble: () => trouble(true) }).then(() => trouble(false));
         stopPendingListingRequests(galleryRequests.current, chatRequests.current, setGalleryStates);
         setBusy(false); setReviewBusyIds([]); setError(""); setCompletion(null); setSearchStopped(true);
     }
@@ -642,7 +652,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, onStar
         onFirstBatch?: (data: SearchResult, criteria: CardSearchRequest) => void, onResponse?: () => void, onAccepted?: () => void) {
         const active = () => current === seq.current && !request.signal.aborted;
         let criteria = initialCriteria, first = true;
-        const { attempt = crypto.randomUUID() } = body, known = (searchId?: string) => noteAsked(asked.current = { attempt, searchId });
+        const { attempt = crypto.randomUUID() } = body, known = (searchId?: string) => noteAsked({ attempt, searchId, card: criteria.name || askedSearch()?.card, sent: true });
         known(body.searchId);
         const handlers: SearchRunHandlers = {
             accepted: id => { known(id); onAccepted?.(); },
@@ -703,6 +713,8 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, onStar
         };
         setInterruptedId(null);
         const result = await streamSearchRun(route, { ...body, attempt }, handlers, request.signal, onResponse).catch(cause => {
+            // Anything but a lost connection is the server's word that it isn't running.
+            if (!request.signal.aborted && !(cause instanceof SearchInterrupted && !cause.ended)) askedIsOver(attempt);
             if (active() && workflow.current && (cause instanceof SearchInterrupted || pendingSearch() === workflow.current.data.searchId)) {
                 setInterruptedId(workflow.current.data.searchId);
                 setReviewBusyIds([]);
@@ -731,14 +743,17 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, onStar
      * One that had already `finished` here comes back or, if it can't, leaves the start screen as it is. */
     async function resumeSearch(watchOnly = false, finished: string | null = null) {
         const searchId = resumeId ?? finished;
-        if (!searchId || busy) return;
+        // Closed before the server had answered: only the page's own name for the request finds it.
+        const asked = searchId ? null : askedSearch(), unanswered = asked?.sent ? asked : null;
+        if (asked && !unanswered) askedIsOver(asked.attempt);
+        if (!searchId && !unanswered || busy) return;
         const current = ++seq.current, request = new AbortController();
         controller.current = request;
         startClock(null);
         setBusy(true); setError(""); setPhase("searching");
         try {
-            await executeRun("run/continue", { searchId, ...(watchOnly && { follow: true }) }, { ...initial, year: 0 } as unknown as CardSearchRequest, request, current, (data, criteria) => {
-                if (data.shippingDestination !== knownZip.current) { void stopSearch({ searchId: data.searchId }); request.abort(); setError("The delivery ZIP changed. Run a new search for current prices."); return; }
+            await executeRun("run/continue", unanswered ? { attempt: unanswered.attempt, follow: true } : { searchId: searchId!, ...(watchOnly && { follow: true }) }, { ...initial, year: 0 } as unknown as CardSearchRequest, request, current, (data, criteria) => {
+                if (data.shippingDestination !== knownZip.current) { clearReviews(); request.abort(); setError("The delivery ZIP changed. Run a new search for current prices."); return; }
                 const fields = fieldsFor(criteria);
                 setResumeId(null); setForm(fields); setSubmitted(JSON.stringify(fields));
                 if (fields.set && fields.number) setBoxWords({ name: fields.name, set: fields.set, number: fields.number, year: criteria.year });
@@ -766,7 +781,10 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start, onStar
         startClock(null);
         setBusy(true); setCompletion(null); setSearchCost(null); setError(""); setAutoReviewNote(""); setSearchStopped(false); setPrintingGroups([]);
         if (usesGradedQueue(saved.criteria)) setDealEvaluation(null);
-        try { await executeRun("run/continue", { searchId: saved.data.searchId, ...(selected && { selected: selected.key }) }, saved.criteria, request, current); }
+        const instead = stoppedRun.current;
+        stoppedRun.current = undefined;
+        if (instead) withdrawStop(instead);
+        try { await executeRun("run/continue", { searchId: saved.data.searchId, ...(instead && { instead }), ...(selected && { selected: selected.key }) }, saved.criteria, request, current); }
         catch (cause) { if (current === seq.current && !request.signal.aborted) setError(cause instanceof Error ? cause.message : "Analysis could not continue."); }
         finally { if (current === seq.current) setBusy(false); }
     }

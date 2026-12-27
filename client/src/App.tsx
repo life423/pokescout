@@ -29,6 +29,8 @@ import type { HistoryEntry } from "../../shared/history.ts";
 import type { MoverRow } from "../../shared/movers/types.ts";
 import { TrainingReview } from "./components/grade/TrainingReview";
 import { entryState, pushEntry, type EntryState } from "./back.ts";
+import { RunningSearch } from "./components/find/RunningSearch.tsx";
+import { askedSearch, stopSearch } from "./components/find/stop-search.ts";
 import { watchKeyboard } from "./keyboard.ts";
 import { usePhone, useRecentInBar, useWide } from "./phone.ts";
 import { fetchAccount, signOut, type AccountState } from "./api";
@@ -92,6 +94,13 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
         if (moved && returning.current) window.scrollTo({ top: places.current[view] ?? 0, behavior: "instant" });
         returning.current = false;
     }, [view]);
+    /** A search another page asked for while Find is still working on one. Starting it ends that one, so the person chooses. */
+    const [waitingFind, setWaitingFind] = useState<{ search: { query?: string; again?: SearchStart }; card: string; running: string } | null>(null);
+    function askToFind(card: string, search: { query?: string; again?: SearchStart }) {
+        const running = askedSearch();
+        if (running && !search.again?.hold) setWaitingFind({ search, card, running: running.card || "another card" });
+        else findFrom(search);
+    }
     /** Starts a search on Find from another page. It opens at the top, not where the last search was left. */
     function findFrom(search: { query?: string; again?: SearchStart }) {
         delete places.current.search;
@@ -251,9 +260,9 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
                     start={<MoversPreview onOpen={showValue} onSeeAll={() => openPage("movers")} />} />}
                 {page === "flip" && <FlipPage key={flipStart} />}
                 {page === "movers" && <MoversPage onCheckValue={showValue} onSearch={query => openPage("value", { value: query, salesLater: true })}
-                    onFindCard={row => findFrom({ query: findQuery(row) })} />}
+                    onFindCard={row => askToFind(row.name, { query: findQuery(row) })} />}
                 {page === "history" && <HistoryPage key={historyStart} flips={canFlip} actions={{
-                    find: again => findFrom({ again }),
+                    find: again => askToFind(again.criteria.name, { again }),
                     value: start => openPage("value", start),
                     flip: query => openPage("flip", {}, query),
                     grade: () => openPage("grade") }} />}
@@ -270,6 +279,13 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
                 <nav className={styles.footerLinks} aria-label="Legal"><a href="/terms">Terms of Service</a><a href="/privacy">Privacy Policy</a></nav>
             </footer>}
         </main>
+        {waitingFind && !signedOut && <RunningSearch running={waitingFind.running} card={waitingFind.card} onClose={() => setWaitingFind(null)}
+            onKeep={() => { setWaitingFind(null); openPage("search"); }}
+            onReplace={() => {
+                const running = askedSearch();
+                if (running) void stopSearch(running);
+                setWaitingFind(null); findFrom(waitingFind.search);
+            }} />}
         {account && !signedOut && <Drawer open={settingsOpen} onClose={() => setSettingsOpen(false)} title={phone ? "Delivery" : "Settings"}>
             <section className={styles.drawerSection}><h3>Delivery destination</h3><ShippingDestination busy={false} onSaved={() => {}} /></section>
             {/* The Account page and the menu say this elsewhere; the wide bar has neither. */}

@@ -43,6 +43,23 @@ export function cardSearchRoutes({ shutdownSignal, followMs = FOLLOW_MS, pulseMs
     // This server route owns the interactive scope. Client fields/headers never
     // select a quota policy; hard daily admission remains in the transport.
     router.use((_req, _res, next) => withProviderContext({ browseMode: "interactive-card-search" }, next));
+    // A page that lost the answer to its request asks for it by its own name: it may not know the search's id yet, or whether it was accepted.
+    router.use("/run/continue", (req, res, next) => {
+        const attempt = attemptOf(req.body?.attempt), owner = res.locals.account?.id;
+        if (attempt === undefined) { next(); return; }
+        if (req.body.follow !== true) {
+            attempts.asking(owner, attempt);
+            // Sent in full means answered. When the page has gone it stays, so that page can be told it is still being accepted.
+            res.once("finish", () => attempts.refused(owner, attempt));
+            next(); return;
+        }
+        if (attempts.isAsking(owner, attempt)) { res.status(503).json({ error: "This search is still being accepted." }); return; }
+        if (req.body.searchId === undefined) {
+            req.body.searchId = attempts.find(owner, attempt);
+            if (!req.body.searchId) { res.status(409).json({ error: "This search didn't start. Run it again." }); return; }
+        }
+        next();
+    });
     // Work on an existing search belongs to the account that started it.
     router.use(["/chat", "/details", "/cost", "/run/continue"], async (req, res, next) => {
         try { if (!access || await access.allowed(res, req.body?.searchId)) { next(); return; } }
@@ -213,9 +230,11 @@ export function cardSearchRoutes({ shutdownSignal, followMs = FOLLOW_MS, pulseMs
         const permit = req.body?.preparationId, owner = res.locals.account?.id;
         const attempt = attemptOf(req.body?.attempt), replaces = attemptOf(req.body?.replaces);
         if (req.body) { delete req.body.attempt; delete req.body.replaces; }
+        attempts.asking(owner, attempt);
         try { req.body = await withFinish(req.body, shutdownSignal); }
         catch (error) {
             const asks = error instanceof SearchInputError;
+            attempts.refused(owner, attempt);
             res.status(asks ? 400 : 503).json({ error: asks ? error.message : "The search could not start. Try again." });
             return;
         }
@@ -240,8 +259,8 @@ export function cardSearchRoutes({ shutdownSignal, followMs = FOLLOW_MS, pulseMs
             });
             return ticket;
         };
-        const ticket = await register(owner ?? "local", start);
-        if (!ticket) return;
+        const ticket = await register(owner ?? "local", start).catch(error => { attempts.refused(owner, attempt); throw error; });
+        if (!ticket) { attempts.refused(owner, attempt); return; }
         attempts.took(owner, attempt, ticket.searchId);
         // One search at a time: this one takes the place of the page's last, unless both are the same.
         if (replaces !== undefined) attempts.stop(owner, replaces, attempt);
@@ -263,12 +282,14 @@ export function cardSearchRoutes({ shutdownSignal, followMs = FOLLOW_MS, pulseMs
         if (!validSearchId(searchId) || selected !== undefined && typeof selected !== "string" || from !== undefined && !validPosition(from)) { res.status(400).json({ error: "Choose a current search." }); return; }
         await runs.redactSellers(searchId);
         const attempt = attemptOf(req.body.attempt), owner = res.locals.account?.id;
+        // Going on after a Stop: if that Stop comes late, it was for the run before this one.
+        attempts.replaced(owner, attemptOf(req.body.instead));
         // Stop can arrive while this is still being accepted.
         if (attempts.stopped(owner, attempt)) { res.status(409).json({ error: "This search was stopped." }); return; }
         // A follower changing connections only reads on. Even a run that ended partial meanwhile must not start again.
         const following = from !== undefined && runs.holds(searchId, from);
         // After a lost connection, or with a place this server doesn't hold, the page asks only to watch again. If the run is gone, the person decides whether to resume it.
-        if ((follow === true || from !== undefined) && !following) {
+        if ((follow === true || from !== undefined || attempts.answered(owner, attempt)) && !following) {
             if (!runs.position(searchId)) { res.status(409).json({ error: "This search is no longer running." }); return; }
             attempts.took(owner, attempt, searchId);
             await streamRun(req, res, searchId);

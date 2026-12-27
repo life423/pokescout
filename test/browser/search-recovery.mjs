@@ -232,8 +232,7 @@ test("a search is known from its first answer: a reload before any listing finds
             await page.getByRole("button", { name: /^Stop/ }).first().click();
             for (let i = 0; i < 40 && !stops.length; i++) await page.waitForTimeout(50);
             assert.equal(stops.length, 1);
-            assert.equal(stops[0].searchId, act.includes("before") ? undefined : searchId, "Stop reaches a search that has no listings yet");
-            assert.equal(stops[0].attempt, await page.evaluate(() => window.attempt), "it is named before the server has answered");
+            assert.equal(stops[0].attempt, await page.evaluate(() => window.attempt), "Stop reaches a search that has no listings yet, or no answer");
             await mount();
             await box.waitFor(); await page.waitForTimeout(300);
             assert.deepEqual(calls, [], "a stopped search doesn't come back");
@@ -277,7 +276,7 @@ test("stopping a raw search early after keeping copies does not claim no offer w
             return route.fulfill({ json: { input: "1999 Base Set Poliwrath", criteria: rawCriteria, year: 1999, source: "ai", notes: [], choices: [card], requiresReview: false, catalogStatus: "matched" } });
         }
         if (url.pathname === "/api/card-search/run/stop") {
-            stops.push(route.request().postDataJSON().searchId);
+            stops.push(route.request().postDataJSON().attempt);
             // The phone is offline for the first try and the site restarts during the second.
             return stops.length === 1 ? route.abort() : route.fulfill({ status: stops.length === 2 ? 503 : 204, body: "" });
         }
@@ -289,6 +288,7 @@ test("stopping a raw search early after keeping copies does not claim no offer w
         const realFetch = window.fetch.bind(window);
         window.fetch = (input, init) => {
             if (String(input).endsWith("/api/card-search/run")) {
+                window.attempt = JSON.parse(init.body).attempt;
                 const body = new ReadableStream({
                     start(controller) {
                         controller.enqueue(new TextEncoder().encode(chunk));
@@ -313,6 +313,6 @@ test("stopping a raw search early after keeping copies does not claim no offer w
     assert.equal(await page.getByText("No offer was verified before checking stopped.").count(), 0);
     for (let n = 0; n < 100 && stops.length < 3; n++) await page.waitForTimeout(50);
     await page.waitForTimeout(500);
-    assert.deepEqual(stops, [searchId, searchId, searchId], "Stop is sent again until the server has it, then no more");
+    assert.deepEqual(stops, Array(3).fill(await page.evaluate(() => window.attempt)), "Stop is sent again until the server has it, then no more");
     assert.deepEqual(errors, []);
 });

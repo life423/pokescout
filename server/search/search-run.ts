@@ -407,9 +407,13 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
     return {
         /** Start a search or continue one. Duplicate continue requests share the active run. */
         async start(searchId: string, job: SearchRunJob): Promise<void> {
-            const previous = runs.get(searchId);
-            if (previous && !previous.done && job.kind === "continue") return;
-            if (previous && !previous.done) { previous.controller.abort(); await previous.finished; }
+            let previous = runs.get(searchId);
+            // One that was just stopped is over: going on starts it again once it has ended.
+            while (previous && !previous.done) {
+                if (job.kind === "continue" && !previous.controller.signal.aborted) return;
+                previous.controller.abort(); await previous.finished;
+                previous = runs.get(searchId);
+            }
             const controller = new AbortController();
             const stop = () => controller.abort();
             shutdownSignal?.addEventListener("abort", stop, { once: true });
@@ -508,7 +512,7 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
         /** Whether reattaching can simply watch: the run is working, or finished with a final outcome. */
         replayable(searchId: string) {
             const run = runs.get(searchId), last = run?.events.at(-1);
-            return Boolean(run && (!run.done || last?.type === "outcome" && (last.outcome.status !== "partial" || last.outcome.canContinue === false)));
+            return Boolean(run && (!run.done && !run.controller.signal.aborted || last?.type === "outcome" && (last.outcome.status !== "partial" || last.outcome.canContinue === false)));
         },
         stop(searchId: string) { runs.get(searchId)?.controller.abort(); },
     };
