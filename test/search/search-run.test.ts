@@ -14,6 +14,19 @@ const listing = (id: string) => ({ id, title: "Lugia 9/111", image: "https://i.e
 const data = (ids: string[]) => ({ searchId, query: "Lugia", checkedAt: "2026-12-18T00:00:00Z", shippingDestination: null, totalFound: ids.length,
     searched: ids.length, detailChecks: 0, excluded: 0, verified: [], candidates: ids.map(listing), best: null, identityCandidateIds: ids }) as any;
 
+test("flow quotes run after the final Find outcome without blocking on storage", async () => {
+    const saved: any[] = [], events: SearchRunEvent[] = [];
+    const runs = createSearchRuns({ search: (async () => data([])) as any, asks: async () => {}, workers: 1,
+        saveQuotes: project => { saved.push(...project()); return new Promise(() => {}); } });
+    await runs.start(searchId, { kind: "new", criteria: { name: "private@example.test", grader: "raw" } });
+    await runs.watch(searchId, event => events.push(event))!.done;
+    assert.equal(events.at(-1)?.type, "outcome");
+    assert.deepEqual(saved, []);
+    await new Promise(setImmediate);
+    assert.deepEqual(saved.map(row => [row.data.flow, row.data.price, row.data.reason]), [["find", null, "no-final-pick"]]);
+    assert.doesNotMatch(JSON.stringify(saved), /private|example|listing|seller|https:/i);
+});
+
 test("review failures keep the listing-or-search scope and never expose provider text", () => {
     assert.equal(reviewFailure(new SearchCostLimitError()).scope, "limit");
     assert.equal(reviewFailure(new StorageUnavailableError()).scope, "search");

@@ -9,6 +9,7 @@ import type { Observation } from "../../server/db/observations.ts";
 import { valueRoutes } from "../../server/value/routes.ts";
 import { valueCard, type ValueRequest } from "../../server/value/service.ts";
 import type { QuoteProjection } from "../../server/value/final-quote.ts";
+import { estimateFacts, saveFlowQuotes } from "../../server/value/flow-quote.ts";
 
 const catalogId = "pkmnprices-54321";
 const raw = { kind: "raw", condition: "NM" } as const;
@@ -126,6 +127,38 @@ test("an older-sales refresh for a slab preserves grade, qualifier and distinct 
     assert.deepEqual(data.used.map(s => s.id), [1]);
     assert.deepEqual(data.excluded, { "other-grade": [2] });
     assert.equal(data.price, answer.pokescout.price);
+});
+
+test("flow quotes take counted sale IDs from the exact auction band or slab, without changing the lookup", async () => {
+    const rows = [sale(1, 150), sale(2, 95, "Mew 1/10 LP"), sale(3, 105, "Mew 1/10 LP")];
+    const value = await withProviderContext({ creditCap: 121, feature: "auctions" }, () =>
+        valueCard({ catalogId, target: { kind: "raw", condition: "any" } }, undefined, offline(rows)));
+    const before = structuredClone(value);
+    assert.deepEqual(estimateFacts(value, "LP").used.map(row => row.id).sort(), [2, 3]);
+    assert.deepEqual(estimateFacts(value, "NM").used.map(row => row.id), [1]);
+    assert.deepEqual(value, before);
+    const target = { kind: "graded", grader: "PSA", grade: "8", qualifier: null } as const;
+    const slab = await withProviderContext({ creditCap: 121, feature: "auctions" }, () =>
+        valueCard({ catalogId, target }, undefined, offline([{ ...sale(4, 175, "Mew 1/10 PSA 8"), grader: "PSA", grade: "8" }, sale(5, 40)])));
+    assert.deepEqual(estimateFacts(slab, null).used.map(row => row.id), [4]);
+    assert.deepEqual(estimateFacts(slab, null).target, target);
+});
+
+test("flow quotes skip all three flows during replay", async t => {
+    const previous = process.env.POKESCOUT_REPLAY;
+    t.after(() => { if (previous === undefined) delete process.env.POKESCOUT_REPLAY; else process.env.POKESCOUT_REPLAY = previous; });
+    process.env.POKESCOUT_REPLAY = "pipeline";
+    let writes = 0;
+    for (const flow of ["find", "flip", "auctions"] as const) saveFlowQuotes(flow, () => [], () => { writes++; });
+    await new Promise(setImmediate);
+    assert.equal(writes, 0);
+});
+
+test("every flow's row says which version of the shared sale checks it used", async () => {
+    const rows: Observation[] = [];
+    saveFlowQuotes("find", () => [{ role: "worth", price: 1 }], project => rows.push(...project()));
+    await new Promise(setImmediate);
+    assert.deepEqual(rows.map(({ data }) => [data.flow, data.formulaVersion, data.salesVersion]), [["find", 1, 2]]);
 });
 
 test("an optional market outage leaves the final quote on its actual sales basis", async () => {
