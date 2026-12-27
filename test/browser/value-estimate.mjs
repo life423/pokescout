@@ -42,9 +42,9 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
             const drawn = page.locator(`polyline[class*="${line}"]`);
             assert.equal(await drawn.count(), 1, line);
             assert.equal(await drawn.evaluate(element => getComputedStyle(element).strokeDasharray), "none");
-            // The eBay line waits for its tenth sale; ours covers the whole chart.
+            // Each series covers the selected range.
             const points = await drawn.evaluate(element => element.points.numberOfItems);
-            if (line === "ebayLine") assert.ok(points > days * .9, line); else assert.equal(points, days, line);
+            assert.equal(points, days, line);
         }
         assert.equal(await page.locator("polyline").count(), 3);
         // Each line is named once, at its end, with its latest price. Nothing else needs a key.
@@ -176,7 +176,10 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
         assert.deepEqual(await saved(page), ["LP"]);
         await page.close();
         // A scan names no condition, so the first one chosen is the one kept.
-        const { page: scan } = await open("scan", {}, "img", /prices/);
+        const { page: scan } = await open("scan", {}, "slider", /prices/);
+        assert.equal(await scan.locator("figure polyline").count(), 3);
+        assert.ok(await scan.locator("figure polyline").evaluateAll(lines => lines.every(line =>
+            getComputedStyle(line).strokeDasharray === "none" && line.points.numberOfItems === lines[0].points.numberOfItems)));
         for (const name of ["Moderately Played", "Damaged"]) await choose(scan, name);
         assert.deepEqual(await saved(scan), ["any", "MP"]);
         await scan.close();
@@ -290,7 +293,7 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
         await page.close();
     });
 
-    await t.test("Mint shows no price and offers Near Mint; Any asks for a condition; a slab has its own price", async () => {
+    await t.test("Mint shows no price and offers Near Mint; Any shows its own price; a slab has its own price", async () => {
         const { page } = await open("full");
         const ours = page.locator("[class*=ours]").first(), choose = name => page.getByRole("button", { name, exact: true }).click();
         await choose("Mint");
@@ -301,9 +304,9 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
         await page.getByRole("button", { name: /^See Near Mint · \$/ }).click();
         await page.getByText("Price over time · Near Mint").waitFor();
         await choose("Any condition");
-        await ours.getByText(/^Choose a condition to see our price/).waitFor();
+        await ours.getByText("Across all conditions").waitFor();
         await page.getByText("Price over time · Any condition").waitFor();
-        assert.equal(await page.locator('polyline[class*="pokescoutLine"]').count(), 0);
+        assert.equal(await page.locator('polyline[class*="pokescoutLine"]').count(), 1);
         await choose("PSA");
         await page.getByText("Price over time · PSA 9").waitFor();
         assert.match(await ours.innerText(), /PSA 9\s+\$[\d,.]+\s+Buy It Now, today/);
@@ -397,20 +400,20 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
 
     await t.test("a short sample's pace is counted over the days it reaches back, not the whole price window", async () => {
         const { page } = await open("short-sample");
-        assert.equal(await page.locator("figure > p").first().innerText(), "Sells about 4 times a week. Last sold yesterday. The eBay line starts Dec 10.");
+        assert.equal(await page.locator("figure > p").first().innerText(), "Sells about 4 times a week. Last sold yesterday.");
         await page.close();
     });
 
-    await t.test("a card whose saved sales go back only weeks still shows months of TCGplayer prices, and says where the sales start", async () => {
+    await t.test("a card whose saved sales go back only weeks shows three full-width lines with the earliest available eBay price", async () => {
         const { page, chart, reading } = await open("busy-recent"), days = () => chart.getAttribute("aria-valuemax").then(Number);
         const points = name => page.locator(`polyline[class*="${name}"]`).evaluate(line => line.points.numberOfItems);
         assert.equal(await days(), 90);
         assert.equal(await points("line"), 91);
-        assert.ok(await points("ebayLine") < 25);
+        assert.equal(await points("ebayLine"), 91);
         assert.equal(await points("pokescoutLine"), 91, "ours covers the whole chart");
-        assert.match(await page.locator("figure > p").first().innerText(), /Last sold today\. The eBay line starts (?:Nov|Dec) \d+\.$/);
+        assert.match(await page.locator("figure > p").first().innerText(), /Last sold today\.$/);
         await chart.press("Home");
-        assert.match(await reading(), /^Sep 21, Lightly Played\. Pokescout \$[\d.]+, from TCGplayer's price, before our eBay sales start\. TCGplayer Lightly Played \$[\d.]+\. The eBay line starts /);
+        assert.match(await reading(), /eBay .*nearest available price.*TCGplayer Lightly Played/);
         // Every range draws a longer chart than the one before.
         for (const [name, length] of [["30D", 30], ["180D", 180], ["1Y", 365]]) {
             await page.getByRole("button", { name, exact: true }).click();
@@ -434,8 +437,8 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
         const figure = page.locator("figure");
         await figure.getByText("Sales volume unavailable", { exact: true }).waitFor();
         await figure.locator("svg").press("End");
-        assert.match(await figure.getByRole("status").innerText(), /Sales volume unavailable/);
-        assert.doesNotMatch(await figure.innerText(), /Pokescout|0 sold|Sells about/);
+        assert.match(await figure.getByRole("slider").getAttribute("aria-valuetext"), /Sales volume unavailable/);
+        assert.doesNotMatch(await figure.innerText(), /0 sold|Sells about/);
         await page.close();
     });
 

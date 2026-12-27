@@ -41,9 +41,9 @@ test("a phone says its condition and price in a sentence that changes them, with
         await page.close();
     }
 
-    // A busy card's chart keeps its months of TCGplayer prices, and says under it where the shorter eBay line starts.
+    // A busy card's chart keeps its months of TCGplayer prices, with the touch hint below.
     for (const width of [360, 390]) {
-        const page = await open(width, "busy-recent"), note = page.locator("figure").getByText(/The eBay line starts (?:Nov|Dec) \d+\.$/);
+        const page = await open(width, "busy-recent"), note = page.locator("figure").getByText(/Touch the chart to read a day\.$/);
         assert.equal(await page.getByRole("slider").getAttribute("aria-valuemax"), "90");
         assert.ok(await top(note) > await top(page.locator("figure svg[role]")), "under the chart at " + width);
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "no sideways scroll at " + width);
@@ -88,7 +88,7 @@ test("a phone says its condition and price in a sentence that changes them, with
     await page.locator("p[data-now]").filter({ hasText: "A Mint copy has no price yet" }).waitFor();
     await word(page).click();
     await choose("Any condition");
-    await page.locator("p[data-now]").filter({ hasText: "Pick a condition to price this copy" }).waitFor();
+    await page.locator("p[data-now]").filter({ hasText: "Any condition" }).waitFor();
     await page.getByRole("img", { name: /prices since/ }).or(page.getByRole("slider")).waitFor();
     assert.ok(await top(page.locator("figure")) < await top(parts(page).ebay));
     await word(page).click();
