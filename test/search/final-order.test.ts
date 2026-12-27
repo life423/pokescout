@@ -38,11 +38,13 @@ test("the seller's word, a dent the seller names and writing on the card lower a
     assert.equal(mostItCanBe(offer("a", 20, 5, { label: "Heavily played (Poor)" })), "heavily-played");
     assert.equal(scoreCopy(offer("a", 20, 5, { title: "Near Mint!" }), usual).score, scoreCopy(offer("a", 20, 5), usual).score);
     const note = (detail: string, severity = "moderate") => offer("a", 20, 5, { findings: [{ area: "front", detail, severity, photoIndices: [1] }] });
-    for (const detail of ["Dark pen-like writing crosses the lower logo.", "A handwritten letter D is on the front.", "Blue ink mark on the back border."]) {
+    for (const detail of ["Dark pen-like writing crosses the lower logo.", "A handwritten letter D is on the front.", "Blue ink mark on the back border.",
+        // Scyther 10/64, December 26: the same letter, in another reading of the same photos.
+        "A dark D-shaped marking interrupts the yellow border at the lower left."]) {
         assert.equal(mostItCanBe(note(detail)), "damaged", detail);
         assert.equal(sound(note(detail)), false, detail);
     }
-    for (const detail of ["No writing is visible.", "Black writing may be on the sleeve.", "A scuff breaks the blue ink near the border."]) assert.equal(mostItCanBe(note(detail)), null, detail);
+    for (const detail of ["No writing is visible.", "A conspicuous white L-shaped abrasion interrupts the printing.", "Black writing may be on the sleeve.", "A scuff breaks the blue ink near the border."]) assert.equal(mostItCanBe(note(detail)), null, detail);
 });
 
 test("a damaged copy comes after every sound one, and a copy with a crease does too", () => {
