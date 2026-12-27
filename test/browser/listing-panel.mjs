@@ -1,0 +1,66 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { chromium } from "playwright-core";
+import { cutText, largestText } from "./cut-text.mjs";
+import { fixtureServer } from "./fixture-server.mjs";
+
+const photo = '<svg xmlns="http://www.w3.org/2000/svg" width="950" height="1300"><rect width="100%" height="100%" fill="#7a6a50"/></svg>';
+
+test("a phone's listing panel scrolls to its end by touch, from edge to edge, also at the largest text", async t => {
+    const server = await fixtureServer(t), browser = await chromium.launch({ channel: "chrome" });
+    t.after(() => browser.close());
+    const origin = server.resolvedUrls.local[0];
+    for (const [width, height] of [[360, 640], [390, 800]]) for (const zoom of [1, 2]) for (const best of [false, true]) {
+        const at = `${width}, text x${zoom}, ${best ? "best pick" : "passed"}`;
+        const page = await browser.newPage({ viewport: { width, height }, isMobile: true, hasTouch: true, reducedMotion: "reduce" });
+        page.setDefaultTimeout(15_000);
+        await page.route("**/*", route => {
+            const url = new URL(route.request().url());
+            if (url.hostname === "i.ebayimg.com") return route.fulfill({ contentType: "image/svg+xml", body: photo });
+            if (url.origin !== new URL(origin).origin) return route.abort();
+            return url.pathname === "/" ? route.fulfill({ contentType: "text/html", body: '<meta name="viewport" content="width=device-width"><main id="root" style="height: 2400px"></main>' }) : route.continue();
+        });
+        await page.goto(origin);
+        if (zoom > 1) await largestText(page, zoom);
+        await page.evaluate(async best => {
+            const { React, createRoot, flushSync, SearchListingCard } = await import("/test/browser/raw-fixture.jsx"), { Drawer } = await import("/client/src/components/common/Drawer.tsx");
+            const h = React.createElement, checkedAt = "2026-12-24T12:00:00Z", images = [1, 2, 3, 4].map(name => `https://i.ebayimg.com/images/g/${name}/s-l1600.jpg`);
+            const listing = { id: "v1|223456789012|0", title: "Pokemon Dark Gengar 6/105 Neo Destiny Holo", url: "https://www.ebay.com/itm/223456789012", price: 860, shipping: 5, total: 865, condition: "Ungraded", images, reasons: [], match: "candidate", checkedAt, sourceFingerprint: "f",
+                seller: { username: "a-seller", feedbackPercentage: 100, feedbackScore: 3081 }, arrives: { from: "2099-01-04", to: "2099-01-09" }, returnDays: 0 };
+            const findings = ["front", "back", "corners", "edges", "surface", "centering"].map((area, index) => ({ area, severity: index % 2 ? "minor" : "none-visible", photoIndices: [index % 2 + 1], detail: `A note about the ${area} that runs on for a while.` }));
+            const result = { listingId: listing.id, sourceFingerprint: "f", checkedAt, verdict: "likely-match", identityStatus: "confirmed", analysisOutcome: "assessed", mode: "deep", reviewStage: "condition", reviewStatus: "complete", printingStatus: "not-required", summary: "", limitations: "",
+                observations: [], warnings: [], remainingQuestions: [], unresolvedFields: [], resolvedIdentity: [], photos: images.map((url, index) => ({ url, index: index + 1 })), reviewedPhotoCount: 4, availablePhotoCount: 4, photoCoverage: { attempted: 4, failed: 0, omitted: 0, duplicates: 0 },
+                eligibleForComparison: true, conditionStatus: "complete", conditionAssessment: { condition: "near-mint", grade: 7, summary: "Light wear on the back.", findings } };
+            flushSync(() => createRoot(document.getElementById("root")).render(h(Drawer, { wide: true, open: true, title: "Listing details", onClose() {} },
+                h(SearchListingCard, { listing, framed: true, onClose() {}, onAsk: async () => ({}), review: { state: { screened: true, result }, onStop() {} }, recommendation: best ? "best-overall" : "good-deal", provisional: !best }))));
+        }, best);
+        const card = page.getByRole("dialog", { name: "Listing details" }).locator("article"), end = card.getByRole("button", { name: /Hide listing details/ });
+        await page.waitForFunction(() => [...document.querySelectorAll("[data-photo-stage] img")].every(image => image.complete && image.naturalWidth));
+        assert.ok(await card.evaluate(el => el.scrollHeight <= el.clientHeight + 1), `${at}: the card is as tall as what is in it`);
+        assert.deepEqual(await card.evaluate(el => { const { left, right } = el.getBoundingClientRect(); return [left, right]; }), [0, width], `${at}: no box inside the panel`);
+        assert.ok(await card.evaluate(el => el.parentElement.scrollWidth <= el.parentElement.clientWidth), `${at}: no sideways scroll`);
+        const row = await card.getByRole("button", { name: "Next seller photo" }).evaluateHandle(el => el.parentElement);
+        assert.deepEqual(await page.evaluate(`(${cutText})([...document.querySelectorAll("article")])`), [], `${at}: every word fits`);
+        const [first, count, last] = await row.evaluate(el => [...el.children].map(each => each.getBoundingClientRect().toJSON()));
+        assert.ok(first.right <= last.left && last.right <= width && (zoom > 1 ? count.bottom <= first.top + 1 : first.right <= count.left && count.right <= last.left), `${at}: Previous, the count and Next stand apart`);
+        if (zoom === 1) {
+            const price = await card.getByText("$865.00", { exact: true }).boundingBox();
+            if (height === 800) assert.ok(price.y + price.height <= height, `${at}: the whole price shows before scrolling: ${JSON.stringify(price)}`);
+            const [checks, kind] = await card.evaluate(el => [el.querySelector('[role="status"]'), [...el.querySelectorAll("p")].find(each => each.textContent === "BUY IT NOW")].map(each => each.getBoundingClientRect().toJSON()));
+            assert.ok(checks.right <= kind.left && checks.top < kind.bottom && kind.top < checks.bottom, `${at}: what was checked and how it sells share a line`);
+        }
+        if (process.env.POKESCOUT_UI_AUDIT === "1") await page.screenshot({ path: `output/panel-${width}-${zoom}x${best ? "-best" : ""}.png` });
+        // A finger, not a script: the panel moves and the page behind it doesn't.
+        const touch = await page.context().newCDPSession(page);
+        const finger = (type, y) => touch.send("Input.dispatchTouchEvent", { type, touchPoints: y === undefined ? [] : [{ x: width / 2, y }] });
+        for (let i = 0; i < 40 && await end.evaluate(el => el.getBoundingClientRect().bottom > innerHeight); i++) {
+            await finger("touchStart", height * .85);
+            for (let step = 1; step <= 6; step++) await finger("touchMove", height * (.85 - step * .1));
+            await finger("touchEnd");
+        }
+        const seen = await end.boundingBox();
+        assert.ok(seen.y > 0 && seen.y + seen.height <= height, `${at}: the end comes into view: ${JSON.stringify(seen)}`);
+        assert.equal(await page.evaluate(() => scrollY), 0, `${at}: the page behind stays`);
+        await page.close();
+    }
+});

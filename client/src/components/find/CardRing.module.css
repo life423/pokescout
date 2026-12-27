@@ -44,6 +44,8 @@
 @keyframes sweep { from { opacity: .95; background-position: 0 0, 160% 0; } }
 
 .now { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; align-content: start; gap: 2px; min-height: 58px; }
+/* At the largest text a long price sends the condition's mark to a line of its own. */
+.now p:first-child { padding-bottom: calc((var(--text-zoom, 1) - 1) * 6px); }
 .now p { display: flex; align-items: baseline; gap: 8px; margin: 0; white-space: nowrap; }
 .now p:first-child { flex-wrap: wrap; justify-content: center; align-items: center; gap: 2px 8px; }
 .now p + p { min-height: 24px; align-items: center; color: var(--quiet-action); font-size: min(var(--text-sm), 4.4vw / var(--text-zoom, 1)); }

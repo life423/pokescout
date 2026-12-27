@@ -6,10 +6,13 @@ import { median } from "../../shared/median.ts";
 import { digest, printing, type Observation } from "../db/observations.ts";
 
 // Unlike the daily chart and sales-only snapshot, one row per completed API answer.
-// Bump formulaVersion when the pricing or comparable-selection rules change.
-export const quoteSchema = { kind: "value-final-quote", version: 1 } as const;
+// Bump formulaVersion when the pricing or comparable-selection rules change, and version when the saved fields do:
+// 1 had no flow at first; 2 names the build and TCGplayer's product.
+export const quoteSchema = { kind: "value-final-quote", version: 2 } as const;
 const { kind, version } = quoteSchema;
 export const formulaVersion = 2;
+/** The commit whose code made the price. Null on a local run. */
+export const build = () => process.env.POKESCOUT_VERSION?.trim() || null;
 export type QuoteProjection = () => Observation;
 
 interface Evidence {
@@ -20,6 +23,8 @@ interface Evidence {
     salesIn: ReadonlyMap<ConditionCode, readonly CheckedSale[]>;
     /** Our price in the first answer the page showed, before this one. Undefined when nothing was shown first. */
     preliminary?: number | null;
+    /** TCGplayer's number for the product its prices came from. */
+    tcgplayerId?: number | null;
 }
 /** How far the used sales sit from their middle, in log steps (0.1 is about 10%). Null when one sale or none has no spread. */
 export function spreadOf(sales: readonly { price: number }[]): number | null {
@@ -50,7 +55,7 @@ export function finalQuote(value: CardValue, evidence: Evidence, finalizedAt: st
     const nearby = quote?.nearby;
     return { table: "value_snapshots", key: digest(JSON.stringify([kind, version, lookup])),
         data: {
-            kind, version, flow: "check-value", formulaVersion, pricingDay, checkedAt, finalizedAt, currency: "USD", unit: "item",
+            kind, version, flow: "check-value", formulaVersion, build: build(), tcgplayerId: evidence.tcgplayerId ?? null, pricingDay, checkedAt, finalizedAt, currency: "USD", unit: "item",
             printing: printing(value.printing), variant: value.printing.variant, target: { ...target },
             price: quote?.price ?? null, preliminary, salesOnlyPrice: value.estimate.price, basis: quote?.basis ?? null,
             estimated: quote?.estimated ?? null, salesUsed: quote?.salesUsed ?? 0, lastSale: quote?.lastSale ?? null,

@@ -184,6 +184,10 @@ test("an ungraded search shows its best copy so far, keeps it when stopped, and 
                     if (!flight || !photo) return false;
                     flight.pause(); flight.currentTime = 0;
                     const [card, own] = [flight.effect.target, photo].map(node => node.getBoundingClientRect());
+                    // Its first frame can be drawn just before the clock starts.
+                    flight.currentTime = -1;
+                    const early = flight.effect.target.getBoundingClientRect();
+                    if (Math.abs(early.left - card.left) > 1 || Math.abs(early.top - card.top) > 1) throw new Error("the card blinks away as it lifts off");
                     flight.play();
                     return { x: card.left + card.width / 2 - own.left - own.width / 2, y: card.top + card.height / 2 - own.top - own.height / 2 };
                 }).then(handle => handle.jsonValue());
@@ -210,7 +214,7 @@ test("an ungraded search shows its best copy so far, keeps it when stopped, and 
             const beat = page.getByRole("region", { name: "Cards to beat" }), [best, under] = await Promise.all([card.first().boundingBox(), beat.boundingBox()]);
             assert.ok(best.y + best.height <= under.y, "the best pick is still above the other conditions");
             assert.ok(await page.evaluate(() => document.querySelector("li[data-key]").compareDocumentPosition(document.querySelector("[data-spots]")) & Node.DOCUMENT_POSITION_FOLLOWING), "and the keyboard reaches it first");
-            const down = page.getByRole("button", { name: "See the cheapest in each condition" });
+            const down = page.getByRole("button", { name: "Compare copies by condition" });
             assert.equal(await down.count(), width < 640 ? 1 : 0, "only a phone needs a way down to them");
             if (stays) {
                 if (width < 640) {

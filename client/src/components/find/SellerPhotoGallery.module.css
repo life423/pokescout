@@ -12,6 +12,15 @@
 .gallery .enlarge:focus-visible { outline-offset: -3px; }
 .navigation { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
 .navigation button { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); min-width: 44px; border: 0; background: transparent; color: var(--link); cursor: pointer; font-size: var(--text-sm); padding: var(--space-2); }
+/* At a phone's largest text the three still fit side by side. */
+.navigation > :is(button, .count) { font-size: min(var(--text-sm), 4.6cqi / var(--text-zoom, 1)); white-space: nowrap; }
+.navigation > .count { font-size: min(var(--text-xs), 4cqi / var(--text-zoom, 1)); }
+@container style(--large-text: 1) {
+    .gallery > .navigation { display: grid; grid-template-columns: auto auto; gap: 0; }
+    .gallery > .navigation > button { font-size: min(var(--text-sm), 7.6cqi / var(--text-zoom, 1)); }
+    .gallery > .navigation > button:last-child { justify-self: end; }
+    .gallery > .navigation > .count { grid-area: 1 / 1 / 2 / 3; justify-self: center; font-size: min(var(--text-xs), 6.6cqi / var(--text-zoom, 1)); }
+}
 .count { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .thumbnails { display: grid; grid-template-columns: repeat(auto-fill, minmax(48px, 62px)); gap: var(--space-2); margin-top: var(--space-2); padding: var(--space-1); }
 .thumbnails button { position: relative; flex: 0 0 62px; height: 80px; padding: 3px; border: 1px solid var(--border-control); border-radius: var(--radius-control); background: var(--bg); color: var(--text); cursor: pointer; }

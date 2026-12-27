@@ -2,7 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { dollarMoves, dollars, listEndText, money, percent, salesText, sinceText, sparkPoints, updatedText, valueQuery } from "../../client/src/components/movers/format.ts";
+import { readSearchWords, wordFields } from "../../shared/search-words.ts";
+import { dollarMoves, dollars, findQuery, listEndText, money, percent, salesText, sinceText, sparkPoints, updatedText, valueQuery } from "../../client/src/components/movers/format.ts";
 import type { MoverRow } from "../../shared/movers/types.ts";
 
 const row = (changeUsd: number, extra: Partial<MoverRow> = {}): MoverRow => ({ tcgplayerId: String(Math.abs(changeUsd) * 100 + 1), name: "Card", set: "Set", number: "1", printing: "Holofoil",
@@ -70,4 +71,19 @@ test("Check value search text for a row", () => {
     assert.equal(valueQuery(row(1, { name: "Mew", set: "XY - Fates Collide", number: "29/124", printing: "Reverse Holofoil" })), "reverse holo Mew XY - Fates Collide 29/124");
     assert.equal(valueQuery(row(1, { name: "Ancient Mew", set: "Miscellaneous Cards & Products", number: "1", printing: "Holofoil" })), "Ancient Mew 1");
     assert.equal(valueQuery(row(1, { name: "Dragonite (19)", set: "Fossil", number: "19/62", printing: "1st Edition" })), "1st edition Dragonite Fossil 19/62");
+});
+
+test("Find search text for a row names the exact printing, in words the search box understands", () => {
+    const asked = (name: string, set: string, number: string, printing: string) => {
+        const { edition, finish, number: read } = wordFields(readSearchWords(findQuery(row(1, { name, set, number, printing }))));
+        assert.equal(read ?? number, number);
+        return [edition, finish];
+    };
+    assert.equal(findQuery(row(1, { name: "Rayquaza EX (Shiny)", set: "XY Promos", number: "XY69", printing: "Holofoil" })), "Rayquaza EX (Shiny) XY Promos XY69 holo");
+    assert.deepEqual(asked("Pikachu", "SV: Scarlet & Violet 151", "025/165", "Normal"), [undefined, "non-holo"]);
+    assert.deepEqual(asked("Mew", "XY - Fates Collide", "29/124", "Reverse Holofoil"), [undefined, "reverse-holo"]);
+    assert.deepEqual(asked("Lapras (10)", "Fossil", "10/62", "Unlimited Holofoil"), ["unlimited", "holo"]);
+    assert.deepEqual(asked("Lapras (10)", "Fossil", "10/62", "1st Edition Holofoil"), ["first-edition", "holo"]);
+    // The label names no finish, so Find's own catalog settles it.
+    assert.deepEqual(asked("Dragonite (19)", "Fossil", "19/62", "1st Edition"), ["first-edition", undefined]);
 });
