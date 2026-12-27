@@ -6,6 +6,8 @@ import { pkmnPricesGet } from "../pricing/pkmnprices.ts";
 import { daysBetween } from "../../shared/sale-price.ts";
 import { valueCard, ValueInputError } from "../value/service.ts";
 import type { FlipKind } from "./match.ts";
+import { estimateFacts } from "../value/flow-quote.ts";
+import { FLIP_CONDITIONS } from "../../shared/flips.ts";
 
 // What a card resells for: the app's own value, one estimate per condition (or the slab's).
 // How fast it sells comes from the sales in that same condition, plus a share of those whose titles give none, over
@@ -22,6 +24,10 @@ export type ResaleKey = ConditionCode | "slab";
 export type ResalePrices = Partial<Record<ResaleKey, ResaleEstimate>>;
 /** The prices, and the card's photo once it's known to show this edition. */
 export interface ResaleResult { prices: ResalePrices; image: string | null }
+
+// More may return a different condition later. Retain just the projected
+// evidence with cached prices, never a CardValue full of listings and photos.
+export const resaleEvidence = new WeakMap<ResalePrices, Map<ResaleKey, ReturnType<typeof estimateFacts>>>();
 
 /** How many of the sales that give no condition were probably in this one. They're split the way the card's stated sales are,
  * leaving out those too cheap to be in this condition, and rounded down: a wait that's too short makes a bad flip look good. */
@@ -54,7 +60,14 @@ export async function flipPrices(printing: CardPrinting, target: FlipKind, signa
     try {
         const result = await value({ catalogId: printing.catalogId, finish: printing.finish, firstEdition: printing.edition === "first-edition",
             target: target.kind === "raw" ? { kind: "raw", condition: "NM" } : target }, signal);
-        return { prices: resalePrices(result, new Date().toISOString().slice(0, 10)), image: result.printing.image };
+        const prices = resalePrices(result, new Date().toISOString().slice(0, 10));
+        setImmediate(() => {
+            try {
+                const keys: readonly ResaleKey[] = target.kind === "graded" ? ["slab"] : FLIP_CONDITIONS;
+                resaleEvidence.set(prices, new Map(keys.map(key => [key, estimateFacts(result, key === "slab" ? null : key)])));
+            } catch { /* Missing evidence must not change a resale. */ }
+        });
+        return { prices, image: result.printing.image };
     } catch (error) {
         if (error instanceof ValueInputError) return { prices: {}, image: null };
         throw error;

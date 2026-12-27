@@ -7,7 +7,9 @@ import { digest, printing, type Observation } from "../db/observations.ts";
 
 // Unlike the daily chart and sales-only snapshot, one row per completed API answer.
 // Bump formulaVersion when the pricing or comparable-selection rules change.
-const kind = "value-final-quote", version = 1, formulaVersion = 2;
+export const quoteSchema = { kind: "value-final-quote", version: 1 } as const;
+const { kind, version } = quoteSchema;
+export const formulaVersion = 2;
 export type QuoteProjection = () => Observation;
 
 interface Evidence {
@@ -20,7 +22,7 @@ interface Evidence {
     preliminary?: number | null;
 }
 /** How far the used sales sit from their middle, in log steps (0.1 is about 10%). Null when one sale or none has no spread. */
-function spreadOf(sales: readonly CheckedSale[]): number | null {
+export function spreadOf(sales: readonly { price: number }[]): number | null {
     if (sales.length < 2) return null;
     const logs = sales.map(sale => Math.log(sale.price)), middle = median(logs);
     return Math.round(1.4826 * median(logs.map(value => Math.abs(value - middle))) * 10_000) / 10_000;
@@ -48,7 +50,7 @@ export function finalQuote(value: CardValue, evidence: Evidence, finalizedAt: st
     const nearby = quote?.nearby;
     return { table: "value_snapshots", key: digest(JSON.stringify([kind, version, lookup])),
         data: {
-            kind, version, formulaVersion, pricingDay, checkedAt, finalizedAt, currency: "USD", unit: "item",
+            kind, version, flow: "check-value", formulaVersion, pricingDay, checkedAt, finalizedAt, currency: "USD", unit: "item",
             printing: printing(value.printing), variant: value.printing.variant, target: { ...target },
             price: quote?.price ?? null, preliminary, salesOnlyPrice: value.estimate.price, basis: quote?.basis ?? null,
             estimated: quote?.estimated ?? null, salesUsed: quote?.salesUsed ?? 0, lastSale: quote?.lastSale ?? null,

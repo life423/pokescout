@@ -21,6 +21,8 @@ import { browsePage } from "../search/card-search.ts";
 import { flipCatalog } from "./catalog.ts";
 import { matchListings, type FlipItem, type FlipKind, type MatchedListing } from "./match.ts";
 import { flipPrices, type ResaleKey, type ResaleResult } from "./price.ts";
+import { flipQuoteRecorder, type ReturnedPrice } from "./final-prices.ts";
+import type { QuoteWriter } from "../value/flow-quote.ts";
 import { askSeller, checkPhotos } from "./photos.ts";
 import { countBy, logStage } from "./stages.ts";
 import { byWorth, FLIP_CARDS, flipParameters, PHOTO_CHECKS, type FlipCandidate } from "./search.ts";
@@ -34,6 +36,7 @@ export const NEAREST_PRICED = 3;
 export const FLIP_CREDIT_CAP = 1_000;
 
 export interface FlipDependencies {
+    saveQuotes?: QuoteWriter;
     catalog: typeof flipCatalog;
     browse: (parameters: URLSearchParams, signal?: AbortSignal) => Promise<{ itemSummaries?: FlipItem[] }>;
     quoteShipping: (item: FlipItem) => number | null;
@@ -257,6 +260,7 @@ export async function startFlips(query: string, searchId: string, signal?: Abort
         };
         tell(onProgress, {});
         const { label, target, cards, next, partial } = await catalog(query, signal);
+        const recordQuotes = flipQuoteRecorder(target, dependencies.saveQuotes);
         const wanted = byWorth(cards).slice(0, FLIP_CARDS), searchedAt = now().toISOString();
         logStage(searchId, "cards", { label, kind: target.kind, found: cards.length, searched: wanted.map(({ printings }) => `${printings[0]!.printing.name} ${printings[0]!.printing.number}`) });
         const lists = new Map<FlipCandidate, MatchedListing[]>(), failures: unknown[] = [], sellers = new Map<string, string>();
@@ -311,10 +315,11 @@ export async function startFlips(query: string, searchId: string, signal?: Abort
         arrange();
         const open = (order: readonly Group[] = plan.order) => order.filter(group => !priced.has(group) && (failed.get(group) ?? 0) < PRICE_TRIES).sort((a, b) => (failed.get(a) ?? 0) - (failed.get(b) ?? 0));
         /** The cards with something for sale, as the page shows them. */
-        const cardsFrom = (shown: Shown): FlipCard[] => groups.flatMap(group => CARD_ORDER.flatMap((key): FlipCard[] => {
+        const cardsFrom = (shown: Shown, returned?: ReturnedPrice[]): FlipCard[] => groups.flatMap(group => CARD_ORDER.flatMap((key): FlipCard[] => {
             const copies = (shown.get(group) ?? group.copies).get(key)?.filter(({ stated }) => stated), { printing } = group.entry;
             if (!copies?.length) return [];
             const price = shown.has(group) ? priced.get(group) : undefined, resale = price?.prices[key] ?? null;
+            if (price) returned?.push({ card: printing, key, prices: price.prices });
             const silent = resale ? cheaperUnstated(group, resale.cents) : 0;
             return [{
                 id: [printing.catalogId, printing.finish, ...printing.edition ? [printing.edition] : [], key].join("-"),
@@ -367,10 +372,12 @@ export async function startFlips(query: string, searchId: string, signal?: Abort
                 logStage(id, "seller", { itemId: listing, said });
                 return said;
             }, ({ shown, now, ...counts }) => tell(listen, { stage: "photos", ...counts, ...(now && { now: pictured(now) }), flips: cardsFrom(shown()).filter(card => cardFlips(card, ANY_FLIP).best) }), signal, soon);
-            const found = cardsFrom(shown);
+            const returned: ReturnedPrice[] = [], found = cardsFrom(shown, returned);
             const waiting = new Set(open()), left = waiting.size, done = shown.size, unpriced = plan.order.some(group => !priced.has(group) && failed.has(group));
-            const best = found.map(card => cardFlips(card)).flatMap(({ best, limitCents }) => best ? [{ itemId: best.copy.itemId, verdict: best.verdict, limitCents, profitCents: best.profitCents, days: best.daysToSell }] : []);
+            const calculations = found.map(card => cardFlips(card));
+            const best = calculations.flatMap(({ best, limitCents }) => best ? [{ itemId: best.copy.itemId, verdict: best.verdict, limitCents, profitCents: best.profitCents, days: best.daysToSell }] : []);
             logStage(id, "answer", { ...(id !== searchId && { continues: searchId }), groups: groups.length, priced: done, notPriced: left, unchecked: unchecked.length, ...(wanted.length && { conditions: wanted }), flips: best });
+            recordQuotes(returned, calculations);
             return { label, cards: found, searchedAt, checked: lists.size, ...(next && { next }), ...((partial || failures.length > 0 || unread.length > 0 || unpriced || outOfCredits || stops.length > 0) && { partial: true }),
                 ...((left > 0 || unchecked.length > 0) && { coverage: {
                     priced: done, cards: plan.order.length, next: Math.min(left, PRICED_CARDS), uncheckedCopies: unchecked.length,

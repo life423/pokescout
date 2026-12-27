@@ -189,13 +189,20 @@ test("when the learned model is on, it sets the prediction and range from our sa
     const line = (shift: number) => [shift, 0, 0, 0, 0, 0, 0, 0, 0];
     const model = { p25: line(Math.log(0.9)), p50: line(0), p75: line(Math.log(1.1)) };
     const history = Array.from({ length: 6 }, (_, i) => ({ id: i, price: 318, soldOn: `2026-12-${String(10 + i).padStart(2, "0")}`, saleType: i % 2 ? "auction" : "fixed_price", graph: true, condition: "NM" }));
-    const withSales = { ...value, sales: history } as unknown as CardValue;
-    const { deps, calls } = fakes([details(1, 0.6)], { async learned() { return model; }, async value() { return withSales; } });
+    const withSales = { ...value, checkedAt: NOW.toISOString(), sales: [...history,
+        { ...history[0], id: 7, soldOn: "2026-12-21" }, { ...history[1], id: 8, condition: "LP" }] } as unknown as CardValue;
+    const quotes: any[] = [];
+    const { deps, calls } = fakes([details(1, 0.6)], { async learned() { return model; }, async value() { return withSales; },
+        saveQuotes: project => quotes.push(...project()) });
     const [shown] = auctions(await run(deps));
     // 318 × 0.91 = 289.38 → 289, range 260 to 318.
     assert.deepEqual({ predicted: shown!.predicted, range: shown!.range }, { predicted: 289, range: { low: 260, high: 318 } });
     assert.equal(calls.recorded[0]!.method, "history-v1");
     assert.equal(calls.recorded[0]!.features!.length, FEATURES.length);
+    await new Promise(setImmediate);
+    const { forecast } = quotes.find(row => row.data.role === "worth").data;
+    assert.deepEqual([forecast.method, forecast.worth, forecast.price, forecast.featureSaleIds],
+        ["history-v1", 318, 289, [0, 1, 2, 3, 4, 5]]);
 });
 
 test("eBay's next bid never moves the prediction; a bid already past it is only flagged", async () => {

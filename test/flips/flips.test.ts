@@ -12,7 +12,9 @@ import { PriceResearchBudgetError } from "../../server/pricing/research-budget.t
 import { flipCatalog, pricedPrintings } from "../../server/flips/catalog.ts";
 import { matchListings, type FlipItem, type FlipPrinting } from "../../server/flips/match.ts";
 import { checkPhotos, sellerCondition, withKnownAnswers } from "../../server/flips/photos.ts";
-import { resalePrices } from "../../server/flips/price.ts";
+import { flipPrices, resalePrices } from "../../server/flips/price.ts";
+import { flipQuoteRecorder } from "../../server/flips/final-prices.ts";
+import { valueCard } from "../../server/value/service.ts";
 import { flipsRouter } from "../../server/flips/router.ts";
 import { flipsEnabled } from "../../server/flips/enabled.ts";
 import { getAiUsageContext } from "../../server/ai/usage-context.ts";
@@ -108,6 +110,58 @@ function market(count: number, overrides: Partial<FlipDependencies> = {}) {
     };
     return { dependencies, calls };
 }
+
+test("flow quotes keep Flip's actual resale and verdict even when the writer rejects", async () => {
+    const fixed = item("Pikachu 1/200 Test Set NM", 50);
+    const day = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+    const sales = [250, 250, 250, 190, 200, 210].map((price, index) => ({ price, id: index + 1, soldOn: day,
+        title: "Pikachu 1/200 Test Set " + (index < 3 ? "NM" : "LP"), currency: "USD", saleType: "fixed_price",
+        sellerCountry: "US", grader: null, grade: null, qualifier: null, variant: "Holofoil", attribution: "exact",
+        itemId: "private-" + index, url: "https://example.invalid" }));
+    const { dependencies } = market(1, { browse: async () => ({ itemSummaries: [fixed] }),
+        photos: async () => ({ condition: "LP", itemCents: 5000, shippingCents: 500 }),
+        prices: (printing, target, signal) => flipPrices(printing, target, signal, (request, stop) => valueCard(request, stop, {
+            get: async () => ({ id: 1, name: "Pikachu", number: "1", total_set_number: 200, set: { name: "Test Set" },
+                prices: [{ source: "tcgplayer", variant: "Holofoil", currency: "USD", condition: "Lightly Played", market_price: 65 }] }),
+            sales: { current: async () => true, load: async () => ({ sales, complete: false }) },
+            label: async () => null, log: async () => {}, read: async () => ({ reads: new Map(), failed: false }),
+        })) });
+    const get = async (saveQuotes: FlipDependencies["saveQuotes"]) => {
+        const result = await findFlips("test set", SEARCH, undefined, { ...dependencies, saveQuotes });
+        return result.cards.map(card => cardFlips(card));
+    };
+    const before = await get(() => {}), saved: any[] = [];
+    const after = await get(project => { saved.push(...project()); return Promise.reject(new Error("offline")); });
+    assert.deepEqual(after, before);
+    assert.equal(saved.length, 0);
+    await new Promise(setImmediate);
+    assert.ok(before[0]?.best);
+    assert.equal(saved.length, 1);
+    const q = saved[0].data;
+    assert.deepEqual([q.flow, q.target.condition, q.price, q.cautiousPrice, q.used.map((s: any) => s.id).sort()],
+        ["flip", "LP", 200, 166, [4, 5, 6]]);
+    assert.equal(q.price * 100, after[0]!.card.resale?.cents);
+    assert.equal(q.cost.purchaseTotal, after[0]!.best!.purchase.totalCents / 100);
+    assert.doesNotMatch(JSON.stringify(saved), /private|https:|listing|seller|image|"title":|v1\|/i);
+});
+
+test("flow quotes cap Flip across More, deduplicate repeats and report all omissions", async () => {
+    const saved = new Map<string, any>();
+    const collect = flipQuoteRecorder({ kind: "raw" }, project => {
+        for (const row of project()) saved.set(row.key, row.data);
+    });
+    const returned = Array.from({ length: 39 }, (_, i) => ({
+        card: card("Pikachu", "1/200", "Test Set", { catalogId: "pkmnprices-" + i }).printing,
+        key: "NM" as const, prices: { NM: { cents: 12500, sales: 5, windowDays: 30, source: "pokescout" as const } },
+    }));
+    collect(returned.slice(0, 8), []);
+    collect(returned.slice(0, 34), []);
+    collect(returned, []);
+    await new Promise(setImmediate);
+    assert.equal(saved.size, 33);
+    const coverage = [...saved.values()].find(row => row.kind === "flow-quote-coverage");
+    assert.deepEqual([coverage.eligible, coverage.selected, coverage.omitted], [39, 32, 7]);
+});
 
 test("a search reads the most valuable cards first, one eBay call each with room left for photos, and prices the best few", async () => {
     const { dependencies, calls } = market(45);
