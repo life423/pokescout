@@ -1,6 +1,6 @@
 import { MAX_NOTES_LENGTH } from "../../shared/scanner/grade-notes.ts";
 import { parseCaptureHints, type CaptureHint } from "../../shared/scanner/capture-bundle.ts";
-import { CONDITION_LIMITS, FINE_SEVERITIES, DUAL_GRADE_CONDITION_SCHEMA, SEPARATE_JUDGMENT_INSTRUCTIONS, validateConditionAssessment, validDualGradeConditionShape, observedCrease, possibleFolds, unresolvedPhotoFold } from "../search/listing-condition.ts";
+import { CREASES, CONDITION_LIMITS, FINE_SEVERITIES, DUAL_GRADE_CONDITION_SCHEMA, SEPARATE_JUDGMENT_INSTRUCTIONS, validateConditionAssessment, validDualGradeConditionShape, observedCrease, possibleFolds, unresolvedPhotoFold } from "../search/listing-condition.ts";
 import { gradeStore as defaultGradeStore, sha256, type GradeReceipt, type GradeRequest, type GradeStore } from "../ai/grade-store.ts";
 import { runUserPhotoGrade, GRADE_MODEL } from "../ai/text.ts";
 import { MAX_CLOSE_UPS, PHOTO_PROBLEMS, areaNotes, conditionCode, conditionForGrade, wearSummary, HOLDER_KINDS, WHOLE_PHOTO, type CardBox, type HolderKind, type PhotoGradeResult, type PhotoProblem, type PhotoRole } from "../../shared/photo-grade.ts";
@@ -52,7 +52,7 @@ export const PHOTO_GRADE_SCHEMA = {
                 properties: { ...FINDINGS.items.properties, severity: { type: "string", enum: FINE_SEVERITIES } } } },
             coverage: COVERAGE, summary: SUMMARY, confidence: CONFIDENCE } },
         judgments: { type: "object", additionalProperties: false, required: ["condition", "psa", "cgc"],
-            properties: { condition: judgment(CONDITION, { closeTo: CONDITION }), psa: judgment(PSA), cgc: judgment(CGC) } },
+            properties: { condition: judgment(CONDITION, { closeTo: CONDITION, crease: { type: "string", enum: CREASES } }), psa: judgment(PSA), cgc: judgment(CGC) } },
     },
 };
 
