@@ -575,13 +575,13 @@ export async function searchSummaryDetails(itemId: string): Promise<ListingDetai
 
 /** Search summaries include copies that never reached condition review.
  * A whole gallery reused for different offers cannot identify the physical
- * copy. Neither price nor a more favorable grade can resolve that ambiguity. */
+ * copy. Neither price nor a more favorable grade can resolve that ambiguity. One card its seller listed twice is no ambiguity. */
 export function ambiguousGalleryIds(): Set<string> {
     const scope = summaryScope(), now = Date.now();
     if (!scope) return new Set();
     const prefix = summaryKey(scope, "");
     return sharedGalleries([...searchSummaries].flatMap(([key, { at, details }]) =>
-        key.startsWith(prefix) && now - at <= SUMMARY_MAX_AGE_MS && details.availability !== "UNAVAILABLE" ? [details] : []));
+        key.startsWith(prefix) && now - at <= SUMMARY_MAX_AGE_MS && details.availability !== "UNAVAILABLE" ? [{ ...details, seller: details.seller?.username ?? null }] : []), true);
 }
 
 export async function getFinalistDetails(id: string, signal: AbortSignal) {

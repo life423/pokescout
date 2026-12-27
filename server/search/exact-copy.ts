@@ -1,4 +1,5 @@
 import type { ListingDetails } from "../ebay/listings.ts";
+import { sellerCeiling } from "../../shared/condition-wording.ts";
 import { normalizedPhoto } from "../../shared/listing-evidence.ts";
 
 // An ungraded copy can only be judged when its listing shows the very card the buyer gets, from more than one side.
@@ -13,17 +14,35 @@ export function unprovenCopy({ images, buyingOption, title, copies, otherCopy }:
     return otherCopy || saysOtherCopy(title) ? "The seller says the photos may not show the card you get." : null;
 }
 
-/** Listings that share one whole gallery. It can't identify the copy of any of them, whatever their prices. */
-export function sharedGalleries(listings: Iterable<Pick<ListingDetails, "id" | "images">>): Set<string> {
-    const first = new Map<string, string>(), shared = new Set<string>();
-    for (const { id, images } of listings) {
-        const photos = [...new Set(images.map(normalizedPhoto))];
+export type GalleryListing = Pick<ListingDetails, "id" | "images" | "title" | "condition" | "buyingOption" | "price" | "shipping"> & { seller: string | null };
+
+/** How a seller tells several copies apart in their titles: "#1" and "#2", "copy A" and "copy B". A card number such as 9/64 is no such mark. */
+const copyMark = (title: string) => /(?:#\s*|\bcopy\s+#?)(\d{1,2}|[a-z])\b(?!\s*\/)/i.exec(title)?.[1]?.toLowerCase() ?? null;
+
+/** The cheaper of two listings that offer one real card twice: the same seller, the same photos, and nothing that tells two copies apart.
+ * Null when they may be different copies. The delivered price decides, or the asking price while a delivery cost is missing. */
+function sameCardTwice(listings: readonly GalleryListing[]): GalleryListing | null {
+    const [a, b] = listings;
+    if (listings.length !== 2 || !a || !b || !a.seller || a.seller !== b.seller || a.buyingOption !== "FIXED_PRICE" || b.buyingOption !== "FIXED_PRICE" ||
+        copyMark(a.title) !== copyMark(b.title) || sellerCeiling(a.title, a.condition) !== sellerCeiling(b.title, b.condition)) return null;
+    const delivered = a.shipping !== null && b.shipping !== null, cost = (row: GalleryListing) => (row.price ?? Infinity) + (delivered ? row.shipping! : 0);
+    return cost(a) < cost(b) || cost(a) === cost(b) && a.id < b.id ? a : b;
+}
+
+/** Listings left out because they share one whole gallery, which can't show the copy of each. One card its seller listed twice keeps its
+ * cheaper listing. `bothTwins` leaves its dearer one in too, for after the search has settled which of them it opened. */
+export function sharedGalleries(listings: Iterable<GalleryListing>, bothTwins = false): Set<string> {
+    const galleries = new Map<string, GalleryListing[]>();
+    for (const listing of listings) {
+        const photos = [...new Set(listing.images.map(normalizedPhoto))];
         if (photos.length < 2) continue;
-        const gallery = JSON.stringify(photos.sort()), previous = first.get(gallery);
-        if (previous) { shared.add(previous); shared.add(id); }
-        else first.set(gallery, id);
+        const gallery = JSON.stringify(photos.sort());
+        galleries.set(gallery, [...galleries.get(gallery) ?? [], listing]);
     }
-    return shared;
+    return new Set([...galleries.values()].filter(group => group.length > 1).flatMap(group => {
+        const kept = sameCardTwice(group);
+        return kept && bothTwins ? [] : group.filter(row => row !== kept).map(row => row.id);
+    }));
 }
 
 const PHOTO = String.raw`(?:photo(?:graph)?|image|picture|pic|scan)s?`, CARD = String.raw`(?:cards?|cop(?:y|ies)|items?|ones?)`;
