@@ -6,7 +6,7 @@ import { pendingSearch, rememberSearch, requestHeaders } from "./search-run.ts";
 // confirms it: a search nobody stopped goes on spending.
 
 /** A request to search. The page counts its own, so one can be stopped or found again before the server has said which search it became. */
-export interface AskedSearch { turn: number; searchId?: string; /** The card it is for, in the words known so far. */ card?: string; /** The server has been asked. Before that, only its words are being read. */ sent?: boolean }
+export interface AskedSearch { turn: number; searchId?: string; /** The card it is for, in the words known so far. */ card?: string; /** The search itself was asked for. Before that, only its words are being read. */ sent?: boolean }
 interface Stop { page: string; turn: number; until: number }
 
 const askedKey = "pokescout.askedSearch", turnKey = "pokescout.turn", stopsKey = "pokescout.stops";
@@ -78,10 +78,9 @@ async function deliver(stop: Stop, onTrouble?: () => void) {
 }
 
 /** Stop a search on the server. Resolves once it is stopped or can't be running any more; `onTrouble` hears of each try that failed. */
-export async function stopSearch({ turn, searchId, sent }: AskedSearch, onTrouble?: () => void) {
+export async function stopSearch({ turn, searchId }: AskedSearch, onTrouble?: () => void) {
     if (searchId && pendingSearch() === searchId) rememberSearch(null);
     askedIsOver(turn);
-    if (!sent) return;
     const stop: Stop = { page: await thisPage(), turn, until: Date.now() + LONGEST_MS };
     change(stops => [...stops, stop]);
     await deliver(stop, onTrouble);

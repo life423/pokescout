@@ -136,16 +136,17 @@ export function cardSearchRoutes({ shutdownSignal, followMs = FOLLOW_MS, pulseMs
     extra("/set-cards", rateLimit({ windowMs: 60_000, max: 60 }), () => 12_000, async (req, signal) => cardsOf(req.query, signal), { cards: [], partial: true });
     router.post("/interpret", async (req, res) => {
         res.set("Cache-Control", "no-store");
+        // Reading a new search's words already ends the page's last one. The page can leave this one too, before or while they are read.
+        const ref = turnOf(req.body), owner = res.locals.account?.id, stopped = () => res.status(409).json({ error: "This search was stopped." });
+        if (ref && !pages.begin(owner, ref, { asking: false })) { stopped(); return; }
+        const left = ref && pages.left(owner, ref);
         const cancelled = new AbortController();
         const abort = () => { if (!res.writableEnded) cancelled.abort(); };
         req.once("aborted", abort); res.once("close", abort);
         // Leave five seconds for the search response even after slow admission.
         const photoDeadline = AbortSignal.timeout(40_000);
-        const signal = AbortSignal.any([cancelled.signal, AbortSignal.timeout(45_000), ...(shutdownSignal ? [shutdownSignal] : [])]);
+        const signal = AbortSignal.any([cancelled.signal, ...(left ? [left] : []), AbortSignal.timeout(45_000), ...(shutdownSignal ? [shutdownSignal] : [])]);
         try {
-            // Reading a new search's words already ends the page's last one.
-            const ref = turnOf(req.body);
-            if (ref) pages.begin(res.locals.account?.id, ref, { asking: false });
             const input = req.body?.input;
             if (access && (typeof input !== "string" || !input.trim() || input.length > 240))
                 throw new SearchInputError("Describe your card in 240 characters or fewer.");
@@ -159,6 +160,7 @@ export function cardSearchRoutes({ shutdownSignal, followMs = FOLLOW_MS, pulseMs
         }
         catch (error) {
             if (cancelled.signal.aborted || res.destroyed) return;
+            if (left?.aborted) { stopped(); return; }
             const guard = aiSpendingFailure(error);
             const invalid = error instanceof SearchInputError;
             const message = signal.aborted ? "Understanding this search took too long. Your details are preserved; try again."
@@ -286,9 +288,9 @@ export function cardSearchRoutes({ shutdownSignal, followMs = FOLLOW_MS, pulseMs
         if (stopped()) return;
         // A follower changing connections only reads on. Even a run that ended partial meanwhile must not start again.
         const following = from !== undefined && runs.holds(searchId, from);
-        // After a lost connection, or with a place this server doesn't hold, the page asks only to watch again. If the run is gone, the person decides whether to resume it.
+        // After a lost connection, or with a place this server doesn't hold, the page asks only to watch again. If the run is gone, the person decides whether to resume it, so the request the page was looking for may not start late.
         if ((follow === true || from !== undefined || ref && pages.state(owner, ref) === "answered") && !following) {
-            if (!runs.position(searchId)) { res.status(409).json({ error: "This search is no longer running." }); return; }
+            if (!runs.position(searchId)) { if (ref) pages.end(owner, ref); res.status(409).json({ error: "This search is no longer running." }); return; }
             pages.took(owner, ref, searchId);
             await streamRun(req, res, searchId);
             return;

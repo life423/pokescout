@@ -29,6 +29,7 @@ async function open(t, { stopAnswers = [], lose = false, listing = false } = {})
         if (url.pathname === "/api/card-search/interpret") {
             const { input, page, turn } = route.request().postDataJSON(), name = input.split(" ")[0];
             state.reads.push({ page, turn });
+            if (state.reading) return;
             const criteria = criteriaFor(name);
             return route.fulfill({ json: { input, criteria, year: 2004, source: "ai", notes: [], requiresReview: false, catalogStatus: "matched",
                 choices: [{ catalogId: name, name, number: "1/101", set: "EX Hidden Legends", year: 2004, finishes: ["holo"] }] } });
@@ -51,7 +52,7 @@ async function open(t, { stopAnswers = [], lose = false, listing = false } = {})
         return route.continue();
     });
     const mount = async (view = "?view=movers") => {
-        await page.goto(origin + view);
+        if (view !== null) await page.goto(origin + view);
         await page.evaluate(async ({ cards, lose, first }) => {
             const realFetch = window.fetch.bind(window);
             window.runs = [];
@@ -197,6 +198,27 @@ test("going on after Stop is a newer turn, so the old stop can come late", async
     await page.getByRole("button", { name: "Finish checking" }).click();
     for (let i = 0; i < 80 && !state.watches.length; i++) await page.waitForTimeout(50);
     assert.ok(state.watches[0].page === first.page && state.watches[0].turn > first.turn);
+});
+
+test("Stop reaches a search whose words are still being read", async t => {
+    const { page, state, press, stopped } = await open(t);
+    state.reading = true;
+    await press("Jirachi");
+    for (let i = 0; i < 80 && !state.reads.length; i++) await page.waitForTimeout(50);
+    await page.getByRole("button", { name: /^Stop/ }).first().click();
+    assert.deepEqual(await stopped(1), state.reads);
+    assert.deepEqual(state.errors, []);
+});
+
+test("without locks, as in an old browser, a reload still keeps the page's id", async t => {
+    const { page, state, press, runs, mount } = await open(t);
+    await page.addInitScript(() => Object.defineProperty(navigator, "locks", { value: undefined }));
+    await mount();
+    await press("Jirachi");
+    const [first] = await runs(1);
+    await page.reload(); await mount(null);
+    for (let i = 0; i < 80 && !state.watches.length; i++) await page.waitForTimeout(50);
+    assert.deepEqual(state.watches[0], { page: first.page, turn: first.turn, searchId: cards.Jirachi, follow: true });
 });
 
 test("a reload keeps the page's id and turn, and a duplicated tab gets its own and leaves the first one's search alone", async t => {

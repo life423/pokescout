@@ -11,13 +11,13 @@ const graded = { name: "Charizard", number: "4/102", set: "Base Set", year: 1999
 
 /** A server whose account check waits for `gate`, so a request can be caught while it is still being accepted. */
 async function serve(t: TestContext) {
-    const state = { gate: undefined as Promise<void> | undefined, holdNextCheck: undefined as Promise<void> | undefined, admitting: 0, begun: 0, running: new Set<string>(), started: [] as string[], checks: 0, checking: 0, slow: false, ending: undefined as Promise<void> | undefined };
+    const state = { gate: undefined as Promise<void> | undefined, holdNextCheck: undefined as Promise<void> | undefined, admitting: 0, begun: 0, running: new Set<string>(), started: [] as string[], checks: 0, checking: 0, read: 0, reading: 0, slowRead: false, asked: 0, permit: undefined as Promise<void> | undefined, slow: false, ending: undefined as Promise<void> | undefined };
     const owners = new Map<string, string>(), end = Promise.withResolvers<void>();
     const wait = async () => { state.admitting++; await state.gate; };
     const app = express().use(express.json()).use((req, res, next) => { res.locals.account = { id: req.get("X-Account") ?? "one" }; next(); }).use(cardSearchRoutes({
-        prepare: (async () => ({})) as any,
+        prepare: (async (_body: unknown, signal: AbortSignal) => { state.read++; state.reading++; if (state.slowRead) await once(signal, "abort"); state.reading--; signal.throwIfAborted(); return {}; }) as any,
         withFinish: async body => body,
-        access: { prepare: async () => randomUUID(), begin: async (_req: unknown, res: any, searchId: string) => { state.begun++; await wait(); owners.set(searchId, res.locals.account.id); return searchId; },
+        access: { prepare: async () => { state.asked++; await state.permit; return randomUUID(); }, begin: async (_req: unknown, res: any, searchId: string) => { state.begun++; await wait(); owners.set(searchId, res.locals.account.id); return searchId; },
             allowed: async (res: any, searchId: string) => {
                 const hold = state.holdNextCheck; state.holdNextCheck = undefined;
                 if (hold) { state.admitting++; await hold; }
@@ -190,4 +190,40 @@ test("a request turned away after its page closed isn't waited for", async t => 
     leaving.abort(); await asking; await pause();
     held.resolve(); await pause();
     assert.notEqual((await post("/run/continue", { searchId, page, turn: 1, follow: true })).status, 503);
+});
+
+test("the words of a search its page has left are never read, and reading them ends with it", async t => {
+    const { state, post, until } = await serve(t), words = { input: "shining magikarp", page };
+    // Slower than the request that replaced it.
+    await post("/interpret", { ...words, turn: 2 });
+    assert.equal((await post("/interpret", { ...words, turn: 1 })).status, 409);
+    assert.deepEqual([state.asked, state.read], [1, 1], "it isn't even admitted");
+    // Stopped or replaced while it is being admitted, and while it is being read.
+    const permit = Promise.withResolvers<void>(); state.permit = permit.promise;
+    const admitting = post("/interpret", { ...words, turn: 3 });
+    await until(() => state.asked === 2);
+    await post("/run/stop", { page, turn: 3 });
+    permit.resolve();
+    assert.equal((await admitting).status, 409);
+    assert.equal(state.read, 1);
+    state.slowRead = true;
+    for (const [turn, leave] of [[4, () => post("/run/stop", { page, turn: 4 })], [5, () => post("/run", { ...card, page, turn: 6 })]] as const) {
+        const reading = post("/interpret", { ...words, turn });
+        await until(() => state.reading === 1);
+        await leave();
+        assert.equal((await reading).status, 409);
+        assert.equal(state.reading, 0);
+    }
+});
+
+test("a continuation that comes after its page was told nothing is running never starts", async t => {
+    const { state, post, until, owners } = await serve(t);
+    const searchId = randomUUID();
+    owners.set(searchId, "one");
+    // The server restarted, and the page's look for its search overtook the request to go on with it.
+    assert.equal((await post("/run/continue", { searchId, page, turn: 1, follow: true })).status, 409);
+    assert.equal((await post("/run/continue", { searchId, page, turn: 1 })).status, 409);
+    assert.equal(state.checks, 0);
+    await (await post("/run/continue", { searchId, page, turn: 2 })).text();
+    assert.equal(state.checks, 1, "pressing Resume is a newer turn");
 });

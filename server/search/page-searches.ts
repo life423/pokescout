@@ -7,8 +7,8 @@ const KEEP_MS = 20 * 60_000;
 export interface PageTurn { page: string; turn: number }
 interface Taken { searchId: string; run: string }
 /** `ended`: this turn and all before it may no longer start or hold anything. `asking`: `turn` is still being accepted.
- * `taken`: the run it started, joined or watches, or the one before it while the same search is being continued. */
-interface Page { at: number; ended: number; current?: { turn: number; asking: boolean; taken?: Taken } }
+ * `left`: its page ended it or asked for something newer. `taken`: the run it started, joined or watches, or the one before it while the same search is being continued. */
+interface Page { at: number; ended: number; current?: { turn: number; asking: boolean; left: AbortController; taken?: Taken } }
 
 /** One rule keeps a page's searches from running unseen: an open page has one search, and a newer request from it ends the one before.
  * A run ends once every page that asked for it has ended it, so two tabs, a phone or a test on the same account never stop each other.
@@ -38,7 +38,7 @@ export function createPageSearches(runs: Pick<ReturnType<typeof createSearchRuns
     function end(owner: string | undefined, ref: PageTurn) {
         const name = nameOf(owner, ref), page = pageOf(name), { current } = page;
         page.ended = Math.max(page.ended, ref.turn);
-        if (current && current.turn <= page.ended) { page.current = undefined; letGo(name, current.taken); }
+        if (current && current.turn <= page.ended) { page.current = undefined; current.left.abort(); letGo(name, current.taken); }
     }
     return {
         end,
@@ -48,12 +48,18 @@ export function createPageSearches(runs: Pick<ReturnType<typeof createSearchRuns
             if (ref.turn <= page.ended || current && ref.turn < current.turn) return false;
             if (current?.turn === ref.turn) { if (!current.taken) current.asking = asking; return true; }
             const goesOn = searchId !== undefined && current?.taken?.searchId === searchId;
-            page.current = { turn: ref.turn, asking, taken: goesOn ? current!.taken : undefined };
+            page.current = { turn: ref.turn, asking, left: new AbortController(), taken: goesOn ? current!.taken : undefined };
+            current?.left.abort();
             if (!goesOn) letGo(name, current?.taken);
             return true;
         },
         /** Still what its page wants. */
         wanted: (owner: string | undefined, ref: PageTurn) => pages.get(nameOf(owner, ref))?.current?.turn === ref.turn,
+        /** Aborts once its page doesn't want it any more. */
+        left(owner: string | undefined, ref: PageTurn): AbortSignal {
+            const current = pages.get(nameOf(owner, ref))?.current;
+            return current?.turn === ref.turn ? current.left.signal : AbortSignal.abort();
+        },
         /** Accepted, waiting to be accepted, or neither. */
         state(owner: string | undefined, ref: PageTurn): "asking" | "answered" | null {
             const current = pages.get(nameOf(owner, ref))?.current;
