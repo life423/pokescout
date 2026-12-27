@@ -5,6 +5,7 @@ import { targetLabel } from "../../../../shared/market-value.ts";
 import { CONDITION_NAMES } from "../../../../shared/photo-grade.ts";
 import { PHOTO_GRADES_SHOWN } from "../../../../shared/photo-grades.ts";
 import { PAGE_ICONS } from "../../page-icons.tsx";
+import { EmptyPhoto } from "../common/EmptyPhoto.tsx";
 import { StatusIcon } from "../common/StatusIcon.tsx";
 import { ConditionReport } from "../find/ConditionReport.tsx";
 import { SellerPhotoGallery } from "../find/SellerPhotoGallery.tsx";
@@ -127,7 +128,11 @@ function Opens({ openOne, children, ...more }: { openOne: OpenOne; children: [Re
 }
 type Copy = DealsNow["left"][number]["copy"];
 const nameOf = ({ slab, condition, title }: Copy) => slab ?? (condition && (conditionNames as Record<string, string>)[condition]) ?? title;
-const CopyPhoto = ({ url }: { url: string | null }) => url ? <img src={url} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={event => { event.currentTarget.style.visibility = "hidden"; }} /> : <i aria-hidden="true" />;
+/** The seller's photo, or a blank card when there is none or it doesn't load. */
+function CopyPhoto({ url }: { url: string | null }) {
+    const [failed, setFailed] = useState(false);
+    return url && !failed ? <img className={styles.copy} src={url} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setFailed(true)} /> : <EmptyPhoto className={styles.copy} />;
+}
 
 const hasEvidence = ({ photos, notes }: Copy) => Boolean(photos?.length || notes);
 /** The seller's photos and what our check found in them, as the search showed them. */

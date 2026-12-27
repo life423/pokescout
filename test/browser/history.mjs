@@ -335,6 +335,26 @@ for (const width of [360, 1440]) test(`The search box finishes and lights up wha
     assert.deepEqual(errors, []);
 });
 
+test("a deal whose picture is missing or doesn't load shows a blank card, not a gap", async t => {
+    const { page, state, errors, row } = await open(t, { width: 390 });
+    const saved = state.searches[1];
+    state.searches[1] = { ...saved, copies: saved.copies.map((copy, index) => ({ ...copy, imageUrl: index === 1 ? null : "https://i.example/gone.jpg" })) };
+    await row("Charizard").click();
+    await page.getByText("Found today at 7:12 PM").waitFor();
+    const deals = page.locator("details > summary > :first-child, [class*=best] > :nth-child(2)");
+    await page.waitForFunction(() => !document.querySelector("img[src*='i.example']"));
+    const blanks = await deals.evaluateAll(nodes => nodes.map(node => ({ blank: node.className.includes("slot"), wide: node.getBoundingClientRect().width, shown: getComputedStyle(node).visibility === "visible" && getComputedStyle(node).boxShadow !== "none" })));
+    const pictures = blanks.filter(({ blank }) => blank);
+    assert.equal(pictures.length, saved.copies.length);
+    assert.ok(pictures.every(({ wide, shown }) => wide >= 44 && shown), JSON.stringify(blanks));
+    // At the end of the page the bottom bar is clear of the last buttons.
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    const [last, bar] = await Promise.all([page.getByRole("button", { name: "Delete" }).boundingBox(), page.getByRole("navigation", { name: "Workspace" }).boundingBox()]);
+    assert.ok(last.y + last.height <= bar.y, JSON.stringify({ last, bar }));
+    if (process.env.POKESCOUT_SHOTS) await page.screenshot({ path: `${process.env.POKESCOUT_SHOTS}/blank-deals.png`, fullPage: true });
+    assert.deepEqual(errors, []);
+});
+
 test("Find deals now asks for exactly what was asked before, and only then", async t => {
     const { page, state, errors, row } = await open(t, { width: 390 });
     await row("Charizard").click();

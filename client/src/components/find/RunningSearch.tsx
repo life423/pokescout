@@ -11,7 +11,7 @@ export function RunningSearch({ running, card, edits, onKeep, onReplace, onClose
         <div className={styles.backdrop} onClick={onClose} />
         <div ref={panel} className={styles.panel} role="alertdialog" aria-modal="true" aria-labelledby={heading} aria-describedby={details}>
             <h2 id={heading}>A search is still running</h2>
-            <p id={details}>Find is still checking copies of <strong>{running}</strong>. It can only run one search at a time, and stopping this one loses its progress so far.</p>
+            <p id={details}>Find is still checking copies of <strong>{running}</strong>. It can only run one search at a time, and stopping this one loses its progress.</p>
             <button type="button" className={styles.keep} onClick={onKeep}>Keep searching for {running}</button>
             <button type="button" className={styles.replace} onClick={onReplace}>{edits ? `Stop and change the words for ${card}` : `Stop and search for ${card}`}</button>
         </div>
