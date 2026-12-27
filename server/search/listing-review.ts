@@ -1062,9 +1062,19 @@ const timedImages: typeof loadListingImages = (...args) =>
     timeStep(getProviderContext().searchId, "photos", () => loadListingImages(...args));
 
 export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
+    // Asked for every listing. Each paid request reads the settings again itself, so a few seconds old is fine here.
+    let status: ReturnType<typeof aiSpending.status> | undefined, statusUntil = 0;
+    const spendingStatus = () => {
+        if (!status || performance.now() >= statusUntil) {
+            const asked = status = aiSpending.status();
+            statusUntil = performance.now() + 5_000;
+            asked.catch(() => { if (status === asked) status = undefined; });
+        }
+        return status;
+    };
     const dependencies: Dependencies = { ready: async () => {
         await assertSqlStorageReady();
-        const status = await aiSpending.status();
+        const status = await spendingStatus();
         if (!status.configured || status.paused) throw new AiSpendingError("AI_PAUSED", "Photo checks are paused by the app’s spending controls.");
     }, details: (id, signal, fromSearch) => searchDetails(id, signal, fromSearch), page: overrides.read && !overrides.page ? async () => null : readSellerPage, images: timedImages, read: runPublicListingAnalysis,
         certificate: overrides.read ? async () => null : lookupPsa,

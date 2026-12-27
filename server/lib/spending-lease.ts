@@ -16,6 +16,7 @@ let started = false;
 type Owner = { check: () => void; checkAsync: () => Promise<void> };
 let owner: Owner | undefined;
 let lost = false;
+let provenAt = -Infinity;
 const flush = promisify(fs.fsync);
 let warning = false;
 const disabled = "SPENDING DISABLED: no exclusive lease on the shared data directory. No paid request authorized.";
@@ -160,10 +161,20 @@ export async function requireSpendingLeaseAsync(): Promise<void> {
     if (!started && !hosted) return;
     const current = owner;
     if (!current) throw new SpendingLeaseError();
+    const asked = performance.now();
     try { await current.checkAsync(); }
     catch { loseLease(); }
     // A concurrent probe can invalidate this owner while awaiting the share.
     if (current !== owner) throw new SpendingLeaseError();
+    provenAt = Math.max(provenAt, asked);
+}
+
+let proving: Promise<void> | undefined;
+/** For requests that cost nothing and use no allowance, such as a listing's photos: goes by a proof up to ten seconds
+ * old. Every proof is several trips to network storage, and one search downloads hundreds of photos. */
+export async function requireRecentSpendingLease(): Promise<void> {
+    if (owner && performance.now() - provenAt < 10_000) return;
+    await (proving ??= requireSpendingLeaseAsync().finally(() => { proving = undefined; }));
 }
 
 function loseLease(): never {
