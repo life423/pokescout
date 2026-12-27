@@ -2,7 +2,7 @@ import type { DeliveredValue, MarketValue } from "./price-basis.ts";
 import { deliveredValue } from "./price-basis.ts";
 import learned from "./usual-shipping.json" with { type: "json" };
 
-// The shipping a buyer usually pays at each price, learned from saved listings by scripts/value/learn-usual-shipping.ts.
+// The shipping a buyer usually pays at each price, learned by scripts/value/learn-usual-shipping.ts from copies that sold while we had their listing.
 // Sold copies come without their shipping, so our prices leave it out, while a listing's cost includes it. Adding the usual
 // shipping to our value lets the two be compared. It never stands in for a listing's own shipping: that stays unknown until quoted.
 
