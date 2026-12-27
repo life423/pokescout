@@ -137,11 +137,11 @@ export function ValueLookup({ initialQuery, initialCard, moverTarget, initialFou
                 : "Type a name, set, card number or nickname to see its price and how it's changed."}</p>
         </header>
         <div ref={ways} className={styles.ways} data-scan={scanner ? small ? "small" : "big" : undefined} data-typing={typing || undefined}>
-            {scanner && <ScanButton small={small} again={!!scan} onScan={startScan} onMinimize={() => setSmallScan(true)} />}
             <SmartSearch text={text} onText={setText} section="value" label="Card" conditions editions answered={!!found?.options.length && text.trim() === typed?.text} onSearch={query => { closeKeyboard(); setText(query); if (query.trim()) step(query.trim()); void find(query); }}
-                placeholder={scanner && small ? "Type a card, or scan it" : scanner ? "Or type it: moonbreon" : "Try Blastoise Base Set PSA 9"}>
+                placeholder={scanner && small ? "Type a card, or scan it" : scanner ? "Try moonbreon" : "Try Blastoise Base Set PSA 9"}>
                 {() => <button type="submit" className={styles.submit} disabled={typed?.phase === "finding"} aria-busy={typed?.phase === "finding" || undefined}>{typed?.phase === "finding" ? "Finding…" : <>Check<span className={styles.wide}> value</span></>}</button>}
             </SmartSearch>
+            {scanner && <ScanButton small={small} again={!!scan} onScan={startScan} onMinimize={() => setSmallScan(true)} />}
         </div>
 
         {typed?.phase === "finding" && <ValueLoading query={typed.text} />}
@@ -170,7 +170,7 @@ export function ValueLookup({ initialQuery, initialCard, moverTarget, initialFou
         {scanned && (scanned.options.length
             ? <CardValueLookup remember key={scanned.id} scanId={scanned.id} scanPhoto={scan?.photo?.dataUrl} card={reading!} preset={scanned.options} otherSet={scanned.otherSet && reading!.set} suggestions={scanSuggestions} editionFromPhoto={reading!.firstEdition || reading!.shadowless !== null} />
             : <p className={styles.hint}>That card isn't in the price catalog. Try typing its name and set instead.</p>)}
-        {idle && scanner && smallScan && <ExpandScan onExpand={() => { setSmallScan(false); ways.current?.querySelector("button")?.focus({ preventScroll: true }); }} />}
+        {idle && scanner && smallScan && <ExpandScan onExpand={() => { setSmallScan(false); ways.current?.querySelector<HTMLButtonElement>(":scope > div > button")?.focus({ preventScroll: true }); }} />}
         {idle && start}
     </section>;
 }

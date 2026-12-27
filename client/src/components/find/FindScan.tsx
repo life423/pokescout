@@ -8,7 +8,7 @@ import { editionLabels, finishLabels } from "./search-fields.ts";
 import styles from "./FindScan.module.css";
 
 /** Only identifies a card. Find is still the only way to submit the deal search. */
-export function FindScan({ again, large, setLarge, onPick }: { again: boolean; large: boolean; setLarge: (large: boolean) => void; onPick: (card: PrintingOption) => void }) {
+export function FindScan({ slot, again, large, setLarge, onPick }: { slot: HTMLDivElement | null; again: boolean; large: boolean; setLarge: (large: boolean) => void; onPick: (card: PrintingOption) => void }) {
     const [camera, setCamera] = useState(false);
     const [reading, setReading] = useState(false);
     const [error, setError] = useState("");
@@ -52,11 +52,7 @@ export function FindScan({ again, large, setLarge, onPick }: { again: boolean; l
         if (file) void read(file);
     }
 
-    return <div className={styles.tray} ref={row}>
-        <input type="file" accept="image/*" hidden ref={capture} capture="environment" onChange={e => picked(e.currentTarget)} />
-        <input type="file" accept="image/*" hidden ref={upload} onChange={e => picked(e.currentTarget)} />
-        {camera && createPortal(<CameraCapture side="front" auto title="Scan a card" onCapture={photo => void read(photo)}
-            onCancel={() => { setCamera(false); focus(); }} onUpload={() => { setCamera(false); upload.current?.click(); }} />, document.body)}
+    const content = <div className={large ? styles.large : styles.tray} ref={row}>
         {error && <p role="alert">{error}</p>}
         {choices && <div role="group" aria-label="Choose a printing" className={styles.choices}>
             <strong>{choices.otherSet ? "Different set detected. Check the match." : "Which printing?"}</strong>
@@ -67,7 +63,7 @@ export function FindScan({ again, large, setLarge, onPick }: { again: boolean; l
         </div>}
         {reading ? <div className={styles.line}><span role="status">Reading card…</span>
             <button type="button" onClick={() => { active.current?.abort(); setReading(false); focus(); }}>Cancel</button></div>
-            : large ? <div className={styles.large}><ScanButton small={false} again={again || !!choices || !!error} onScan={start} onMinimize={() => { setLarge(false); focus(); }} /></div>
+            : large ? <ScanButton small={false} again={again || !!choices || !!error} onScan={start} onMinimize={() => { setLarge(false); focus(); }} />
             : <div className={styles.line}>
                 <button type="button" className={styles.scan} onClick={start}>
                     <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -79,4 +75,12 @@ export function FindScan({ again, large, setLarge, onPick }: { again: boolean; l
                 <button type="button" onClick={start} aria-label="Camera"><span className={styles.camera}>Camera ›</span></button>
             </div>}
     </div>;
+    // Keep the same upload and camera session when the controls move outside the search box.
+    return <>
+        <input type="file" accept="image/*" hidden ref={capture} capture="environment" onChange={e => picked(e.currentTarget)} />
+        <input type="file" accept="image/*" hidden ref={upload} onChange={e => picked(e.currentTarget)} />
+        {camera && createPortal(<CameraCapture side="front" auto title="Scan a card" onCapture={photo => void read(photo)}
+            onCancel={() => { setCamera(false); focus(); }} onUpload={() => { setCamera(false); upload.current?.click(); }} />, document.body)}
+        {large && slot ? createPortal(content, slot) : content}
+    </>;
 }

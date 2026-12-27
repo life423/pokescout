@@ -5,13 +5,13 @@
 /* Gold is money and value everywhere; on this page it marks where to start. Tints are mixed in oklab, because oklch turns gold over violet pink. */
 .gold { color: var(--section-value); }
 .lede { color: var(--text-soft); font-size: clamp(var(--text-md), .4vw + .9rem, 1.1875rem); line-height: 1.5; }
-.ways { display: grid; gap: var(--space-3); }
+.ways { --search-accent-height: 1px; display: grid; gap: var(--space-3); }
 
 :global(:root[data-glide]) .ways > form { view-transition-name: scan-search; }
 .submit { flex: none; min-height: 60px; padding: 0 var(--space-6); border: 0; border-radius: var(--radius-card);
     background: var(--primary); color: var(--on-primary); font: inherit; font-size: var(--text-md); font-weight: 750; cursor: pointer; }
 .submit:hover:not(:disabled) { background: var(--primary-hover); }
-/* One filled button at a time: under the big scan box this one steps back to an outline. */
+/* One filled button at a time: above the big scan box this one steps back to an outline. */
 .ways[data-scan="big"] .submit:not([aria-busy="true"]) { background: transparent; color: var(--text); box-shadow: inset 0 0 0 1px var(--border-control); }
 .ways[data-scan="big"] .submit:hover:not(:disabled) { background: var(--surface-hover); }
 .submit:disabled { opacity: .5; cursor: default; }
@@ -47,7 +47,7 @@
 /* With a small scan button the box has the whole row to type in, and one button sits inside its right end. */
 .ways[data-scan="small"] { --inset: 14px; position: relative; }
 .ways[data-scan="small"] > form > :first-child { padding-right: calc(72px + var(--inset)); }
-.ways[data-scan="small"] > :first-child, .ways[data-scan="small"] .submit { position: absolute; z-index: 1; top: var(--inset); right: var(--inset); width: 64px; }
+.ways[data-scan="small"] > :last-child, .ways[data-scan="small"] .submit { position: absolute; z-index: 1; top: var(--inset); right: var(--inset); width: 64px; }
 .ways[data-scan="small"] .submit { min-width: 0; min-height: 48px; padding: 0; border-radius: var(--radius-control); font-size: var(--text-sm); }
-.ways[data-scan="small"] .wide, .ways[data-scan="small"]:not([data-typing]) .submit, .ways[data-scan="small"][data-typing] > :first-child { display: none; }
+.ways[data-scan="small"] .wide, .ways[data-scan="small"]:not([data-typing]) .submit, .ways[data-scan="small"][data-typing] > :last-child { display: none; }
 @media (max-width: 40rem) { .ways[data-scan="small"] { --inset: 6px; } }

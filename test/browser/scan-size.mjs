@@ -45,6 +45,10 @@ test("The scan button folds, is remembered, and still scans in one tap", async t
     await open();
     await fold.waitFor();
     assert.equal(await inside(), false, "explicit expansion survives reload");
+    const field = await page.locator("form[role=search]").boundingBox();
+    assert.equal(await page.locator("form[role=search] > div").first().evaluate(box => getComputedStyle(box, "::after").height), "1px");
+    assert.ok((await scan.boundingBox()).y >= field.y + field.height + 8, "expanded scanner sits below the field");
+    if (process.env.POKESCOUT_SHOTS) await page.screenshot({ path: process.env.POKESCOUT_SHOTS + "/value-expanded.png" });
     await fold.click();
     await fold.waitFor({ state: "detached" });
     await settled();

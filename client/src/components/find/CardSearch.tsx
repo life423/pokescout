@@ -138,6 +138,7 @@ export interface SearchStart { criteria: CardSearchRequest; auctionHours?: numbe
 export function CardSearch({ active = true, onShippingSettings, gate, startQuery, start, onStartTaken, recent = favorites => favorites }: { active?: boolean; /** Called as `start` or `startQuery` is sent, so it is never given again. */ onStartTaken?: () => void; start?: SearchStart; /** What the start screen shows in place of the favorites, given them to fall back on. */ recent?: (favorites: ReactNode) => ReactNode; onShippingSettings: () => void; gate?: SearchGate; /** A search asked for by another page (Movers' "Find deals now") or before signing in: filled in and run once. */ startQuery?: string }) {
     const [scanner] = useState(canScanCards);
     const [largeScan, setLargeScan] = useState(false);
+    const [scanSlot, setScanSlot] = useState<HTMLDivElement | null>(null);
     const [fromScan, setFromScan] = useState(false);
     const [form, setForm] = useState(initial);
     const [openOption, setOpenOption] = useState<ChoiceKind | null>(null);
@@ -1051,8 +1052,9 @@ export function CardSearch({ active = true, onShippingSettings, gate, startQuery
                 <SearchButton graded={graded} busy={busy} stage={phase} work={work}
                     partial={completion === "partial" || completion === "limited"} picks={recommendations.length} onStop={cancel} onShowPicks={() => { resultsHeading.current?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth", block: "start" }); resultsHeading.current?.focus({ preventScroll: true }); }} />
                 {active && scanner && !gate?.signedOut && !busy && !result && !plan && (!boxText || fromScan) && !openOption &&
-                    <FindScan again={fromScan} large={largeScan} setLarge={setLargeScan} onPick={fillFromCard} />}
+                    <FindScan slot={scanSlot} again={fromScan} large={largeScan} setLarge={setLargeScan} onPick={fillFromCard} />}
             </SearchBox>
+            {scanner && <div ref={setScanSlot} />}
             {suggesting && <SuggestionPanel id={finish.id} items={suggestions} typed={boxText.trim()} active={finish.active} onPick={suggest} />}
             <div className={styles.slide} data-open={openOption ? "true" : undefined}><div className={styles.slideInner} inert={!openOption}>
                 <SearchChoices sets={{ name: cardSets.picks.find(pick => pick.exact)?.name ?? searchedName.replace(/^./, first => first.toUpperCase()), picks: cardSets.picks, loading: cardSets.loading, chosen: shown.set || filledSet, onPick: chooseSet }}

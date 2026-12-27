@@ -78,7 +78,7 @@ test("Find keeps the search explicit when the scanner expands, fails or offers m
         await page.waitForFunction(() => {
             const frame = document.querySelector("#card-name").closest("form").firstElementChild.getBoundingClientRect();
             const bar = document.querySelector("[aria-label=\"Minimize Scan\"]").parentElement.getBoundingClientRect();
-            return Math.abs(bar.left - frame.left - (frame.right - bar.right)) <= 1;
+            return bar.top >= frame.bottom + 8 && Math.abs(bar.left - frame.left) <= 1 && Math.abs(frame.right - bar.right) <= 1;
         });
     }
     if (process.env.POKESCOUT_SHOTS) await page.screenshot({ path: process.env.POKESCOUT_SHOTS + "/expanded.png" });
