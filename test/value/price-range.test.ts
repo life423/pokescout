@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { CheckedSale, SaleType } from "../../shared/market-value.ts";
-import { copyWorth } from "../../shared/copy-worth.ts";
+import { copyWorth, filledErrors } from "../../shared/copy-worth.ts";
 import { MARKET_LEVEL } from "../../shared/pokescout-price.ts";
 import { priceRanges, type PriceSigns } from "../../shared/price-range.ts";
 import { evidenceText, rangeText } from "../../client/src/components/value/pokescout-estimate.ts";
@@ -67,6 +67,15 @@ test("the chance of a good buy falls as the cost rises, from near certain to non
 test("chances that don't add up to one are shared out, and a copy with nothing known is refused", () => {
     assert.equal(cents(copyWorth({ NM: { chance: 1, price: 150, errors }, LP: { chance: 1, price: 100, errors } }, 90).expected), 125);
     for (const [possible, cost] of [[{}, 90], [plan, 0], [{ NM: { chance: 0, price: 1, errors } }, 90], [{ NM: { chance: 1, price: NaN, errors } }, 90]] as const) assert.throws(() => copyWorth(possible, cost), RangeError);
+});
+
+test("a price worked out from another condition is less sure than the one it came from", () => {
+    assert.deepEqual(filledErrors(errors, "LP", "LP", true), errors);
+    for (const modern of [true, false]) for (const filled of ["NM", "MP", "HP", "DMG"] as const) {
+        const { market, sale } = filledErrors(errors, "LP", filled, modern);
+        assert.ok(market > errors.market && sale > errors.sale && market < sale);
+    }
+    assert.ok(filledErrors(errors, "NM", "HP", true).market > filledErrors(errors, "NM", "LP", true).market);
 });
 
 test("the page rounds a range outward and says what it rests on", () => {
