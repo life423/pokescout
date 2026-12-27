@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { gradedQuote, inspectDetails, inspectDetailsForReview, inspectListingPreflight, parseCardSearch, runCardSearch, getSearchListingDetails, SearchInputError, SEARCH_PAGE_SIZE, searchListingFromDetails, type SearchDependencies, type SearchItem } from "../../server/search/card-search.ts";
+import { CROWDED_QUERY_LIMIT, gradedQuote, inspectDetails, inspectDetailsForReview, inspectListingPreflight, parseCardSearch, runCardSearch, getSearchListingDetails, SearchInputError, SEARCH_PAGE_SIZE, searchListingFromDetails, type SearchDependencies, type SearchItem } from "../../server/search/card-search.ts";
 import type { ResolvedListingIdentity } from "../../shared/listing-review.ts";
 import { planGradedWork } from "../../shared/graded-queue.ts";
 import { EbayError } from "../../server/ebay/api.ts";
@@ -37,27 +37,28 @@ function deps(items: SearchItem[], overrides: Partial<SearchDependencies> = {}) 
     return { dependencies, searches: () => searches };
 }
 
-test("ungraded discovery mixes relevance and price in at most three Browse calls", async () => {
+test("ungraded discovery mixes relevance and price, and reads the precise words further when a card has more matches than three pages hold", async () => {
     assert.equal(SEARCH_PAGE_SIZE, 200);
-    const offsets: string[] = [], sorts: (string | null)[] = [];
-    const f = deps([], { search: async parameters => { offsets.push(parameters.get("offset")!); sorts.push(parameters.get("sort"));
+    const offsets: string[] = [], sorts: (string | null)[] = [], queries: string[] = [];
+    const f = deps([], { search: async parameters => { offsets.push(parameters.get("offset")!); sorts.push(parameters.get("sort")); queries.push(parameters.get("q")!);
         const start = parameters.get("sort") === "price" ? 400 : Number(parameters.get("offset"));
         return { total: 5000, itemSummaries: Array.from({ length: 200 }, (_, n) => summary(start + n, n + 1)) }; } });
     Object.defineProperty(f.dependencies, "details", { get() { throw new Error("Discovery must not access the former eager-detail dependency"); } });
     const result = await runCardSearch(request, f.dependencies);
-    // 5,000 matches: still only three pages.
-    assert.deepEqual(offsets, ["0", "200", "0"]);
-    assert.deepEqual(sorts, [null, null, "price"]);
-    assert.equal(result.searchesCompleted, 3);
-    assert.equal(result.searched, 600);
+    // Scyther 10/64, December 26: a clean copy for sale was on none of the three pages read of 1,719 matches.
+    assert.deepEqual(offsets, ["0", "0", "0", "200", "400", "600"]);
+    assert.deepEqual(sorts, [null, null, "price", null, null, null]);
+    assert.match(queries[0]!, /\(.*,.*\)/);
+    assert.ok(queries.filter((_, page) => page !== 0 && page !== 2).every(query => query === queries[1] && !query.includes(",Jungle)")), queries.join(" | "));
+    assert.equal(result.searchesCompleted, CROWDED_QUERY_LIMIT);
+    assert.equal(result.searched, 800);
     assert.equal(result.totalFound, 5000);
     assert.equal(result.detailChecks, 0);
     assert.equal(result.detailAttempts, 0);
     assert.equal(result.timings?.detailsMs, 0);
     assert.equal(result.verified.length, 0);
     assert.equal(result.best, null);
-    assert.equal(result.candidates.length, 600);
-    assert.deepEqual(result.identityCandidateIds, Array.from({ length: 600 }, (_, n) => id(n)));
+    assert.equal(result.candidates.length, 800);
     assert.ok(result.candidates.every(row => row.detailStatus === "summary" && row.detailsCheckedAt === null && !row.sourceFingerprint));
     assert.match(result.notice, /sample of eBay/);
 });
@@ -105,8 +106,9 @@ test("pagination deduplicates across pages, stops at the final page and honors c
 });
 
 test("a failed later page retains earlier listings and reports actual attempted coverage", async () => {
-    const f = deps([], { search: async parameters => {
-        if (parameters.get("offset") !== "0") throw new Error("Provider unavailable");
+    let asked = 0;
+    const f = deps([], { search: async () => {
+        if (asked++) throw new Error("Provider unavailable");
         return { total: 700, itemSummaries: Array.from({ length: 200 }, (_, n) => summary(n)) };
     } });
     const result = await runCardSearch(request, f.dependencies);
@@ -635,6 +637,7 @@ test("Flareon: keep broad seller wording and reach a $40 holo outside the broad 
     const f = deps([], { search: async params => {
         const broad = params.get("q") === "Flareon (3/64,Jungle)";
         const price = params.get("sort") === "price";
+        if (!price && !broad) return { total: 150, itemSummaries: [] };
         if (price && params.get("q") === "Flareon 3/64 Jungle holo") return { total: 1, itemSummaries: [bargain] };
         const start = Number(params.get("offset"));
         return { total: 900, itemSummaries: Array.from({ length: 200 }, (_, n) => ({
