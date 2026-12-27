@@ -31,6 +31,8 @@ import { benchmarkEvidence } from "./benchmark-evidence.ts";
 // Every request also counts toward the search's hard cap (EBAY_SEARCH_CALL_CAP).
 export const SEARCH_PAGE_SIZE = 200;
 export const SEARCH_QUERY_LIMIT = 3;
+/** An ungraded search whose words match more than those pages hold reads this many: with the lookups and final checks it stays within the call cap. */
+export const CROWDED_QUERY_LIMIT = 6;
 export const DETAIL_CONCURRENCY = 60;
 export const limitSearchDetails = createLimiter(DETAIL_CONCURRENCY);
 
@@ -460,7 +462,7 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
     // Return discovery immediately so review can overlap later pages.
     // Unknown/stale summary quotes and missing thumbnails cannot discard a copy.
     const notice = [
-        `Searched ${pages} eBay ${lowestFirst ? "price-sorted" : mixedRaw && pages >= 3 ? "relevance and price-sorted" : "relevance"} page${pages === 1 ? "" : "s"} and found ${all.length} unique listings (up to ${SEARCH_QUERY_LIMIT * SEARCH_PAGE_SIZE}). Results cover a sample of eBay.`,
+        `Searched ${pages} eBay ${lowestFirst ? "price-sorted" : mixedRaw && pages >= 3 ? "relevance and price-sorted" : "relevance"} page${pages === 1 ? "" : "s"} and found ${all.length} unique listings (up to ${(crowded ? CROWDED_QUERY_LIMIT : SEARCH_QUERY_LIMIT) * SEARCH_PAGE_SIZE}). Results cover a sample of eBay.`,
         request.grader === "raw" ? "Automatic review checks seller photos and condition; final picks receive a current offer check."
             : "We check delivered prices first, then verify grading labels in seller photos for offers that could make the picks.",
         hasPriceRange ? "Your price range applies to the refreshed item price plus quoted destination shipping, before tax." : "",
@@ -478,7 +480,10 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
     };
     // Graded searches are price-sorted: later pages only matter when the cheaper ones hold
     // too few genuine copies, and the queue never checks a listing priced above the picks.
-    for (let page = 0; page < (byCardNumber ? 1 : SEARCH_QUERY_LIMIT); page++) {
+    // When a card's name with its number or its set matches more than three pages hold, the second page on asks for all three words.
+    // Scyther 10/64, December 26: of 1,719 matches we read 471, and the clean copy a careful shopper found was not among them.
+    let crowded = false, preciseTotal = 0;
+    for (let page = 0; page < (byCardNumber ? 1 : crowded ? CROWDED_QUERY_LIMIT : SEARCH_QUERY_LIMIT); page++) {
         signal?.throwIfAborted();
         const pageParameters = new URLSearchParams(parameters);
         const focusedPage = firstEdition && page === 0;
@@ -491,7 +496,9 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
             if (!firstEdition && request.finish === "holo" && number && request.set && totalFound > SEARCH_PAGE_SIZE * SEARCH_QUERY_LIMIT)
                 pageParameters.set("q", [request.name, spellings.length > 1 ? `(${spellings.join(",")})` : number, sellerSetName(request.set), "holo"].join(" "));
         }
-        const broadPage = firstEdition && !focusedPage ? page - 1 : page;
+        const precisePage = crowded && !pricePage && page > 0;
+        if (precisePage) pageParameters.set("q", [request.name, spellings.length > 1 ? `(${spellings.join(",")})` : number, sellerSetName(request.set)].join(" "));
+        const broadPage = firstEdition && !focusedPage ? page - 1 : precisePage ? page === 1 ? 0 : page - SEARCH_QUERY_LIMIT + 1 : page;
         pageParameters.set("offset", String(pricePage ? 0 : broadPage * SEARCH_PAGE_SIZE));
         attempts++;
         let response: Awaited<ReturnType<SearchDependencies["search"]>>;
@@ -538,6 +545,8 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
         }
         for (const item of items) if (!unique.has(item.itemId)) unique.set(item.itemId, item);
         if (Number.isSafeInteger(response.total) && response.total! >= 0) totalFound = Math.max(totalFound, response.total!);
+        if (page === 0) crowded = mixedRaw && !firstEdition && Boolean(number && request.set) && totalFound > SEARCH_PAGE_SIZE * SEARCH_QUERY_LIMIT;
+        if (precisePage) preciseTotal = response.total ?? 0;
         if (onBatch) await onBatch(snapshot());
         if (dependencies.quoteShipping === quotedShipping) {
             finish("publish");
@@ -547,6 +556,9 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
             // A short or empty edition query says nothing about sellers who omitted the
             // edition. The workflow may stop here only after checking the photos or a limit.
             if (dependencies.shouldBroaden && !await dependencies.shouldBroaden()) break;
+        } else if (crowded && page > 0) {
+            // The cheapest listings are always read. After them, pages of the precise words until they run out.
+            if (page >= SEARCH_QUERY_LIMIT - 1 && preciseTotal <= (page === SEARCH_QUERY_LIMIT - 1 ? 1 : broadPage + 1) * SEARCH_PAGE_SIZE) break;
         } else if (items.length < SEARCH_PAGE_SIZE || response.total && (broadPage + 1) * SEARCH_PAGE_SIZE >= response.total) break;
     }
     return snapshot();
