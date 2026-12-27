@@ -200,7 +200,7 @@ test("a front and back cut inside the card's border can't earn near mint, unless
             grade: (async (images: string[]) => { sent.push(images.length); return { status: "graded", assessment: reading("mint", 9) }; }) as never })(searchId, review.listingId, signal);
         return [sent, result!.conditionAssessment!.condition, result!.conditionAssessment!.grade, result!.eligibleForComparison];
     };
-    assert.deepEqual(await grade(checked()), [[2], "moderately-played", 4, true], "the copy stays, as the best its photos prove");
+    assert.deepEqual(await grade(checked()), [[2], "lightly-played", 4, true], "the copy keeps the condition its photos show, below the mint nobody could check");
     const more = { ...checked(), photos: [...checked().photos, { index: 3, url: "whole.jpg" }], reviewedPhotoCount: 3 };
     assert.deepEqual(await grade(more), [[3], "mint", 9, true], "one paid grade, with the photo that shows the corners");
 });

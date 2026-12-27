@@ -140,7 +140,9 @@ export function rival(listing: Pick<SearchListing, "id" | "title" | "condition">
     const offer = { details: { id: listing.id, title: listing.title, cardCondition: listing.condition, conditionNotes: [] }, review: { ...review, refreshedTerms: { ...review.refreshedTerms!, total: cents / 100 } } };
     if (!sound(offer)) return unshown;
     const worth = scoreCopy(offer, isModernSet(criteria.set ?? "") ? MODERN_STEP : CONDITION_STEP, 0).value;
-    return { cents, weight: 1, level: KIND_LEVEL[assessment.condition], worth, value: prices ? scoreCopy(offer, prices, 0).value / prices.NM : worth };
+    // A copy whose corners or back nobody could see is no proof that a clean one was found, so better shown ones still get their look.
+    const level = KIND_LEVEL[assessment.condition];
+    return { cents, weight: 1, level: review.cautiousGrade && level > 1 ? 1 : level, worth, value: prices ? scoreCopy(offer, prices, 0).value / prices.NM : worth };
 }
 
 /** What a copy whose grade isn't in yet will probably come to. */

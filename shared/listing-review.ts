@@ -80,7 +80,7 @@ export interface ListingReview {
     unsettled?: { question: "answer" | "printing" | "wear"; closerLook: boolean; sellerPage: boolean };
     /** The full check settled the card and its offer but could not grade it, so only the stronger AI's grade can make it a pick. */
     gradeOpen?: true;
-    /** The photos can't be graded, so the condition is the best they prove (server/search/cautious-grade.ts). */
+    /** The photos can't be graded, so the condition is what they do show (server/search/cautious-grade.ts). */
     cautiousGrade?: true;
     /** Authoritative getItem snapshot, independent of the AI's inspected photos. */
     listingSnapshot?: SearchListing;
