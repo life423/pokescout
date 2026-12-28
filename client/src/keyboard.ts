@@ -8,16 +8,26 @@ export function closeKeyboard() {
 const TYPED = 'textarea, input:not([type=checkbox], [type=radio], [type=range], [type=file], [type=button], [type=submit])';
 /** Marks the page (data-keyboard on <html>) while a phone's on-screen keyboard is up, which no browser reports directly: a text box
  * is in use and the screen lost over a quarter of its height. A box inside [data-keyboard-top] then moves to the top of what's left, and one marked "low" only when that is very little: a phone held sideways.
- * One marked "whole" moves only as far as it takes to show all of it, so the browser's own scroll to the typed line doesn't leave its rest covered. */
+ * One marked "whole" moves only as far as it takes to show all of it, so the browser's own scroll to the typed line doesn't leave its rest covered.
+ * --keyboard-covers is how much of the page the keyboard lies over (none where it shrinks the page instead), for a scrolling panel to leave that much room. */
 export function watchKeyboard() {
     if (!window.matchMedia("(pointer: coarse)").matches) return () => {};
     const root = document.documentElement, view = window.visualViewport;
-    let width = 0, tallest = 0, settling = 0;
+    let width = 0, tallest = 0, shown = 0, settling = 0;
+    // scrollIntoView won't do here: where the keyboard lies over the page, it takes a covered box for one in view.
+    const showWhole = (box: HTMLElement) => {
+        let panel = box.parentElement;
+        while (panel && !(panel.scrollHeight > panel.clientHeight && /auto|scroll/.test(getComputedStyle(panel).overflowY))) panel = panel.parentElement;
+        const bottom = view ? view.offsetTop + view.height : window.innerHeight, rect = box.getBoundingClientRect();
+        // Never so far that its top goes out of sight.
+        const by = Math.min(rect.bottom + parseFloat(getComputedStyle(box).scrollMarginBottom) - bottom, rect.top - Math.max(view?.offsetTop ?? 0, panel?.getBoundingClientRect().top ?? 0));
+        if (by > 0) (panel ?? window).scrollBy({ top: by, behavior: "instant" });
+    };
     // While Android's keyboard slides in, the screen's height is briefly wrong and a scroll does nothing, so this asks again until it settles.
     const toTop = (field: Element | null, tries: number) => {
         if (field !== document.activeElement) return;
         const box = field?.closest<HTMLElement>("[data-keyboard-top]");
-        if (box?.dataset.keyboardTop === "whole") box.scrollIntoView({ block: "nearest", behavior: "instant" });
+        if (box?.dataset.keyboardTop === "whole") showWhole(box);
         else if (box?.dataset.keyboardTop !== "low" || (view?.height ?? window.innerHeight) < 260) box?.scrollIntoView({ block: "start", behavior: "instant" });
         if (tries) settling = window.setTimeout(toTop, 150, field, tries - 1);
     };
@@ -27,21 +37,30 @@ export function watchKeyboard() {
         if (width !== window.innerWidth) { width = window.innerWidth; tallest = height; }
         tallest = Math.max(tallest, height);
         const field = document.activeElement, up = !!field?.matches(TYPED) && height < tallest * .75;
-        if (up === root.hasAttribute("data-keyboard")) return;
+        // A keyboard can still grow once it is up (a suggestion row), and cover a box that has to show whole.
+        const grew = up && height < shown && !!field?.closest('[data-keyboard-top="whole"]');
+        shown = height;
+        root.style.setProperty("--keyboard-covers", `${up ? Math.max(0, window.innerHeight - height) : 0}px`);
+        if (up === root.hasAttribute("data-keyboard") && !grew) return;
         root.toggleAttribute("data-keyboard", up);
         clearTimeout(settling);
         if (up) toTop(field, 3);
     };
+    // A finger or wheel on the page means they are looking elsewhere: no more asking again.
+    const theirs = () => clearTimeout(settling);
     check();
     const target = view ?? window;
     target.addEventListener("resize", check);
     document.addEventListener("focusin", check);
     document.addEventListener("focusout", check);
+    for (const type of ["touchstart", "wheel"]) document.addEventListener(type, theirs, { capture: true, passive: true });
     return () => {
         clearTimeout(settling);
         target.removeEventListener("resize", check);
         document.removeEventListener("focusin", check);
         document.removeEventListener("focusout", check);
+        for (const type of ["touchstart", "wheel"]) document.removeEventListener(type, theirs, { capture: true });
         root.removeAttribute("data-keyboard");
+        root.style.removeProperty("--keyboard-covers");
     };
 }

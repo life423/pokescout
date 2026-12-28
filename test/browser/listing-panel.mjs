@@ -6,35 +6,46 @@ import { fixtureServer } from "./fixture-server.mjs";
 
 const photo = '<svg xmlns="http://www.w3.org/2000/svg" width="950" height="1300"><rect width="100%" height="100%" fill="#7a6a50"/></svg>';
 
+async function openPanel(browser, origin, { width, height, zoom, best = false, covers = false }) {
+    const page = await browser.newPage({ viewport: { width, height }, isMobile: true, hasTouch: true, reducedMotion: "reduce" });
+    page.setDefaultTimeout(15_000);
+    await page.route("**/*", route => {
+        const url = new URL(route.request().url());
+        if (url.hostname === "i.ebayimg.com") return route.fulfill({ contentType: "image/svg+xml", body: photo });
+        if (url.origin !== new URL(origin).origin) return route.abort();
+        return url.pathname === "/" ? route.fulfill({ contentType: "text/html", body: '<meta name="viewport" content="width=device-width"><main id="root" style="height: 2400px"></main>' }) : route.continue();
+    });
+    await page.goto(origin);
+    if (zoom > 1) await largestText(page, zoom);
+    // Where the keyboard only lies over the page (iPhone Safari, Android Chrome), the visual viewport alone gets shorter.
+    if (covers) await page.evaluate(() => {
+        const view = Object.assign(new EventTarget(), { height: innerHeight, offsetTop: 0, scale: 1 });
+        Object.defineProperty(window, "visualViewport", { configurable: true, value: view });
+    });
+    await page.evaluate(async best => {
+        const { React, createRoot, flushSync, SearchListingCard } = await import("/test/browser/raw-fixture.jsx"), { Drawer } = await import("/client/src/components/common/Drawer.tsx"), { watchKeyboard } = await import("/client/src/keyboard.ts");
+        watchKeyboard();
+        const h = React.createElement, checkedAt = "2026-12-24T12:00:00Z", images = [1, 2, 3, 4].map(name => `https://i.ebayimg.com/images/g/${name}/s-l1600.jpg`);
+        const listing = { id: "v1|223456789012|0", title: "Pokemon Dark Gengar 6/105 Neo Destiny Holo", url: "https://www.ebay.com/itm/223456789012", price: 860, shipping: 5, total: 865, condition: "Ungraded", images, reasons: [], match: "candidate", checkedAt, sourceFingerprint: "f",
+            seller: { username: "a-seller", feedbackPercentage: 100, feedbackScore: 3081 }, arrives: { from: "2099-01-04", to: "2099-01-09" }, returnDays: 0 };
+        const findings = ["front", "back", "corners", "edges", "surface", "centering"].map((area, index) => ({ area, severity: index % 2 ? "minor" : "none-visible", photoIndices: [index % 2 + 1], detail: `A note about the ${area} that runs on for a while.` }));
+        const result = { listingId: listing.id, sourceFingerprint: "f", checkedAt, verdict: "likely-match", identityStatus: "confirmed", analysisOutcome: "assessed", mode: "deep", reviewStage: "condition", reviewStatus: "complete", printingStatus: "not-required", summary: "", limitations: "",
+            observations: [], warnings: [], remainingQuestions: [], unresolvedFields: [], resolvedIdentity: [], photos: images.map((url, index) => ({ url, index: index + 1 })), reviewedPhotoCount: 4, availablePhotoCount: 4, photoCoverage: { attempted: 4, failed: 0, omitted: 0, duplicates: 0 },
+            eligibleForComparison: true, conditionStatus: "complete", conditionAssessment: { condition: "near-mint", grade: 7, summary: "Light wear on the back.", findings } };
+        flushSync(() => createRoot(document.getElementById("root")).render(h(Drawer, { wide: true, open: true, title: "Listing details", onClose() {} },
+            h(SearchListingCard, { listing, framed: true, onClose() {}, onAsk: async () => ({}), review: { state: { screened: true, result }, onStop() {} }, recommendation: best ? "best-overall" : "good-deal", provisional: !best }))));
+    }, best);
+    await page.waitForFunction(() => [...document.querySelectorAll("[data-photo-stage] img")].every(image => image.complete && image.naturalWidth));
+    return page;
+}
+
 test("a phone's listing panel scrolls to its end by touch, from edge to edge, also at the largest text", async t => {
     const server = await fixtureServer(t), browser = await chromium.launch({ channel: "chrome" });
     t.after(() => browser.close());
     const origin = server.resolvedUrls.local[0];
     for (const [width, height] of [[360, 640], [390, 800]]) for (const zoom of [1, 2]) for (const best of [false, true]) {
         const at = `${width}, text x${zoom}, ${best ? "best pick" : "passed"}`;
-        const page = await browser.newPage({ viewport: { width, height }, isMobile: true, hasTouch: true, reducedMotion: "reduce" });
-        page.setDefaultTimeout(15_000);
-        await page.route("**/*", route => {
-            const url = new URL(route.request().url());
-            if (url.hostname === "i.ebayimg.com") return route.fulfill({ contentType: "image/svg+xml", body: photo });
-            if (url.origin !== new URL(origin).origin) return route.abort();
-            return url.pathname === "/" ? route.fulfill({ contentType: "text/html", body: '<meta name="viewport" content="width=device-width"><main id="root" style="height: 2400px"></main>' }) : route.continue();
-        });
-        await page.goto(origin);
-        if (zoom > 1) await largestText(page, zoom);
-        await page.evaluate(async best => {
-            const { React, createRoot, flushSync, SearchListingCard } = await import("/test/browser/raw-fixture.jsx"), { Drawer } = await import("/client/src/components/common/Drawer.tsx"), { watchKeyboard } = await import("/client/src/keyboard.ts");
-            watchKeyboard();
-            const h = React.createElement, checkedAt = "2026-12-24T12:00:00Z", images = [1, 2, 3, 4].map(name => `https://i.ebayimg.com/images/g/${name}/s-l1600.jpg`);
-            const listing = { id: "v1|223456789012|0", title: "Pokemon Dark Gengar 6/105 Neo Destiny Holo", url: "https://www.ebay.com/itm/223456789012", price: 860, shipping: 5, total: 865, condition: "Ungraded", images, reasons: [], match: "candidate", checkedAt, sourceFingerprint: "f",
-                seller: { username: "a-seller", feedbackPercentage: 100, feedbackScore: 3081 }, arrives: { from: "2099-01-04", to: "2099-01-09" }, returnDays: 0 };
-            const findings = ["front", "back", "corners", "edges", "surface", "centering"].map((area, index) => ({ area, severity: index % 2 ? "minor" : "none-visible", photoIndices: [index % 2 + 1], detail: `A note about the ${area} that runs on for a while.` }));
-            const result = { listingId: listing.id, sourceFingerprint: "f", checkedAt, verdict: "likely-match", identityStatus: "confirmed", analysisOutcome: "assessed", mode: "deep", reviewStage: "condition", reviewStatus: "complete", printingStatus: "not-required", summary: "", limitations: "",
-                observations: [], warnings: [], remainingQuestions: [], unresolvedFields: [], resolvedIdentity: [], photos: images.map((url, index) => ({ url, index: index + 1 })), reviewedPhotoCount: 4, availablePhotoCount: 4, photoCoverage: { attempted: 4, failed: 0, omitted: 0, duplicates: 0 },
-                eligibleForComparison: true, conditionStatus: "complete", conditionAssessment: { condition: "near-mint", grade: 7, summary: "Light wear on the back.", findings } };
-            flushSync(() => createRoot(document.getElementById("root")).render(h(Drawer, { wide: true, open: true, title: "Listing details", onClose() {} },
-                h(SearchListingCard, { listing, framed: true, onClose() {}, onAsk: async () => ({}), review: { state: { screened: true, result }, onStop() {} }, recommendation: best ? "best-overall" : "good-deal", provisional: !best }))));
-        }, best);
+        const page = await openPanel(browser, origin, { width, height, zoom, best });
         const card = page.getByRole("dialog", { name: "Listing details" }).locator("article"), end = card.getByRole("button", { name: /Hide listing details/ });
         await page.waitForFunction(() => [...document.querySelectorAll("[data-photo-stage] img")].every(image => image.complete && image.naturalWidth));
         assert.ok(await card.evaluate(el => el.scrollHeight <= el.clientHeight + 1), `${at}: the card is as tall as what is in it`);
@@ -71,6 +82,38 @@ test("a phone's listing panel scrolls to its end by touch, from edge to edge, al
         const typed = await question.evaluate(el => { const { top, bottom } = el.getBoundingClientRect(), panel = el.closest("article").parentElement.getBoundingClientRect(); return { top, bottom, from: panel.top, to: panel.bottom }; });
         assert.ok(typed.top >= typed.from && typed.bottom <= typed.to, `${at}: the keyboard leaves the whole question box in view: ${JSON.stringify(typed)}`);
         assert.ok(await question.evaluate(el => el === document.activeElement), `${at}: typing goes on`);
+        await page.close();
+    }
+});
+
+test("a keyboard that lies over the page leaves the question box whole above it, and doesn't pull back someone who scrolls", async t => {
+    const server = await fixtureServer(t), browser = await chromium.launch({ channel: "chrome" });
+    t.after(() => browser.close());
+    for (const [width, height] of [[360, 640], [390, 800]]) for (const zoom of [1, 2]) {
+        const at = `${width}, text x${zoom}`;
+        const page = await openPanel(browser, server.resolvedUrls.local[0], { width, height, zoom, covers: true });
+        const question = page.getByLabel("Your question about this copy");
+        const keyboard = tall => page.evaluate(tall => { visualViewport.height = tall; visualViewport.dispatchEvent(new Event("resize")); }, tall);
+        const whole = async (visible, what) => {
+            await page.waitForTimeout(700);
+            const { top, bottom } = await question.evaluate(el => el.getBoundingClientRect().toJSON());
+            assert.ok(top > 60 && bottom <= visible, `${at}: ${what}: ${JSON.stringify({ top, bottom, visible })}`);
+        };
+        await question.evaluate(el => { const panel = el.closest("article").parentElement; panel.scrollTop += el.getBoundingClientRect().top - innerHeight * .8; el.focus({ preventScroll: true }); });
+        const covered = Math.round(height * .55);
+        await keyboard(covered);
+        await whole(covered, "the whole box is above the keyboard");
+        assert.ok(await question.evaluate(el => parseFloat(getComputedStyle(el).fontSize) >= 16), `${at}: an iPhone won't zoom in`);
+        // A suggestion row makes the keyboard taller.
+        await keyboard(covered - 50);
+        await whole(covered - 50, "it moves up when the keyboard grows");
+        assert.equal(await page.evaluate(() => scrollY), 0, `${at}: the page behind stays`);
+        // Closing and reopening, with a finger on the panel as it opens: it stays where they put it.
+        await keyboard(height);
+        await keyboard(covered);
+        const left = await question.evaluate(el => { const panel = el.closest("article").parentElement; el.dispatchEvent(new Event("touchstart", { bubbles: true })); panel.scrollTop -= 200; return panel.scrollTop; });
+        await page.waitForTimeout(700);
+        assert.equal(await question.evaluate(el => el.closest("article").parentElement.scrollTop), left, `${at}: nothing pulls them back`);
         await page.close();
     }
 });
