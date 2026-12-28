@@ -19,7 +19,7 @@ const boxes = { front: { x: .14, y: .129, width: .72, height: .742 }, back: { x:
 const seen = change => first({ cardBox: boxes, ...change });
 const NICK = { 3: { sees: "flaw", found: "A small white nick", x: .4, y: .6 } };
 
-const PRINTING = { catalogId: "sample", name: "Sample", set: "Sample Set", number: "2/102", finish: "holo", edition: "unlimited", firstEdition: false, language: "en", image: null };
+const PRINTING = { catalogId: "sample", name: "Blastoise", set: "Base Set", number: "2/102", finish: "holo", edition: "unlimited", firstEdition: false, language: "en", image: null };
 const SALES = Array.from({ length: 12 }, (_, i) => ({ id: `${i}`, counted: true, condition: "NM", title: "Sample 2/102 Holo", price: 240 - i * 3, soldOn: `2026-12-${20 - i}`, url: `https://example.invalid/${i}` }));
 const VALUE = { printing: PRINTING, tcgplayer: [{ condition: "NM", price: 246 }, { condition: "LP", price: 171 }], target: { kind: "raw", condition: "NM" }, sales: SALES, salesCoverage: { sampled: 60, complete: true },
     anyConditionSaleIds: [], mix: { NM: 1 }, estimate: { price: 231, salesUsed: 12, inCondition: 12, windowDays: 30 }, checkedAt: "2026-12-20T00:00:00Z" };
@@ -29,7 +29,7 @@ async function walk(t, [width, height], name, setup, steps) {
     const browser = await chromium.launch({ channel: "chrome", args: ["--disable-gpu"] });
     t.after(async () => { await browser.close(); app.close(); });
     const context = await browser.newContext({ viewport: { width, height }, hasTouch: phone, isMobile: phone, deviceScaleFactor: out && width < 500 ? 2 : 1 });
-    const page = await context.newPage(), errors = [], state = { offline: false, calls: [] };
+    const page = await context.newPage(), errors = [], state = { offline: false, calls: [], pricing: [], printings: [] };
     page.setDefaultTimeout(7000);
     page.on("pageerror", error => { errors.push(error.message); });
     await page.route("**/*", async route => {
@@ -43,7 +43,11 @@ async function walk(t, [width, height], name, setup, steps) {
             const reply = await fetch(app.base + url.pathname, { method: request.method(), headers: { "content-type": "application/json" }, body: request.postData() ?? undefined });
             return route.fulfill({ status: reply.status, contentType: reply.headers.get("content-type"), body: Buffer.from(await reply.arrayBuffer()) });
         }
-        if (url.pathname === "/api/value/printings") return route.fulfill({ json: { options: [PRINTING] } });
+        if (url.pathname === "/api/value/printings") {
+            state.printings.push(request.postDataJSON());
+            return route.fulfill({ json: { options: [{ ...PRINTING, catalogId: "other", set: "Base Set 2", number: "2/130" }, PRINTING] } });
+        }
+        if (url.pathname === "/api/value") state.pricing.push(request.postDataJSON());
         if (url.pathname === "/api/value/prices") return route.fulfill({ json: { printing: PRINTING, tcgplayer: VALUE.tcgplayer } });
         if (url.pathname === "/api/value") return route.fulfill({ contentType: "application/x-ndjson", body: `${JSON.stringify({ value: { ...VALUE, sold: [] } })}\n${JSON.stringify({ sold: [] })}\n` });
         if (url.pathname.startsWith("/api/value/")) return route.fulfill({ json: { days: [] } });
@@ -151,6 +155,26 @@ for (const size of SIZES) {
                 await see("It's mint"); await psa(10); await shot("7-ten", true);
             } else assert.equal(await button("Add the lamp photos").count(), 0);
             assert.equal(await page.getByText("could be mint").count(), 0);
+            assert.deepEqual(state.printings, []);
+            assert.deepEqual(state.pricing, []);
+            await button("Check value on Near Mint+").press("Enter");
+            await page.getByText(/this comparison uses Near Mint sales/).waitFor();
+            await page.getByText("Choose the printing that matches your card.").waitFor();
+            assert.deepEqual(state.printings, [{ name: "Blastoise", set: "Base Set", number: "2/102" }]);
+            assert.deepEqual(state.pricing, []);
+            await shot("choose-printing", true);
+            assert.equal(await button(/Base Set 2/).count(), 0);
+            await button(/Blastoise · Base Set · 2\/102/).click();
+            await page.waitForFunction(() => history.state?.view === "value");
+            await page.getByText(/Near Mint/i).filter({ visible: true }).first().waitFor();
+            assert.deepEqual(await page.evaluate(() => history.state.target), { kind: "raw", condition: "NM" });
+            assert.equal(state.pricing.length, 1);
+            assert.equal(state.pricing[0].catalogId, "sample");
+            assert.deepEqual(state.pricing[0].target, { kind: "raw", condition: "NM" });
+            await page.goBack();
+            await see("It's mint");
+            await psa(9);
+            assert.equal(state.printings.length, 1);
             // My grades holds one grade, the one it ended with, and Back returns to the full result.
             await button("View my grades").click(); await see("My grades"); await page.goBack(); await see("It's mint");
             assert.equal(app.charges(), 1); assert.deepEqual(state.calls, ["grade", "looks", "final", ...PHOTO_GRADES_SHOWN ? ["final"] : []]);
@@ -179,6 +203,31 @@ for (const size of SIZES) {
             await see("Not mint"); await psa(6); await shot("2-not-mint", true); assert.equal(await page.getByText("could be mint").count(), 0);
         }));
 }
+test("a result without an identified card cannot start a value request", async t => {
+    const server = await fixtureServer(t), origin = new URL(server.resolvedUrls.local[0]).origin;
+    const browser = await chromium.launch({ channel: "chrome", args: ["--disable-gpu"] });
+    t.after(() => browser.close());
+    const page = await browser.newPage();
+    const requests = [];
+    await page.route("**/*", route => {
+        const url = new URL(route.request().url());
+        if (url.origin !== origin) return route.abort();
+        if (url.pathname === "/") return route.fulfill({ contentType: "text/html", body: '<div id="root"></div>' });
+        if (url.pathname.startsWith("/api/")) { requests.push(url.pathname); return route.abort(); }
+        return route.continue();
+    });
+    await page.goto(origin);
+    await page.evaluate(async () => {
+        const { React, createRoot } = await import("/test/browser/raw-fixture.jsx");
+        const { GradePrice } = await import("/client/src/components/grade/GradePrice.tsx");
+        createRoot(document.querySelector("#root")).render(React.createElement("main", {}, React.createElement(GradePrice,
+            { active: true, result: { status: "graded", card: null, condition: "NM" } })));
+    });
+    await page.locator("main").waitFor({ state: "attached" });
+    assert.equal(await page.getByRole("button").count(), 0);
+    assert.deepEqual(requests, []);
+});
+
 test("a graded card in its case gets no closer look and keeps an 8 at most", t => walk(t, [390, 844], "case", { answer: seen({ holder: "slab" }) }, async ({ page, grade, psa, shot }) => {
     await grade(); await psa(8); await page.getByText(PHOTO_GRADES_SHOWN ? /an 8 is the most these photos can show/ : /near mint is the most these photos can show/).waitFor(); await shot("1", true); assert.equal(await page.getByText("could be mint").count(), 0);
 }));

@@ -21,11 +21,11 @@ function useMedia(text: string) {
  * A new grade as one inspection desk: both sides of the card large, everything about its grade in the panel beside them.
  * On a phone the same parts stack. `more` is what follows from the grade, such as the card's value; it gets the full width below.
  */
-export function GradeDesk({ result, cards, photos, offer, note, more, actions, heading }: {
+export function GradeDesk({ result, cards, photos, offer, note, price, more, actions, heading }: {
     result: PhotoGradeResult; cards: Record<"front" | "back", CardSide>;
     /** The closer look's photos, by look. */
     photos: Record<string, string>;
-    offer?: ReactNode; note?: ReactNode; more: ReactNode; actions: ReactNode; heading: Ref<HTMLHeadingElement>;
+    offer?: ReactNode; note?: ReactNode; price?: ReactNode; more: ReactNode; actions: ReactNode; heading: Ref<HTMLHeadingElement>;
 }) {
     // Where the screen is wide but not tall, the four areas go under the card, so the whole result shows without scrolling.
     const under = useMedia("(min-width: 1100px) and (max-width: 2199px) and (min-aspect-ratio: 1 / 1)");
@@ -59,6 +59,7 @@ export function GradeDesk({ result, cards, photos, offer, note, more, actions, h
                     {mint && <h3>{mint.title}</h3>}
                     <p className={css.summary}>{mint ? mint.summary : told(result.summary)}</p>
                     {note}
+                    {price}
                 </section>
                 {offer}
                 {findings.length > 0 && <section className={css.found} aria-labelledby="closer-look"><h3 id="closer-look">What the close‑ups show</h3><ul>{findings.map(card)}</ul></section>}

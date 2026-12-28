@@ -12,6 +12,7 @@ import type { ShotKind } from "../../../../shared/scanner/capture-plan.ts";
 import { assessShot, issueText } from "../../../../shared/scanner/quality.ts";
 import { GradeSetup } from "../scanner/GradeSetup";
 import { GRADE_SLOTS } from "../scanner/grade-order";
+import { GradePrice, type OpenGradePrice } from "./GradePrice";
 import { GUIDE_STEPS } from "../scanner/PhotoGuide";
 import { GuidedCapture } from "../scanner/GuidedCapture";
 import { unchangedEvidence, type GradeReview } from "../scanner/ReviewScreen";
@@ -61,7 +62,7 @@ type Shots = Partial<Record<ShotKind, CapturedShot>>;
 const orderedShots = (shots: Shots) => GRADE_SLOTS.flatMap(kind => shots[kind] ?? []);
 const shotName = (shot: CapturedShot) => shot.unassigned ? "close-up " + (GRADE_SLOTS.indexOf(shot.kind) - 1) : shot.kind.replaceAll("-", " ");
 /** Stays mounted while another page is open (`active` false), so photos taken for a grade and a grade in progress are kept. */
-export function PhotoGrader({ active = true }: { active?: boolean }) {
+export function PhotoGrader({ active = true, onValue }: { active?: boolean; onValue?: OpenGradePrice }) {
     const [shots, setShots] = useState<Shots>({}), [removed, setRemoved] = useState<CapturedShot>();
     const [rejected, setRejected] = useState<CapturedShot>();
     const [unresolved, setUnresolved] = useState<GradeReview["unresolved"]>();
@@ -257,7 +258,8 @@ export function PhotoGrader({ active = true }: { active?: boolean }) {
                 offer={mint.offer && <MintOffer now={mint.offer} onStart={mint.start} />}
                 note={mint.unchanged ? <p role="status">Nothing new was added, so {PHOTO_GRADES_SHOWN ? "your grade" : "its condition"} stays the same.</p>
                     : result.psa === 8 && (result.holder === "slab" || result.holder === "hard") ? <p>Through a case, {PHOTO_GRADES_SHOWN ? "an 8" : "near mint"} is the most these photos can show.</p> : null}
-                more={<ResultDetails result={result} />}
+                price={onValue && <GradePrice key={result.id} result={result} active={active && !mint.open} onValue={onValue} />}
+                more={<ResultDetails result={result} separatePrice={!!onValue} />}
                 actions={<GradeResultActions main={!mint.offer} onAgain={reset} onMyGrades={mine} saved={result.savedToGrades === true} />} />
             {mint.open && active && <MintCheck looks={mint.looks} failed={mint.failed} onRetry={() => void mint.load()} photos={{ front: sent.front, back: sent.back }} cards={mint.cards}
                 grade={PHOTO_GRADES_SHOWN ? `PSA ${result.psa}` : conditionName(result)?.toLowerCase() || "this result"} progress={mint.progress} onProgress={mint.setProgress} camera={mobile ? add => <LookCamera key={add.look.id} {...add} /> : undefined}
@@ -326,20 +328,20 @@ function Result({ result, front, opened, retakeName, onRetake, onAgain, onMyGrad
         </div>
         {mint && <section className={styles.why}><h3 className={styles.whyTitle}>{mint.title}</h3><p className={styles.summary}>{mint.summary}</p></section>}
         <GradeReasons result={result} />
-        <ResultDetails result={result} opened={opened} />
+        <ResultDetails result={result} />
         {PHOTO_GRADES_SHOWN && <p className={styles.fine}>Not an official PSA or CGC grade.</p>}
         <GradeResultActions onAgain={onAgain} onMyGrades={onMyGrades} saved={result.savedToGrades === true} />
     </div>;
 }
 
 /** What follows from a grade, on a new one and on one opened from My grades. */
-function ResultDetails({ result, opened = false }: { result: PhotoGradeResult; opened?: boolean }) {
-    // Looking up a price uses credits, so an old grade waits to be asked.
-    const [priced, setPriced] = useState(!opened);
+function ResultDetails({ result, separatePrice = false }: { result: PhotoGradeResult; separatePrice?: boolean }) {
+    // Also wait during the brief fallback while the full Grade desk prepares its photos.
+    const [priced, setPriced] = useState(false);
     return <>
         <NotesAnswered answers={result.noteAnswers ?? []} condition={conditionName(result)} />
-        {result.card?.name && !priced && <button type="button" className={styles.secondary} onClick={() => setPriced(true)}>Check today’s value</button>}
-        {result.card?.name && priced && <ScanValue key={`${result.psa} ${result.cgc} ${result.condition}`} result={result} />}
+        {!separatePrice && result.card?.name && !priced && <button type="button" className={styles.secondary} onClick={() => setPriced(true)}>Check today’s value</button>}
+        {!separatePrice && result.card?.name && priced && <ScanValue key={`${result.psa} ${result.cgc} ${result.condition}`} result={result} />}
         {(result.reused || result.costUsd !== null) && <p className={styles.fine}>{result.reused ? "These photos were graded before, so this one was free." : ""}
             {result.costUsd !== null && ` AI cost ${result.costUsd < 0.01 ? `${(result.costUsd * 100).toFixed(2)}¢` : `$${result.costUsd.toFixed(3)}`}.`}</p>}
         {result.savedForTraining && <RealGrade id={result.id} />}
