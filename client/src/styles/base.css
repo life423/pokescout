@@ -78,7 +78,8 @@ select {
 
 /* 16px or more keeps iOS from zooming into a field. */
 input,
-select {
+select,
+textarea {
     font-size: max(16px, var(--text-md));
 }
 

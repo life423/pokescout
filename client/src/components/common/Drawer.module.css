@@ -85,6 +85,8 @@
     align-content: start;
     gap: var(--space-4);
     padding: var(--space-4);
+    /* Room to bring the last things above a keyboard that lies over the page (keyboard.ts). */
+    padding-bottom: calc(var(--space-4) + var(--keyboard-covers, 0px));
     overflow-y: auto;
     overscroll-behavior: contain;
 }
