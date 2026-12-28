@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { mostRoomFirst, pastWorth } from "../../../../shared/auctions/room.ts";
+import { mostRoomFirst, pastWorth, stillLower } from "../../../../shared/auctions/room.ts";
 import { AUCTION_REVIEW_LIMIT, type AuctionCard, type AuctionWindow } from "../../../../shared/auctions/types.ts";
 import { CONDITION_NAMES } from "../../../../shared/photo-grade.ts";
 import { armSnipe, previewSnipe } from "../../api.ts";
@@ -49,7 +49,7 @@ export function AuctionResults({ state, cardLabel, onWindowChange, onRetry, onCh
     const running = state.auctions.filter(auction => Date.parse(auction.endTime) > now);
     const matches = running.filter(auction => !auction.oneLower);
     const live = order === "best" ? mostRoomFirst(matches, now) : matches;
-    const lower = mostRoomFirst(running.filter(auction => auction.oneLower), now);
+    const lower = mostRoomFirst(running.filter(auction => auction.oneLower && stillLower(auction, now)), now);
     const overpriced = live.length > 0 && live.every(pastWorth);
     const ended = state.auctions.length > 0 && !running.length;
     const found = state.found ?? state.total;

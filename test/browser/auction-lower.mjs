@@ -30,7 +30,7 @@ test("auctions one condition lower are listed apart, below the matches or alone"
             const root = createRoot(document.getElementById("root"));
             window.show = matching => root.render(React.createElement(AuctionResults, { cardLabel: "Chansey 3/102, lightly played or better",
                 state: { status: "done", request: null, total: 3, found: 3, checked: 3, market: null, nextEndTime: null, stopped: null, error: null,
-                    auctions: [...matching ? [card(1, "LP", 9, 20.5)] : [], card(2, "MP", 7, 15, true)] },
+                    auctions: [...matching ? [card(1, "LP", 9, 20.5)] : [], card(2, "MP", 4, 15, true)] },
                 onWindowChange() {}, onRetry() {}, onCheckMore() {}, onBuyNow() {} }));
             window.show(true);
         });

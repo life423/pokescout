@@ -24,6 +24,9 @@ export function auctionRoom(auction: Priced, now: number): number | null {
 /** The next bid, with the shipping the seller states, already costs more than the copy is worth. */
 export const pastWorth = ({ worth, nextBid, shipping }: Pick<AuctionCard, "worth" | "nextBid" | "shipping">) => !!worth && nextBid + (shipping ?? 0) > worth;
 
+/** Still worth listing one condition lower at today's bid. Asked again on the page, because bids move after the search. */
+export const stillLower = (auction: Priced, now: number) => (auctionRoom(auction, now) ?? 0) > 0;
+
 export const bySoonest = (a: Pick<AuctionCard, "id" | "endTime">, b: Pick<AuctionCard, "id" | "endTime">) =>
     Date.parse(a.endTime) - Date.parse(b.endTime) || a.id.localeCompare(b.id);
 
