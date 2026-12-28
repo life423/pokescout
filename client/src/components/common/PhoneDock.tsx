@@ -16,11 +16,11 @@ const ICONS: Record<string, ReactNode> = {
     Account: <><circle cx="12" cy="8.5" r="4" /><path d="M4.5 20c.8-3.8 3.7-5.5 7.5-5.5s6.7 1.7 7.5 5.5" /></>,
 };
 /** The phone's Prices tab pairs the card guide with a scan line. */
-function PricesIcon() {
-    return <svg className={styles.prices} viewBox="0 0 24 24" aria-hidden="true">
+function PricesIcon({ active }: { active: boolean }) {
+    return <svg className={styles.icon} viewBox="0 0 24 24" aria-hidden="true">
         <path d="M2 7V4a2 2 0 0 1 2-2h3m10 0h3a2 2 0 0 1 2 2v3m0 10v3a2 2 0 0 1-2 2h-3M7 22H4a2 2 0 0 1-2-2v-3" />
-        <rect x="7" y="5" width="10" height="14" rx="1.8" />
-        <path className={styles.beam} d="M4 12h16" />
+        <rect x="7" y="5" width="10" height="14" rx="1.8" fill={active ? "currentColor" : "none"} fillOpacity=".22" />
+        <path d="M4 12h16" />
     </svg>;
 }
 
@@ -93,7 +93,7 @@ export function PhoneDock({ tabs, tab, onTab, items, onSignOut }: {
             <div ref={bar} className={styles.bar} style={{ gridTemplateColumns: `${tabs.length}fr${onSignOut ? " 1fr" : ""}` }}>
                 <nav className={styles.tabs} aria-label="Workspace" data-section={tabs.some(item => item.view === tab) ? tab : undefined}>
                     {tabs.map(item => <button key={item.view} type="button" className={styles.tab} aria-current={tab === item.view ? "page" : undefined} onClick={() => { close(); onTab(item.view); }}>
-                        {item.view === "value" ? <PricesIcon /> :
+                        {item.view === "value" ? <PricesIcon active={tab === item.view} /> :
                             <svg className={styles.icon} viewBox="0 0 24 24" aria-hidden="true">{(tab === item.view && SOLID_ICONS[item.view]) || PAGE_ICONS[item.view]}</svg>}
                         <span>{item.view === "value" ? "Prices" : item.short}</span>
                     </button>)}
