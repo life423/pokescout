@@ -96,6 +96,16 @@ test("Find keeps the search explicit when the scanner expands, fails or offers m
     await page.waitForFunction(() => document.querySelector("#card-name").value.includes("Charizard"));
     assert.equal(asked.length, 0);
     await minimize.waitFor();
+    for (const width of [320, 390, 432]) {
+        await page.setViewportSize({ width, height: 844 });
+        const title = await page.locator("#card-name").boundingBox();
+        const submit = await find.boundingBox();
+        assert.ok(title.y + title.height <= submit.y && title.x + title.width > submit.x, "card spans the field above Find");
+        for (const name of ["any condition", "any price"]) {
+            const filter = await page.getByText(name, { exact: true }).first().boundingBox();
+            assert.ok(Math.abs(filter.y + filter.height / 2 - submit.y - submit.height / 2) < 2, name + " aligns with Find at " + width);
+        }
+    }
     await page.getByRole("button", { name: "New search" }).tap();
     options = [card, { ...card, firstEdition: true, edition: "first-edition" }];
     await input.setInputFiles(photo);

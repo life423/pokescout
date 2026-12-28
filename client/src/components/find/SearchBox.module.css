@@ -66,3 +66,17 @@
 .box[data-compact] .prompt { font-size: .9375rem; }
 @media (prefers-reduced-motion: reduce) { .covers img { animation: none; } .prompt > span { transition: none; } }
 @media (forced-colors: active) { .field textarea { color: CanvasText; } .drawn { visibility: hidden; } }
+
+/* A matched photo has a stable title. Let it span the box, then align Find with the filters. */
+@media (max-width: 40rem) {
+    [data-scan-match] > .box { row-gap: 0; }
+    [data-scan-match] > .box .request { display: contents; }
+    [data-scan-match] > .box .field { flex: 1 0 100%; min-width: 0; padding-right: 8px; }
+    [data-scan-match] > .box :is(.drawn, .field textarea) { font-size: 1.0625rem; line-height: 1.65; padding-block: 4px; min-height: 0; }
+    [data-scan-match] > .box .prompts { flex: 1 1 9rem; min-width: 0; margin: 0; }
+    [data-scan-match] > .box > [data-state="idle"] { margin-left: auto; align-self: center; }
+    [data-scan-match] > .box button[type="submit"] { box-shadow: none; min-width: clamp(4rem, 22vw, 5.5rem); }
+}
+@media (max-width: 22rem) {
+    [data-scan-match] > .box .prompt > span { padding-inline: 5px; }
+}

@@ -1037,7 +1037,7 @@ export function CardSearch({ active = true, onShippingSettings, gate, startQuery
                 <img src="/favorites/swsh7-215.png" alt="" /><img src="/favorites/sv3pt5-199.png" alt="" /><img src="/favorites/base1-4.png" alt="" />
             </div>
         </div></div></div>
-        <form ref={searchForm} className={styles.searchForm} onSubmit={event => {
+        <form ref={searchForm} className={styles.searchForm} data-scan-match={fromScan && !busy && !result && !plan ? true : undefined} onSubmit={event => {
                 if (suggesting && finish.active >= 0) { event.preventDefault(); suggest(suggestions[finish.active]!); return; }
                 finish.stop(); void search(event);
             }} aria-busy={busy}
