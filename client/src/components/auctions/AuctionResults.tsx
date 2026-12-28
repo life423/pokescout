@@ -47,9 +47,11 @@ export function AuctionResults({ state, cardLabel, onWindowChange, onRetry, onCh
     const working = view === "working";
     const [order, setOrder] = useState<AuctionOrder>("best");
     const running = state.auctions.filter(auction => Date.parse(auction.endTime) > now);
-    const live = order === "best" ? mostRoomFirst(running, now) : running;
+    const matches = running.filter(auction => !auction.oneLower);
+    const live = order === "best" ? mostRoomFirst(matches, now) : matches;
+    const lower = mostRoomFirst(running.filter(auction => auction.oneLower), now);
     const overpriced = live.length > 0 && live.every(pastWorth);
-    const ended = state.auctions.length > 0 && !live.length;
+    const ended = state.auctions.length > 0 && !running.length;
     const found = state.found ?? state.total;
     const reference = state.market;
     // A search that adds to the list reports under it, beside the button that started it.
@@ -88,7 +90,7 @@ export function AuctionResults({ state, cardLabel, onWindowChange, onRetry, onCh
             <WindowPicker hours={hours} working={working} onChange={onWindowChange} />
         </header>
         {!adding && notices}
-        {view === "none" && <div className={styles.empty}>
+        {(view === "none" || view === "results" && !live.length) && <div className={styles.empty}>
             <h3>{ended ? "The auctions shown here have ended" : "No matching auctions to show"}</h3>
             {state.nextEndTime && Date.parse(state.nextEndTime) > now && <p>The next auction we found ends {endsAt(state.nextEndTime, now)}.</p>}
             <div className={styles.actions}>
@@ -96,7 +98,7 @@ export function AuctionResults({ state, cardLabel, onWindowChange, onRetry, onCh
                 <button type="button" className={styles.secondary} onClick={onBuyNow}>See Buy now copies</button>
             </div>
         </div>}
-        {!live.length && more}
+        {!live.length && !lower.length && more}
         {(!working || adding) && (live.length > 0 || state.status === "done" && found > 0) &&
             <p className={styles.total} aria-live="polite">{found >= live.length && `${found} shortlisted · `}
                 {(state.status === "done" || adding) && `${state.checked} photo-checked · `}{live.length} shown</p>}
@@ -118,6 +120,13 @@ export function AuctionResults({ state, cardLabel, onWindowChange, onRetry, onCh
                     {reference.windowDays ? ` in the last ${days(reference.windowDays)}` : ""}.</p>}
                 <p>Bids are snapshots. Confirm the latest amount and shipping on eBay.</p>
             </details>
+        </>}
+        {lower.length > 0 && <>
+            <h3 id="auctions-lower" className={styles.lower}>Worth a closer look, one condition lower</h3>
+            <ul className={styles.list} aria-labelledby="auctions-lower">
+                {lower.map(auction => <li key={auction.id}><AuctionTile auction={auction} now={now} actions={renderActions(auction)} /></li>)}
+            </ul>
+            {!live.length && more}
         </>}
     </section>;
 }
