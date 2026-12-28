@@ -211,3 +211,54 @@ test("browser cancellation does not stop accepted photo-response settlement and 
     assert.deepEqual(await runVisualStructured(request), { seen: true });
     assert.equal(calls, 1);
 });
+
+for (const mode of ["throw", "abort", "fallback", "capacity", "retry denied", "booking failure"]) {
+    test("dispatch settlement once per possibly billed attempt: " + mode, async t => {
+        const failure = mode === "abort" ? new DOMException("aborted", "AbortError") : new Error("offline");
+        const booked: string[] = [];
+        let attempts = 0, sends = 0;
+        t.mock.method(aiSpending, "reserve", async () => {
+            if (++attempts === 2 && mode === "retry denied") throw failure;
+            return { ...reserve, attemptId: String(attempts) };
+        });
+        t.mock.method(aiSpending, "settle", async (ticket, receipt) => {
+            booked.push(ticket.attemptId);
+            assert.equal(receipt, null);
+            assert.equal(getAiDispatchSignal(), undefined);
+            if (mode === "booking failure") throw Error("storage");
+        });
+        paidCalls(t, async () => {
+            if (++sends === 1) {
+                if (mode === "capacity") return Response.json({ error: { code: "resource_unavailable" } }, { status: 429 });
+                if (mode === "fallback" || mode === "retry denied") throw new DOMException("timeout", "TimeoutError");
+            }
+            throw failure;
+        });
+        await assert.rejects(runVisualStructured({ ...base, prompt: "offline settlement " + mode, images: [image] }), e => e === failure);
+        assert.deepEqual(booked, mode === "fallback" ? ["1", "2"] : ["1"]);
+    });
+}
+
+for (const duringRetry of [false, true]) {
+    test("abort during " + (duringRetry ? "fallback reservation" : "Flex wait"), async t => {
+        const controller = new AbortController();
+        const booked: unknown[] = [];
+        let attempts = 0, sends = 0;
+        t.mock.method(aiSpending, "reserve", async () => {
+            if (++attempts === 2) controller.abort();
+            return { ...reserve, attemptId: String(attempts) };
+        });
+        t.mock.method(aiSpending, "settle", async (ticket, receipt) => {
+            booked.push([ticket.attemptId, receipt?.usage?.input_tokens ?? null, !!getAiDispatchSignal()]);
+        });
+        paidCalls(t, async () => {
+            sends++;
+            if (!duringRetry) controller.abort();
+            throw new DOMException("timeout", "TimeoutError");
+        });
+        await assert.rejects(runVisualStructured({ ...base, prompt: "offline abort " + duringRetry, images: [image] }, controller.signal), { name: "AbortError" });
+        await drainSharedWork();
+        assert.equal(sends, 1);
+        assert.deepEqual(booked, duringRetry ? [["1", null, false], ["2", 0, false]] : [["1", null, false]]);
+    });
+}

@@ -88,7 +88,7 @@ test("the live call path marks a hold unsent only before the request reaches fet
     const handed = run.indexOf("=> (unsent = null, fetch(");
     assert.ok(reserved > 0 && handed > reserved, "fetch clears the unsent mark in the same expression that sends");
     const catchAt = run.indexOf("await settleUnsent(unsent)");
-    assert.ok(catchAt > reserved && catchAt < run.indexOf("sentAt = performance.now()"), "only the steps before sending give the hold back");
+    assert.ok(catchAt > handed && run.includes("if (ticket && ticket === unsent) await settleUnsent(unsent)"), "only the still-unsent ticket can be returned");
     assert.equal(run.split("settleUnsent(").length - 1, 1);
 });
 
@@ -130,4 +130,9 @@ test("a search still draining after the early hand-back must claim again from th
     day.allocated = 0;
     await reserve();
     assert.equal(day.allocated, chunk, "the new hold came from a fresh shared grant");
+});
+
+test("an unsent bounded request has a reported zero rather than an estimate", async () => {
+    const { chargeBasis } = await import("../../server/ai/spending.ts");
+    assert.equal(chargeBasis(body.model, NOT_SENT_RECEIPT, true), "reported");
 });

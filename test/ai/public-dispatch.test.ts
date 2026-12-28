@@ -132,3 +132,21 @@ test("private dispatch scopes remain distinct even when their request bytes matc
         assert.ok([...store.records.values()].every(row => row.state === "COMPLETED"));
     } finally { await removeTestDirectory(directory); }
 });
+
+test("transport throw keeps dispatched evidence unknown and prevents a duplicate send", async () => {
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), "pokescout-public-dispatch-"));
+    const store = taskRepository(), failure = new Error("offline transport");
+    const options = { enabled: () => true, repository: async () => store.repository, recoveryDirectory: directory };
+    let sends = 0;
+    const send = async (beforeSend: () => Promise<void>) => {
+        await beforeSend();
+        sends++;
+        throw failure;
+    };
+    try {
+        await assert.rejects(createSqlAiDispatch(options)(body, send), e => e === failure);
+        assert.deepEqual([...store.records.values()].map(row => row.state), ["UNKNOWN"]);
+        await assert.rejects(createSqlAiDispatch(options)(body, send), /unresolved outcome/);
+        assert.equal(sends, 1);
+    } finally { await removeTestDirectory(directory); }
+});

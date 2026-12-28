@@ -362,9 +362,11 @@ async function flexCapacityRejection(response: Response): Promise<boolean> {
     return [reply.error.code, reply.error.type].some(code => code === "resource_unavailable" || code === "flex_unavailable");
 }
 /** Nothing reached OpenAI, so a receipt of no tokens is exact: the whole hold returns to the day's budget. */
-export const NOT_SENT_RECEIPT = Object.freeze({ service_tier: "default", usage: Object.freeze({ input_tokens: 0, output_tokens: 0 }) });
+export const NOT_SENT_RECEIPT = Object.freeze({ service_tier: "default", usage: Object.freeze({ input_tokens: 0, output_tokens: 0,
+    input_tokens_details: Object.freeze({ cached_tokens: 0, cache_write_tokens: 0 }) }) });
 async function settleUnsent(reservation: Awaited<ReturnType<typeof aiSpending.reserve>> | null) {
-    await aiSpending.settle(reservation, NOT_SENT_RECEIPT).catch(() => { console.error("An unsent AI request kept its reservation."); });
+    try { await withAcceptedAiResponse(() => aiSpending.settle(reservation, NOT_SENT_RECEIPT)); }
+    catch { console.error("An unsent AI request kept its reservation."); }
 }
 /** Diagnostics are append-only; the spending ledger remains authoritative. Lines from the same second are added together. */
 const usageLines = new Map<string, string>();
@@ -410,6 +412,13 @@ async function runStructured(body: Record<string, unknown>, prefix: string, step
         let flexFallback: string | undefined, flexElapsedMs: number | undefined, sentAt = 0;
         let countedTokens: number | null = null, countElapsedMs: number | undefined;
         let reservation: Awaited<ReturnType<typeof aiSpending.reserve>> | null = null;
+        // Transfer ownership before awaiting storage. A later dispatch failure
+        // cannot rebook a receipt already being settled in the background.
+        function takeReservation() {
+            const ticket = reservation;
+            reservation = null;
+            return ticket;
+        }
         // A hold whose request never left this process can't be billed, so it goes back to the day's budget at once.
         let unsent: Awaited<ReturnType<typeof aiSpending.reserve>> | null = null;
         const response = await withStructuredAiSlot(() => withAiDispatchSignal(active, () => dispatch(rejected ? { ...body, retry: randomUUID() } : body, async beforeSend => {
@@ -427,14 +436,9 @@ async function runStructured(body: Record<string, unknown>, prefix: string, step
             const reserving = performance.now();
             reservation = unsent = await aiSpending.reserve(payload, context, stage, active, countedTokens);
             reserveMs = Math.round(performance.now() - reserving);
-            try {
-                active.throwIfAborted();
-                await beforeSend();
-                active.throwIfAborted();
-            } catch (error) {
-                await settleUnsent(unsent);
-                throw error;
-            }
+            active.throwIfAborted();
+            await beforeSend();
+            active.throwIfAborted();
             sentAt = performance.now();
             // Once accepted, finish saving the paid answer even if the browser stops.
             const send = (request: Record<string, unknown>, milliseconds: number) => (unsent = null, fetch("https://api.openai.com/v1/responses", { method: "POST", redirect: "error",
@@ -463,8 +467,10 @@ async function runStructured(body: Record<string, unknown>, prefix: string, step
                 // Any other abandoned Flex request may still be billed, so its hold is booked as spent before the retry is held.
                 if (!reuseHold) {
                     const { searchId, listingId } = getBudgetContext();
-                    recordSpend(searchId, step, listingId, await aiSpending.settle(reservation, null));
-                    reservation = await aiSpending.reserve(payload, context, stage, active, countedTokens);
+                    const flexTicket = takeReservation();
+                    recordSpend(searchId, step, listingId, await withAcceptedAiResponse(() => aiSpending.settle(flexTicket, null)));
+                    reservation = unsent = await aiSpending.reserve(payload, context, stage, active, countedTokens);
+                    active.throwIfAborted();
                 }
             }
             return send(payload, 70_000);
@@ -475,7 +481,9 @@ async function runStructured(body: Record<string, unknown>, prefix: string, step
             onSettled?.({ tier: typeof result?.service_tier === "string" ? result.service_tier : null, usage: result?.usage ?? null, elapsedMs: Math.round(received - sentAt) });
             // The answer is paid for and its whole hold still counts, so a search uses it while the exact cost is booked.
             // The search waits for these bookings before it reports what it spent. Other callers wait for each one.
-            await settleBeside(searchId, withAcceptedAiResponse(() => aiSpending.settle(reservation, result))
+            const ticket = takeReservation();
+            if (!ticket) return;
+            await settleBeside(searchId, withAcceptedAiResponse(() => aiSpending.settle(ticket, result))
                 .catch(() => { console.error("AI spending reconciliation retained its reservation."); return null; }).then(paid => {
                 // Response body has been read. Keep the original end-to-end clock for historical comparisons.
                 const settled = performance.now();
@@ -489,6 +497,19 @@ async function runStructured(body: Record<string, unknown>, prefix: string, step
                     ...(countElapsedMs !== undefined && { inputTokensPreflight: countedTokens, countElapsedMs }),
                     status: reply.status, tier: result?.service_tier ?? null, usage: result?.usage ?? null });
             }));
+        }).catch(async error => {
+            // Dispatch has already handled its evidence claim. Once fetch was
+            // entered a transport error cannot establish that the call was free.
+            const ticket = takeReservation();
+            if (ticket && ticket === unsent) await settleUnsent(unsent);
+            else if (ticket) {
+                try {
+                    const paid = await withAcceptedAiResponse(() => aiSpending.settle(ticket, null));
+                    const { searchId, listingId } = getBudgetContext();
+                    recordSpend(searchId, step, listingId, paid);
+                } catch { console.error("AI spending reconciliation retained its reservation."); }
+            }
+            throw error;
         })), active);
         const result: any = await response.json();
         creditGate.reject(result);
