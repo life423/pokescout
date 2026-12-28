@@ -319,14 +319,16 @@ const CLEARED: Record<string, { time: string; days: number }> = {
     "dbo.saved_search_copies": { time: "read_at", days: 1 }, "dbo.saved_search_replaced_copies": { time: "read_at", days: 1 },
     "dbo.listing_verdicts": { time: "recorded_at", days: 7 }, "dbo.search_decisions": { time: "recorded_at", days: 7 },
 };
+type Cleared = { table: string; old: number; here: number; removed: number; oldest: string | null; newest: string | null; bytes: number };
 /** One of those rows leaves the live database only when this computer has that exact row, and only while it is still that exact row there.
-    Counts them, and removes them only when `remove` is set. The live database is small, so it goes a page at a time and leaves the rest of a long list for the next run. */
-export async function clearOld(live: sql.ConnectionPool, local: sql.ConnectionPool, { remove = false, page = PAGE }: { remove?: boolean; page?: number } = {}) {
-    const results = [];
+    Counts them, and removes them only when `remove` is set. The live database is small, so it goes a page at a time and leaves the rest of a long list for the next run.
+    Pass `results` to keep the counts when it stops partway. */
+export async function clearOld(live: sql.ConnectionPool, local: sql.ConnectionPool, { remove = false, page = PAGE, results = [] }: { remove?: boolean; page?: number; results?: Cleared[] } = {}) {
     for (const table of (await describe(live)).filter(table => table.name in CLEARED)) {
         const { time, days } = CLEARED[table.name]!, keys = table.columns.filter(c => c.key), long = table.columns.filter(c => c.declared.endsWith("(max)"));
         const is = table.columns.map(c => `${exactly(c)} is_${c.name}`).join(","), same = (row: Row) => JSON.stringify(table.columns.map(c => row[`is_${c.name}`]));
-        const result = { table: table.name, old: 0, here: 0, removed: 0, oldest: null as string | null, newest: null as string | null, bytes: 0 };
+        const result: Cleared = { table: table.name, old: 0, here: 0, removed: 0, oldest: null, newest: null, bytes: 0 };
+        results.push(result);
         for (let from = "2000-01-01"; result.removed < 5 * page;) {
             const { recordset: rows } = await live.request().input("from", sql.VarChar(40), from).query<Row>(`DECLARE @at datetime2(3)=@from; SELECT TOP (${page}) WITH TIES ${keys.map(c => `[${c.name}] key_${c.name}`).join(",")}, ${is},
                 ${long.map(c => `DATALENGTH([${c.name}])`).join("+")} bytes FROM ${table.name} t WHERE t.${time}>@at AND t.${time}<DATEADD(day,-${days},SYSUTCDATETIME()) ORDER BY t.${time}`);
@@ -343,7 +345,6 @@ export async function clearOld(live: sql.ConnectionPool, local: sql.ConnectionPo
             from = result.newest = String(rows.at(-1)![`is_${time}`]);
             await new Promise(resolve => setTimeout(resolve, 200));
         }
-        results.push(result);
     }
     return results;
 }
@@ -418,8 +419,11 @@ async function main(words: string[]) {
                 // The copy itself is done, so trouble here only waits for the next run.
                 const { erased, waiting } = await eraseDeleted(live, local).catch(error => { console.log(`Deleted cards stay for now: ${error.message}`); return { erased: 0, waiting: 0 }; });
                 if (erased || waiting) console.log(`Deleted over 30 days ago: ${erased} erased from the live database, ${waiting} kept there because this copy differs.`);
-                if (process.env.POKESCOUT_CLEAR_OLD === "true") for (const { table, old, removed } of await clearOld(live, local, { remove: true }).catch(error => { console.log(`Old rows stay for now: ${error.message}`); return []; }))
-                    if (old) console.log(`Old rows in ${table}: ${removed} removed from the live database, ${old - removed} kept there because this copy differs.`);
+                if (process.env.POKESCOUT_CLEAR_OLD === "true") {
+                    const cleared: Cleared[] = [];
+                    await clearOld(live, local, { remove: true, results: cleared }).catch(error => console.log(`Old rows stay for now: ${error.message}`));
+                    for (const { table, old, removed } of cleared) if (old) console.log(`Old rows in ${table}: ${removed} removed from the live database, ${old - removed} kept there because this copy differs.`);
+                }
             }
             else if (command === "old") console.table(await clearOld(live, local));
             else if (command === "track") { await track(live, local); console.log("The live database now lists its changed rows."); }
