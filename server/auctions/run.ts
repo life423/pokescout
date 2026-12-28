@@ -16,8 +16,9 @@ import { estimateFacts, saveFlowQuotes, type QuoteWriter } from "../value/flow-q
 import { aiSpendingFailure, SearchCostLimitError } from "../ai/spending.ts";
 import { recommendable } from "../search/listing-condition.ts";
 import { confirmedCard, createStrongGrader, gradeFromReserve, sellerWordsAllow, withCautiousGrade } from "../search/strong-grade.ts";
-import { mostRoomFirst } from "../../shared/auctions/room.ts";
-import { withDelivery } from "../../shared/deals.ts";
+import { auctionRoom } from "../../shared/auctions/room.ts";
+import { askedWorth, bestWorth, gradeNext, oneLower } from "./choose.ts";
+import { anyCondition, withDelivery } from "../../shared/deals.ts";
 import { CONDITION_NAMES, CONDITION_CODES, valueConditionForFilter, type ConditionCode } from "../../shared/photo-grade.ts";
 import type { CardSearchRequest } from "../../shared/card-search.ts";
 import type { ListingReview } from "../../shared/listing-review.ts";
@@ -31,7 +32,7 @@ import { CURRENT_METHOD, legacyItemId, type AuctionSighting, type SoldResult } f
 import { learnedModel } from "./learned-model.ts";
 import { predictLearned } from "../../shared/auctions/learned.ts";
 import { auctionFeatures, FEATURE_WINDOW_DAYS, type RangeModel } from "../../shared/auctions/model.ts";
-import { AUCTION_PAGES, AUCTION_PAGE_SIZE, AUCTION_REVIEW_LIMIT, auctionParameters, auctionsInWindow, byTitleHint, checkOrder, titleNamesCard, type AuctionSummary } from "./search.ts";
+import { AUCTION_PAGES, AUCTION_PAGE_SIZE, AUCTION_REVIEW_LIMIT, auctionParameters, auctionsInWindow, byTitleHint, checkOrder, likelyTitle, titleNamesCard, type AuctionSummary } from "./search.ts";
 
 // One auctions search: Browse for auctions ending in the window, the same photo checks and buyer
 // protections as Buy now on the soonest ones, and a predicted ending price from Value's recent sales.
@@ -39,7 +40,7 @@ import { AUCTION_PAGES, AUCTION_PAGE_SIZE, AUCTION_REVIEW_LIMIT, auctionParamete
 
 const REVIEW_WORKERS = 4;
 const NEXT_LOOKAHEAD_HOURS = 7 * 24;
-/** The leading auctions, by room, that get Buy now's stronger photo grade. The search's money can end it sooner. */
+/** The most auctions that get Buy now's stronger photo grade. The search's money can end it sooner. */
 const STRONG_GRADES = 6;
 const STRONG_WORKERS = 2;
 
@@ -346,7 +347,10 @@ export async function findAuctions(request: AuctionRequest, searchId: string, em
         // Photos used on two listings can't show which copy is for sale, so those never get a paid check.
         const shared = criteria.grader === "raw" ? deps.sharedGalleries() : new Set<string>();
         const ceiling = priceCeiling(value, criteria);
-        const candidates = checkOrder(byTitleHint(eligible, criteria), row => pastCeiling(row, ceiling) ? 1 : 0)
+        // The limited checks go to likely titles priced within what the searched condition sells for, then to dearer ones.
+        const asked = askedWorth(value, criteria);
+        const candidates = checkOrder(byTitleHint(eligible, criteria), row =>
+            pastCeiling(row, ceiling) ? 3 : !likelyTitle(row.title, criteria) ? 2 : pastCeiling(row, asked) ? 1 : 0)
             .filter(row => !shared.has(row.id));
         stopped ??= valueStop;
         const market = marketOf(value, criteria);
@@ -354,8 +358,8 @@ export async function findAuctions(request: AuctionRequest, searchId: string, em
         // Earlier searches' predictions for this card settle from the sold sales Value just read (no extra calls).
         if (value && request.catalogId) await deps.snapshots?.settle(request.catalogId, value.sales).catch(() => 0);
         const learned = value ? await deps.learned().catch(() => null) : null;
-        /** The right copies found: on the page already, or waiting for a stronger look at photos that left the grade open. */
-        const leaders: { details: ListingDetails; review: ListingReview; card: ShownCard; open: boolean }[] = [];
+        /** The right copies found: matching already, one condition lower, or waiting for a stronger look at photos that left the grade open. */
+        const leaders: { details: ListingDetails; review: ListingReview; card: ShownCard; open: boolean; matches: boolean; best: number | null }[] = [];
         const onPage = new Map<string, { card: ShownCard; seller: ListingDetails["seller"] }>();
         const featureDays = new WeakMap<ShownCard, string>();
         const held = (review: ListingReview, details: ListingDetails) => criteria.grader === "raw" ? forListing(review, details) : review;
@@ -366,6 +370,23 @@ export async function findAuctions(request: AuctionRequest, searchId: string, em
             const belowMinimum = card && criteria.minPrice !== null && card.predicted !== null && card.shipping !== null &&
                 cents(card.predicted) + cents(card.shipping) < cents(criteria.minPrice);
             return card && !belowMinimum && Date.parse(card.endTime) > deps.now().getTime() ? card : null;
+        };
+        const lower = criteria.grader === "raw" ? oneLower(criteria.condition) : null;
+        /**
+         * The card for a checked copy and where it belongs: among the matches, or one condition lower. The lower list only takes a
+         * copy that costs less than it is worth in that condition, and passes every check a match passes.
+         */
+        const standing = (details: ListingDetails, review: ListingReview, asked: Required<CardSearchRequest>) => {
+            const now = deps.now().getTime();
+            const matches = deps.passes(details, review, asked, now);
+            if (!matches) {
+                if (!lower || conditionCode(review.conditionAssessment?.condition) !== lower.code ||
+                    !deps.passes(details, anyCondition(review), { ...asked, condition: lower.filter }, now)) return null;
+            }
+            const card = cardFor(details, review);
+            if (!card) return null;
+            return { card: matches ? card : { ...card, oneLower: true }, matches,
+                list: matches || (auctionRoom(card, now) ?? 0) > 0 };
         };
         const show = (card: ShownCard, seller: ListingDetails["seller"]) => {
             const { method: _method, features: _features, ...auction } = card;
@@ -427,10 +448,10 @@ export async function findAuctions(request: AuctionRequest, searchId: string, em
             if (listingSourceFingerprint(details) !== (review.sourceFingerprint ?? listingSourceFingerprint(summary))) return;
             if (!withinMaximum(details, criteria.maxPrice)) return;
             review = delivered(review, details, deps.now());
-            const passes = deps.passes(details, held(review, details), input.criteria, deps.now().getTime());
+            const at = standing(details, held(review, details), input.criteria);
             // The right card, only its photos left the grade unsure: a stronger look settles it, as in Buy now.
-            const open = !passes && criteria.grader === "raw" && !recommendable(review) && confirmedCard(review, input.criteria) && sellerWordsAllow(details, review);
-            if (!passes && !open) return;
+            const open = !at?.matches && criteria.grader === "raw" && !recommendable(review) && confirmedCard(review, input.criteria) && sellerWordsAllow(details, review);
+            if (!at && !open) return;
             const now = deps.now().getTime();
             if (!replayIgnoresCacheAge()) {
                 if (needsFreshRead(details, latest, now)) return;
@@ -440,10 +461,12 @@ export async function findAuctions(request: AuctionRequest, searchId: string, em
                     details = { ...details, retrievedAt: latest.retrievedAt };
                 }
             }
-            const card = cardFor(details, held(review, details));
-            if (!card) return;
-            leaders.push({ details, review, card, open });
-            if (!open) show(card, details.seller);
+            // Built again: the bid's time may just have been restated above.
+            const built = cardFor(details, held(review, details));
+            if (!built) return;
+            const card = at && !at.matches ? { ...built, oneLower: true } : built;
+            leaders.push({ details, review, card, open, matches: !!at?.matches, best: bestWorth(value, card, criteria, open) });
+            if (!open && at?.list) show(card, details.seller);
         };
         /** The stronger grade in place of the first one. Without one the first stands, or what the photos do prove for a copy it left open. */
         let limited = false, looking = 0;
@@ -465,8 +488,8 @@ export async function findAuctions(request: AuctionRequest, searchId: string, em
             }
             if (!strong && !open) return true;
             const settled = held(strong ? delivered(strong, details, deps.now()) : withCautiousGrade(review, asked), details);
-            const card = deps.passes(details, settled, asked, deps.now().getTime()) ? cardFor(details, settled) : null;
-            if (card) show(card, details.seller);
+            const at = standing(details, settled, asked);
+            if (at?.list) show(at.card, details.seller);
             else if (onPage.delete(details.id)) emit({ type: "removed", id: details.id });
             return true;
         };
@@ -487,15 +510,22 @@ export async function findAuctions(request: AuctionRequest, searchId: string, em
         };
         await Promise.all(Array.from({ length: Math.min(REVIEW_WORKERS, candidates.length) }, worker));
         if (criteria.grader === "raw") {
-            // Copies the first look left open go first: they aren't on the page yet.
-            const order = mostRoomFirst(leaders.map(row => row.card), deps.now().getTime()).map(card => leaders.find(row => row.card === card)!);
-            const queue = [...order.filter(row => row.open), ...order.filter(row => !row.open)];
-            const waiting = queue.splice(STRONG_GRADES).filter(row => row.open);
+            const queue = [...leaders];
+            let picks = 0;
+            /** The most room among the matches on the page now, so the order follows each grade as it comes in. */
+            const leading = () => Math.max(0, ...[...onPage.values()].filter(({ card }) => !card.oneLower)
+                .map(({ card }) => auctionRoom(card, deps.now().getTime()) ?? 0));
             await Promise.all(Array.from({ length: STRONG_WORKERS }, async () => {
-                for (let row = queue.shift(); row; row = queue.shift()) if (!await settle(row)) { queue.unshift(row); return; }
+                while (picks < STRONG_GRADES) {
+                    const row = gradeNext(queue, leading(), deps.now().getTime());
+                    if (!row) return;
+                    queue.splice(queue.indexOf(row), 1);
+                    picks++;
+                    if (!await settle(row)) { queue.push(row); picks--; return; }
+                }
             }));
             limited = true;
-            for (const row of waiting) await settle(row);
+            for (const row of queue) if (row.open) await settle(row);
         }
         const sightings: AuctionSighting[] = [];
         for (const { card, seller } of onPage.values()) {
@@ -522,7 +552,7 @@ export async function findAuctions(request: AuctionRequest, searchId: string, em
             } catch (error) { signal.throwIfAborted(); stopped = auctionStop(error) ?? "interrupted"; }
         }
         emit({ type: "coverage", checked: taken.filter(id => !unfinished.has(id)), left: candidates.filter(row => !ended(row)).length + unfinished.size });
-        emit({ type: "done", shown: onPage.size, checked, nextEndTime, stopped });
+        emit({ type: "done", shown: [...onPage.values()].filter(({ card }) => !card.oneLower).length, checked, nextEndTime, stopped });
         saveFlowQuotes("auctions", () => auctionQuotes(value, criteria, market, onPage.values(), featureDays), deps.saveQuotes);
     })));
 }

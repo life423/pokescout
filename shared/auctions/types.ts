@@ -56,6 +56,8 @@ export interface AuctionCard {
     sellerFeedback: number | null;
     /** What the photo check found: "NM", "LP", … for raw cards, "PSA 8" for slabs. */
     grade: string;
+    /** One condition below the one searched for, and costing less than it is worth there. Listed apart, never as a match. */
+    oneLower?: boolean;
     /** What this printing recently sold for in this copy's own condition or grade. Null without a matching price. */
     worth?: number | null;
     /** Raw model output in dollars. Check evidence.forecast before presenting an estimate. */

@@ -63,10 +63,13 @@ function namesOtherRelease(title: string, request: Required<CardSearchRequest>):
     return /^\d+\/\d+$/.test(request.number) && printed.length > 0 && !printed.some(number => plain(number) === plain(request.number));
 }
 
+/** The title names the card, in English, and no other release of it. */
+export const likelyTitle = (title: string, request: Required<CardSearchRequest>) =>
+    title.toLowerCase().includes(request.name.trim().toLowerCase()) && !FOREIGN.test(title) && !namesOtherRelease(title, request);
+
 /** Title hints only decide which auctions get the photo check first (as in Find): titles naming
  * the card in English, and no other release of it, go ahead of the rest, soonest first within each group. Nothing is thrown out. */
 export function byTitleHint<T extends { title: string }>(rows: readonly T[], request: Required<CardSearchRequest>): T[] {
-    const name = request.name.trim().toLowerCase();
-    const likely = (row: T) => row.title.toLowerCase().includes(name) && !FOREIGN.test(row.title) && !namesOtherRelease(row.title, request);
+    const likely = (row: T) => likelyTitle(row.title, request);
     return [...rows.filter(likely), ...rows.filter(row => !likely(row))];
 }

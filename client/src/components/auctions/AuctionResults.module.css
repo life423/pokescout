@@ -31,6 +31,7 @@
 }
 .windows button { gap: .25em; }
 .auctions .past { margin-bottom: var(--space-3); color: var(--warning); }
+.auctions .lower { margin-top: var(--space-5); }
 .order { margin-bottom: var(--space-1); }
 .order button { flex: 1; white-space: nowrap; }
 .switch button { white-space: nowrap; }

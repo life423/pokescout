@@ -263,3 +263,33 @@ test("checking more sends today's bids for the auctions already on the page", as
     assert.ok(!calls.reviews.some(call => call.endsWith(idOf(1))));
     assert.ok(!(await run(fakes([details(1, 1)]).deps)).some(event => event.type === "bids"), "a first search has none to send");
 });
+
+const lpSearch: AuctionRequest = { ...request, criteria: { ...request.criteria, condition: "lightly-played-or-better" } };
+const worn = { ...value, conditions: [...value.conditions.filter(row => row.condition !== "MP"), { condition: "MP", price: 200, estimated: false, salesUsed: 9 }] } as unknown as CardValue;
+const mp = (id: string) => review(id, "near-mint", { conditionAssessment: { condition: "moderately-played", grade: 4, summary: "", confidence: "medium", coverage: { front: true, back: true, surface: true }, findings: [] } } as Partial<ListingReview>);
+const byCondition: AuctionDependencies["passes"] = (_details, look, criteria) =>
+    criteria.condition === "lightly-played-or-better" ? look.conditionAssessment!.condition !== "moderately-played" : look.conditionAssessment!.condition === criteria.condition;
+
+test("a cheap copy one condition lower is listed apart and isn't counted as a match; a dear one is left out", async () => {
+    const { deps } = fakes([details(1, 1), details(2, 2, { price: 240, auctionBids: { currentBid: 240, minimumBid: 245 } })], {
+        async value() { return worn; }, async review(input) { return mp(input.listingId); }, passes: byCondition,
+    });
+    const events = await run(deps, lpSearch);
+    assert.deepEqual(auctions(events).map(card => [card.id, card.grade, card.oneLower, card.worth]), [[idOf(1), "MP", true, 200]]);
+    assert.equal((last(events) as Extract<AuctionEvent, { type: "done" }>).shown, 0);
+});
+
+test("a stronger grade can move a copy from one condition lower up into the matches", async () => {
+    const { deps } = fakes([details(1, 1)], { async value() { return worn; }, async review(input) { return mp(input.listingId); }, passes: byCondition,
+        async strongGrade(look) { return review(look.listingId, "lightly-played", { strongGrade: true }); } });
+    const cards = auctions(await run(deps, lpSearch));
+    assert.deepEqual(cards.map(card => [card.grade, !!card.oneLower]), [["MP", true], ["LP", false]]);
+});
+
+test("the stronger grade goes to the copies that could lead before the ones too dear to matter", async () => {
+    const graded: string[] = [];
+    const dear = { price: 500, auctionBids: { currentBid: 500, minimumBid: 505 } };
+    const { deps } = fakes([details(1, 1, dear), details(2, 2)], { async strongGrade(look) { graded.push(look.listingId); return null; } });
+    await run(deps);
+    assert.deepEqual(graded, [idOf(2), idOf(1)]);
+});
