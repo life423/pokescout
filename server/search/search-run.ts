@@ -282,12 +282,15 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
     function lookUpSales(run: Run, listingId: string | undefined, signal: AbortSignal) {
         const review = listingId ? run.reviews[listingId]?.result : undefined;
         if (!review || !run.criteria) return false;
+        // Capture the reviewed offer before the asynchronous lookup. The leader can change.
+        const salesSource = listingId && review.listingId === listingId && review.sourceFingerprint
+            ? { searchId: run.searchId, listingId, sourceFingerprint: review.sourceFingerprint } : undefined;
         void deps.sales(run.criteria, review, signal).catch(error => {
             if (!signal.aborted) console.warn("Recent sales not shown", { searchId: run.searchId, error: error instanceof Error ? error.message : "UnknownError" });
             return null;
         }).then(sales => {
             // The outcome is always a run's last event.
-            if (!run.done && !signal.aborted && run.events.at(-1)?.type !== "outcome") emit(run, { type: "sales", sales });
+            if (!run.done && !signal.aborted && run.events.at(-1)?.type !== "outcome") emit(run, { type: "sales", sales, ...(salesSource && { salesSource }) });
         });
         return true;
     }

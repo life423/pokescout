@@ -1,11 +1,14 @@
 import type { CardSearchRequest } from "../../shared/card-search.ts";
 import type { CatalogChoice, SearchPlan } from "../../shared/search-plan.ts";
+import { sameCardNumber } from "../../shared/card-number.ts";
+import { COLLECTOR } from "../../shared/search-words.ts";
+import { setsAgree } from "../../shared/sets.ts";
 import { catalogPhotosForEdition, isTwoEditionSet } from "../../shared/catalog-photo.ts";
 import { waitForRoute } from "./wait-for-route.ts";
 import { oneCard } from "./catalog/card-peek.ts";
 import { parseCardSearch, SearchInputError } from "./card-search.ts";
 import { mentionsArtwork, planSearch } from "./interpret.ts";
-import { printedName } from "../identity/catalog-name.ts";
+import { printedName, withoutCatalogRarity } from "../identity/catalog-name.ts";
 import { resolveCatalog } from "./catalog/catalog.ts";
 import { withCatalogPhotoEditions } from "./catalog/catalog-photo-edition.ts";
 import { referenceForChoice } from "../db/catalog-images.ts";
@@ -58,31 +61,69 @@ export function createSearchPlanner({ interpret = planSearch, catalog = resolveC
         if (typeof body.input !== "string" || !body.input.trim() || body.input.length > 240) throw new SearchInputError("Describe your card in 240 characters or fewer.");
         const defaults = searchOptions(body.defaults), manual = searchOptions(body.overrides);
         // A grade and its grader may come from separate edits. Validate the pair before dispatch.
-        parseCardSearch({ name: "Card", ...defaults, ...manual });
-        const text = body.input.trim();
+        const options = parseCardSearch({ name: "Card", ...defaults, ...manual });
+        // The interpreter may reject a catalog's bare "(Secret)" as a filter.
+        // Keep artwork-bearing labels intact, even with a full collector fraction.
+        const inputName = body.input.trim();
+        const stripped = withoutCatalogRarity(inputName);
+        const rarity = inputName.slice(stripped.length).trim().toLowerCase();
+        // Remove only the standalone catalog token for the reader. The original
+        // title still drives artwork checks, including set and fraction conflicts.
+        const secretToken = /(?:^|\s)\(secret\)(?=\s|$)/gi;
+        const readerName = inputName.replace(secretToken, "").trim();
+        const scoped = readerName !== inputName && ((!!options.set && options.number.includes("/")) ||
+            Array.from(inputName.matchAll(COLLECTOR)).some(match => match[0].includes("/")));
+        const text = scoped ? readerName : inputName;
         const parsed = await timed("interpret", () => interpret(text, signal));
         signal?.throwIfAborted();
         const criteria = parseCardSearch({ ...defaults, ...parsed.criteria, year: parsed.year ?? 0, ...manual });
+        // A fraction can be part of the request itself. Keep the original artwork
+        // words even when the interpreter returns only the base card name.
+        const typed = parsed.criteria;
+        const numbered = !!(options.number || typed.number);
+        // Keep existing numbered scan labels such as "(Full Art)" eligible for
+        // exact confirmation. A second artwork instruction still needs a choice.
+        // A typed title can continue after "(Secret)". Match that exact label
+        // without stripping anything else from the interpreter's request.
+        const embeddedSecret = /\(secret\)/i.test(stripped);
+        const base = embeddedSecret ? inputName : rarity ? stripped : printedName(inputName);
+        const label = embeddedSecret ? "(secret)" : inputName.slice(base.length).trim().toLowerCase();
+        const artwork = embeddedSecret || !!rarity || mentionsArtwork(inputName) || /\(secret shining\)/i.test(inputName);
         const query = { name: criteria.name, year: parsed.year ?? undefined, set: criteria.set || undefined,
             number: criteria.number || undefined, finish: criteria.finish, edition: criteria.edition };
         let listed = await timed("catalog", () => catalog(query, { signal }));
         // "Charizard 151 199/165" is Charizard ex: people leave off the ex or V, and the set and full number still name one card.
-        if (listed.status === "not-found" && query.set && query.number?.includes("/")) {
+        if (!artwork && listed.status === "not-found" && query.set && query.number?.includes("/")) {
             const fuller = await timed("catalog", () => catalog({ ...query, formOptional: true }, { signal }));
             if (fuller.status === "matched") { listed = fuller; criteria.name = printedName(fuller.candidates[0]!.name); }
         }
         signal?.throwIfAborted();
         // With any edition wanted, one card filed apart by edition is no question. Its plain record covers them all.
         // A list cut short by reprints from other sets is no doubt either, once the set and number are both given.
-        const plain = criteria.edition === "any" && (!listed.truncated || criteria.set && criteria.number) && listed.candidates.length > 1 && oneCard(listed.candidates) && listed.candidates.find(card => !card.edition);
+        const plain = !artwork && criteria.edition === "any" && (!listed.truncated || criteria.set && criteria.number) && listed.candidates.length > 1 && oneCard(listed.candidates) && listed.candidates.find(card => !card.edition);
         const found = plain ? { ...listed, status: "matched" as const, candidates: [plain], truncated: false } : listed;
         const notes = [...parsed.notes], graded = criteria.grader !== "raw";
-        const chooseArtwork = mentionsArtwork(text) && !criteria.number;
-        if (chooseArtwork) {
-            if (!found.candidates.length) throw new SearchInputError("Add the card’s printed collector number so Find can match its artwork.");
+        // Check both readings: typed fields can replace defaults, and overrides can
+        // mask a different typed printing. Canonical name matching discards artwork.
+        const candidate = found.candidates.length === 1 ? found.candidates[0] : undefined;
+        const needsArtworkReview = artwork && (!label || mentionsArtwork(base) || /\(secret shining\)/i.test(base) ||
+            !criteria.set || !criteria.number.includes("/") ||
+            [typed, options].some(fields =>
+                (fields.set && !setsAgree(fields.set, criteria.set)) ||
+                (fields.number && (!fields.number.includes("/") || !sameCardNumber(fields.number, criteria.number)))) ||
+            found.status !== "matched" || found.truncated ||
+            !candidate || !setsAgree(candidate.set, criteria.set) || !candidate.number.includes("/") ||
+            !sameCardNumber(candidate.number, criteria.number) ||
+            (criteria.finish !== "any" && !candidate.finishes.includes(criteria.finish)) ||
+            (candidate.edition && criteria.edition !== "any" && candidate.edition !== criteria.edition) ||
+            candidate.name.trim().toLowerCase() !== `${criteria.name.toLowerCase()} ${label}`);
+        if (needsArtworkReview) {
+            if (!found.candidates.length) throw new SearchInputError(numbered
+                ? "Find couldn’t confirm this artwork. Check the set and printed collector number."
+                : "Add the card’s printed collector number so Find can match its artwork.");
             notes.push("Choose the printing by its artwork and collector number.");
         }
-        const exactCard = found.status === "matched" && found.candidates.length === 1 && !found.truncated;
+        const exactCard = !needsArtworkReview && found.status === "matched" && found.candidates.length === 1 && !found.truncated;
         const explicitAnyFinish = (manual.finish ?? defaults.finish) === "any";
         const explicitAnyEdition = (manual.edition ?? parsed.criteria.edition ?? defaults.edition) === "any";
         const setFilled = exactCard && !criteria.set;
@@ -102,7 +143,7 @@ export function createSearchPlanner({ interpret = planSearch, catalog = resolveC
         else if (found.status === "unavailable") notes.push("The catalog is temporarily unavailable; listing identification will continue from the available photos.");
         if (found.truncated) notes.push("Only a sample of catalog matches is shown. Add a set or card number to narrow it down.");
         if (criteria.grader === "raw" && /^base set$/i.test(criteria.set) && criteria.edition === "any") notes.push("Any edition compares the included Base Set editions together. Select an edition if you want only that printing.");
-        const readyToSearch = exactCard && !chooseArtwork && (criteria.finish !== "any" || explicitAnyFinish);
+        const readyToSearch = exactCard && (criteria.finish !== "any" || explicitAnyFinish);
         // Ask only when there is a concrete catalog/finish choice to make.
         // An unresolved raw description proceeds into photo identification.
         // A graded search always names one printing: pick it, or type its set
@@ -113,7 +154,9 @@ export function createSearchPlanner({ interpret = planSearch, catalog = resolveC
         const references = found.candidates.map(c => referenceForChoice(c, criteria.edition, criteria.finish));
         const choices = await timed("stock-photo", () => referencePhotos(references, criteria.edition, photoEditions, signal, photoDeadline));
         signal?.throwIfAborted();
-        return { input: parsed.input, criteria, year: parsed.year, source: parsed.source, requiresReview,
+        return { input: needsArtworkReview ? inputName : parsed.input, criteria, year: parsed.year, source: parsed.source, requiresReview,
+            ...(artwork && { artworkInput: inputName }),
+            ...(needsArtworkReview && { requiresArtworkConfirmation: true as const }),
             catalogStatus: found.status, ...(found.truncated && { truncated: true }), ...(setFilled && { setFilled: true }), choices, notes };
     };
 }

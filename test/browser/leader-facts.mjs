@@ -38,6 +38,7 @@ const rawOutcome = () => {
     return { type: "outcome", outcome: { status: "complete", note: "", criteria: rawCriteria, reviews: rawReviews, groups: [], evaluation: { ...deal, criteriaKey: dealCriteriaKey(rawCriteria),
         evidence: deal.evidence.map(({ listingId }) => ({ listingId, key: dealEvidenceKey(rawReviews[listingId].result) })) } } };
 };
+const fromCopy = i => ({ type: "sales", sales, salesSource: { searchId, listingId: listings[i].id, sourceFingerprint: listings[i].sourceFingerprint } });
 const sales = { label: "PSA 9", usual: 465, count: 10, days: 90, prices: [462, 450, 478, 505, 440, 466, 431, 520, 470, 459] };
 const batch = { type: "batch", criteria, data: { searchId, query: "Growlithe", checkedAt: at, shippingDestination: zip, totalFound: 4, searched: 4, detailChecks: 4, excluded: 0, verified: [], candidates: listings,
     identityCandidateIds: listings.map(row => row.id), best: null, notice: "" } };
@@ -122,12 +123,14 @@ test("a graded search shows what its leader usually sells for and what comes wit
             await page.box.getByText("Looking up what they sold for").waitFor();
             const waiting = await page.size();
             await clean(page);
-            await page.send([{ type: "sales", sales }]);
-            await page.box.getByText("Recent PSA 9 sales").waitFor();
+            await page.send([fromCopy(0)]);
+            await page.box.getByText(/PSA 9 for sale/).waitFor();
             await page.box.getByText("$35 above").waitFor();
+            await page.shot("comparison");
             assert.deepEqual(await page.size(), waiting, `the box changed size at ${width}`);
             await page.send([reviewed(1, 2), reviewed(2, 3), { type: "preview", evaluation: evaluation([0, 1, 2]) }]);
-            await page.box.getByText("$58 below").waitFor();
+            await page.box.getByText("$35 above").waitFor({ state: "detached" });
+            assert.equal(await page.box.getByText("$58 below").count(), 0);
             await clean(page);
             await page.shot("searching");
             const link = page.box.getByRole("link", { name: /See it on eBay/ });
@@ -170,13 +173,14 @@ test("a graded search shows what its leader usually sells for and what comes wit
 
     await t.test("a budget-limited search replaces the leader and crowns nothing", async () => {
         const page = await start(390);
-        await page.send([reviewed(0, 1), reviewed(1, 2), { type: "preview", evaluation: evaluation([0, 1]) }, { type: "sales", sales }]);
+        await page.send([reviewed(0, 1), reviewed(1, 2), { type: "preview", evaluation: evaluation([0, 1]) }, fromCopy(1)]);
         await expand(page);
         await page.box.getByText("$58 below").waitFor();
         await page.send([outcome([0, 1], "limited")]);
         await page.getByRole("button", { name: /Stop/ }).waitFor({ state: "detached" });
         await finished(page, 2);
         assert.equal(await page.getByText("✓ Best pick").count(), 0);
+        assert.equal(await page.getByText(/not checked|listings set aside/i).count(), 0);
         await page.shot("limited");
         await page.close();
     });

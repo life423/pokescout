@@ -1,6 +1,6 @@
 import type { CardSearchRequest, CardSearchResponse } from "../../../../shared/card-search.ts";
 import type { DealEvaluation } from "../../../../shared/deals.ts";
-import type { PrintingGroup, RecentSales, ReviewEntry, SearchRunEvent, StreamHandover, WorkflowOutcome, WorkflowPhase } from "../../../../shared/search-pipeline.ts";
+import type { PrintingGroup, RecentSales, SalesSource, ReviewEntry, SearchRunEvent, StreamHandover, WorkflowOutcome, WorkflowPhase } from "../../../../shared/search-pipeline.ts";
 
 // The server runs every search stage. The browser starts or reattaches to a
 // run and draws its events; it never reviews, ranks or prices listings itself.
@@ -50,7 +50,7 @@ export interface SearchRunHandlers {
     resolved(group: PrintingGroup): void;
     preview(evaluation: DealEvaluation | null): void;
     skipped(looks: number, checks: number): void;
-    sales(sales: RecentSales | null): void;
+    sales(sales: RecentSales | null, source?: SalesSource): void;
 }
 export type SearchRunResult = { kind: "outcome"; outcome: WorkflowOutcome } | { kind: "refused"; message: string } | { kind: "stopped" };
 
@@ -182,7 +182,7 @@ async function readStream(route: "run" | "run/continue", body: object, handlers:
                     case "resolved": handlers.resolved(event.group); break;
                     case "skipped": handlers.skipped(event.looks, event.checks); break;
                     case "preview": handlers.preview(event.evaluation); break;
-                    case "sales": handlers.sales(event.sales); break;
+                    case "sales": handlers.sales(event.sales, event.salesSource); break;
                     case "outcome":
                         if (event.outcome.status !== "partial" || event.outcome.canContinue === false) rememberSearch(null);
                         return { kind: "outcome", outcome: event.outcome };

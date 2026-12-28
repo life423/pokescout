@@ -34,7 +34,7 @@ test("the search box keeps an identified card's full title without changing the 
         const page = await browser.newPage({ viewport: { width, height: width < 1000 ? 844 : 1300 }, hasTouch: width < 1000 });
         page.setDefaultTimeout(5000);
         const errors = [], asked = [], runs = [];
-        let choices = [charizard], finish = "holo", withPick = false;
+        let artwork = false, choices = [charizard], finish = "holo", withPick = false;
         page.on("pageerror", error => errors.push(error.message));
         await page.route("**/*", route => {
             const url = new URL(route.request().url());
@@ -45,7 +45,7 @@ test("the search box keeps an identified card's full title without changing the 
                 const body = route.request().postDataJSON(); asked.push(body);
                 const exact = choices.length === 1, card = choices[0];
                 return route.fulfill({ json: { preparationId: "fixture", input: body.input, year: exact ? null : 1999, source: "ai", notes: [], choices,
-                    requiresReview: !exact, catalogStatus: exact ? "matched" : "ambiguous",
+                    requiresReview: artwork || !exact, requiresArtworkConfirmation: artwork, catalogStatus: exact ? "matched" : "ambiguous",
                     criteria: { ...body.defaults, name: card?.name ?? "Charizard", ...(exact && { set: card.set, number: card.number }), finish, edition: "any",
                         grader: "raw", condition: "any", ...body.overrides } } });
             }
@@ -77,6 +77,31 @@ test("the search box keeps an identified card's full title without changing the 
         await box.waitFor();
         assert.ok((await box.boundingBox()).height <= 60, "an empty box stays one line");
 
+        if (width === 390) {
+            artwork = true;
+            const original = "Charizard (Secret) 4/102 holo";
+            await box.fill(original);
+            for (let i = 0; i < 2; i++) {
+                const response = page.waitForResponse("**/api/card-search/interpret");
+                await box.press("Enter");
+                await response;
+                await page.locator("form[aria-busy=false]").waitFor();
+                await page.getByText(/Check the artwork and card number/).waitFor();
+                assert.equal(runs.length, 0);
+                assert.match(asked.at(-1).input, /\(Secret\)/i);
+            }
+            await search(() => page.getByRole("button", { name: /Charizard · 4\/102/ }).click());
+            assert.equal(runs.length, 1);
+            await page.reload();
+            await page.evaluate(async () => {
+                const { React, createRoot } = await import("/test/browser/raw-fixture.jsx");
+                const { App } = await import("/client/src/App.tsx");
+                createRoot(document.getElementById("root")).render(React.createElement(App));
+            });
+            await box.waitFor();
+            artwork = false;
+            asked.length = runs.length = 0;
+        }
         await box.fill("1999 Charizard holo");
         await search();
         if (picture) { await page.evaluate(() => scrollTo(0, 0)); await page.waitForTimeout(400); await page.screenshot({ path: `${picture}-${width}.png` }); }

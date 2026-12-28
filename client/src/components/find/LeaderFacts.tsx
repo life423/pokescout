@@ -2,26 +2,25 @@ import { copyLabel, money, type Copy, type Spot } from "./cards-to-beat.ts";
 import { againstUsual, arrivalText, pinnedCopies, salesScale, type CopyTerms } from "./leader-facts.ts";
 import type { RecentSales } from "../../../../shared/search-pipeline.ts";
 import { fallBack } from "./listing-photo.ts";
-import type { CSSProperties } from "react";
 import { usePhone } from "../../phone";
 import styles from "./LeaderFacts.module.css";
 
 /** What helps decide on the copy in front. sales is undefined while they are being looked up and null when there are none to show. */
-export interface LeaderAbout { sales: RecentSales | null | undefined; terms: (id: string) => CopyTerms | undefined }
+export interface LeaderAbout { salesFor: (id: string) => RecentSales | null | undefined; terms: (id: string) => CopyTerms | undefined }
 
 /** Beside the leading copy of a one-spot search: what copies like it sell for, and what comes with buying this one. */
 export function LeaderFacts({ about, spot, copies }: { about: LeaderAbout; spot: Spot; copies: Copy[] }) {
-    const lead = copies[0]!, terms = about.terms(lead.id);
+    const lead = copies[0]!, terms = about.terms(lead.id), sales = about.salesFor(lead.id);
     const phone = usePhone();
     const facts = <>
-        {about.sales !== null && <PriceCheck sales={about.sales} copies={copies} spot={spot} />}
-        {terms && <Terms terms={terms} label={copyLabel(spot, lead)} alone={about.sales === null} />}
+        {sales !== null && <PriceCheck sales={sales} copies={copies} spot={spot} />}
+        {terms && <Terms terms={terms} label={copyLabel(spot, lead)} alone={sales === null} />}
     </>;
     if (!phone) return facts;
-    if (!terms && about.sales === null) return null;
+    if (!terms && sales === null) return null;
     return <details className={styles.details}>
         <summary>{terms?.caseWarning && <span>Case scratches</span>}
-            {about.sales === null ? "Seller details" : terms ? "Sales and seller details" : "Recent sales"}
+            {sales === null ? "Seller details" : terms ? "Sales and seller details" : "Recent sales"}
         </summary>
         {facts}
     </details>;
@@ -29,21 +28,42 @@ export function LeaderFacts({ about, spot, copies }: { about: LeaderAbout; spot:
 
 function PriceCheck({ sales, copies, spot }: { sales: RecentSales | undefined; copies: Copy[]; spot: Spot }) {
     if (!sales) return <div className={styles.price} data-waiting="" role="status">
-        <h6>Recent {spot.name} sales</h6><p>Looking up what they sold for</p><div className={styles.chart} aria-hidden="true"><i className={styles.axis} /></div>
+        <h6>{spot.name} for sale</h6><p>Looking up what they sold for</p><div className={styles.chart} aria-hidden="true"><i className={styles.axis} /></div>
+        <div className={styles.legend} aria-hidden="true">&nbsp;</div>
     </div>;
     const lead = copies[0]!, scale = salesScale(sales, copies), at = (price: number) => `${scale(price).toFixed(2)}%`, gap = againstUsual(lead.price, sales.usual);
+    const pins = pinnedCopies(copies, scale).sort((a, b) => a.price - b.price);
+    // Share the available space while keeping each arrowhead at the exact asking price.
+    const centers = pins.map((copy, index) => 0.36 * scale(copy.price) + 0.64 * (index + .5) * 100 / pins.length);
+    const delivered = pins.every(copy => copy.delivered);
+    // Stagger neighboring sales below the axis, preserving their exact price positions.
+    const ends = [-Infinity, -Infinity, -Infinity];
+    const dots = [...sales.prices].sort((a, b) => a - b).map(price => {
+        const row = ends.indexOf(Math.min(...ends));
+        const lane = scale(price) - ends[0] >= 4 ? 0 : scale(price) - ends[1] >= 4 ? 1 : row;
+        ends[lane] = scale(price);
+        return { price, lane };
+    });
+    const offers = pins.map(copy => money(copy.price) + (copy.delivered ? " delivered" : " plus shipping")).join(", ");
     return <div className={styles.price}>
-        <h6>Recent {sales.label} sales</h6>
-        <p>{gap.amount ? <><b>{gap.amount}</b> the usual price</> : "About the usual price"}</p>
-        <div className={styles.chart} role="img" aria-label={`${sales.label} copies usually sell for ${money(sales.usual)}, from ${sales.count} sales in ${sales.days} days. This copy is ${money(lead.price)}.`}>
+        <h6>{sales.label} for sale{delivered && <span>Shipping included</span>}</h6>
+        <p>{!lead.delivered ? "Shipping unknown" : gap.amount ? <><b>{gap.amount}</b> the sales estimate</> : "Close to the estimate"}</p>
+        <div className={styles.chart} role="img" aria-label={`Listed at ${offers}. Estimated value ${money(sales.usual)}. ${sales.count} sales in ${sales.days} days.`}>
             <i className={styles.axis} />
-            {sales.prices.map((price, index) => <i key={index} className={styles.dot} style={{ left: at(price) }} />)}
-            <i className={styles.usual} style={{ left: at(sales.usual) }} />
-            <span className={styles.usualText} style={{ "--at": at(sales.usual) } as CSSProperties}>Usually <b>{money(sales.usual)}</b> · {sales.count} sales in {sales.days} days</span>
-            {pinnedCopies(copies, scale).map(copy => <span key={copy.id} className={styles.pin} data-lead={copy === lead || undefined} style={{ left: at(copy.price) }}>
-                <img src={copy.image} alt="" decoding="async" referrerPolicy="no-referrer" onError={event => fallBack(event.currentTarget, copy.image)} />{money(copy.price)}
+            <svg className={styles.guides} viewBox="0 0 100 24" preserveAspectRatio="none" aria-hidden="true">
+                {pins.map((copy, index) => <path key={copy.id} data-lead={copy === lead || undefined}
+                    d={`M${centers[index]} 0 C${centers[index]} 10 ${scale(copy.price)} 6 ${scale(copy.price)} 20`} vectorEffect="non-scaling-stroke" />)}
+            </svg>
+            {pins.map(copy => <i key={copy.id} className={styles.arrow} data-lead={copy === lead || undefined} style={{ left: at(copy.price) }} />)}
+            {pins.map((copy, index) => <span key={copy.id + ":" + centers[index]} className={styles.pin} data-lead={copy === lead || undefined} style={{ left: centers[index] + "%" }}>
+                <img src={copy.image} alt="" decoding="async" referrerPolicy="no-referrer" onError={event => fallBack(event.currentTarget, copy.image)} />
+                <span>{money(copy.price)}{!copy.delivered && "+"}</span>
             </span>)}
+            {dots.map(({ price, lane }, index) => <i key={index} className={styles.dot} style={{ left: at(price), marginTop: lane * 9 }} />)}
+            <i className={styles.usual} style={{ left: at(sales.usual) }} />
+            <span className={styles.usualText} style={{ left: `clamp(3.5rem, ${at(sales.usual)}, 100% - 3.5rem)` }}>Est. <b>{money(sales.usual)}</b></span>
         </div>
+        <div className={styles.legend}>{sales.count} sales in {sales.days} days</div>
     </div>;
 }
 

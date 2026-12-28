@@ -35,10 +35,14 @@ export interface SearchPlan {
     /** Server-issued, account-bound, consumed once when listing retrieval begins. */
     preparationId?: string;
     input: string;
+    /** Original artwork request for reinterpretation, even after an exact catalog match. */
+    artworkInput?: string;
     criteria: CardSearchRequest;
     year: number | null;
     source: "local" | "ai";
     requiresReview: boolean;
+    /** A displayed catalog result alone cannot satisfy this review. */
+    requiresArtworkConfirmation?: true;
     catalogStatus: "skipped" | "matched" | "ambiguous" | "not-found" | "unavailable";
     choices: CatalogChoice[];
     truncated?: boolean;
