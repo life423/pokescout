@@ -10,7 +10,7 @@ import { digest, printing, type Observation } from "../db/observations.ts";
 // 1 had no flow at first; 2 names the build and TCGplayer's product.
 export const quoteSchema = { kind: "value-final-quote", version: 2 } as const;
 const { kind, version } = quoteSchema;
-export const formulaVersion = 3;
+export const formulaVersion = 4;
 /** The commit whose code made the price. Null on a local run. */
 export const build = () => process.env.POKESCOUT_VERSION?.trim() || null;
 export type QuoteProjection = () => Observation;
