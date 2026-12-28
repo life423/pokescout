@@ -3,7 +3,7 @@ import test from "node:test";
 import { chromium } from "playwright-core";
 import { fixtureServer } from "./fixture-server.mjs";
 
-const TITLES = { Find: "Find a card", Value: "Check value", Flip: "Flip a card", Movers: "Movers", Grade: "Grade a card" };
+const TITLES = { Find: "Find a card", Prices: "Check value", Flip: "Flip a card", Movers: "Movers", Grade: "Grade a card" };
 
 test("every page names itself in the browser tab, and a phone's tabs never cover the end of it", async t => {
     const server = await fixtureServer(t, { flip: true });
@@ -59,7 +59,7 @@ test("every page names itself in the browser tab, and a phone's tabs never cover
     const tabTo = async (tab, title) => { await tabs.getByRole("button", { name: tab }).tap(); await titled(title); await page.waitForTimeout(100); return page.evaluate(() => Math.round(scrollY)); };
     await tabTo("Find", "Find a card");
     await page.evaluate(() => { document.querySelector("#root main > div").style.minHeight = "2000px"; window.scrollTo(0, 600); });
-    assert.equal(await tabTo("Value", "Check value"), 0);
+    assert.equal(await tabTo("Prices", "Check value"), 0);
     assert.equal(await tabTo("Find", "Find a card"), 600);
     assert.equal(await tabTo("Find", "Find a card"), 0);
     await page.goBack(); await page.goBack(); await page.goBack();

@@ -647,7 +647,7 @@ test("Find's start screen on a phone shows the last three cards, and Back from o
     await recent.locator(`[data-entry="${uuid(20)}"]`).waitFor();
     assert.deepEqual(await rows.evaluateAll(items => items.map(item => item.dataset.entry)), [uuid(20), uuid(2), uuid(3)]);
     state.entries = [];
-    await page.getByRole("button", { name: "Value", exact: true }).first().click();
+    await page.getByRole("navigation", { name: "Workspace" }).getByRole("button", { name: "Prices", exact: true }).click();
     await page.getByRole("button", { name: "Find", exact: true }).first().click();
     await favorites.waitFor();
     assert.equal(await recent.count(), 0);

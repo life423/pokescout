@@ -70,7 +70,7 @@ test("while a phone's keyboard is up the tabs step aside and Check value's sugge
         createRoot(document.getElementById("root")).render(React.createElement(App));
     });
     const tabs = page.getByRole("navigation", { name: "Workspace" });
-    await tabs.getByRole("button", { name: "Value" }).click();
+    await tabs.getByRole("button", { name: "Prices" }).click();
     const box = page.locator("form[role=search]:visible textarea");
     await box.tap();
     await page.setViewportSize({ width: 390, height: 440 });

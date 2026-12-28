@@ -3,7 +3,7 @@ import test from "node:test";
 import { chromium } from "playwright-core";
 import { fixtureServer } from "./fixture-server.mjs";
 
-const TABS = { phone: ["Find", "Value", "Grade"], larger: ["Find", "Value", "Flip", "Movers", "Grade"] };
+const TABS = { phone: ["Find", "Prices", "Grade"], larger: ["Find", "Value", "Flip", "Movers", "Grade"] };
 async function openApp(t, { width, movers, touch = width < 1000, hold = false }) {
     const server = await fixtureServer(t, { flip: true });
     const browser = await chromium.launch({ channel: "chrome" });
@@ -61,12 +61,12 @@ test("on a phone, Movers opens from Check value's start screen and leaves once a
     await preview.getByText("Faller With A Rather Long Name 1", { exact: true }).waitFor();
     assert.deepEqual([state.lists.at(-1).window, state.lists.at(-1).direction], ["24h", "down"]);
 
-    // See all: the whole list, same side, Value still lit; Back returns to the start screen on that side.
+    // See all: the whole list, same side, Prices still lit; Back returns to the start screen on that side.
     await preview.getByRole("button", { name: "See all losers" }).click();
     await page.getByRole("heading", { level: 1, name: /^Biggest losers/ }).waitFor();
     await page.getByRole("list", { name: "Top movers" }).getByRole("listitem").first().waitFor();
     assert.equal(await page.getByRole("list", { name: "Top movers" }).getByRole("listitem").count(), 12);
-    assert.match(await tabs.locator('[aria-current="page"]').innerText(), /Value/);
+    assert.match(await tabs.locator('[aria-current="page"]').innerText(), /Prices/);
     await page.goBack();
     await preview.getByText("Faller With A Rather Long Name 1", { exact: true }).waitFor();
 
@@ -79,11 +79,11 @@ test("on a phone, Movers opens from Check value's start screen and leaves once a
     await page.goBack();
     await rows.first().waitFor();
 
-    // After a card that was typed, the Value tab starts the page over.
+    // After a card that was typed, the Prices tab starts the page over.
     const box = page.locator("input[type=search], textarea").filter({ visible: true }).first();
     await box.fill("Jirachi"); await box.press("Enter");
     await preview.waitFor({ state: "detached" });
-    await tabs.getByRole("button", { name: "Value" }).click();
+    await tabs.getByRole("button", { name: "Prices" }).click();
     await rows.first().waitFor();
     assert.equal(await box.inputValue(), "");
     const depth = () => page.evaluate(() => history.state.depth ?? 0), start = await depth();
@@ -230,4 +230,32 @@ test("the selected condition follows the preview into See all", async t => {
     await page.getByRole("button", { name: "Near Mint", exact: true }).press("Enter");
     await page.getByRole("list", { name: "Top movers" }).waitFor();
     assert.equal(state.lists.at(-1).condition, undefined);
+});
+
+test("Prices stays in a four-button phone bar and opens lookup without starting the camera", async t => {
+    const { page, tabs, preview, state } = await openApp(t, { width: 390 });
+    const bar = tabs.locator("..");
+    const prices = tabs.getByRole("button", { name: "Prices", exact: true });
+    const shot = async name => {
+        if (process.env.POKESCOUT_SHOTS) await page.screenshot({ path: process.env.POKESCOUT_SHOTS + "/" + name + ".png", clip: await bar.boundingBox() });
+    };
+    await preview.getByRole("listitem").first().waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    for (const width of [320, 390]) {
+        await page.setViewportSize({ width, height: 844 });
+        const buttons = bar.getByRole("button");
+        assert.deepEqual(await buttons.allInnerTexts(), ["Find", "Prices", "Grade", "Menu"]);
+        assert.ok(await buttons.evaluateAll(items => items.every(el => el.offsetWidth >= 44 && el.offsetHeight >= 44 && el.scrollWidth <= el.clientWidth)));
+    }
+    await shot("prices-selected");
+    if (process.env.POKESCOUT_SHOTS) await page.screenshot({ path: process.env.POKESCOUT_SHOTS + "/prices-phone.png" });
+    await tabs.getByRole("button", { name: "Find" }).tap();
+    await page.locator('[data-section="search"][aria-label="Workspace"]').waitFor();
+    await shot("prices-idle");
+    await prices.focus();
+    await prices.press("Enter");
+    await preview.waitFor();
+    assert.equal(await prices.getAttribute("aria-current"), "page");
+    assert.equal(await page.getByRole("dialog", { name: "Scan a card" }).count(), 0);
+    assert.deepEqual(state.errors, []);
 });

@@ -42,21 +42,21 @@ test("Back closes what's open, then goes back a page, and photos taken for a gra
     };
     await start();
     const tabs = page.getByRole("navigation", { name: "Workspace" }), tab = name => tabs.getByRole("button", { name });
-    // Movers has no tab on a phone: Value's stays lit, so its own headline says it is showing.
+    // Movers has no tab on a phone: Prices stays lit, so its own headline says it is showing.
     const moversTitle = page.getByRole("heading", { level: 1, name: /^Biggest (gainers|losers)/ });
-    const on = async name => { await tabs.locator('[aria-current="page"]', { hasText: name === "Movers" ? "Value" : name }).waitFor(); await moversTitle.waitFor({ state: name === "Movers" ? "visible" : "detached" }); };
+    const on = async name => { await tabs.locator('[aria-current="page"]', { hasText: name === "Movers" ? "Prices" : name }).waitFor(); await moversTitle.waitFor({ state: name === "Movers" ? "visible" : "detached" }); };
     const openMovers = async () => { await page.getByRole("button", { name: /^(open |close )?menu$/i }).click(); await page.getByRole("button", { name: "Movers", exact: true }).click(); await on("Movers"); };
     // What MainActivity.java asks on the phone's Back button.
     const back = async () => { const answer = await page.evaluate(() => window.__pokescoutBack()); await page.waitForTimeout(150); return answer; };
 
     await on("Find");
     assert.equal(await back(), false, "the first page has nothing behind it, so the app goes to the background");
-    await tab("Value").click(); await on("Value");
+    await tab("Prices").click(); await on("Prices");
     await openMovers();
-    assert.equal(await back(), true); await on("Value");
+    assert.equal(await back(), true); await on("Prices");
     await page.goBack(); await on("Find");
     assert.equal(await back(), false);
-    await page.goForward(); await on("Value");
+    await page.goForward(); await on("Prices");
 
     // Filters left open on Find close on Back there, and never catch a Back meant for another page.
     await tab("Find").click(); await on("Find");
@@ -67,7 +67,7 @@ test("Back closes what's open, then goes back a page, and photos taken for a gra
     assert.equal(await filter.getAttribute("aria-expanded"), "true");
     assert.equal(await back(), true); await on("Find");
     assert.equal(await filter.getAttribute("aria-expanded"), "false");
-    assert.equal(await back(), true); await on("Value");
+    assert.equal(await back(), true); await on("Prices");
 
     // The details "Add a detail" brings in close on Back too, after any choices opened from them.
     await tab("Find").click(); await on("Find");
@@ -88,7 +88,7 @@ test("Back closes what's open, then goes back a page, and photos taken for a gra
     assert.equal(await offered.count(), 0);
     await page.getByRole("button", { name: "Hide details" }).tap();
     await page.locator("#card-name").fill("");
-    assert.equal(await back(), true); await on("Value");
+    assert.equal(await back(), true); await on("Prices");
 
     // The menu closes first and the page behind it stays; Account is a page of its own, one step back from there.
     await page.getByRole("button", { name: /^(open |close )?menu$/i }).click();
@@ -97,7 +97,7 @@ test("Back closes what's open, then goes back a page, and photos taken for a gra
     await page.getByRole("button", { name: /^(open |close )?menu$/i }).click();
     await page.getByText("Account", { exact: true }).first().click();
     await page.getByRole("heading", { name: "Account" }).waitFor();
-    assert.equal(await back(), true); await on("Value");
+    assert.equal(await back(), true); await on("Prices");
 
     // Photos taken for a grade survive another page and My grades.
     await tab("Grade").click(); await on("Grade");
@@ -157,7 +157,7 @@ test("Back closes what's open, then goes back a page, and photos taken for a gra
     await page.getByRole("button", { name: /^Poliwag/ }).waitFor();
     await page.goBack();
     await taken.first().waitFor(); await on("Grade");
-    assert.equal(await back(), true); await on("Value");
+    assert.equal(await back(), true); await on("Prices");
 
     // A refresh with a saved grade open returns to the list, and starting over there leaves nothing extra to go back through.
     await tab("Grade").click(); await on("Grade");
@@ -171,13 +171,13 @@ test("Back closes what's open, then goes back a page, and photos taken for a gra
     await page.getByRole("button", { name: "Grade another card" }).click();
     await page.getByRole("button", { name: "My grades" }).waitFor();
     await page.waitForFunction(() => !history.state.gradeView);
-    await page.goBack(); await on("Value");
+    await page.goBack(); await on("Prices");
 
     // Leaving My grades for another page and tapping Grade again starts at the photos, so starting over never leaves Grade.
     await tab("Grade").click(); await on("Grade");
     await page.getByRole("button", { name: "My grades" }).click();
     await page.getByRole("button", { name: /Poliwag/ }).first().waitFor();
-    await tab("Value").click(); await on("Value");
+    await tab("Prices").click(); await on("Prices");
     await tab("Grade").click(); await on("Grade");
     await page.getByRole("button", { name: "My grades" }).click();
     await page.getByRole("button", { name: /Poliwag/ }).first().click();
@@ -185,10 +185,10 @@ test("Back closes what's open, then goes back a page, and photos taken for a gra
     await page.getByRole("button", { name: "My grades" }).waitFor();
     await page.waitForFunction(() => !history.state.gradeView);
     await on("Grade");
-    await page.goBack(); await on("Value");
+    await page.goBack(); await on("Prices");
 
     // A refresh stays on the page, with the same way back.
-    await start(); await on("Value");
+    await start(); await on("Prices");
     assert.equal(await back(), true);
     assert.deepEqual(errors, []);
 });

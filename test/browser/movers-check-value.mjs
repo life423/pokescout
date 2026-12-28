@@ -50,10 +50,10 @@ test("Check value and Find deals now leave Movers for the right page, and Back r
     };
     await start();
     const tabs = page.getByRole("navigation", { name: "Workspace" });
-    // Movers has no tab on a phone: Value's stays lit, so its own headline says it is showing.
+    // Movers has no tab on a phone: Prices stays lit, so its own headline says it is showing.
     const moversTitle = page.getByRole("heading", { level: 1, name: /^Biggest (gainers|losers)/ });
-    const on = async name => { await tabs.locator('[aria-current="page"]', { hasText: name === "Movers" ? "Value" : name }).waitFor(); await moversTitle.waitFor({ state: name === "Movers" ? "visible" : "detached" }); };
-    const openMovers = async () => { await tabs.getByRole("button", { name: "Value" }).click(); await page.getByRole("button", { name: /^See all/ }).click(); await on("Movers"); };
+    const on = async name => { await tabs.locator('[aria-current="page"]', { hasText: name === "Movers" ? "Prices" : name }).waitFor(); await moversTitle.waitFor({ state: name === "Movers" ? "visible" : "detached" }); };
+    const openMovers = async () => { await tabs.getByRole("button", { name: "Prices" }).click(); await page.getByRole("button", { name: /^See all/ }).click(); await on("Movers"); };
     // A step back too many would come a moment later, so the page must still be there after it.
     const stays = async name => { await on(name); await page.waitForTimeout(300); await on(name); };
 
@@ -62,7 +62,7 @@ test("Check value and Find deals now leave Movers for the right page, and Back r
     const row = page.locator('[data-card="86550-holofoil"]'), details = page.getByRole("region", { name: "Jirachi details" });
     await row.click();
     await details.getByRole("button", { name: "Check value" }).click();
-    await stays("Value");
+    await stays("Prices");
     await page.getByText("EX Hidden Legends").first().waitFor();
     assert.equal(finds.length, 1);
     assert.deepEqual(finds[0].card, { tcgplayerId: "86550", printing: "Holofoil" });
@@ -76,12 +76,12 @@ test("Check value and Find deals now leave Movers for the right page, and Back r
     assert.equal(lists.at(-1).direction, "down");
     await page.waitForFunction(() => { const box = document.querySelector('[data-card="86550-holofoil"]').getBoundingClientRect(); return box.top >= 0 && box.bottom <= innerHeight; });
     // Forward, and a refresh there, look the same card up again.
-    await page.goForward(); await stays("Value");
-    await start(); await stays("Value");
+    await page.goForward(); await stays("Prices");
+    await start(); await stays("Prices");
     await page.waitForFunction(() => document.querySelector("section[aria-labelledby=value-title] textarea")?.value.includes("Jirachi"));
     assert.deepEqual(finds.at(-1).card, { tcgplayerId: "86550", printing: "Holofoil" });
-    // The Value tab itself starts empty.
-    await tabs.getByRole("button", { name: "Value" }).click();
+    // The Prices tab itself starts empty.
+    await tabs.getByRole("button", { name: "Prices" }).click();
     await page.waitForFunction(() => document.querySelector("section[aria-labelledby=value-title] textarea")?.value === "");
 
     await page.goBack(); await stays("Movers");
