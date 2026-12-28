@@ -33,7 +33,7 @@ async function openPanel(browser, origin, { width, height, zoom, best = false, c
             observations: [], warnings: [], remainingQuestions: [], unresolvedFields: [], resolvedIdentity: [], photos: images.map((url, index) => ({ url, index: index + 1 })), reviewedPhotoCount: 4, availablePhotoCount: 4, photoCoverage: { attempted: 4, failed: 0, omitted: 0, duplicates: 0 },
             eligibleForComparison: true, conditionStatus: "complete", conditionAssessment: { condition: "near-mint", grade: 7, summary: "Light wear on the back.", findings } };
         flushSync(() => createRoot(document.getElementById("root")).render(h(Drawer, { wide: true, open: true, title: "Listing details", onClose() {} },
-            h(SearchListingCard, { listing, framed: true, onClose() {}, onAsk: async () => ({}), review: { state: { screened: true, result }, onStop() {} }, recommendation: best ? "best-overall" : "good-deal", provisional: !best }))));
+            h(SearchListingCard, { listing, framed: true, onClose() {}, onAsk: async () => ({ answer: "The corners have a little wear. ".repeat(20), photoIndices: [] }), review: { state: { screened: true, result }, onStop() {} }, recommendation: best ? "best-overall" : "good-deal", provisional: !best }))));
     }, best);
     await page.waitForFunction(() => [...document.querySelectorAll("[data-photo-stage] img")].every(image => image.complete && image.naturalWidth));
     return page;
@@ -111,9 +111,26 @@ test("a keyboard that lies over the page leaves the question box whole above it,
         // Closing and reopening, with a finger on the panel as it opens: it stays where they put it.
         await keyboard(height);
         await keyboard(covered);
-        const left = await question.evaluate(el => { const panel = el.closest("article").parentElement; el.dispatchEvent(new Event("touchstart", { bubbles: true })); panel.scrollTop -= 200; return panel.scrollTop; });
+        const left = await question.evaluate(el => { const panel = el.closest("article").parentElement; el.dispatchEvent(new Event("touchmove", { bubbles: true })); panel.scrollTop -= 200; return panel.scrollTop; });
         await page.waitForTimeout(700);
         assert.equal(await question.evaluate(el => el.closest("article").parentElement.scrollTop), left, `${at}: nothing pulls them back`);
+        // Nor when the keyboard or the browser's bar changes the height again.
+        await keyboard(covered - 40);
+        await page.waitForTimeout(700);
+        assert.equal(await question.evaluate(el => el.closest("article").parentElement.scrollTop), left, `${at}: nor a taller keyboard`);
+        // Back at the box and asking: the answer pushes it down, and it stays above the keyboard.
+        await question.evaluate(el => { el.dispatchEvent(new Event("pointerdown", { bubbles: true })); el.blur(); el.focus({ preventScroll: true }); el.closest("article").parentElement.scrollTop += el.getBoundingClientRect().bottom - visualViewport.height + 12; });
+        await question.fill("Any creases?");
+        await question.press("Enter");
+        await page.getByText(/The corners have a little wear/).waitFor();
+        await whole(covered - 40, "the answer doesn't push it behind the keyboard");
+        // Tapping something else takes the keyboard's focus first. What is under the finger stays there.
+        const end = page.getByRole("button", { name: /Hide listing details/ });
+        await end.evaluate(el => { el.closest("article").parentElement.scrollTop = 1e6; });
+        const before = await end.boundingBox();
+        await question.evaluate(el => el.blur());
+        await page.waitForTimeout(200);
+        assert.deepEqual(await end.boundingBox(), before, `${at}: nothing moves out from under a tap`);
         await page.close();
     }
 });
