@@ -148,6 +148,16 @@ test("a keyboard that lies over the page leaves the question box whole above it,
         await page.waitForFunction(() => document.querySelectorAll('[role="log"] > div').length === 4);
         await page.waitForTimeout(700);
         assert.equal(await panel(), looking, `${at}: the reply doesn't pull them back`);
+        // Back at the box and typing the next question as a reply lands: the line stays above the keyboard.
+        await page.evaluate(() => { window.slow = new Promise(resolve => { window.reply = resolve; }); });
+        await question.fill("And the edges?");
+        await question.press("Enter");
+        await page.waitForTimeout(700);
+        await question.evaluate(el => { el.dispatchEvent(new Event("touchmove", { bubbles: true })); el.closest("article").parentElement.scrollTop -= 300; });
+        await question.fill("One more");
+        await page.evaluate(() => window.reply());
+        await page.waitForFunction(() => document.querySelectorAll('[role="log"] > div').length === 6);
+        await whole(covered - 40, "a reply landing as they type leaves the box above the keyboard");
         // Tapping something else takes the keyboard's focus first. What is under the finger stays there.
         const end = page.getByRole("button", { name: /Hide listing details/ });
         await end.evaluate(el => { el.closest("article").parentElement.scrollTop = 1e6; });
