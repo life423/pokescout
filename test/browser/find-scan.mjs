@@ -107,12 +107,23 @@ test("Find keeps the search explicit when the scanner expands, fails or offers m
     await minimize.waitFor();
     for (const width of [320, 390, 432]) {
         await page.setViewportSize({ width, height: 844 });
+        // The fallback font can wrap the filters at 320px. Measure the whole
+        // row in one layout after the resize and the app fonts have settled.
+        await page.evaluate(async () => {
+            await document.fonts.ready;
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        });
         if (process.env.POKESCOUT_SHOTS) await page.screenshot({ path: process.env.POKESCOUT_SHOTS + "/matched-" + width + ".png" });
-        const title = await page.locator("#card-name").boundingBox();
-        const submit = await find.boundingBox();
+        const { title, submit, filters } = await find.evaluate(button => ({
+            title: button.form.querySelector("#card-name").getBoundingClientRect().toJSON(),
+            submit: button.getBoundingClientRect().toJSON(),
+            filters: Object.fromEntries([...button.form.querySelectorAll("button[data-kind] span")]
+                .map(span => [span.textContent.trim(), span.getBoundingClientRect().toJSON()])),
+        }));
         assert.ok(title.y + title.height <= submit.y && title.x + title.width > submit.x, "card spans the field above Find");
         for (const name of ["any condition", "any price"]) {
-            const filter = await page.getByText(name, { exact: true }).first().boundingBox();
+            const filter = filters[name];
+            assert.ok(filter, name + " visible at " + width);
             assert.ok(Math.abs(filter.y + filter.height / 2 - submit.y - submit.height / 2) < 2, name + " aligns with Find at " + width);
         }
     }
