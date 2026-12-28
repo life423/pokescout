@@ -237,6 +237,8 @@ test("Prices stays in a four-button phone bar and opens lookup without starting 
     const bar = tabs.locator("..");
     const prices = tabs.getByRole("button", { name: "Prices", exact: true });
     const shot = async name => {
+        assert.ok(await prices.evaluate(button => [...button.querySelectorAll("path, rect")].every(part =>
+            getComputedStyle(part).stroke === getComputedStyle(button).color)), "the scan frame and line inherit the tab color");
         if (process.env.POKESCOUT_SHOTS) await page.screenshot({ path: process.env.POKESCOUT_SHOTS + "/" + name + ".png", clip: await bar.boundingBox() });
     };
     await preview.getByRole("listitem").first().waitFor();

@@ -42,14 +42,9 @@
 .icon, .menuIcon { width: 24px; height: 24px; }
 .icon { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .prices { width: 24px; height: 24px; transform: scale(1.1); fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; }
-.beam { stroke: var(--primary); stroke-width: 2; }
-.tab[aria-current] .prices { color: var(--primary); stroke-width: 1.9; }
-.tab[aria-current] .prices rect { fill: currentColor; fill-opacity: .2; }
-.tab[aria-current] .beam { stroke: var(--text); filter: drop-shadow(0 0 2px var(--primary)); }
-@media (prefers-reduced-motion: no-preference) {
-    .tab[aria-current] .beam { animation: sweep 240ms ease-out; }
-}
-@keyframes sweep { from { transform: translateY(-4px); } 65% { transform: translateY(4px); } }
+.beam { stroke-width: 2; }
+.tab[aria-current] .prices { stroke-width: 2; }
+.tab[aria-current] .prices rect { fill: currentColor; fill-opacity: .22; }
 /* The open page is simply the white one, its icon filled in. No color, so it fits every page and any card behind it. */
 .tab:is([aria-current], [data-here]) { color: var(--text); font-weight: 600; }
 .tab[aria-current] .icon, .tab[data-here] .menuIcon path { stroke-width: 2.4; }
