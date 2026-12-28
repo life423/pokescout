@@ -9,6 +9,7 @@ import { SellerPhotoGallery, type PhotoView } from "./SellerPhotoGallery.tsx";
 import { useOpenedLayout } from "./opened-layout.ts";
 import styles from "./SearchListingCard.module.css";
 import { useBack } from "../../back.ts";
+import { showWhole } from "../../keyboard.ts";
 import { agreesWithSeller, SELLER_CREASE, sellerCeiling } from "../../../../shared/condition-wording.ts";
 import { differsFromName, sellerFeedbackNote } from "./search-workflow.ts";
 import { conditionNote, PHOTO_GRADES_SHOWN } from "../../../../shared/photo-grades.ts";
@@ -195,7 +196,7 @@ function CardQuestions({ onAsk, graded, editions, disabled, disabledReason, chat
     const fieldId = useId();
     // A question, its answer or an error pushes the box down; the page follows, so the newest words and the box stay in view.
     useEffect(() => {
-        if (seen.current.messages !== messages || seen.current.error !== error) if (messages.length || error) form.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        if (seen.current.messages !== messages || seen.current.error !== error) if ((messages.length || error) && form.current) showWhole(form.current, "smooth");
         seen.current = { messages, error };
     }, [messages, error]);
     async function ask(event?: FormEvent, asked?: string) {
