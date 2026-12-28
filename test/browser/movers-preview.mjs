@@ -24,7 +24,7 @@ async function openApp(t, { width, movers, touch = width < 1000, hold = false })
             await held;
             if (state.movers === "failed") return route.fulfill({ status: 503, json: { error: "Movers are unavailable right now." } });
             const sign = query.direction === "up" ? 1 : -1;
-            const rows = state.movers === "none" || state.movers === "pending" ? [] : Array.from({ length: state.movers === "short" ? 12 : 56 }, (_, i) => ({ tcgplayerId: `${query.direction}-${i + 1}`, name: `${sign > 0 ? "Riser" : "Faller"} With A Rather Long Name ${i + 1}`,
+            const rows = state.movers === "none" || state.movers === "pending" ? [] : Array.from({ length: state.movers === "short" ? 12 : 56 }, (_, i) => ({ ...(query.condition === "all" ? { allConditions: true } : { condition: query.condition }), tcgplayerId: `${query.direction}-${i + 1}`, name: `${sign > 0 ? "Riser" : "Faller"} With A Rather Long Name ${i + 1}`,
                 set: "EX Hidden Legends", number: `${i + 1}/101`, printing: "Holofoil", price: 1234.5 - i, previousPrice: 1000, changePct: sign * (60 - i), changeUsd: sign * 234.5, sales7d: 9, sales30d: 30 }));
             return route.fulfill({ json: { status: state.movers === "pending" ? "pending" : "ready", generatedAt: state.movers === "pending" ? null : "2026-12-23T13:10:00Z", window: query.window, direction: query.direction, minPrice: 20, rows } });
         }
@@ -53,7 +53,7 @@ test("on a phone, Movers opens from Check value's start screen and leaves once a
     const rows = preview.getByRole("listitem");
     await rows.first().waitFor();
     assert.equal(await rows.count(), 50);
-    const source = await preview.getByText("TCGplayer market prices, Near Mint").boundingBox();
+    const source = await preview.getByText("TCGplayer prices weighted by 30-day sales").boundingBox();
     assert.ok(source.y < (await rows.first().boundingBox()).y, "whose prices these are comes before them");
     const name = preview.getByText("Riser With A Rather Long Name 1", { exact: true });
     assert.ok(await name.evaluate(el => el.scrollHeight <= el.clientHeight + 1 && el.scrollWidth <= el.clientWidth), "a long name shows whole");
@@ -229,12 +229,15 @@ test("Movers keeps its place, and Flip its unsearched words, while another page 
 test("the selected condition follows the preview into See all", async t => {
     const { page, preview, state } = await openApp(t, { width: 390 });
     await preview.getByRole("listitem").first().waitFor();
-    const all = preview.getByRole("button", { name: "All conditions" });
-    await all.tap();
-    await preview.getByRole("listitem").first().waitFor();
-    assert.equal(await preview.getByRole("listitem").count(), 50);
+    const picker = preview.getByRole("combobox", { name: "Mover condition" });
+    assert.equal(await picker.inputValue(), "all");
     assert.equal(state.lists.at(-1).condition, "all");
-    assert.equal(await all.getAttribute("aria-pressed"), "true");
+    for (const code of ["NM", "MP", "HP", "DMG", "LP"]) {
+        await picker.selectOption(code);
+        await preview.getByRole("listitem").first().waitFor();
+        assert.equal(state.lists.at(-1).condition, code);
+        assert.equal(await preview.getByRole("listitem").count(), 50);
+    }
     for (const width of [360, 820, 1440]) {
         await page.setViewportSize({ width, height: 900 });
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
@@ -243,10 +246,10 @@ test("the selected condition follows the preview into See all", async t => {
     await page.setViewportSize({ width: 390, height: 844 });
     await preview.getByRole("button", { name: "See all gainers" }).tap();
     await page.getByRole("list", { name: "Top movers" }).waitFor();
-    assert.equal(state.lists.at(-1).condition, "all");
-    await page.getByRole("button", { name: "Near Mint", exact: true }).press("Enter");
+    assert.equal(state.lists.at(-1).condition, "LP");
+    await page.getByRole("combobox", { name: "Mover condition" }).selectOption("all");
     await page.getByRole("list", { name: "Top movers" }).waitFor();
-    assert.equal(state.lists.at(-1).condition, undefined);
+    assert.equal(state.lists.at(-1).condition, "all");
 });
 
 test("Prices stays in a four-button phone bar and opens lookup without starting the camera", async t => {

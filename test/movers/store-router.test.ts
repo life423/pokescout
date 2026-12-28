@@ -1,3 +1,4 @@
+import { archivedLists } from "../../server/movers/mixed.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
@@ -110,4 +111,31 @@ test("router caches the snapshot between requests", async () => {
         await fetch(base);
         assert.equal(store.loads, 2);
     } finally { await new Promise(resolve => server.close(resolve)); }
+});
+test("condition routes never substitute NM for missing or unknown conditions", async () => {
+    const saved = snapshot();
+    const lp = emptyLists();
+    lp["7d-up"] = [{ ...row(99, 60, 10), condition: "LP" }];
+    saved.conditionLists = { LP: lp };
+    await serve(memoryStore(saved), async base => {
+        const read = async suffix => (await fetch(base + "?window=7d&direction=up" + suffix)).json();
+        assert.deepEqual((await read("&condition=LP")).rows, lp["7d-up"]);
+        assert.equal((await read("&condition=LP&min_price=100")).rows.length, 0);
+        assert.equal((await read("&condition=HP")).status, "pending");
+        assert.deepEqual((await read("&condition=NM")).rows, (await read("")).rows);
+        assert.equal((await fetch(base + "?condition=bad")).status, 400);
+    });
+});
+test("legacy 24h conditions require the same day pair, printing and condition", async () => {
+    const saved = snapshot();
+    const archive = { load: async day => ({ day, rows: [
+        ["1", "Holofoil", "Lightly Played", day === "2026-12-20" ? 55 : 50, 8, 50, 30, 50, 40, 60],
+        ["1", "Normal", "Lightly Played", 100, 8, 90, 30, 90, 80, 110],
+        ...(day === "2026-12-20" ? [["1", "Holofoil", "Damaged", 30, 8, 30, 30, 30, 25, 35]] : []),
+    ] }) };
+    const lists = await archivedLists(saved, archive);
+    assert.deepEqual(lists.LP["24h-up"].map(row => [row.tcgplayerId, row.printing, row.price, row.changePct]), [["1", "Holofoil", 55, 10]]);
+    assert.equal(lists.DMG["24h-down"].length, 0);
+    assert.equal(lists.LP["7d-up"].length, 0);
+    assert.equal(await archivedLists(saved, { load: async () => null }), undefined);
 });

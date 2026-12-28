@@ -1,6 +1,6 @@
 import { MOVER_WINDOWS, type MoversSnapshot, type MoverWindow } from "../../shared/movers/types.ts";
 import { createMarketArchive } from "./archive.ts";
-import { changeFor, displayName, isRawEnglish, MIN_PRICE, rankMovers, shadowlessRecord, type Candidate } from "./rank.ts";
+import { conditionLists, changeFor, displayName, isRawEnglish, MIN_PRICE, rankMovers, shadowlessRecord, type Candidate } from "./rank.ts";
 import type { JustTcgCard, JustTcgMarket } from "./scan.ts";
 
 const normalize = (s?: string | null) => s?.trim().toLowerCase() || "";
@@ -56,12 +56,11 @@ export function mixedLists(cards: JustTcgCard[]) {
 
 // Before the first new scan, recover matched daily prices for known printings.
 // Older snapshots lack both longer-window deltas and names outside the saved lists.
-export async function archivedLists(snapshot: MoversSnapshot) {
-    const archive = createMarketArchive();
+export async function archivedLists(snapshot: MoversSnapshot, archive = createMarketArchive()) {
     const day = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago" }).format(new Date(snapshot.generatedAt));
     const prior = new Date(Date.parse(day) - 86400000).toISOString().slice(0, 10);
     const [now, then] = await Promise.all([archive.load(day), archive.load(prior)]);
-    if (!now || !then) return undefined;
+    if (!now || !then || now.day !== day || then.day !== prior) return undefined;
     const previous = new Map(then.rows.map(([id, print, condition, price]) => [JSON.stringify([id, print, condition]), price]));
     const cards = new Map<string, JustTcgCard>();
     for (const row of Object.values(snapshot.lists).flat()) {
@@ -74,5 +73,6 @@ export async function archivedLists(snapshot: MoversSnapshot) {
             change_24h_pct: old && price ? (price / old - 1) * 100 : null,
             periods: { "7d": { sales_count: week }, "30d": { sales_count: month, avg, min, max } } }] });
     }
-    return mixedLists([...cards.values()]);
+    const known = [...cards.values()];
+    return { all: mixedLists(known), ...conditionLists(known) };
 }

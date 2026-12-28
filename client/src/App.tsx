@@ -162,7 +162,7 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
     const barred = (view === "admin" || view === "training") && !account?.isAdmin || view === "flip" && !canFlip || view === "auctions" && !SNIPER_SHOWN;
     const page = signedOut || barred ? "search" : view;
     const tab = phone && page === "movers" ? "value" : page;
-    const showValue = (row: MoverRow) => openPage("value", { value: valueQuery(row), target: { kind: "raw", condition: row.allConditions ? "any" : "NM" }, card: { tcgplayerId: row.tcgplayerId, printing: row.printing } });
+    const showValue = (row: MoverRow) => openPage("value", { value: valueQuery(row), target: { kind: "raw", condition: row.allConditions ? "any" : row.condition ?? "NM" }, card: { tcgplayerId: row.tcgplayerId, printing: row.printing } });
     // The tab, history and bookmarks name the page they're on.
     const title = signedOut ? "Sign in" : page === "history" ? HISTORY_NAME : page === "account" ? "Account" : page === "admin" ? "Admin" : page === "training" ? "Training photos" : PAGES.find(item => item.view === page)!.label;
     useEffect(() => { document.title = `Pokescout · ${title}`; }, [title]);

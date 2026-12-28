@@ -22,7 +22,7 @@ test("Check value and Find deals now leave Movers for the right page, and Back r
         if (url.pathname === "/api/movers") {
             const query = Object.fromEntries(url.searchParams), down = query.direction === "down";
             lists.push(query);
-            const row = (id, name, number) => ({ tcgplayerId: id, name, set: "EX Hidden Legends", number, printing: "Holofoil", price: 57.59, previousPrice: down ? 80 : 38.62,
+            const row = (id, name, number) => ({ condition: "LP", tcgplayerId: id, name, set: "EX Hidden Legends", number, printing: "Holofoil", price: 57.59, previousPrice: down ? 80 : 38.62,
                 changePct: down ? -28 : 49, changeUsd: down ? -22.41 : 18.97, sales7d: 3, sales30d: 8 });
             return route.fulfill({ json: { status: "ready", generatedAt: "2026-12-23T13:10:00Z", window: query.window, direction: query.direction, minPrice: 20,
                 rows: down ? [row("1", "Banette", "1/101"), row("86550", "Jirachi", "8/101")] : [row("2", "Claydol", "2/101")] } });
@@ -40,6 +40,7 @@ test("Check value and Find deals now leave Movers for the right page, and Back r
             account: { email: "tester@example.com", name: "Tester", picture: null }, unlimited: true } });
         return route.continue();
     });
+    await page.addInitScript(() => { if (!localStorage.getItem("movers-list")) localStorage.setItem("movers-list", JSON.stringify({ condition: "LP" })); });
     const start = async () => {
         await page.goto(origin);
         await page.evaluate(async () => {
@@ -68,7 +69,7 @@ test("Check value and Find deals now leave Movers for the right page, and Back r
     assert.deepEqual(finds[0].card, { tcgplayerId: "86550", printing: "Holofoil" });
     assert.match(finds[0].input, /Jirachi.*8\/101/);
     assert.equal(await page.getByText("Which one is yours?").count(), 0);
-    assert.deepEqual(valued[0], { catalogId: "pkmnprices-8", finish: "holo", firstEdition: false, target: { kind: "raw", condition: "NM" }, remember: true });
+    assert.deepEqual(valued[0], { catalogId: "pkmnprices-8", finish: "holo", firstEdition: false, target: { kind: "raw", condition: "LP" }, remember: true });
 
     // Back: the same list, with the card still open and in view.
     await page.goBack(); await stays("Movers");
@@ -131,6 +132,7 @@ test("Movers looks up a card that is on no list, and Back returns to the list", 
             if (url.pathname.startsWith("/api/")) return route.fulfill({ json: { mode: "off", zip: "12345", signInRequired: true, isAdmin: true, searches: null, available: true, unlimited: true, account: { email: "tester@example.com", name: "Tester", picture: null } } });
             return route.continue();
         });
+        await page.addInitScript(() => localStorage.setItem("movers-list", JSON.stringify({ allConditions: false })));
         await page.goto(origin + "?view=movers");
         await page.evaluate(async () => {
             const { React, createRoot } = await import("/test/browser/raw-fixture.jsx");

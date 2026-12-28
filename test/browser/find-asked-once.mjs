@@ -11,6 +11,7 @@ async function open(t, pending) {
     page.setDefaultTimeout(7000);
     const state = { asked: [], errors: [], signedIn: true };
     page.on("pageerror", error => state.errors.push(error.message));
+    await page.addInitScript(() => localStorage.setItem("movers-list", JSON.stringify({ condition: "NM" })));
     await page.route("**/*", route => {
         const url = new URL(route.request().url());
         if (url.origin !== new URL(origin).origin) return route.abort();

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { mixedLists } from "../../server/movers/mixed.ts";
-import { candidates, displayName, moverFor, rankMovers, weekCountsLow } from "../../server/movers/rank.ts";
+import { candidates, conditionLists, displayName, moverFor, rankMovers, weekCountsLow } from "../../server/movers/rank.ts";
 import type { JustTcgCard, JustTcgVariant } from "../../server/movers/scan.ts";
 
 type Range = { avg: number; min: number; max: number };
@@ -202,4 +202,23 @@ test("all conditions holds sales weights fixed, ignores other prints and rejects
     assert.equal(lists["7d-down"][0]?.previousPrice, 51.25);
     assert.equal(lists["30d-down"][0]?.changePct, -2.44);
     assert.equal(mixedLists([card([clean, variant("Damaged", "Holofoil", { price: 20, ...busy, d24: null })])])["24h-up"].length, 0);
+});
+test("raw condition lists use their own sales, change windows and printing", () => {
+    const cards = [card([nm({ price: 150, d24: 4 }),
+        ...["Lightly Played", "Moderately Played", "Heavily Played", "Damaged"].map((name, i) =>
+            variant(name, "Holofoil", { price: 100 - i * 10, d24: 10 + i, d7: -5 - i, d30: 3 + i, ...busy })),
+        variant("Lightly Played", "Normal", { price: 130, d24: 20, s7: 1, s30: 1 }),
+        variant("Lightly Played", "Reverse", { price: 110, d24: 25, ...busy }, { language: "Japanese" }),
+        variant("Damaged", "Reverse", { price: 120, d24: 25, ...busy }, { grading: "PSA" }),
+    ])];
+    const lists = conditionLists(cards);
+    for (const [i, code] of ["LP", "MP", "HP", "DMG"].entries()) {
+        const side = lists[code];
+        assert.deepEqual(side["24h-up"].map(r => [r.condition, r.printing, r.price, r.changePct]),
+            [[code, "Holofoil", 100 - i * 10, 10 + i]]);
+        assert.equal(side["7d-down"][0].changePct, -5 - i);
+        assert.equal(side["30d-up"][0].changePct, 3 + i);
+    }
+    assert.equal(rankMovers(cards)["24h-up"][0].price, 150);
+    assert.equal(conditionLists([card([nm({ price: 50 }), variant("Lightly Played", "Holofoil", { price: 75, ...busy, d24: 10 })])]).LP["24h-up"].length, 0);
 });

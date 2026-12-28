@@ -1,4 +1,5 @@
-import type { MoverDirection, MoverRow, MoverWindow } from "../../../../shared/movers/types.ts";
+import { CONDITION_CODES, CONDITION_NAMES } from "../../../../shared/photo-grade.ts";
+import type { MoverCondition, MoverDirection, MoverRow, MoverWindow } from "../../../../shared/movers/types.ts";
 import { cardName, detailText, dollars, money, percent, salesFor, sparkPoints } from "./format.ts";
 import { Thumb } from "./Thumb.tsx";
 import styles from "./MoversPage.module.css";
@@ -51,9 +52,10 @@ export function MoverCells({ row, place, direction, window }: { row: MoverRow; p
     </>;
 }
 
-export function ConditionSwitch({ all, onChange }: { all: boolean; onChange: (all: boolean) => void }) {
-    return <div className={styles.conditionSwitch} role="group" aria-label="Mover condition">
-        {[true, false].map(value => <button key={String(value)} type="button" aria-pressed={all === value}
-            onClick={() => onChange(value)}>{value ? "All conditions" : "Near Mint"}</button>)}
-    </div>;
+export function ConditionSwitch({ value, onChange }: { value: MoverCondition; onChange: (condition: MoverCondition) => void }) {
+    return <select className={styles.conditionSwitch} aria-label="Mover condition" value={value}
+        onChange={event => onChange(event.currentTarget.value as MoverCondition)}>
+        <option value="all">All conditions</option>
+        {CONDITION_CODES.map(code => <option key={code} value={code}>{CONDITION_NAMES[code]} ({code})</option>)}
+    </select>;
 }

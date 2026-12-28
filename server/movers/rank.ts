@@ -1,3 +1,4 @@
+import { CONDITION_NAMES, type ConditionCode } from "../../shared/photo-grade.ts";
 import { emptyLists, listKey, MOVER_DIRECTIONS, MOVER_WINDOWS, type MoverLists, type MoverRow, type MoverWindow } from "../../shared/movers/types.ts";
 import type { JustTcgCard, JustTcgMarket, JustTcgVariant } from "./scan.ts";
 
@@ -82,8 +83,8 @@ const round2 =(value: number) => Math.round(value * 100) / 100;
 
 export interface Candidate { base: Omit<MoverRow, "previousPrice" | "changePct" | "changeUsd">; market: JustTcgMarket }
 
-/** Near Mint, raw, English rows at $20 and up that survive the card-level checks. */
-export function candidates(cards: JustTcgCard[]): Candidate[] {
+/** One condition, raw, English rows at $20 and up that survive the card-level checks. */
+export function candidates(cards: JustTcgCard[], condition: ConditionCode = "NM"): Candidate[] {
     const out: Candidate[] = [];
     const seen = new Set<string>();
     for (const card of cards) {
@@ -92,16 +93,18 @@ export function candidates(cards: JustTcgCard[]): Candidate[] {
         const setName = String(card.set?.name ?? "").trim();
         const variants = (card.variants ?? []).filter(isRawEnglish);
         for (const variant of variants) {
-            if (norm(variant.condition) !== "near mint") continue;
+            if (norm(variant.condition) !== norm(CONDITION_NAMES[condition])) continue;
             const m = market(variant);
             const price = num(m?.price);
             if (!m || price === null || price < MIN_PRICE) continue;
             const printing = String(variant.printing ?? "").trim() || "Normal";
             if (shadowlessRecord(setName, printing)) continue;
             // Near Mint priced under Lightly Played (same printing) is a broken record.
-            const lp = variants.find(other => norm(other.condition) === "lightly played" && norm(other.printing) === norm(variant.printing));
-            const lpPrice = lp ? num(market(lp)?.price) : null;
-            if (lpPrice !== null && price < lpPrice) continue;
+            if (condition === "NM" || condition === "LP") {
+                const other = variants.find(item => norm(item.condition) === (condition === "NM" ? "lightly played" : "near mint") && norm(item.printing) === norm(variant.printing));
+                const otherPrice = other ? num(market(other)?.price) : null;
+                if (otherPrice !== null && (condition === "NM" ? price < otherPrice : price > otherPrice)) continue;
+            }
             const key = tcgplayerId + "|" + norm(printing);
             if (seen.has(key)) continue;
             seen.add(key);
@@ -113,7 +116,7 @@ export function candidates(cards: JustTcgCard[]): Candidate[] {
             const range = range30(m);
             out.push({ market: m, base: {
                 tcgplayerId, name: displayName(card), set: setName, number: card.number ? String(card.number) : null,
-                printing, price: round2(price), sales7d: salesIn(m, "7d"), sales30d: salesIn(m, "30d"), moves,
+                ...(condition === "NM" ? {} : { condition }), printing, price: round2(price), sales7d: salesIn(m, "7d"), sales30d: salesIn(m, "30d"), moves,
                 ...range ? { range30: { low: round2(range.min), high: round2(range.max), avg: round2(range.avg) } } : {},
             } });
         }
@@ -150,4 +153,9 @@ export function rankMovers(cards: JustTcgCard[], keep = KEEP_PER_LIST, pool = ca
         }
     }
     return lists;
+}
+/** Keep the existing NM history and mixed estimate independent of the other raw markets. */
+export function conditionLists(cards: JustTcgCard[]) {
+    const rank = (code: ConditionCode) => rankMovers(cards, undefined, candidates(cards, code));
+    return { LP: rank("LP"), MP: rank("MP"), HP: rank("HP"), DMG: rank("DMG") };
 }

@@ -22,6 +22,7 @@ for (const width of [390, 1440]) test(`a list that can't load says so, and comes
     page.setDefaultTimeout(6000);
     page.on("pageerror", error => errors.push(error.message));
     let offline = true;
+    await page.addInitScript(() => localStorage.setItem("movers-list", JSON.stringify({ condition: "NM" })));
     await page.route("**/*", route => {
         const url = new URL(route.request().url());
         if (url.origin !== new URL(origin).origin) return route.abort();

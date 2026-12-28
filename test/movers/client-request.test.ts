@@ -1,3 +1,4 @@
+import { savedCondition } from "../../client/src/components/movers/settings.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import express from "express";
@@ -32,4 +33,10 @@ test("the movers client goes through the guarded /api path like the rest of the 
         globalThis.fetch = realFetch;
         await new Promise(resolve => server.close(resolve));
     }
+});
+test("All conditions by default, with explicit legacy and new preferences preserved", () => {
+    assert.equal(savedCondition(), "all");
+    assert.equal(savedCondition({ allConditions: false }), "NM");
+    assert.equal(savedCondition({ allConditions: true }), "all");
+    assert.equal(savedCondition({ condition: "DMG", allConditions: true }), "DMG");
 });

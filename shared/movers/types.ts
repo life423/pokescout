@@ -1,4 +1,7 @@
-// Biggest movers: one daily snapshot of the Near Mint English cards whose
+import type { ConditionCode } from "../photo-grade.ts";
+
+export type MoverCondition = "all" | ConditionCode;
+// Biggest movers: one daily snapshot of the English cards whose
 // TCGplayer market price moved most. Shared by the server job, its router and
 // the Movers page.
 
@@ -10,6 +13,7 @@ export type MoverListKey = `${MoverWindow}-${MoverDirection}`;
 
 export interface MoverRow {
     allConditions?: true;
+    condition?: ConditionCode;
     /** TCGplayer product id: the key Check value opens. */
     tcgplayerId: string;
     name: string;
@@ -57,6 +61,7 @@ export interface MoversSnapshot {
     source: "justtcg";
     lists: MoverLists;
     mixedLists?: MoverLists;
+    conditionLists?: Partial<Record<Exclude<ConditionCode, "NM">, MoverLists>>;
     requestsUsed: number;
     /** How the whole scan moved, not only the cards on the lists. Kept for our records; no page shows it. */
     market?: MarketDay;
@@ -71,6 +76,7 @@ export interface MarketDay {
 }
 
 export interface MoversResponse {
+    archivedSubset?: boolean;
     /** ready: rows come from the latest snapshot. pending: no scan has finished yet. */
     status: "ready" | "pending";
     generatedAt: string | null;

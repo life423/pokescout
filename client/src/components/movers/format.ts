@@ -1,3 +1,4 @@
+import { CONDITION_NAMES } from "../../../../shared/photo-grade.ts";
 import type { MoverDirection, MoverRow, MoverWindow } from "../../../../shared/movers/types.ts";
 
 const MINUS = "\u2212";
@@ -48,18 +49,18 @@ export const salesFor = (row: MoverRow, window: MoverWindow) => byMonth(row, win
 export function salesText(row: MoverRow, window: MoverWindow, long = false): string {
     const count = salesFor(row, window);
     if (!long) return `${count} sale${count === 1 ? "" : "s"}`;
-    return `${count} ${row.allConditions ? "" : "Near Mint "}sale${count === 1 ? "" : "s"} ${byMonth(row, window) ? "this month" : "this week"}`;
+    return `${count} ${row.allConditions ? "" : CONDITION_NAMES[row.condition ?? "NM"] + " "}sale${count === 1 ? "" : "s"} ${byMonth(row, window) ? "this month" : "this week"}`;
 }
 /** The card's name without JustTCG's "(10)" number suffix when the number is shown beside it. */
 export { moverCardName as cardName } from "../../../../shared/movers/photo.ts";
 export function detailText(row: MoverRow): string {
     return [row.set, row.number, row.printing].filter(Boolean).join(" · ");
 }
-export function ruleText(month: boolean, all = false): string {
+export function ruleText(month: boolean, all = false, label = "Near Mint"): string {
     if (all) return month ? "Cards need at least 12 sales this month." : "Cards need at least 3 sales this week.";
     return month
-        ? "Cards need at least 12 Near Mint sales this month to make the list."
-        : "Cards need at least 3 Near Mint sales this week to make the list.";
+        ? "Cards need at least 12 " + label + " sales this month to make the list."
+        : "Cards need at least 3 " + label + " sales this week to make the list.";
 }
 
 /** Under a list shorter than 100: it is every card that moved, not a list cut short. */

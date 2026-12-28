@@ -1,3 +1,4 @@
+import { CONDITION_CODES } from "../../shared/photo-grade.ts";
 import { Router } from "express";
 import { isMoverDirection, isMoverWindow, listKey, type MoversResponse, type MoversSnapshot } from "../../shared/movers/types.ts";
 import { archivedLists } from "./mixed.ts";
@@ -32,6 +33,12 @@ export function createMoversRouter(options: { store?: MoversStore; cacheMs?: num
         const limit = req.query.limit === "100" ? 100 : 50;
         const floor = Number(req.query.min_price);
         const minPrice = FLOORS.includes(floor) ? floor : MIN_PRICE;
+        const requested = req.query.condition ?? "NM";
+        const condition = requested === "all" ? "all" : CONDITION_CODES.find(code => code === requested);
+        if (!condition) {
+            res.status(400).json({ error: "Unknown mover condition." });
+            return;
+        }
         let latest: MoversSnapshot | null;
         try { latest = await snapshot(); }
         catch {
@@ -39,13 +46,14 @@ export function createMoversRouter(options: { store?: MoversStore; cacheMs?: num
             return;
         }
         let lists = latest?.lists;
-        if (latest && req.query.condition === "all") {
-            lists = latest.mixedLists;
+        let archivedSubset = false;
+        if (latest && condition !== "NM") {
+            lists = condition === "all" ? latest.mixedLists : latest.conditionLists?.[condition];
             if (!lists && window === "24h") {
                 if (legacy?.date !== latest.generatedAt) {
                     legacy = { date: latest.generatedAt, result: archivedLists(latest) };
                 }
-                try { lists = await legacy.result; }
+                try { lists = (await legacy.result)?.[condition]; archivedSubset = !!lists; }
                 catch {
                     legacy = undefined;
                     res.status(503).json({ error: "Condition prices are temporarily unavailable." });
@@ -53,11 +61,12 @@ export function createMoversRouter(options: { store?: MoversStore; cacheMs?: num
                 }
             }
         }
+        if (!Array.isArray(lists?.[listKey(window, direction)])) lists = undefined;
         const photos = latest && lists && lists !== latest.lists
             ? new Map(Object.values(latest.lists).flat().map(row => [row.tcgplayerId + "|" + row.printing, row.imageUrl]))
             : null;
         const body: MoversResponse = latest && lists
-            ? { status: "ready", generatedAt: latest.generatedAt, window, direction, minPrice,
+            ? { status: "ready", ...(archivedSubset && { archivedSubset }), generatedAt: latest.generatedAt, window, direction, minPrice,
                 rows: lists[listKey(window, direction)].filter(row => row.price >= minPrice).slice(0, limit).map(row => {
                     const printing = moverPhotoPrinting(row), referencePhotoUrl = catalogLibrary.lookupPrinting(printing) ?? savedPictures.lookup(printing, rowEdition(row));
                     const imageUrl = photos?.get(row.tcgplayerId + "|" + row.printing);

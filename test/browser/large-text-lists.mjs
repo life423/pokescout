@@ -22,6 +22,7 @@ for (const width of [360, 390, 448]) test(`Phone lists show every card's whole n
     const page = await browser.newPage({ viewport: { width, height: 900 }, isMobile: true, hasTouch: true, reducedMotion: "reduce" });
     page.setDefaultTimeout(6000);
     page.on("pageerror", error => errors.push(error.message));
+    await page.addInitScript(() => localStorage.setItem("movers-list", JSON.stringify({ condition: "NM" })));
     await page.route("**/*", route => {
         const url = new URL(route.request().url());
         if (url.origin !== new URL(origin).origin) return route.abort();
