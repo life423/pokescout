@@ -11,7 +11,7 @@ process.env.POKEMON_FLIPPER_DATA_DIR = directory;
 process.env.POKEMON_FLIPPER_STORAGE = "file";
 process.env.OPENAI_TEXT_MODEL = "gpt-5.4-mini";
 process.env.OPENAI_API_KEY = "offline-photo-transport-fixture";
-const { runVisualStructured, runTextStructured } = await import("../../server/ai/text.ts");
+const { runVisualStructured, runTextStructured, NOT_SENT_RECEIPT } = await import("../../server/ai/text.ts");
 const { aiSpending, reportedUsd, estimateRequestUsd } = await import("../../server/ai/spending.ts");
 const { drainSharedWork } = await import("../../server/lib/shared-work.ts");
 const { getAiDispatchSignal } = await import("../../server/ai/usage-context.ts");
@@ -215,16 +215,14 @@ test("browser cancellation does not stop accepted photo-response settlement and 
 for (const mode of ["throw", "abort", "fallback", "capacity", "retry denied", "booking failure"]) {
     test("dispatch settlement once per possibly billed attempt: " + mode, async t => {
         const failure = mode === "abort" ? new DOMException("aborted", "AbortError") : new Error("offline");
-        const booked: string[] = [];
+        const booked: unknown[] = [];
         let attempts = 0, sends = 0;
         t.mock.method(aiSpending, "reserve", async () => {
             if (++attempts === 2 && mode === "retry denied") throw failure;
             return { ...reserve, attemptId: String(attempts) };
         });
         t.mock.method(aiSpending, "settle", async (ticket, receipt) => {
-            booked.push(ticket.attemptId);
-            assert.equal(receipt, null);
-            assert.equal(getAiDispatchSignal(), undefined);
+            booked.push([ticket.attemptId, receipt, getAiDispatchSignal()]);
             if (mode === "booking failure") throw Error("storage");
         });
         paidCalls(t, async () => {
@@ -235,7 +233,30 @@ for (const mode of ["throw", "abort", "fallback", "capacity", "retry denied", "b
             throw failure;
         });
         await assert.rejects(runVisualStructured({ ...base, prompt: "offline settlement " + mode, images: [image] }), e => e === failure);
-        assert.deepEqual(booked, mode === "fallback" ? ["1", "2"] : ["1"]);
+        // Check outside the mock: a storage failure is deliberately caught by dispatch.
+        assert.deepEqual(booked, (mode === "fallback" ? ["1", "2"] : ["1"]).map(id => [id, null, undefined]));
+        assert.equal(sends, mode === "fallback" || mode === "capacity" ? 2 : 1);
+    });
+}
+
+for (const confirmed of [true, false]) {
+    test("abort before fallback after " + (confirmed ? "confirmed capacity refusal" : "ambiguous 429"), async t => {
+        const controller = new AbortController();
+        const bookings: unknown[] = [], tiers: string[] = [];
+        const reservations = t.mock.method(aiSpending, "reserve", async () => reserve);
+        t.mock.method(aiSpending, "settle", async (ticket, receipt) => {
+            bookings.push([ticket.attemptId, receipt, !!getAiDispatchSignal()]);
+        });
+        paidCalls(t, async (_url, options) => {
+            tiers.push(JSON.parse(options.body).service_tier);
+            controller.abort();
+            return Response.json({ error: { code: "resource_unavailable" }, ...(!confirmed && { id: "possibly-billed" }) }, { status: 429 });
+        });
+        await assert.rejects(runVisualStructured({ ...base, prompt: "offline 429 abort " + confirmed, images: [image] }, controller.signal), { name: "AbortError" });
+        await drainSharedWork();
+        assert.deepEqual(tiers, ["flex"]);
+        assert.equal(reservations.mock.callCount(), 1);
+        assert.deepEqual(bookings, [[reserve.attemptId, confirmed ? NOT_SENT_RECEIPT : null, false]]);
     });
 }
 

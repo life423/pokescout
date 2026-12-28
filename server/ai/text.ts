@@ -361,7 +361,7 @@ async function flexCapacityRejection(response: Response): Promise<boolean> {
     if (!reply?.error || reply.id != null || reply.status != null || reply.output != null || reply.usage != null) return false;
     return [reply.error.code, reply.error.type].some(code => code === "resource_unavailable" || code === "flex_unavailable");
 }
-/** Nothing reached OpenAI, so a receipt of no tokens is exact: the whole hold returns to the day's budget. */
+/** No billable attempt reached the provider. An unsent fallback can also follow a confirmed capacity refusal. */
 export const NOT_SENT_RECEIPT = Object.freeze({ service_tier: "default", usage: Object.freeze({ input_tokens: 0, output_tokens: 0,
     input_tokens_details: Object.freeze({ cached_tokens: 0, cache_write_tokens: 0 }) }) });
 async function settleUnsent(reservation: Awaited<ReturnType<typeof aiSpending.reserve>> | null) {
@@ -419,7 +419,7 @@ async function runStructured(body: Record<string, unknown>, prefix: string, step
             reservation = null;
             return ticket;
         }
-        // A hold whose request never left this process can't be billed, so it goes back to the day's budget at once.
+        // A hold whose next request is unsent and has no earlier billable attempt can be returned.
         let unsent: Awaited<ReturnType<typeof aiSpending.reserve>> | null = null;
         const response = await withStructuredAiSlot(() => withAiDispatchSignal(active, () => dispatch(rejected ? { ...body, retry: randomUUID() } : body, async beforeSend => {
             slotMs = Math.round(performance.now() - queuedAt);
@@ -462,8 +462,10 @@ async function runStructured(body: Record<string, unknown>, prefix: string, step
                     if (!(error instanceof DOMException && error.name === "TimeoutError")) throw error;
                     flexFallback = "timeout";
                 } finally { flexElapsedMs = Math.round(performance.now() - started); }
-                active.throwIfAborted();
                 // A confirmed capacity rejection is unbilled. Its outstanding hold covers the same standard-tier payload.
+                // Until send clears this marker, cancellation leaves that fallback unsent.
+                if (reuseHold) unsent = reservation;
+                active.throwIfAborted();
                 // Any other abandoned Flex request may still be billed, so its hold is booked as spent before the retry is held.
                 if (!reuseHold) {
                     const { searchId, listingId } = getBudgetContext();
