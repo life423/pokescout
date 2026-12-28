@@ -143,6 +143,19 @@ test("a keyboard that lies over the page leaves the question box whole above it,
         await question.evaluate(el => el.blur());
         await page.waitForTimeout(200);
         assert.deepEqual(await end.boundingBox(), before, `${at}: nothing moves out from under a tap`);
+        // A box too tall for the space, its top out of sight and the typed line above the keyboard: typing doesn't move it.
+        await question.evaluate(el => { el.style.minHeight = el.style.maxHeight = "500px"; el.focus({ preventScroll: true }); });
+        await page.waitForTimeout(700);
+        const tall = await question.evaluate(el => {
+            const panel = el.closest("article").parentElement;
+            panel.scrollTop += el.getBoundingClientRect().bottom - visualViewport.height + 12;
+            const at = () => [panel.scrollTop, el.getBoundingClientRect().top < panel.getBoundingClientRect().top];
+            const set = at();
+            el.dispatchEvent(new Event("input", { bubbles: true }));
+            return { set, typed: at() };
+        });
+        assert.ok(tall.set[1], `${at}: the tall box starts above the panel`);
+        assert.deepEqual(tall.typed, tall.set, `${at}: typing doesn't move a box too tall to fit`);
         await page.close();
     }
 });
