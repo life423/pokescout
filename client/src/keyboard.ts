@@ -55,7 +55,13 @@ export function watchKeyboard() {
         if (up) toTop(field, 3);
     };
     const theirs = () => { moved = true; clearTimeout(settling); };
-    const back = (event: Event) => { if (event.target instanceof Element && event.target.matches(TYPED)) moved = false; };
+    const back = (event: Event) => {
+        if (!(event.target instanceof Element && event.target.matches(TYPED))) return;
+        moved = false;
+        // A box that grows a line as they type has to stay whole.
+        const box = event.type === "input" && root.hasAttribute("data-keyboard") && event.target.closest<HTMLElement>('[data-keyboard-top="whole"]');
+        if (box) showWhole(box);
+    };
     const BACK = ["pointerdown", "focusin", "input"];
     check();
     const target = view ?? window;
