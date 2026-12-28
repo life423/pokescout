@@ -33,3 +33,12 @@
     .terms[data-alone] dd { margin-top: 4px; font-size: var(--text-md); font-weight: 650; } .terms[data-alone] a { flex: none; margin: 0; }
 }
 @container place (min-width: 58rem) { .terms[data-alone] { grid-column: sales-start / terms-end; } }
+
+/* Keep the disclosure above the tap target that opens the leading listing. */
+.details { grid-column: 1 / -1; grid-row: 3; position: relative; z-index: 14; min-width: 0; margin-top: var(--space-3); border-top: 1px solid var(--border-soft); }
+.details summary { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-height: var(--tap); cursor: pointer; color: var(--link); font-weight: 650; font-size: var(--text-sm); list-style: none; }
+.details summary::-webkit-details-marker { display: none; }
+.details summary span { flex-basis: 100%; color: var(--warning); margin-top: var(--space-2); }
+.details summary::after { content: ""; width: 8px; height: 8px; margin: 0 4px 4px auto; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.details[open] summary::after { transform: rotate(225deg); margin-bottom: -4px; }
+.details .price, .details .terms { padding-block: var(--space-3); }

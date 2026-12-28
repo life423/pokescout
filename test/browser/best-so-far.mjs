@@ -207,23 +207,14 @@ test("an ungraded search shows its best copy so far, keeps it when stopped, and 
             }
             const reading = (await first.boundingBox()).y;
             await send([reviewed(1, 3), { type: "outcome", outcome: { status: "complete", note: "", criteria, reviews, groups: [], evaluation: { ...evaluation(stays ? [0, 1, 3] : [1, 0, 3]), marketComparisons: recorded } } }]);
-            await results.getByRole("heading", { name: "Your best deals" }).waitFor();
+            await results.getByRole("heading", { name: "Best picks" }).waitFor();
             await card.getByText(stays ? "$55.33" : "$64.99", { exact: true }).first().waitFor();
             await page.waitForTimeout(1200);
             const moved = (await first.boundingBox()).y - reading;
             assert.ok(Math.abs(moved) <= 2, `the best pick stays put at ${width}${stays ? ", still leading" : ""}, moved ${moved} from ${reading}, page at ${await page.evaluate(() => scrollY)}`);
-            const beat = page.getByRole("region", { name: "Cards to beat" }), [best, under] = await Promise.all([card.first().boundingBox(), beat.boundingBox()]);
-            assert.ok(best.y + best.height <= under.y, "the best pick is still above the other conditions");
-            assert.ok(await page.evaluate(() => document.querySelector("li[data-key]").compareDocumentPosition(document.querySelector("[data-spots]")) & Node.DOCUMENT_POSITION_FOLLOWING), "and the keyboard reaches it first");
-            const down = page.getByRole("button", { name: "Compare copies by condition" });
-            assert.equal(await down.count(), width < 640 ? 1 : 0, "only a phone needs a way down to them");
-            if (stays) {
-                if (width < 640) {
-                    await down.click();
-                    await page.waitForFunction(() => { const { top } = document.querySelector('[aria-label="Cards to beat"]').getBoundingClientRect(); return top >= 0 && top < innerHeight / 2; });
-                }
-                assert.deepEqual(errors, []); return;
-            }
+            assert.equal(await page.getByRole("region", { name: "Cards to beat" }).count(), 0);
+            assert.equal(await results.getByRole("list", { name: "Best picks" }).locator(":scope > li").count(), 3);
+            if (stays) { assert.deepEqual(errors, []); return; }
             await page.emulateMedia({ reducedMotion: "reduce" });
             await room.evaluate(node => node.remove());
             if (width < 640) {
@@ -261,7 +252,6 @@ test("an ungraded search shows its best copy so far, keeps it when stopped, and 
             // A condition that only repeats the seller's own word is said calmly, not as a warning.
             await card.getByText("The seller calls it heavily played.").waitFor();
             await card.getByText("Seller mentions a crease.").first().waitFor();
-            await page.getByRole("region", { name: "Cards to beat" }).getByText("5 weren’t worth opening").waitFor();
             assert.equal(await page.getByText("not checked").count(), 0);
             await results.getByText("What was checked").click();
             await results.getByText("We left 5 listings unopened. Going by the price, delivery and title, they couldn’t beat the copies here.").waitFor();

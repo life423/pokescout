@@ -3,6 +3,7 @@ import { againstUsual, arrivalText, pinnedCopies, salesScale, type CopyTerms } f
 import type { RecentSales } from "../../../../shared/search-pipeline.ts";
 import { fallBack } from "./listing-photo.ts";
 import type { CSSProperties } from "react";
+import { usePhone } from "../../phone";
 import styles from "./LeaderFacts.module.css";
 
 /** What helps decide on the copy in front. sales is undefined while they are being looked up and null when there are none to show. */
@@ -11,10 +12,19 @@ export interface LeaderAbout { sales: RecentSales | null | undefined; terms: (id
 /** Beside the leading copy of a one-spot search: what copies like it sell for, and what comes with buying this one. */
 export function LeaderFacts({ about, spot, copies }: { about: LeaderAbout; spot: Spot; copies: Copy[] }) {
     const lead = copies[0]!, terms = about.terms(lead.id);
-    return <>
+    const phone = usePhone();
+    const facts = <>
         {about.sales !== null && <PriceCheck sales={about.sales} copies={copies} spot={spot} />}
         {terms && <Terms terms={terms} label={copyLabel(spot, lead)} alone={about.sales === null} />}
     </>;
+    if (!phone) return facts;
+    if (!terms && about.sales === null) return null;
+    return <details className={styles.details}>
+        <summary>{terms?.caseWarning && <span>Case scratches</span>}
+            {about.sales === null ? "Seller details" : terms ? "Sales and seller details" : "Recent sales"}
+        </summary>
+        {facts}
+    </details>;
 }
 
 function PriceCheck({ sales, copies, spot }: { sales: RecentSales | undefined; copies: Copy[]; spot: Spot }) {

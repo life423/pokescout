@@ -21,7 +21,7 @@ const TAP_PX = 10;
 /** A card lands where its stack rests. The ring turns to a new leader only after that. Any other copy is gone as it reaches its stack. */
 const aim: Aim = (section, _copy, leads) => ({ box: section.querySelector("[data-rest]")!.getBoundingClientRect(), frame: section.querySelector("[data-stage]")!.getBoundingClientRect(), fades: !leads });
 
-export function CardRing({ spots, listings, photos, left, bestId, leadingId, unchecked = 0, notWorthOpening = 0, onOpen }: CardsToBeatProps) {
+export function CardRing({ title = "Cards to beat", spots, listings, photos, left, bestId, leadingId, unchecked = 0, notWorthOpening = 0, onOpen }: CardsToBeatProps) {
     const section = useRef<HTMLElement>(null), count = spots.length;
     const copies = useMemo(() => keptCopies(photos, listings, spots), [photos, listings, spots]);
     const { placed, flying: onItsWay, last } = useLandings(copies, count, section, aim);
@@ -58,9 +58,9 @@ export function CardRing({ spots, listings, photos, left, bestId, leadingId, unc
     const gap = lead && crowned && !won ? compare(lead, crowned) : null;
     const verdict = lead && [!lead.delivered && "+ ship", isBeaten(stacks, front) ? "Better condition costs less" : gap && `${gap.price}, ${gap.condition}`].filter(Boolean).join(", ");
     const open = (id: string) => { turnTo(front); onOpen?.(id); };
-    return <section ref={section} className={styles.ring} aria-label="Cards to beat">
+    return <section ref={section} className={styles.ring} aria-label={title}>
         <div className={styles.head}>
-            <h4>Cards to beat</h4>
+            <h4>{title}</h4>
             <p><BeatStatus left={left} unchecked={unchecked} notWorthOpening={notWorthOpening} unquoted={stacks.some(stack => stack[0]?.delivered === false)} back={styles.back} /></p>
         </div>
         <div className={styles.stage} data-stage data-pair={count === 2 || undefined} onPointerDown={event => { swipe.current = event.clientX; pressed.current = { id: lead?.id, pointer: event.pointerId, x: event.clientX, y: event.clientY }; light(event); }}

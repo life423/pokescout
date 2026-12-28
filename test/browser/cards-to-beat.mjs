@@ -41,8 +41,9 @@ test("cards to beat fits every screen, never moves while the search runs and cro
             let photos = [], identified = 0, assessed = 0, matched = 0, stage = "reviewing";
             const frames = [], clipped = [], wait = ms => new Promise(resolve => setTimeout(resolve, ms));
             // Words must stay inside their spot; pictures may lean out of the stack.
+            const sectionSelector = spots.length === 1 ? '[aria-label="Card to beat"]' : '[aria-label="Cards to beat"]';
             const inspect = step => {
-                const places = [...document.querySelectorAll('[aria-label="Cards to beat"] li')];
+                const places = [...document.querySelectorAll(sectionSelector + ' li')];
                 places.forEach((place, i) => {
                     const box = place.getBoundingClientRect();
                     for (const text of place.querySelectorAll("h5, strong, small, button span, article > div > span, article > span:first-child")) {
@@ -51,7 +52,7 @@ test("cards to beat fits every screen, never moves while the search runs and cro
                     }
                 });
                 // The phone ring's words sit under the cards; they get the section's width.
-                const section = document.querySelector('[aria-label="Cards to beat"]'), edge = section?.getBoundingClientRect();
+                const section = document.querySelector(sectionSelector), edge = section?.getBoundingClientRect();
                 for (const line of section?.querySelector("[data-stage]") ? section.querySelectorAll("p > *") : []) { const box = line.getBoundingClientRect(); if (box.left < edge.left - 1 || box.right > edge.right + 1) clipped.push(`${step}: ${line.textContent}`); }
                 for (const line of section?.querySelector("[data-stage]") ? section.querySelectorAll("p") : []) if (line.scrollWidth > section.clientWidth + 1) clipped.push(`${step}: ${line.textContent}`);
                 return section ? [section, ...places] : places;
@@ -85,7 +86,7 @@ test("cards to beat fits every screen, never moves while the search runs and cro
                 stage = "comparing"; await draw("choosing", 1500);
                 // A search that ran out of time says how many listings it never reached.
                 identified -= 3; await draw("out of time");
-                if (!/3\s*not checked/.test(document.querySelector('[aria-label="Cards to beat"] p').innerText)) clipped.push("the unchecked count is missing");
+                if (!/3\s*not checked/.test(document.querySelector(sectionSelector + ' p').innerText)) clipped.push("the unchecked count is missing");
                 root.render(React.createElement(CardsToBeat, { spots, listings, photos, bestId: "v12", onOpen() {} }));
                 await wait(1300); inspect("finished"); return clipped;
             };

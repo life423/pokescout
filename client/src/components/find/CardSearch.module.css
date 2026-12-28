@@ -148,6 +148,20 @@
 .results { margin: var(--space-7) 0; }
 .resultsHeader { display: flex; justify-content: space-between; gap: var(--space-4); align-items: flex-end; margin-bottom: var(--space-4); }
 .resultsHeader h2 { font-size: var(--text-xl); letter-spacing: -.025em; margin: var(--space-2) 0 var(--space-1); }
+.resultsHeader[data-picks] h2 { color: var(--deal); }
+.finishLabel { display: block; font-size: var(--text-sm); font-weight: 650; color: var(--text-soft); }
+.bestPicks > li:nth-child(-n+3) > article {
+    outline: 1px solid var(--deal-edge);
+    outline-offset: -1px;
+}
+.bestPicks > li:nth-child(-n+3) > article:not(:hover) {
+    background-color: color-mix(in oklch, var(--deal-fill) 40%, var(--layer-2));
+}
+.bestPicks > li:first-child > article {
+    --ocean-edge: var(--deal-edge);
+    --ocean-high: var(--deal-fill);
+    --ocean-glow: var(--deal-glow);
+}
 .resultsHeader p { color: var(--text-muted); font-size: var(--text-sm); }
 .timestamp { text-align: right; white-space: nowrap; }
 .resultNotice { color: var(--text-muted); margin-bottom: var(--space-5); font-size: var(--text-sm); }
@@ -205,18 +219,19 @@
 @media (prefers-reduced-motion: reduce) { .pulled > div, .sparks, .rolledIn > * { animation: none; } .sparks { display: none; } .peek { transition: opacity 150ms; } }
 .balanceHint { align-self: center; color: var(--quiet-action); font-size: var(--text-sm); }
 .limitNote { margin-top: var(--space-5); padding: var(--space-4) var(--space-5); border: 1px solid var(--border-soft); border-radius: var(--radius-card); background: var(--surface-panel); color: var(--text-soft); font-size: var(--text-md); }
-/* The finished cards to beat sit under the completion line, where the best deal gets its crown. */
+/* Live and interrupted searches keep their comparison panel. */
 .finishedSpots { margin: calc(-1 * var(--space-2)) 0 var(--space-4); padding: var(--space-4) var(--space-5); border-radius: var(--radius-card); background: var(--layer-1); box-shadow: var(--elev-1); }
 
 /* Results layout: the summary rail sits beside the results from 1180 px and stays in view; above them on narrower screens. */
 .lay { display: grid; grid-template-columns: minmax(0, 1fr); column-gap: var(--space-5); align-items: start; }
-.layMain { min-width: 0; }
+/* Keep the stacked photos and their tap targets below the sticky search controls. */
+.layMain { min-width: 0; isolation: isolate; }
 .layMain > :first-child { margin-top: var(--space-4); }
 /* The best copy comes first, while the search runs and once it is over; the other conditions follow it. */
 .layMain[data-pick-first] { display: flex; flex-direction: column; }
 .layMain[data-pick-first] > :is(.finishedSpots, .openCopy) { margin-top: 0; }
 .layMain[data-pick-first] > .results { margin: var(--space-4) 0 var(--space-5); }
-.toConditions { margin-bottom: var(--space-2); }
+
 .layMain[data-early] .resultsHeader { margin-bottom: 0; }
 .layMain[data-early] .resultNotice { margin-bottom: var(--space-2); }
 .layMain[data-early] :is(.timestamp, .searchCoverage)[hidden] { display: none; }
@@ -226,15 +241,9 @@
     .lay[data-rail] > .layMain { grid-column: 1; grid-row: 1; }
 }
 @media (min-width: 118.75rem) { .lay[data-rail] { --rail: 400px; } }
-/* A listing opened in the list takes the whole width below the summary, so its photos get the room. The summary stops
-   following the page meanwhile. Only below Cards to beat, which is taller than the summary: without it the two would meet. */
+/* Move the summary out of the way when a listing opens at full width. */
 @media (min-width: 73.75rem) {
-    .lay[data-rail]:has(.finishedSpots):has(.otherListings > li > article[data-expanded="true"]) {
-        > .completionPanel { position: static; }
-        .otherListings { width: calc(100% + var(--rail) + var(--space-5)); }
-    }
-    /* With the best pick first there is nothing above the listing to clear the summary, so the summary goes under it all. */
-    .lay[data-rail]:has(> .layMain[data-pick-first] .otherListings > li > article[data-expanded="true"]) {
+    .lay[data-rail]:has(.otherListings > li > article[data-expanded="true"]) {
         grid-template-columns: minmax(0, 1fr);
         > .completionPanel { grid-column: 1; grid-row: 2; }
         .otherListings { width: auto; }

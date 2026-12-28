@@ -101,3 +101,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) { .spot, .stack img, .crown, .note, .deck, .price { transition: none; animation: none; } .sheen { display: none; } }
+
+@media (max-width: 40rem) {
+    .head .miniBack { display: none; }
+    .spots[data-about] .spot { min-height: 0; padding: var(--space-4) var(--space-3) var(--space-1); }
+    .spots[data-about] .stack { width: 76px; height: 104px; margin: 0 16px 0 0; --step-x: 5px; }
+    .spots[data-about] .spot h5 { padding-top: var(--space-1); }
+}

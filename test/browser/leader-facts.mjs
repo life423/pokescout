@@ -75,11 +75,27 @@ test("a graded search shows what its leader usually sells for and what comes wit
         await field.press("Enter");
         page.send = events => page.evaluate(list => window.send(list), events);
         await page.send([{ ...batch, criteria: wanted }, { type: "phase", phase: "reviewing", total: 4 }, ...listings.map(row => ({ type: "started", listingId: row.id }))]);
-        page.box = page.getByRole("region", { name: "Cards to beat" });
+        page.box = page.getByRole("region", { name: "Card to beat" });
         page.leader = page.box.getByRole("listitem");
         page.size = () => page.leader.evaluate(element => { const { width, height } = element.getBoundingClientRect(); return [Math.round(width), Math.round(height)]; });
         page.shot = name => process.env.POKESCOUT_SHOTS && page.screenshot({ path: `${process.env.POKESCOUT_SHOTS}/${name}-${width}.png`, fullPage: true });
         return page;
+    };
+    const finished = async (page, count = 3) => {
+        const picks = page.getByRole("list", { name: "Best picks" });
+        await picks.waitFor();
+        assert.equal(await page.box.count(), 0);
+        assert.equal(await picks.locator(":scope > li").count(), count);
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+        assert.deepEqual(page.errors, []);
+    };
+    const expand = async page => {
+        if (page.viewportSize().width <= 640) {
+            const summary = page.box.locator("summary");
+            assert.ok((await summary.boundingBox()).height >= 44);
+            if (process.env.POKESCOUT_SHOTS) await page.box.screenshot({ path: `${process.env.POKESCOUT_SHOTS}/compact-${page.viewportSize().width}.png`, scale: "css" });
+            await summary.tap();
+        }
     };
     const clean = async page => {
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "the page scrolls sideways");
@@ -102,6 +118,7 @@ test("a graded search shows what its leader usually sells for and what comes wit
         await Promise.all([360, 390, 820, 1440, 2560].map(async width => {
             const page = await start(width);
             await page.send([reviewed(0, 1), { type: "preview", evaluation: evaluation([0]) }]);
+            await expand(page);
             await page.box.getByText("Looking up what they sold for").waitFor();
             const waiting = await page.size();
             await clean(page);
@@ -120,9 +137,7 @@ test("a graded search shows what its leader usually sells for and what comes wit
             assert.ok(await link.evaluate(element => { const { x, y, width, height } = element.getBoundingClientRect(); return element.contains(document.elementFromPoint(x + width / 2, y + height / 2)); }), "something covers the link");
             for (const words of ["$5", "99.8% positive · 12,345 feedback", "30 days"]) await page.box.getByText(words, { exact: true }).waitFor();
             await page.send([reviewed(3, 4), outcome([0, 1, 2, 3])]);
-            await page.box.getByText("✓ Best pick").waitFor();
-            await page.box.getByText("$58 below").waitFor();
-            await clean(page);
+            await finished(page);
             await page.shot("finished");
             await page.close();
         }));
@@ -132,6 +147,7 @@ test("a graded search shows what its leader usually sells for and what comes wit
         await Promise.all([390, 1440].map(async width => {
             const page = await start(width);
             await page.send([reviewed(0, 1), { type: "preview", evaluation: evaluation([0]) }, { type: "sales", sales: null }]);
+            await expand(page);
             await page.box.getByRole("link", { name: /See it on eBay/ }).waitFor();
             assert.equal(await page.box.getByText(/sales|sold for/).count(), 0);
             await clean(page);
@@ -140,34 +156,27 @@ test("a graded search shows what its leader usually sells for and what comes wit
         }));
     });
 
-    await t.test("a finished box is filled to its right edge, with or without sales, and for one ungraded condition", async () => {
+    await t.test("the ranked list replaces the single leader with or without sales and for one ungraded condition", async () => {
         const cases = [["with sales", criteria, sales], ["without sales", criteria, null], ["ungraded", rawCriteria]];
         for (const width of [820, 1440, 1900]) await Promise.all(cases.map(async ([name, wanted, given]) => {
             const page = await start(width, wanted), raw = wanted === rawCriteria, all = [0, 1, 2, 3];
             await page.send(all.map(i => raw ? { type: "reviewed", listingId: listings[i].id, entry: rawReviews[listings[i].id], completed: i + 1 } : reviewed(i, i + 1)));
             await page.send(raw ? [rawOutcome()] : [{ type: "preview", evaluation: evaluation(all) }, { type: "sales", sales: given }, outcome(all)]);
-            await page.box.getByText("✓ Best pick").waitFor();
-            await clean(page);
-            const gap = await page.leader.evaluate(element => {
-                const card = element.querySelector("article").getBoundingClientRect(), box = element.parentElement.getBoundingClientRect();
-                return { unused: box.right - card.right, empty: card.right - Math.max(...[...element.querySelectorAll("dd, a, [class*=chart]")].map(item => item.getBoundingClientRect().right)) };
-            });
-            assert.ok(gap.unused <= 1 && gap.empty <= 40, `${name} at ${width}: ${JSON.stringify(gap)}`);
+            await finished(page);
             await page.shot(`filled-${name.replace(" ", "-")}`);
             await page.close();
         }));
     });
 
-    await t.test("a search that ends early keeps the box and crowns nothing", async () => {
+    await t.test("a budget-limited search replaces the leader and crowns nothing", async () => {
         const page = await start(390);
         await page.send([reviewed(0, 1), reviewed(1, 2), { type: "preview", evaluation: evaluation([0, 1]) }, { type: "sales", sales }]);
+        await expand(page);
         await page.box.getByText("$58 below").waitFor();
         await page.send([outcome([0, 1], "limited")]);
         await page.getByRole("button", { name: /Stop/ }).waitFor({ state: "detached" });
-        await page.box.getByText("Cheapest of 2").waitFor();
-        await page.box.getByText("$58 below").waitFor();
+        await finished(page, 2);
         assert.equal(await page.getByText("✓ Best pick").count(), 0);
-        await clean(page);
         await page.shot("limited");
         await page.close();
     });
@@ -178,10 +187,10 @@ test("a graded search shows what its leader usually sells for and what comes wit
         await Promise.all([360, 390, 820, 1440, 2560].map(async width => {
             const page = await start(width), all = [0, 1, 2, 3];
             await page.send([...all.map(i => reviewed(i, i + 1)), { type: "preview", evaluation: evaluation(all) }, { type: "sales", sales }]);
-            await page.leader.getByText("Scratches", { exact: true }).waitFor();
+            await page.leader.getByText(width <= 640 ? "Case scratches" : "Scratches", { exact: true }).waitFor();
             await page.send([outcome(all)]);
             for (const text of Object.values(marks)) await page.getByText(text).waitFor();
-            await clean(page);
+            await finished(page);
             await page.shot("scratched-case");
             await page.close();
         }));

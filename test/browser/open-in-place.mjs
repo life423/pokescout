@@ -54,7 +54,7 @@ test("the price lookup opens in the page, and fills the screen on a phone", asyn
     const server = await fixtureServer(t), root = server.resolvedUrls.local[0], origin = new URL(root).origin;
     const browser = await chromium.launch({ channel: "chrome" });
     t.after(() => browser.close());
-    const start = async (width, search = true, lateFrames = false, raw = false) => {
+    const start = async (width, search = true, lateFrames = false, raw = false, limited = false) => {
         const phone = width <= 640, page = await browser.newPage({ viewport: { width, height: phone ? 844 : 1300 }, hasTouch: phone, reducedMotion: "reduce", deviceScaleFactor: process.env.POKESCOUT_SHOTS && phone ? 2 : 1 });
         page.setDefaultTimeout(8000);
         page.asked = []; page.errors = []; page.on("pageerror", error => page.errors.push(error.message));
@@ -63,11 +63,15 @@ test("the price lookup opens in the page, and fills the screen on a phone", asyn
             if (url.origin !== origin) return route.abort();
             if (url.pathname === "/") return route.fulfill({ contentType: "text/html", body: '<meta name="viewport" content="width=device-width,initial-scale=1"><main id="root" style="max-width:1784px;margin:auto;padding:16px"></main>' });
             if (url.pathname === "/api/card-search/interpret") return route.fulfill({ json: { input: "Ninetales", criteria: raw ? rawCriteria : criteria, choices: [card], catalogStatus: "complete", requiresReview: false, truncated: false } });
-            if (url.pathname === "/api/card-search/run") return route.fulfill({ contentType: "application/x-ndjson", body: raw ? rawRun : run });
+            if (url.pathname === "/api/card-search/run") return route.fulfill({ contentType: "application/x-ndjson", body: raw ? rawRun : limited
+                ? run.replace('"outcome":{"status":"complete","note":""', '"outcome":{"status":"limited","note":"This comparison covers the listings checked within the search budget."') : run });
             if (url.pathname === "/api/value") page.asked.push(route.request().postDataJSON());
             if (url.pathname === "/api/value") return route.fulfill({ json: value(route.request().postDataJSON().target) });
             if (url.pathname === "/api/value/prices") return route.fulfill({ json: { printing, tcgplayer: [] } });
             if (url.pathname === "/api/value/history" || url.pathname === "/api/value/volume") return route.fulfill({ json: { days: [] } });
+            if (url.pathname === "/api/value/printings" && raw) return route.fulfill({ json: { options: [
+                { ...printing, set: "Base Set (Shadowless)", firstEdition: true, edition: "first-edition", catalogId: "pkmnprices-112" }
+            ] } });
             if (url.pathname === "/api/value/find" || url.pathname === "/api/value/printings") return route.fulfill({ json: { options: [printing] } });
             if (url.pathname.startsWith("/api/")) return route.fulfill({ json: { zip, costUsd: 0, options: [printing] } });
             return route.continue();
@@ -84,7 +88,7 @@ test("the price lookup opens in the page, and fills the screen on a phone", asyn
         if (search) {
             await page.field.fill("Ninetales");
             await page.field.press("Enter");
-            await page.getByText("Your best deals").first().waitFor();
+            await page.getByRole("heading", { name: "Best picks" }).waitFor();
         }
         page.shot = name => process.env.POKESCOUT_SHOTS && page.screenshot({ path: `${process.env.POKESCOUT_SHOTS}/${name}-${width}.png` });
         page.clean = async box => {
@@ -96,6 +100,57 @@ test("the price lookup opens in the page, and fills the screen on a phone", asyn
     };
     const focused = locator => locator.evaluate(element => element === document.activeElement);
 
+    await t.test("the sticky progress controls stay above a graded stack while scrolling", async () => {
+        const page = await start(390, false);
+        await page.evaluate(body => {
+            const real = window.fetch, stream = new TransformStream(), writer = stream.writable.getWriter();
+            window.fetch = (input, init) => String(input).endsWith("/api/card-search/run") ? Promise.resolve(new Response(stream.readable)) : real(input, init);
+            void writer.write(new TextEncoder().encode(body));
+        }, run.slice(0, run.indexOf('{"type":"outcome"')) + JSON.stringify({ type: "preview", evaluation }) + "\n");
+        await page.field.fill("Ninetales");
+        await page.field.press("Enter");
+        const stack = page.locator("[data-spots] [data-stack]").first();
+        await stack.waitFor();
+        await page.getByRole("heading", { name: "Card to beat" }).waitFor();
+        const stop = page.getByRole("button", { name: "Stop checking" });
+        await stop.waitFor();
+        await stack.locator("[data-copy]").first().waitFor();
+        await stack.evaluate(node => scrollBy({ top: node.getBoundingClientRect().top - 80, behavior: "instant" }));
+        await page.waitForFunction(() => {
+            const stack = document.querySelector("[data-spots] [data-stack]");
+            const panel = document.querySelector("[data-follows]");
+            if (stack.getBoundingClientRect().top > 100) scrollBy(0, stack.getBoundingClientRect().top - 80);
+            return panel.getBoundingClientRect().top < 20 && stack.getBoundingClientRect().top < 100;
+        });
+        if (process.env.POKESCOUT_SHOTS) await page.screenshot({ path: process.env.POKESCOUT_SHOTS + "/stack.png", scale: "css" });
+        assert.ok(await stack.evaluate(node => {
+            const panel = document.querySelector("[data-follows]"), a = panel.getBoundingClientRect(), b = node.getBoundingClientRect();
+            const x = b.left + b.width / 2, y = (a.bottom + b.top) / 2;
+            return b.top < a.bottom && panel.contains(document.elementFromPoint(x, y));
+        }));
+        await stop.tap({ trial: true });
+        await page.close();
+    });
+
+    await t.test("graded picks replace the live panel even when the search reaches its budget", () => Promise.all([390, 820, 1440].map(async width => {
+        const page = await start(width, true, false, false, true);
+        const results = page.getByRole("region", { name: "Search results" });
+        await results.getByText("Search finished").waitFor();
+        await results.getByText(/within the search budget/).waitFor();
+        assert.equal(await page.getByRole("region", { name: /^Cards? to beat$/ }).count(), 0);
+        const picks = results.getByRole("list", { name: "Best picks" });
+        assert.equal(await picks.locator(":scope > li > article").count(), 3);
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+        if (process.env.POKESCOUT_SHOTS) await results.screenshot({ path: `${process.env.POKESCOUT_SHOTS}/best-${width}.png`, scale: "css" });
+        const second = picks.getByRole("button", { name: /^Copy 2:/ });
+        await second.evaluate(node => node.scrollIntoView({ block: "center" }));
+        if (width === 390) await second.tap(); else await second.press("Enter");
+        assert.deepEqual(page.errors, []);
+        await picks.locator('li:nth-child(2) > article[data-expanded="true"]').waitFor();
+        assert.deepEqual(page.errors, []);
+        await page.close();
+    })));
+
     await t.test("on larger screens the card's box becomes the lookup and the deals stay in use below it", () => Promise.all([700, 820, 1180, 1440, 2560].map(async width => {
         const page = await start(width), before = await page.locator("section[aria-labelledby=your-card-name]").boundingBox();
         await page.link.click();
@@ -103,7 +158,7 @@ test("the price lookup opens in the page, and fills the screen on a phone", asyn
         await box.getByText("Buy It Now, today").waitFor();
         assert.equal(await page.getByRole("dialog").count(), 0);
         assert.equal(await page.link.count(), 0);
-        const now = await box.boundingBox(), deals = await page.getByText("Your best deals").first().boundingBox();
+        const now = await box.boundingBox(), deals = await page.getByRole("heading", { name: "Best picks" }).boundingBox();
         assert.deepEqual([now.x, now.y, now.width].map(Math.round), [before.x, before.y, before.width].map(Math.round), `it moved at ${width}`);
         assert.ok(deals.y >= now.y + now.height, "the deals are under it");
         assert.equal(await page.evaluate(() => document.body.style.overflow), "");
@@ -123,6 +178,45 @@ test("the price lookup opens in the page, and fills the screen on a phone", asyn
         assert.ok(y >= 0 && y < 1300, "and the link is in view");
         await page.close();
     })));
+
+    await t.test("Find resolves Base Set Squirtle 063/102 to the 1st Edition price record and retains PSA 8", async () => {
+        const page = await start(390, false);
+        const query = { ...criteria, name: "Squirtle", number: "063/102", edition: "first-edition", finish: "non-holo", grade: "8" };
+        const choice = { ...card, name: query.name, number: query.number, finishes: [query.finish], catalogId: "pkmnprices-63" };
+        await page.route("**/api/card-search/interpret", route => route.fulfill({ json: { input: query.name, criteria: query, choices: [choice], catalogStatus: "complete", requiresReview: false } }));
+        const first = { ...printing, set: "Base Set (Shadowless)", name: query.name, number: "63/102", finish: query.finish, firstEdition: true, edition: query.edition, catalogId: "pkmnprices-163" };
+        const lookups = [];
+        await page.route("**/api/value/printings", route => {
+            lookups.push(route.request().postDataJSON());
+            return route.fulfill({ json: { options: [
+            { ...first, firstEdition: false, edition: "shadowless", catalogId: "pkmnprices-263" },
+            { ...first, number: "64/102", catalogId: "pkmnprices-164" }, first
+            ] } });
+        });
+        await page.route("**/api/value", route => {
+            const request = route.request().postDataJSON();
+            page.asked.push(request);
+            return route.fulfill({ json: { ...value(request.target), printing: first } });
+        });
+        await page.route("**/api/card-search/run", route => route.fulfill({ contentType: "application/x-ndjson", body: JSON.stringify({ type: "outcome", outcome: { status: "no-listings", criteria: query, groups: [], reviews: {}, note: "", evaluation: null } }) + "\n" }));
+        await page.field.fill(query.name);
+        await page.field.press("Enter");
+        await page.link.tap();
+        await page.getByText("Buy It Now, today").waitFor();
+        assert.deepEqual(lookups, [{ name: "Squirtle", number: query.number, set: first.set }]);
+        for (const request of page.asked) assert.deepEqual([request.catalogId, request.firstEdition, request.finish], [first.catalogId, true, query.finish]);
+        assert.deepEqual(page.asked.find(request => request.target.kind === "graded")?.target,
+            { kind: "graded", grader: "PSA", grade: "8", qualifier: null });
+        await page.shot("squirtle");
+        await page.getByRole("dialog").getByRole("button", { name: "Close", exact: true }).first().tap();
+        const count = page.asked.length;
+        await page.route("**/api/value/printings", route => route.fulfill({ json: { options: [printing] } }));
+        await page.link.tap();
+        await page.getByText(/couldn’t match this edition/).waitFor();
+        assert.equal(page.asked.length, count);
+        assert.deepEqual(page.errors, []);
+        await page.close();
+    });
 
     await t.test("the value opens on the best pick's condition and printing", () => Promise.all([390, 1440].map(async width => {
         const page = await start(width, true, false, true);

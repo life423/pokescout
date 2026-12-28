@@ -508,7 +508,7 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
             assert.deepEqual(await page.evaluate(() => window.searchRequests), ["offline", "offline"]);
             await page.evaluate(() => window.finishFixture());
         }
-        await page.getByText(/^(Search finished|No recommendation from this search)$/).waitFor({ timeout: 3000 });
+        await page.locator("[data-rail] > [role=status]").getByText(/^(Search finished|No recommendation from this search)$/).waitFor({ timeout: 3000 });
         if (timedOut) {
             await page.getByRole("heading", { name: "Search incomplete" }).waitFor({ timeout: 3000 });
             await page.getByText("What was checked").click({ timeout: 3000 });
@@ -524,7 +524,9 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
             continue;
         }
         // A search that ended early still crowns its pick, and says how many listings it never reached.
-        const beat = page.getByRole("region", { name: "Cards to beat" });
+        assert.equal(await page.getByRole("region", { name: "Cards to beat" }).count(), 0);
+        await page.getByText("Compare copies by condition").click({ timeout: 3000 });
+        const beat = page.getByRole("region", { name: "Lowest prices by condition" });
         await beat.getByText("✓ Best pick").waitFor({ timeout: 3000 });
         await beat.getByText("547 not checked").waitFor({ timeout: 3000 });
         // The front card opens its own listing: over the page on a phone (by touch and the app's Back), in the list on larger screens (by keyboard).
@@ -606,12 +608,12 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
         assert.deepEqual([sent, await page.evaluate(() => window.searchRequests.length)], [[], handled]);
         page.off("request", watch);
         await jump.click({ timeout: 3000 });
-        const heading = page.getByRole("heading", { name: "Copies that passed" });
+        const heading = page.getByRole("heading", { name: "Best picks" });
         // The jump focuses the heading below the status inset; give layout a moment to settle before reading it.
         await heading.evaluate(el => new Promise((resolve, reject) => { const start = performance.now();
             const check = () => el === document.activeElement && el.getBoundingClientRect().top >= 31 ? resolve() : performance.now() - start > 2000 ? reject(new Error(`heading not focused below the inset: ${innerWidth} focused=${el === document.activeElement} active=${document.activeElement?.tagName}.${document.activeElement?.className} top=${el.getBoundingClientRect().top} scrollY=${scrollY}`)) : requestAnimationFrame(check);
             check(); }));
-        await page.getByText("Search finished", { exact: true }).evaluate(el => el.scrollIntoView({ block: "center" }));
+        await page.locator("[data-rail] > [role=status]").getByText("Search finished", { exact: true }).evaluate(el => el.scrollIntoView({ block: "center" }));
         assert.equal(await page.getByText("Deal comparison complete").count(), 0);
         if (process.env.POKESCOUT_UI_AUDIT === "1")
             await page.locator("main ol").filter({ has: row }).screenshot({ path: "output/raw-rows-" + width + ".png" });
