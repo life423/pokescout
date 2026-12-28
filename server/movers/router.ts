@@ -4,6 +4,7 @@ import { isMoverDirection, isMoverWindow, listKey, type MoversResponse, type Mov
 import { archivedLists } from "./mixed.ts";
 import { MIN_PRICE } from "./rank.ts";
 import { createMoversStore, type MoversStore } from "./store.ts";
+import { verifiedPhoto } from "./images.ts";
 import { moverPhotoPrinting, rowEdition } from "../../shared/movers/photo.ts";
 import { catalogLibrary } from "../db/catalog-images.ts";
 import { savedPictures } from "../db/saved-card-pictures.ts";
@@ -69,7 +70,8 @@ export function createMoversRouter(options: { store?: MoversStore; cacheMs?: num
             ? { status: "ready", ...(archivedSubset && { archivedSubset }), generatedAt: latest.generatedAt, window, direction, minPrice,
                 rows: lists[listKey(window, direction)].filter(row => row.price >= minPrice).slice(0, limit).map(row => {
                     const printing = moverPhotoPrinting(row), referencePhotoUrl = catalogLibrary.lookupPrinting(printing) ?? savedPictures.lookup(printing, rowEdition(row));
-                    const imageUrl = photos?.get(row.tcgplayerId + "|" + row.printing);
+                    // The all-conditions lists have no picture fill of their own. A reviewed scan costs nothing to add here.
+                    const imageUrl = photos?.get(row.tcgplayerId + "|" + row.printing) ?? row.imageUrl ?? verifiedPhoto(row);
                     return { ...row, ...(imageUrl && { imageUrl }), ...(referencePhotoUrl && { referencePhotoUrl }) };
                 }) }
             : { status: "pending", ...(latest && { conditionUnavailable: true }), generatedAt: null, window, direction, minPrice, rows: [] };

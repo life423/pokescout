@@ -9,6 +9,7 @@ import type { AddressInfo } from "node:net";
 import { emptyLists, type MoverRow, type MoversResponse, type MoversSnapshot } from "../../shared/movers/types.ts";
 import { createMoversStore, type MoversStore } from "../../server/movers/store.ts";
 import { createMoversRouter } from "../../server/movers/router.ts";
+import { missingImages, resolveMoverImages, type ImageCacheDocument } from "../../server/movers/images.ts";
 
 const row = (id: number, price: number, changePct: number): MoverRow => ({
     tcgplayerId: String(id), name: "Card " + id, set: "Set", number: "1/100", printing: "Holofoil",
@@ -50,6 +51,27 @@ const memoryStore = (value: MoversSnapshot | null): MoversStore & { loads: numbe
     const store = { loads: 0, async load() { store.loads++; return value; }, async save() { throw new Error("router must not save"); } };
     return store;
 };
+
+test("all-conditions rows get a reviewed scan and never cause a price lookup or an AI check", async t => {
+    // A reviewed scan exists for this printing; the other two rows have none.
+    const charizard = { ...row(1, 300, 5), name: "Charizard", set: "Base Set", number: "004/102" };
+    const saved = { ...snapshot(), lists: { ...emptyLists(), "7d-up": [{ ...row(2, 30, 4), imageUrl: "https://images.pkmnprices.com/cards/0000000000000002.webp" }] },
+        mixedLists: { ...emptyLists(), "7d-up": [charizard, row(3, 40, 3)] } };
+    const paid = async (): Promise<never> => { assert.fail("a PKMNPrices lookup or AI check ran"); };
+    assert.equal(missingImages(saved), false, "no fill starts for rows only in the all-conditions lists");
+    const cache = { async load(): Promise<ImageCacheDocument> { return { version: 1, entries: {} }; }, async save() {} };
+    // Any request beyond this test's own server would be a provider call.
+    const real = globalThis.fetch;
+    t.mock.method(globalThis, "fetch", (input: string | URL | Request, init?: RequestInit) =>
+        String(input).startsWith("http://127.0.0.1:") ? real(input, init) : paid());
+    await serve(memoryStore(saved), async base => {
+        const body = await (await fetch(base + "?condition=all")).json() as MoversResponse;
+        assert.match(body.rows[0]!.imageUrl!, /^https:/);
+        assert.equal(body.rows[1]!.imageUrl, undefined, "no reviewed scan stays blank");
+    });
+    const filled = await resolveMoverImages(saved, { cache, lookup: async id => id === "2" ? saved.lists["7d-up"][0]!.imageUrl! : paid(), label: paid });
+    assert.deepEqual(filled.snapshot.mixedLists, saved.mixedLists);
+});
 
 test("router serves rows from the saved snapshot", async () => {
     const store = memoryStore(snapshot());

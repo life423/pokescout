@@ -136,6 +136,18 @@ test("Movers resolves a reviewed library image only for one unambiguous complete
     assert.equal(lib.lookupPrinting(printing), undefined);
 });
 
+test("a promo numbered without a total is served for that exact number and printing only", async () => {
+    const promo = { ...row, catalogId: "tcgdex-bwp-BW19", name: "Zoroark", set: "Black and White Promos", number: "BW19", edition: "unlimited", finish: "holo" };
+    const lib = createCatalogLibrary(async () => [promo], async () => asset);
+    await lib.refresh();
+    const printing = moverPhotoPrinting({ name: "Zoroark", set: promo.set, number: "BW19", printing: "Holofoil", tcgplayerId: "1" });
+    assert.equal(lib.lookupPrinting(printing), url);
+    for (const change of [{ number: "BW91" }, { number: "19" }, { set: "XY Promos" }, { finish: "non-holo" }])
+        assert.equal(lib.lookupPrinting({ ...printing, ...change }), undefined);
+    const card = { ...choice, catalogId: "pkmnprices-7", name: "Zoroark", set: promo.set, number: "BW19", finishes: ["holo"] };
+    assert.equal(referenceForChoice(card, "any", "any", lib).referenceImage?.url, url);
+});
+
 test("a picture whose bytes don't match its digest is refused, and read again next time", async t => {
     let reads = 0;
     const lib = createCatalogLibrary(async () => [row], async () => ++reads === 1 ? blank : asset);

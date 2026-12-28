@@ -22,12 +22,14 @@ type Card = Pick<CatalogChoice, "name" | "set" | "number"> & { catalogId?: strin
 const key = (id: string, edition: string, finish: string) => [id, edition, finish].join("/");
 const digestPattern = /^[a-f0-9]{64}$/;
 const validKey = (id: string, edition: string, finish: string) =>
-    /^(?:pkmnprices-[1-9]\d{0,14}|tcgdex-[a-z]+\d+-[A-Z]?\d{1,4})$/.test(id) && ["first-edition","unlimited","shadowless"].includes(edition)
+    /^(?:pkmnprices-[1-9]\d{0,14}|tcgdex-[a-z]+(?:\d+(?:\.5)?)?p?-[A-Z]{0,4}\d{1,4})$/.test(id) && ["first-edition","unlimited","shadowless"].includes(edition)
     && ["non-holo","holo","reverse-holo"].includes(finish);
+// A fraction ("17/130"), or a promo number with its letters and no total ("BW19").
+const cardNumber = /^(?:[A-Z]{0,5}\d{1,6}\/[A-Z]{0,5}\d{1,6}|[A-Z]{1,5}\d{1,4})$/i;
 const text = (s: string) => typeof s === "string" && s.trim().length > 0 && s.length <= 120 && !/[\u0000-\u001f]/.test(s);
 export const validFront = (r: CatalogFront) => validKey(r.catalogId, r.edition, r.finish) &&
     r.language === "en" && text(r.name) && text(r.set) && digestPattern.test(r.digest) &&
-    /^[A-Z]{0,5}\d{1,6}\/[A-Z]{0,5}\d{1,6}$/i.test(r.number) &&
+    cardNumber.test(r.number) &&
     Number.isInteger(r.width) && r.width >= 200 && r.width <= 1600 &&
     Number.isInteger(r.height) && r.height >= 280 && r.height <= 2200 && [undefined, "scan", "made"].includes(r.origin);
 const normalize = (s: string) => s.normalize("NFC").trim().toLowerCase().replace(/\s+/g, " ");
@@ -38,7 +40,7 @@ const cacheMs = 120_000;
 /** About 20 MB of pictures at 100 KB each. */
 const CACHED_IMAGES = 200;
 function printingKey(row: Pick<PhotoPrinting, "name" | "set" | "number" | "edition" | "finish">) {
-    if (!row.edition || !row.finish || !row.number || !/^#?[A-Z]*\d+\/[A-Z]*\d+$/i.test(row.number)) return;
+    if (!row.edition || !row.finish || !row.number || !cardNumber.test(row.number.replace(/^#/, ""))) return;
     // Catalogs differ on punctuation ("Unown [A]", "Lt. Surge's"), so a name is compared by its letters and digits.
     return JSON.stringify([plainName(row.name), setName(row.set), normalizeCardNumber(row.number), row.edition, row.finish]);
 }
@@ -87,7 +89,7 @@ export function createCatalogLibrary(load: () => Promise<CatalogFront[]>, read: 
         const shared = printings.get(printingKey({ ...card, edition, finish }) ?? "");
         const r = card.catalogId && validKey(card.catalogId, edition, finish) ? index.get(key(card.catalogId,edition,finish)) : undefined;
         if (r && normalize(r.name) === normalize(card.name) && setName(r.set) === setName(card.set)
-            && /^[A-Z]*\d+\/[A-Z]*\d+$/i.test(card.number) && compareCardNumbers(r.number,card.number) === true)
+            && cardNumber.test(card.number) && compareCardNumbers(r.number,card.number) === true)
             return found(r);
         if (shared?.catalogId.startsWith("tcgdex-")) return found(shared);
     }
