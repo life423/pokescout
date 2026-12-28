@@ -46,7 +46,7 @@
 .modalHeader p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin-top: var(--space-1); color: var(--text-muted); font-size: var(--text-xs); line-height: 1.45; }
 .close { flex-shrink: 0; display: flex; align-items: center; gap: var(--space-3); padding: 0 var(--space-3); color: var(--text); background: var(--surface-raised); border: 1px solid var(--border-control); border-radius: var(--radius-control); cursor: pointer; }
 .close > span { font-size: 1.5rem; line-height: 1; }
-.viewport { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; background: var(--surface-image); }
+.viewport { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; touch-action: pan-y pinch-zoom; background: var(--surface-image); }
 .zoomed { touch-action: none; cursor: grab; }
 .dragging { cursor: grabbing; }
 .zoomCanvas { position: relative; display: grid; place-items: center; }

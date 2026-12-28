@@ -128,19 +128,45 @@ export function SellerPhotoGallery({ images, title, captions = {}, loading = fal
         element.addEventListener("scroll", rememberCrop);
         return () => element.removeEventListener("scroll", rememberCrop);
     }, [open, zoom, url, fitWidth, fitHeight, viewportSize]);
+    const swipe = useRef<{ id: number; x: number; y: number } | null>(null);
+    useLayoutEffect(() => {
+        swipe.current = null;
+        drag.current = null;
+        setDragging(false);
+    }, [open, url, zoom]);
     const pointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
-        if (zoom <= 1 || event.button !== 0 || (event.target instanceof Element && event.target.closest("button"))) return;
+        if (event.button !== 0 || (event.target instanceof Element && event.target.closest("button"))) return;
         const element = event.currentTarget;
+        if (zoom === 1) {
+            if (urls.length > 1 && event.pointerType === "touch" && event.isPrimary) {
+                swipe.current = { id: event.pointerId, x: event.clientX, y: event.clientY };
+                element.setPointerCapture(event.pointerId);
+            }
+            return;
+        }
         drag.current = { x: event.clientX, y: event.clientY, left: element.scrollLeft, top: element.scrollTop, id: event.pointerId };
         element.setPointerCapture(event.pointerId); setDragging(true); event.preventDefault();
     };
     const pointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+        const start = swipe.current;
+        if (start?.id === event.pointerId) {
+            const dy = Math.abs(event.clientY - start.y);
+            if (dy > 12 && dy > Math.abs(event.clientX - start.x)) swipe.current = null;
+            return;
+        }
         const origin = drag.current;
         if (!origin || origin.id !== event.pointerId) return;
         event.currentTarget.scrollLeft = origin.left - (event.clientX - origin.x);
         event.currentTarget.scrollTop = origin.top - (event.clientY - origin.y);
     };
-    const pointerUp = () => { drag.current = null; setDragging(false); };
+    const cancelPointer = () => { swipe.current = null; drag.current = null; setDragging(false); };
+    const pointerUp = (event: ReactPointerEvent<HTMLDivElement>) => {
+        const start = swipe.current;
+        cancelPointer();
+        if (!start || start.id !== event.pointerId || zoom !== 1) return;
+        const dx = event.clientX - start.x, dy = event.clientY - start.y;
+        if (Math.abs(dx) >= 44 && Math.abs(dx) > 1.5 * Math.abs(dy)) choose(index + (dx < 0 ? 1 : -1));
+    };
     // The front and the back stand side by side. Every other photo has the room to itself.
     const labeled = (photo?: string) => photo !== undefined && Boolean(captions[normalizedPhoto(photo)]);
     const pair = urls.length === 2 || labeled(urls[0]) && labeled(urls[1]), paired = pair && index < 2;
@@ -166,7 +192,7 @@ export function SellerPhotoGallery({ images, title, captions = {}, loading = fal
         </> : <div className={styles.empty}>No seller photos are available yet.</div>}
         {loading && <p className={styles.status} role="status">Loading the full gallery…</p>}
         {error && <div className={styles.loadError} role="status"><p><StatusIcon tone="warning" size={14} /> {error}</p>{onRetry && <button type="button" onClick={onRetry} disabled={loading}>Retry loading photos</button>}</div>}
-        {open && <dialog ref={dialog} className={styles.lightbox} aria-labelledby={headingId} onCancel={event => { event.preventDefault(); close(); }} onClick={event => { if (event.target === event.currentTarget) close(); }}
+        {open && <dialog ref={dialog} onPointerDownCapture={event => { if (!event.isPrimary) swipe.current = null; }} className={styles.lightbox} aria-labelledby={headingId} onCancel={event => { event.preventDefault(); close(); }} onClick={event => { if (event.target === event.currentTarget) close(); }}
             onKeyDown={event => {
                 if (event.altKey || event.ctrlKey || event.metaKey) return;
                 if (zoom > 1 && event.shiftKey && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) {
@@ -179,7 +205,7 @@ export function SellerPhotoGallery({ images, title, captions = {}, loading = fal
             }}>
             <div className={styles.modalLayout}>
                 <header className={styles.modalHeader}><div><h4 id={headingId}>Seller photos</h4><p>{title}</p></div><button type="button" className={styles.close} onClick={close} autoFocus>Close <span aria-hidden="true">×</span></button></header>
-                <div ref={viewport} className={`${styles.viewport} ${zoom > 1 ? styles.zoomed : ""} ${dragging ? styles.dragging : ""}`} tabIndex={0} role="region" aria-label="Seller photo. When zoomed, Shift and arrow keys move around the photo." onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={pointerUp} onLostPointerCapture={pointerUp}>
+                <div ref={viewport} className={`${styles.viewport} ${zoom > 1 ? styles.zoomed : ""} ${dragging ? styles.dragging : ""}`} tabIndex={0} role="region" aria-label="Seller photo. When zoomed, Shift and arrow keys move around the photo." onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={cancelPointer} onLostPointerCapture={cancelPointer}>
                     <div className={styles.zoomCanvas} style={{ width: Math.max(viewportSize.width, fitWidth * zoom), height: Math.max(viewportSize.height, fitHeight * zoom) }}>{url && <GalleryImage key={url} url={url} alt={`Enlarged seller photo ${index + 1} of ${urls.length}: ${title}`} eager
                         style={{ width: fitWidth * zoom, height: fitHeight * zoom }} onReady={size => setNaturalSize({ url, ...size })} />}</div>
                 </div>
@@ -188,7 +214,7 @@ export function SellerPhotoGallery({ images, title, captions = {}, loading = fal
                     <button type="button" onClick={() => setZoom(1)} aria-label="Fit photo to view">{zoom === 1 ? "Fit" : `${Math.round(zoom * 100)}%`}</button>
                     <button type="button" onClick={() => setZoom(value => Math.min(4, value + .5))} disabled={zoom >= 4} aria-label="Zoom in">+</button>
                 </div>{url && <a href={url} target="_blank" rel="noopener noreferrer">Open original ↗</a>}</div>
-                <p className={styles.hint}>{window.matchMedia("(pointer: coarse)").matches ? zoom > 1 ? "Drag to move around the photo." : "Zoom in to inspect details."
+                <p className={styles.hint}>{window.matchMedia("(pointer: coarse)").matches ? zoom > 1 ? "Drag to move around the photo." : urls.length > 1 ? "Swipe to change photos. Zoom in to inspect details." : "Zoom in to inspect details."
                     : zoom > 1 ? "Drag or Shift + arrow keys to pan. Arrow keys change photos." : "Zoom in to inspect details. Use arrow keys for photos and Escape to close."}</p>
             </div>
         </dialog>}
