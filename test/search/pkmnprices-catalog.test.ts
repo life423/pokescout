@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { scanForValue } from "../../server/value/scan.ts";
+import { printingOptions } from "../../server/value/service.ts";
 import { namesCatalogCard, pkmnCatalogImage, resolvePkmnPricesCatalog } from "../../server/search/catalog/pkmnprices-catalog.ts";
 import { askDayObservation, summarizeAsks, type AskSummary } from "../../server/value/ask-day.ts";
 import { pricedPrinting } from "../../server/search/catalog/priced-printing.ts";
@@ -25,6 +27,75 @@ function fixture(options: { briefs?: unknown[]; detail?: unknown; set?: unknown;
         throw Error(`Unexpected fixture request ${url.pathname}`);
     } };
 }
+// Synthetic catalog rows only. No claim that a particular card is currently priced.
+const team = "Charizard & Braixen GX";
+const eclipse = (name = "Cosmic Eclipse") => card({ name: team + " (Secret)", number: "251", total_set_number: "236", set: { id: 1, name } });
+const tagQuery = { name: team, number: "251/236", set: "Cosmic Eclipse" };
+
+test("Cosmic Eclipse is an expansion, including its exact catalog aliases", async () => {
+    for (const name of ["Cosmic Eclipse", "SM12: Cosmic Eclipse", "Sun & Moon: Cosmic Eclipse"]) {
+        const row = eclipse(name);
+        const f = fixture({ briefs: [row], set: { ...set, name }, detail: { ...row, prices: [{ variant: "Holofoil" }] } });
+        const result = await resolvePkmnPricesCatalog(tagQuery, undefined, f);
+        assert.equal(result?.status, "matched", name);
+        assert.equal(result?.candidates[0]?.number, "251/236");
+        assert.deepEqual(f.calls.map(url => url.pathname), ["/cards", "/sets/1", "/cards/10"]);
+        assert.equal(f.calls[0]!.searchParams.get("name"), team);
+        assert.equal(f.calls[0]!.searchParams.get("total_set_number"), "236");
+    }
+});
+
+test("Cosmic Eclipse never exempts a special card, a qualified set or the SM230 promo", async () => {
+    for (const row of [eclipse("Cosmic Eclipse (Cosmic Holo)"), eclipse("SM11: Cosmic Eclipse"), eclipse("Cosmic Eclipse Stamped"),
+        { ...eclipse(), pattern: "Cosmic Holo" }, { ...eclipse(), stamp: "League" },
+        { ...eclipse(), name: team + " Cosmic Holo" }, { ...eclipse(), name: team + " Cosmos Holo" },
+        { ...eclipse(), name: team, number: "SM230", total_set_number: null, set: { id: 1, name: "SM Promos" } }]) {
+        const f = fixture({ briefs: [row] });
+        const result = await resolvePkmnPricesCatalog({ name: row.name, number: tagQuery.number }, undefined, f);
+        assert.deepEqual(result?.candidates, []);
+        assert.equal(f.calls.length, 1, "reject before detail reads");
+    }
+    const row = eclipse();
+    const f = fixture({ briefs: [row], set: { ...set, name: tagQuery.set }, detail: { ...row, pattern: "Cosmic Holo" } });
+    await assert.rejects(resolvePkmnPricesCatalog(tagQuery, undefined, f), /conflicting card details/);
+});
+
+test("Cosmic Eclipse scan preserves unique, ambiguous and missing printings without rereading the photo", async () => {
+    for (const count of [1, 2, 0]) {
+        let reads = 0, lookups = 0;
+        const calls: string[] = [];
+        const rows = Array.from({ length: count }, (_, i) => ({ ...eclipse(), id: 10 + i, prices: [{ variant: "Holofoil" }] }));
+        const get = async (path: string) => {
+            const url = new URL(path, "https://fixture.invalid");
+            calls.push(url.pathname);
+            if (url.pathname === "/cards") return page(rows);
+            if (url.pathname === "/sets/1") return { ...set, name: tagQuery.set };
+            const row = rows.find(item => url.pathname === "/cards/" + item.id);
+            if (!row) throw Error(path);
+            return row;
+        };
+        const result = await scanForValue("data:image/jpeg;base64,AAAA", undefined, {
+            read: async () => {
+                reads++;
+                return { ...tagQuery, firstEdition: false, shadowless: null, slab: null, finish: "holo", condition: null };
+            },
+            printings: async (query, signal) => {
+                lookups++;
+                return printingOptions(query, signal, (q, s) => resolvePkmnPricesCatalog(q, s, { get }),
+                    async () => { throw Error("unexpected year query"); }, get);
+            },
+        });
+        assert.equal(reads, 1);
+        assert.equal(lookups, count ? 1 : 2);
+        assert.deepEqual(result.options.map(o => [o.catalogId, o.set, o.number, o.finish]),
+            rows.map(row => ["pkmnprices-" + row.id, tagQuery.set, "251/236", "holo"]));
+        assert.equal(result.otherSet, undefined);
+        // No new requests. A miss retains the existing set, no-set, missing-total and scan fallback reads.
+        assert.equal(calls.filter(path => path === "/cards").length, count ? 1 : 4);
+        assert.equal(calls.length, count ? 2 + 2 * count : 4);
+    }
+});
+
 
 test("PKMNPrices resolves exact identity and artwork through one accounted scope without inventing a year", async () => {
     const controller = new AbortController();

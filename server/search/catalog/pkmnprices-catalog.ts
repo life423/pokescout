@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { CatalogQuery, CatalogResolution } from "./catalog.ts";
 import type { CatalogChoice } from "../../../shared/search-plan.ts";
 import { compareCardNumbers, normalizeCardNumber } from "../../../shared/card-number.ts";
-import { catalogSetName, setKey, setsAgree, setSearchNames } from "../../../shared/sets.ts";
+import { catalogSetName, knownExpansionName, setKey, setsAgree, setSearchNames } from "../../../shared/sets.ts";
 import { alwaysFoil, sameCatalogName } from "../../identity/catalog-name.ts";
 import { getProviderContext, withProviderContext } from "../../lib/provider-context.ts";
 import { withPriceResearchSignal } from "../../pricing/research-budget.ts";
@@ -95,8 +95,10 @@ export function saleVariant(card: CatalogChoice, finish: PriceVariant["finish"],
     return matches.length === 1 ? matches[0]!.label : null;
 }
 function specialPrinting(value: RecordValue) {
+    // Only the registered expansion is exempt. A Cosmic Holo title, stamp or pattern still names a special printing.
+    const set = knownExpansionName(value.set.name) === "Cosmic Eclipse" ? "" : value.set.name;
     return ["pattern", "stamp", "distribution", "placement", "stamp_number"].some(key => value[key] != null && value[key] !== "") ||
-        /\b(?:anniversary|reprint|reproduction|staff|prerelease|stamped|cosmos|cosmic|cracked ice|master ball|poke ?ball|jumbo|pocket)\b/i.test(`${value.name} ${value.set.name}`);
+        /\b(?:anniversary|reprint|reproduction|staff|prerelease|stamped|cosmos|cosmic|cracked ice|master ball|poke ?ball|jumbo|pocket)\b/i.test(`${value.name} ${set}`);
 }
 
 /** This card's picture, or null when the catalog has none: one short list, one credit a row. */
