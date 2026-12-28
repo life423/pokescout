@@ -194,15 +194,24 @@ function CardQuestions({ onAsk, graded, editions, disabled, disabledReason, chat
     const change = (next: Partial<Chat>) => { Object.assign(chat, next); chat.shown.forEach(redraw => redraw()); };
     const form = useRef<HTMLFormElement>(null), seen = useRef({ messages, error });
     const fieldId = useId();
+    // Set by a drag or a wheel while the answer is on its way: they went to look at something, so its arrival leaves them there.
+    const scrolled = useRef(false);
+    useEffect(() => {
+        if (!pending) return;
+        const theirs = () => { scrolled.current = true; };
+        for (const type of ["touchmove", "wheel"]) document.addEventListener(type, theirs, { capture: true, passive: true });
+        return () => { for (const type of ["touchmove", "wheel"]) document.removeEventListener(type, theirs, { capture: true }); };
+    }, [pending]);
     // A question, its answer or an error pushes the box down; the page follows, so the newest words and the box stay in view.
     useEffect(() => {
-        if (seen.current.messages !== messages || seen.current.error !== error) if ((messages.length || error) && form.current) showWhole(form.current, "smooth");
+        if (seen.current.messages !== messages || seen.current.error !== error) if ((messages.length || error) && !scrolled.current && form.current) showWhole(form.current, "smooth");
         seen.current = { messages, error };
     }, [messages, error]);
     async function ask(event?: FormEvent, asked?: string) {
         event?.preventDefault();
         const text = (asked ?? question).trim();
         if (!text || disabled || pending) return;
+        scrolled.current = false;
         const history = messages.slice(-8).map(({ role, text: message }) => ({ role, text: message }));
         change({ messages: [...messages, { role: "user" as const, text }].slice(-12), question: "", error: "", pending: true });
         try {

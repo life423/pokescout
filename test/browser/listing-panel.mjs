@@ -33,7 +33,7 @@ async function openPanel(browser, origin, { width, height, zoom, best = false, c
             observations: [], warnings: [], remainingQuestions: [], unresolvedFields: [], resolvedIdentity: [], photos: images.map((url, index) => ({ url, index: index + 1 })), reviewedPhotoCount: 4, availablePhotoCount: 4, photoCoverage: { attempted: 4, failed: 0, omitted: 0, duplicates: 0 },
             eligibleForComparison: true, conditionStatus: "complete", conditionAssessment: { condition: "near-mint", grade: 7, summary: "Light wear on the back.", findings } };
         flushSync(() => createRoot(document.getElementById("root")).render(h(Drawer, { wide: true, open: true, title: "Listing details", onClose() {} },
-            h(SearchListingCard, { listing, framed: true, onClose() {}, onAsk: async () => ({ answer: "The corners have a little wear. ".repeat(20), photoIndices: [] }), review: { state: { screened: true, result }, onStop() {} }, recommendation: best ? "best-overall" : "good-deal", provisional: !best }))));
+            h(SearchListingCard, { listing, framed: true, onClose() {}, onAsk: async () => (await window.slow, { answer: "The corners have a little wear. ".repeat(20), photoIndices: [] }), review: { state: { screened: true, result }, onStop() {} }, recommendation: best ? "best-overall" : "good-deal", provisional: !best }))));
     }, best);
     await page.waitForFunction(() => [...document.querySelectorAll("[data-photo-stage] img")].every(image => image.complete && image.naturalWidth));
     return page;
@@ -136,6 +136,18 @@ test("a keyboard that lies over the page leaves the question box whole above it,
         await question.press("Enter");
         await page.getByText(/The corners have a little wear/).waitFor();
         await whole(covered - 40, "the answer doesn't push it behind the keyboard");
+        // Someone who scrolls up to look at the listing while a reply is on its way stays there when it arrives.
+        await page.evaluate(() => { window.slow = new Promise(resolve => { window.reply = resolve; }); });
+        await question.fill("And the corners?");
+        await question.press("Enter");
+        await page.waitForTimeout(700);
+        const panel = () => question.evaluate(el => el.closest("article").parentElement.scrollTop);
+        await question.evaluate(el => { el.dispatchEvent(new Event("touchmove", { bubbles: true })); el.closest("article").parentElement.scrollTop -= 300; });
+        const looking = await panel();
+        await page.evaluate(() => window.reply());
+        await page.waitForFunction(() => document.querySelectorAll('[role="log"] > div').length === 4);
+        await page.waitForTimeout(700);
+        assert.equal(await panel(), looking, `${at}: the reply doesn't pull them back`);
         // Tapping something else takes the keyboard's focus first. What is under the finger stays there.
         const end = page.getByRole("button", { name: /Hide listing details/ });
         await end.evaluate(el => { el.closest("article").parentElement.scrollTop = 1e6; });
