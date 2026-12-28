@@ -120,7 +120,17 @@ test("a keyboard that lies over the page leaves the question box whole above it,
         assert.equal(await question.evaluate(el => el.closest("article").parentElement.scrollTop), left, `${at}: nor a taller keyboard`);
         // Back at the box and asking: the answer pushes it down, and it stays above the keyboard.
         await question.evaluate(el => { el.dispatchEvent(new Event("pointerdown", { bubbles: true })); el.blur(); el.focus({ preventScroll: true }); el.closest("article").parentElement.scrollTop += el.getBoundingClientRect().bottom - visualViewport.height + 12; });
-        await question.fill("Any creases?");
+        // A longer question makes the box taller as it wraps.
+        // Safari doesn't hold the page in place as content grows, so neither does this.
+        await question.evaluate(el => { el.closest("article").parentElement.style.overflowAnchor = "none"; });
+        // Past the retries that follow the keyboard's opening, which would hide a fault here.
+        await page.waitForTimeout(700);
+        const short = (await question.boundingBox()).height;
+        await question.fill("Are there any creases, dents or whitening on the back that the photos show? ".repeat(3));
+        // At the largest text it may already stand at its tallest.
+        const long = (await question.boundingBox()).height;
+        assert.ok(zoom > 1 ? long >= short : long > short, `${at}: the box grew: ${short} to ${long}`);
+        await whole(covered - 40, "it stays above the keyboard as it grows");
         await question.press("Enter");
         await page.getByText(/The corners have a little wear/).waitFor();
         await whole(covered - 40, "the answer doesn't push it behind the keyboard");
