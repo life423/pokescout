@@ -41,10 +41,10 @@ test("a phone says its condition and price in a sentence that changes them, with
         await page.close();
     }
 
-    // A busy card's chart keeps its months of TCGplayer prices, with the touch hint below.
+    // A busy card's chart opens on 30 days of TCGplayer prices, with the touch hint below.
     for (const width of [360, 390]) {
         const page = await open(width, "busy-recent"), note = page.locator("figure").getByText(/Touch the chart to read a day\.$/);
-        assert.equal(await page.getByRole("slider").getAttribute("aria-valuemax"), "90");
+        assert.equal(await page.getByRole("slider").getAttribute("aria-valuemax"), "30");
         assert.ok(await top(note) > await top(page.locator("figure svg[role]")), "under the chart at " + width);
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "no sideways scroll at " + width);
         await page.close();
@@ -157,7 +157,9 @@ test("the price change fits every width, keeps the longer stretches on a shorter
     }
     await page.setViewportSize({ width: 390, height: 844 });
     const range = name => page.getByRole("group", { name: "Range" }).getByRole("button", { name, exact: true }).click();
-    assert.deepEqual(await names(), ["7 days", "30 days", "90 days"]);
+    assert.deepEqual(await names(), ["7 days", "30 days"]);
+    await range("90D");
+    await change.getByText("90 days").waitFor();
     await range("1Y");
     await change.getByText("1 year").waitFor();
     await range("30D");

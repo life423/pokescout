@@ -315,7 +315,7 @@ export function CardValuePanel({ scanned, scanPhoto, catalogId, finish, expected
             {phone && mint && price}
             <div ref={graph} tabIndex={-1} role="group" aria-label="Price history" style={{ minHeight: phone && !mint && loading && held.graph || undefined }}>
                 {mint ? <div className={styles.mintGraph}><h4>Mint price over time</h4><p>The line starts once enough sold copies are graded Mint.</p></div>
-                    : current ? <TrendGraph key={targetKey(current.target)} phone={phone} value={current} settling={quotePending} filter={saleFilter} mix={rawAnswer?.mix ?? null} tcgplayer={tcgplayer} firstEdition={firstEdition} />
+                    : current ? <TrendGraph key={targetKey(current.target)} phone={phone} value={current} settling={quotePending} filter="all" mix={rawAnswer?.mix ?? null} tcgplayer={tcgplayer} firstEdition={firstEdition} />
                     : loading && <div className={styles.graphWait} aria-hidden="true" />}
             </div>
             {scanRaw && comparison}
@@ -594,7 +594,7 @@ const PHONE_CHART = 168;
  * Buy It Now or Auction: two eBay lines from the same checked sales, each priced the way the value is. The chosen one stands out.
  * No line breaks: a day without a price keeps the last one. */
 function TrendGraph({ phone, value, settling, filter, mix, tcgplayer, firstEdition }: { phone: boolean; value: CardValue; settling: boolean; filter: SaleFilter; mix: CardValue["mix"] | null; tcgplayer: Prices | null; firstEdition: boolean }) {
-    // Opens on the shortest range that holds this selection's sales, so a slab that sold four months ago isn't an empty chart.
+    // Start raw cards at 30D. A slab can need a longer range to show its recent sales.
     const [range, setRange] = useState<typeof RANGES[number]>(() => fittingRange(value));
     const [volume, setVolume] = useState<DailyVolume[] | "failed" | null>(null);
     const graded = value.target.kind === "graded";
@@ -666,9 +666,10 @@ function TrendGraph({ phone, value, settling, filter, mix, tcgplayer, firstEditi
             if (line.at(-1)?.date === today) line.pop();
             line.push({ date: today, price: value.estimate.price, count: value.estimate.salesUsed });
         }
-        return extendHistory(line, rangeStart);
-    }, [fullEbay, graded, value, today, sourceStart, rangeStart]);
-    // The line ends on the price in the tile above it.
+        // Never project the first supported eBay estimate back onto earlier dates.
+        return line;
+    }, [fullEbay, graded, value, today, sourceStart]);
+    // TCGplayer history ends on the current market price.
     const tcgStart = from(tcgFirst), lineStart = tcgFirst && tcgStart < sourceStart ? tcgStart : sourceStart;
     const tcgLine = useMemo(() => {
         if (!histories || histories === "failed") return [];
@@ -717,13 +718,12 @@ function TrendGraph({ phone, value, settling, filter, mix, tcgplayer, firstEditi
     if (chosen === "fixed") series.reverse();
     const shownDots = comparing && specific ? dots : [];
     const firstShown = [...series.map(item => item.line[0]!.date), ...shownDots.map(dot => dot.sale.soldOn)].sort()[0];
-    const start = series.length && firstShown ? firstShown : rangeStart;
+    const start = graded && series.length && firstShown ? firstShown : rangeStart;
     const spanDays = Math.round((Date.parse(today) - Date.parse(start)) / DAY_MS);
     const single = !comparing && oursLine.length === 1 ? oursLine[0] : undefined;
     const prices = [...series.flatMap(item => item.line.map(point => point.price)), ...shownDots.map(dot => dot.sale.price)];
     const [graphRef, width] = useWidth();
     const [selectedDay, setHover] = useState<string | null>(null);
-    useEffect(() => { setHover(null); }, [chosen]);
     // A finger leaves the reading up so it can be read. On a phone it lies over what's below the chart, so scrolling on puts it away.
     const [touched, setTouched] = useState(false);
     useEffect(() => {
@@ -743,11 +743,12 @@ function TrendGraph({ phone, value, settling, filter, mix, tcgplayer, firstEditi
         : noVolume ? "Sales volume unavailable" : specific ? paceSentence(allDays, paceStart, today, dayLabel)
         : volume ? paceSentence(allDays, isoDay(Date.parse(today) - 30 * DAY_MS), today, dayLabel) : "";
     // Said so the eBay line's later start doesn't read as "no sales until then". The other view keeps its place, so nothing below moves.
+    const ebayStart = ebayLine[0]?.date;
     const late = graded && ebayLine.length > 0 && !!lineStart && (Date.parse(sourceStart) - Date.parse(lineStart)) > (Date.parse(today) - Date.parse(lineStart)) * LATE_SHARE;
     // With no Near Mint price to follow, a slab's graph is its own sales, so a range past the first of them would draw the same chart again.
     const offered = graded && histories && !tcgFirst ? RANGES.filter((days, index) => !index || days === range || isoDay(Date.parse(today) - RANGES[index - 1]! * DAY_MS) > (allDays[0]?.date ?? today)) : RANGES;
     const ranges = offered.length > 1 && <div className={styles.ranges} role="group" aria-label="Range">{offered.map(days => <button key={days} type="button" aria-pressed={range === days} onClick={() => { setRange(days); setHover(null); }}>{days === 365 ? "1Y" : `${days}D`}</button>)}</div>;
-    const pace = !value.salesWaiting && <p className={styles.sentence}>{comparing && (["auction", "fixed"] as const).map(kind => dotsOf(kind) ? <i key={kind} className={styles.keyDot} data-kind={kind} /> : null)}{sentence}{late && <span data-hidden={comparing || undefined} aria-hidden={comparing || undefined}> The eBay line starts {dayLabel(sourceStart)}.</span>}</p>;
+    const pace = !value.salesWaiting && <p className={styles.sentence}>{comparing && (["auction", "fixed"] as const).map(kind => dotsOf(kind) ? <i key={kind} className={styles.keyDot} data-kind={kind} /> : null)}{sentence}{!comparing && !graded && !noVolume && ebayStart && ebayStart > start && <> eBay history starts {dayLabel(ebayStart)}.</>}{late && <span data-hidden={comparing || undefined} aria-hidden={comparing || undefined}> The eBay line starts {dayLabel(sourceStart)}.</span>}</p>;
     // A phone keeps one line above the chart, its title and range, so the chart sits as high as it can. The rest follows it.
     const head = phone ? <div className={styles.graphHead} data-line><figcaption>{hover ? dayLabel(hover) : comparing ? "Sold on eBay" : "Price over time"}<span className={styles.chartCondition}>{what}</span></figcaption>{ranges}</div> : <>
         <div className={styles.graphHead}>
@@ -816,12 +817,17 @@ function TrendGraph({ phone, value, settling, filter, mix, tcgplayer, firstEditi
     const tcgOn = graded ? undefined : on(tcgLine), ebayOn = on(ebayLine), oursOn = on(oursLine), fixedOn = on(typeLines.fixed), auctionOn = on(typeLines.auction);
     const dotsOn = shownDots.filter(dot => dot.sale.soldOn === hover);
     const soldOn = allDays.find(day => day.date === hover)?.sales ?? 0;
-    const soldText = noVolume || (graded && hover && hover < sourceStart) ? noVolume ? "Sales volume unavailable" : `The eBay line starts ${dayLabel(sourceStart)}` : `${soldOn} sold ${specific ? `as ${what}` : "raw, every condition"}`;
-    const behind = (point: LinePoint) => !graded && point.date < (fullEbay[0]?.date ?? today) ? "nearest available price" : point.latest ? `last ${point.count.toLocaleString("en-US")} sales` : `${point.count.toLocaleString("en-US")} ${point.count === 1 ? "sale" : "sales"}${point.window ? ` over ${point.window} days` : " so far"}`;
+    const soldText = noVolume ? "Sales volume unavailable"
+        : !graded && hover && ebayStart && hover < ebayStart ? `No eBay price yet. History starts ${dayLabel(ebayStart)}`
+        : graded && hover && hover < sourceStart ? `The eBay line starts ${dayLabel(sourceStart)}`
+        : !soldOn ? "No new sales recorded"
+        : `${soldOn} sold ${specific ? `as ${what}` : "raw, every condition"}`;
+    const behind = (point: LinePoint) => point.latest ? `last ${point.count.toLocaleString("en-US")} sales` : `${point.count.toLocaleString("en-US")} ${point.count === 1 ? "sale" : "sales"}${point.window ? ` over ${point.window} days` : " so far"}`;
+    const ebayBasis = ebayOn && `${specific || ebayOn.date === today ? "Weighted median" : "Rolling median"} · ${behind(ebayOn)}`;
     const reading = hover && [`${dayLabel(hover)}, ${what}`, ...comparing
         ? [fixedOn && `Buy It Now ${money(fixedOn.price)}, ${behind(fixedOn)}`, auctionOn && `Auction ${money(auctionOn.price)}, ${behind(auctionOn)}`, ...dotsOn.map(dot => `${KIND_NAMES[dot.kind]} ${money(dot.sale.price)}, one sale`)]
         : [oursOn && `Pokescout ${money(oursOn.price)}, ${basisText(oursOn, dayLabel, "", graded)}`,
-            ebayOn && `eBay ${money(ebayOn.price)}, ${behind(ebayOn)}`, tcgOn && `${tcgName} ${money(tcgOn.price)}`, soldText]].filter(Boolean).join(". ");
+            ebayOn && `eBay ${money(ebayOn.price)}, ${ebayBasis}`, tcgOn && `${tcgName} ${money(tcgOn.price)}`, soldText]].filter(Boolean).join(". ");
     // A screen reader moves through the days like a slider and hears each day's reading.
     const slider = (value.pokescout || comparing) && { role: "slider", "aria-label": `${what} prices by day, since ${dayLabel(start)}`, "aria-valuemin": 0, "aria-valuemax": spanDays,
         "aria-valuenow": Math.round((Date.parse(hover ?? today) - Date.parse(start)) / DAY_MS), "aria-valuetext": reading || "Use the arrow keys to read each day",
@@ -849,6 +855,7 @@ function TrendGraph({ phone, value, settling, filter, mix, tcgplayer, firstEditi
                 {ticks.map(tick => <g key={tick}><line className={styles.grid} x1={pad.left} x2={W - pad.right} y1={y(tick)} y2={y(tick)} />
                     <text className={styles.axis} x={pad.left - 8} y={y(tick) + 4} textAnchor="end">{axisMoney(tick)}</text></g>)}
                 {series.map(item => item.line.length > 1 && <polyline key={item.id} className={item.look} data-quiet={quiet(item.id === "auction" ? "auction" : "fixed")} points={path(item.line)} />)}
+                {!comparing && ebayLine.length === 1 && <circle fill="var(--foil-gold)" cx={x(ebayLine[0]!.date)} cy={y(ebayLine[0]!.price)} r={4} />}
                 {single && <circle className={styles.pokescoutPoint} cx={x(single.date)} cy={y(single.price)} r={4} />}
                 {placed.map((dot, index) => <circle key={index} className={styles.saleDot} data-kind={dot.kind} data-quiet={quiet(dot.kind)} cx={dot.x} cy={dot.y} r={5.5} />)}
                 {placed.map((dot, index) => dot.label && <text key={index} className={styles.dotLabel} data-kind={dot.kind} x={dot.label.x} y={dot.label.y} textAnchor={dot.label.anchor}>{dot.label.text}</text>)}
@@ -865,7 +872,7 @@ function TrendGraph({ phone, value, settling, filter, mix, tcgplayer, firstEditi
                     {dotsOn.map((dot, index) => <span key={index}><i className={styles.keyDot} data-kind={dot.kind} /><b>{KIND_NAMES[dot.kind]} {money(dot.sale.price)}</b><small>one sale</small></span>)}
                 </> : <>
                     {oursOn && <span><i className={styles.keyPokescout} /><b>Pokescout {money(oursOn.price)}</b><small>{basisText(oursOn, dayLabel, "", graded)}</small></span>}
-                    {ebayOn && <span><i className={styles.keyEbay} />eBay {money(ebayOn.price)} <small>{behind(ebayOn)}</small></span>}
+                    {ebayOn && <span><i className={styles.keyEbay} />eBay {money(ebayOn.price)} <small>{ebayBasis}</small></span>}
                     {tcgOn && <span><i className={styles.keyLine} />{tcgName} {money(tcgOn.price)}</span>}
                     <span><i />{soldText}</span>
                 </>}
@@ -906,8 +913,8 @@ function useWidth(): [(element: HTMLDivElement | null) => void, number] {
     return [ref, width];
 }
 function fittingRange(value: CardValue): typeof RANGES[number] {
-    // Raw cards always have the whole raw market to draw: 90 days. A slab opens on the range that holds most of its sales.
-    if (value.target.kind === "raw") return 90;
+    // Raw cards open on 30 days of history. Keep sparse slabs on a range with sales.
+    if (value.target.kind === "raw") return 30;
     const ages = value.sales.filter(sale => sale.counted).map(sale => (Date.parse(centralDay(value.checkedAt)) - Date.parse(sale.soldOn)) / DAY_MS).sort((a, b) => a - b);
     const need = ages.length >= 3 ? ages[Math.floor(ages.length * 0.8)]! : ages.at(-1) ?? 0;
     return RANGES.find(days => days >= need) ?? 365;

@@ -25,7 +25,7 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
         return { page, chart, reading: () => chart.getAttribute("aria-valuetext"), tip: page.locator("figure [data-side]") };
     };
 
-    // Only the eBay list sets the format for both the chart and the sale rows.
+    // Sale format belongs to the list. The source chart stays on all sales.
     const onChart = (page, name) => page.getByRole("group", { name: "Sales to show" })
         .getByRole("button", { name: new RegExp("^" + name + " [0-9,]+$") });
     // On a phone the condition is a lit word of the sentence, which opens the search box's choices.
@@ -55,22 +55,20 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
         assert.match(await page.locator("figure > p").first().innerText(), /^Sells about .+\. Last sold today\.$/);
     });
 
-    await t.test("auctions and Buy It Now are two named lines from the same sales, and the chart keeps its place", async () => {
+    await t.test("the 30D source chart stays unchanged when filtering sales", async () => {
         for (const width of [360, 390, 820, 1440, 2560]) {
             const { page, chart, reading } = await open("types", { viewport: { width, height: 900 } });
-            const place = () => page.locator("figure").evaluate(element => { const box = element.getBoundingClientRect(); return [Math.round(box.top + scrollY), Math.round(box.height)]; });
-            assert.equal(await page.getByRole("group", { name: "Sales on the chart", includeHidden: true }).count(), 0);
-            const before = await place();
-            await onChart(page, "Auction").click();
-            assert.equal(await page.locator("polyline").count(), 2);
-            for (const [name, id] of [["Buy It Now", "ebay"], ["Auction", "auction"]]) assert.match(await page.locator(`figure [data-line="${id}"]`).textContent(), new RegExp("^" + name + " ?\\$\\d+$"));
-            assert.match(await page.locator("figure > [class*=sentence]").innerText(), /^Auctions sell for about \$\d+ less than Buy It Now\.$/);
-            await chart.press("End");
-            assert.match(await reading(), /^Dec 20, Lightly Played\. Buy It Now \$[\d.]+, 27 sales so far\. Auction \$[\d.]+, 9 sales so far$/);
-            assert.deepEqual(await place(), before, "nothing below the chart moves");
-            await onChart(page, "Buy It Now").click();
-            assert.deepEqual(await place(), before, "nothing below the chart moves");
-            await onChart(page, "All").click();
+            assert.equal(await page.getByRole("group", { name: "Sales on the chart" }).count(), 0);
+            assert.equal(await page.getByRole("button", { name: "30D", exact: true }).getAttribute("aria-pressed"), "true");
+            const lines = () => page.locator("figure polyline").evaluateAll(items => items.map(item => item.getAttribute("points")));
+            const before = await lines();
+            assert.equal(before.length, 3);
+            for (const format of ["Auction", "Buy It Now", "All"]) {
+                await onChart(page, format).click();
+                assert.deepEqual(await lines(), before);
+                await chart.press("End");
+                assert.match(await reading(), /Pokescout .*eBay .*Weighted median.*TCGplayer/);
+            }
             assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "width " + width);
             // An accepted offer says Buy It Now; a sale of unknown kind says nothing.
             await page.getByRole("button", { name: /^Show \d+ more$/ }).click();
@@ -82,7 +80,7 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
         }
     });
 
-    await t.test("the eBay list shows every sale, or Buy It Now or auctions alone, and leads to the chart that compares them", async () => {
+    await t.test("the eBay list filters sales and links to the source chart", async () => {
         for (const width of [320, 360, 390, 820, 1440, 2560]) {
             const { page } = await open("types", { viewport: { width, height: 900 } });
             const list = page.getByRole("tabpanel", { name: "eBay sales" }), filter = list.getByRole("group", { name: "Sales to show" });
@@ -95,15 +93,9 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
             await list.getByText(/^9 auction sales of this card · back to /).waitFor();
             assert.equal(await rows.count(), 9);
             assert.equal(await list.getByText("Auction", { exact: true }).count(), 9);
-            assert.equal(await onChart(page, "Auction").getAttribute("aria-pressed"), "true", "the chart follows the list");
-            // The chosen kind stands out and the other stays to compare with.
-            assert.equal(await page.locator("polyline[data-quiet][class*=ebayLine]").count(), 1);
-            assert.equal(await page.locator("polyline[data-quiet][class*=auctionLine]").count(), 0);
             await onChart(page, "Buy It Now").click();
             await list.getByText(/^27 Buy It Now sales of this card · back to /).waitFor();
             assert.equal(await list.getByText("Buy It Now", { exact: true }).count(), await rows.count());
-            assert.equal(await page.locator("polyline[data-quiet][class*=auctionLine]").count(), 1);
-            assert.equal(await page.locator("polyline[data-quiet][class*=ebayLine]").count(), 0);
             // The choice stays through a change of condition.
             for (const condition of ["Damaged", "Near Mint"]) {
                 await pickCondition(page, condition);
@@ -194,25 +186,15 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
         await scan.close();
     });
 
-    await t.test("too few auctions for a line are labeled dots, and mixed conditions ask for one", async () => {
+    await t.test("a sparse auction filter keeps the source chart even for mixed conditions", async () => {
         const { page } = await open("few-auctions");
         await onChart(page, "Auction").click();
-        await page.getByText("Each dot is one auction sale.").waitFor();
-        assert.equal(await page.locator("polyline").count(), 1);
-        assert.equal(await page.locator("svg circle[data-kind=auction]").count(), 3);
-        assert.match(await page.locator("svg text[data-kind=auction]").first().innerHTML(), /^Auction \$\d+$/);
-        // The filter is below the chart. Bring the dots back into view before pointing.
-        await page.locator("figure").scrollIntoViewIfNeeded();
-        const dot = await page.locator("svg circle[data-kind=auction]").first().boundingBox();
-        await page.mouse.move(dot.x - 3, dot.y + 40);
-        assert.match(await page.locator("[class*=tip]").first().innerText(), /Auction \$[\d.]+\s+one sale/);
-        await page.mouse.move(0, 0);
+        await page.getByText(/^3 auction sales of this card/).waitFor();
+        assert.equal(await page.locator("figure polyline").count(), 3);
         await pickCondition(page, "Any condition");
-        await page.getByText(/^Choose a condition or grade above to see auction prices/).waitFor();
-        assert.equal(await page.locator("polyline").count(), 0);
-        assert.equal(await page.locator("figure [class*=views]").count(), 0);
+        await page.locator("figure [class*=ebayLine]").waitFor();
+        assert.equal(await page.locator("figure [class*=views], figure [class*=pickCondition]").count(), 0);
         await onChart(page, "All").press("Enter");
-        await page.locator("figure polyline").first().waitFor();
         await page.close();
     });
 
@@ -413,22 +395,23 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
 
     await t.test("a short sample's pace is counted over the days it reaches back, not the whole price window", async () => {
         const { page } = await open("short-sample");
-        assert.equal(await page.locator("figure > p").first().innerText(), "Sells about 4 times a week. Last sold yesterday.");
+        assert.equal(await page.locator("figure > p").first().innerText(), "Sells about 4 times a week. Last sold yesterday. eBay history starts Dec 10.");
         await page.close();
     });
 
-    await t.test("a card whose saved sales go back only weeks shows three full-width lines with the earliest available eBay price", async () => {
+    await t.test("eBay starts on the first supported date and keeps pre-sale dates empty", async () => {
         const { page, chart, reading } = await open("busy-recent"), days = () => chart.getAttribute("aria-valuemax").then(Number);
         const points = name => page.locator(`polyline[class*="${name}"]`).evaluate(line => line.points.numberOfItems);
-        assert.equal(await days(), 90);
-        assert.equal(await points("line"), 91);
-        assert.equal(await points("ebayLine"), 91);
-        assert.equal(await points("pokescoutLine"), 91, "ours covers the whole chart");
-        assert.match(await page.locator("figure > p").first().innerText(), /Last sold today\.$/);
+        assert.equal(await days(), 30);
+        assert.equal(await points("line"), 31);
+        assert.equal(await points("ebayLine"), 22);
+        assert.equal(await points("pokescoutLine"), 31, "ours covers the whole chart");
+        assert.match(await page.locator("figure > p").first().innerText(), /Last sold today\. eBay history starts Nov 29\.$/);
         await chart.press("Home");
-        assert.match(await reading(), /eBay .*nearest available price.*TCGplayer Lightly Played/);
+        assert.match(await reading(), /No eBay price yet\. History starts Nov 29/);
+        assert.doesNotMatch(await reading(), /eBay \$/);
         // Every range draws a longer chart than the one before.
-        for (const [name, length] of [["30D", 30], ["180D", 180], ["1Y", 365]]) {
+        for (const [name, length] of [["90D", 90], ["180D", 180], ["1Y", 365]]) {
             await page.getByRole("button", { name, exact: true }).click();
             await page.waitForFunction(length => document.querySelector('[role="slider"]')?.getAttribute("aria-valuemax") === String(length), length);
         }
