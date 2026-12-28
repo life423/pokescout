@@ -21,16 +21,16 @@ test("a phone says its condition and price in a sentence that changes them, with
     const top = locator => locator.evaluate(element => element.getBoundingClientRect().top + scrollY);
     const word = (page, kind = "condition") => page.locator(`[data-now] [data-kind=${kind}]`), choices = page => page.locator("#search-option-panel");
     const parts = page => ({ sentence: word(page), price: page.locator("[class*=ours]").first(), chart: page.locator("figure svg[role]"),
-        views: page.getByRole("group", { name: "Sales on the chart" }), ebay: page.locator("[class*=estimate][data-source=ebay]"), list: page.getByRole("tablist", { name: "Source" }) });
+        views: page.getByRole("group", { name: "Sales to show" }), ebay: page.locator("[class*=estimate][data-source=ebay]"), list: page.getByRole("tablist", { name: "Source" }) });
     const fits = page => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
 
     for (const width of [320, 360, 390, 430]) {
         const page = await open(width), { sentence, price, chart, views, ebay, list } = parts(page);
-        const order = await Promise.all([sentence, chart, views, price, ebay, list].map(top));
+        const order = await Promise.all([sentence, chart, price, ebay, list, views].map(top));
         assert.deepEqual(order, [...order].sort((a, b) => a - b), "order at " + width);
         assert.match(await page.locator("p[data-now]").textContent(), /^A Lightly Played copy sells for \$[\d.]+$/);
         const switched = await views.getByRole("button").evaluateAll(buttons => buttons.map(button => button.getBoundingClientRect()).map(box => [box.top, box.height]));
-        assert.ok(switched.every(([at, height]) => at === switched[0][0] && height === 44), "three short names on one line at " + width);
+        assert.ok(switched.every(([at, height]) => at === switched[0][0] && height >= 44), "three short names on one line at " + width);
         // The choices open over the page, inside the screen, and move nothing.
         const before = await top(list);
         await sentence.click();

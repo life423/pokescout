@@ -25,8 +25,9 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
         return { page, chart, reading: () => chart.getAttribute("aria-valuetext"), tip: page.locator("figure [data-side]") };
     };
 
-    // All, Buy It Now or Auction at the chart; the eBay list has the same choice.
-    const onChart = (page, name) => page.getByRole("group", { name: "Sales on the chart" }).getByRole("button", { name, exact: true });
+    // Only the eBay list sets the format for both the chart and the sale rows.
+    const onChart = (page, name) => page.getByRole("group", { name: "Sales to show" })
+        .getByRole("button", { name: new RegExp("^" + name + " [0-9,]+$") });
     // On a phone the condition is a lit word of the sentence, which opens the search box's choices.
     const pickCondition = async (page, name) => {
         const word = page.locator("[data-now] [data-kind=condition]");
@@ -58,6 +59,7 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
         for (const width of [360, 390, 820, 1440, 2560]) {
             const { page, chart, reading } = await open("types", { viewport: { width, height: 900 } });
             const place = () => page.locator("figure").evaluate(element => { const box = element.getBoundingClientRect(); return [Math.round(box.top + scrollY), Math.round(box.height)]; });
+            assert.equal(await page.getByRole("group", { name: "Sales on the chart", includeHidden: true }).count(), 0);
             const before = await place();
             await onChart(page, "Auction").click();
             assert.equal(await page.locator("polyline").count(), 2);
@@ -100,14 +102,21 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
             await onChart(page, "Buy It Now").click();
             await list.getByText(/^27 Buy It Now sales of this card · back to /).waitFor();
             assert.equal(await list.getByText("Buy It Now", { exact: true }).count(), await rows.count());
+            assert.equal(await page.locator("polyline[data-quiet][class*=auctionLine]").count(), 1);
+            assert.equal(await page.locator("polyline[data-quiet][class*=ebayLine]").count(), 0);
             // The choice stays through a change of condition.
-            await pickCondition(page, "Near Mint");
-            await list.getByText(/^27 Buy It Now sales of this card · back to /).waitFor();
+            for (const condition of ["Damaged", "Near Mint"]) {
+                await pickCondition(page, condition);
+                await page.getByRole("slider", { name: new RegExp("^" + condition + " prices", "i") }).waitFor();
+                await list.getByText(/^27 Buy It Now sales of this card · back to /).waitFor();
+                assert.equal(await button(/^Buy It Now/).getAttribute("aria-pressed"), "true");
+            }
             await button(/^All/).click();
             await list.getByText(/^45 sales of this card · back to /).waitFor();
-            await list.getByRole("button", { name: "See on the chart" }).click();
-            const view = onChart(page, "All");
-            assert.equal(await view.getAttribute("aria-pressed"), "true");
+            assert.equal(await page.locator("polyline[data-quiet]").count(), 0);
+            await list.getByRole("button", { name: "See on the chart" }).press("Enter");
+            assert.equal(await onChart(page, "All").getAttribute("aria-pressed"), "true");
+            const view = page.locator("figure svg[tabindex]");
             assert.ok(await view.evaluate(element => { const box = element.getBoundingClientRect(); return element === document.activeElement && box.top >= 0 && box.bottom <= innerHeight; }), "the chart is in view at " + width);
             assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "width " + width);
             await page.close();
@@ -192,7 +201,8 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
         assert.equal(await page.locator("polyline").count(), 1);
         assert.equal(await page.locator("svg circle[data-kind=auction]").count(), 3);
         assert.match(await page.locator("svg text[data-kind=auction]").first().innerHTML(), /^Auction \$\d+$/);
-        // Pointing beside a dot reads that dot.
+        // The filter is below the chart. Bring the dots back into view before pointing.
+        await page.locator("figure").scrollIntoViewIfNeeded();
         const dot = await page.locator("svg circle[data-kind=auction]").first().boundingBox();
         await page.mouse.move(dot.x - 3, dot.y + 40);
         assert.match(await page.locator("[class*=tip]").first().innerText(), /Auction \$[\d.]+\s+one sale/);
@@ -200,6 +210,9 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
         await pickCondition(page, "Any condition");
         await page.getByText(/^Choose a condition or grade above to see auction prices/).waitFor();
         assert.equal(await page.locator("polyline").count(), 0);
+        assert.equal(await page.locator("figure [class*=views]").count(), 0);
+        await onChart(page, "All").press("Enter");
+        await page.locator("figure polyline").first().waitFor();
         await page.close();
     });
 

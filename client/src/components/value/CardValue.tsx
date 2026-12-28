@@ -163,9 +163,12 @@ export function CardValuePanel({ scanned, scanPhoto, catalogId, finish, expected
     }, [atChart]);
     const showChart = () => {
         setAtChart(true);
-        const button = chartColumn.current?.querySelector<HTMLButtonElement>('[data-view][aria-pressed="true"]');
-        button?.focus({ preventScroll: true });
-        button?.closest("figure")?.scrollIntoView({ block: "start", behavior: calm() });
+        const container = graph.current;
+        if (!container) return;
+        // The chart may still be loading or waiting for a condition.
+        const target = container.querySelector<SVGSVGElement>("svg[tabindex]") ?? container;
+        target.focus({ preventScroll: true });
+        (container.querySelector("figure") ?? container).scrollIntoView({ block: "start", behavior: calm() });
     };
     useEffect(() => { if (initialTarget) { kept.current = initialTarget; pick(initialTarget); } }, [initialTarget && targetKey(initialTarget)]);
     useEffect(() => { answers.current.clear(); setVersion(n => n + 1); setPrices(null); }, [catalogId, finish, firstEdition]);
@@ -310,9 +313,9 @@ export function CardValuePanel({ scanned, scanPhoto, catalogId, finish, expected
         </div>
         <div ref={chartColumn} className={styles.side} style={{ minHeight: !mint && loading && held.chart || undefined }}>
             {phone && mint && price}
-            <div ref={graph} style={{ minHeight: phone && !mint && loading && held.graph || undefined }}>
+            <div ref={graph} tabIndex={-1} role="group" aria-label="Price history" style={{ minHeight: phone && !mint && loading && held.graph || undefined }}>
                 {mint ? <div className={styles.mintGraph}><h4>Mint price over time</h4><p>The line starts once enough sold copies are graded Mint.</p></div>
-                    : current ? <TrendGraph key={targetKey(current.target)} phone={phone} value={current} settling={quotePending} filter={saleFilter} onFilter={next => { setAtChart(false); setSaleFilter(next); }} mix={rawAnswer?.mix ?? null} tcgplayer={tcgplayer} firstEdition={firstEdition} />
+                    : current ? <TrendGraph key={targetKey(current.target)} phone={phone} value={current} settling={quotePending} filter={saleFilter} mix={rawAnswer?.mix ?? null} tcgplayer={tcgplayer} firstEdition={firstEdition} />
                     : loading && <div className={styles.graphWait} aria-hidden="true" />}
             </div>
             {scanRaw && comparison}
@@ -324,7 +327,7 @@ export function CardValuePanel({ scanned, scanPhoto, catalogId, finish, expected
                 {foldSales && <button type="button" className={styles.fold} aria-expanded={salesOpen} aria-controls={salesOpen ? salesId : undefined} onClick={() => setSalesOpen(open => !open)}>
                     {salesOpen ? "Hide" : "See"} {salesWords(salesHeld)}<span aria-hidden="true">{salesOpen ? "−" : "+"}</span></button>}
                 {salesOpen && <div id={salesId}><Sources activity={phone && activity} value={salesHeld} tcgplayer={tcgplayer} tcgSales={quotePending ? "loading" : quote?.conditions ?? null}
-                    filter={saleFilter} onFilter={setSaleFilter} onChart={showChart}
+                    filter={saleFilter} onFilter={next => { setAtChart(false); setSaleFilter(next); }} onChart={showChart}
                     older={{ load: loadOlder, loading: olderFor !== null, failed: olderFailed }} /></div>}
             </>}
         </div>
@@ -590,7 +593,7 @@ const PHONE_CHART = 168;
  * or grade uses its own matching sales; Any condition uses PKMNPrices' daily medians of raw sales in every condition.
  * Buy It Now or Auction: two eBay lines from the same checked sales, each priced the way the value is. The chosen one stands out.
  * No line breaks: a day without a price keeps the last one. */
-function TrendGraph({ phone, value, settling, filter, onFilter, mix, tcgplayer, firstEdition }: { phone: boolean; value: CardValue; settling: boolean; filter: SaleFilter; onFilter: (filter: SaleFilter) => void; mix: CardValue["mix"] | null; tcgplayer: Prices | null; firstEdition: boolean }) {
+function TrendGraph({ phone, value, settling, filter, mix, tcgplayer, firstEdition }: { phone: boolean; value: CardValue; settling: boolean; filter: SaleFilter; mix: CardValue["mix"] | null; tcgplayer: Prices | null; firstEdition: boolean }) {
     // Opens on the shortest range that holds this selection's sales, so a slab that sold four months ago isn't an empty chart.
     const [range, setRange] = useState<typeof RANGES[number]>(() => fittingRange(value));
     const [volume, setVolume] = useState<DailyVolume[] | "failed" | null>(null);
@@ -720,6 +723,7 @@ function TrendGraph({ phone, value, settling, filter, onFilter, mix, tcgplayer, 
     const prices = [...series.flatMap(item => item.line.map(point => point.price)), ...shownDots.map(dot => dot.sale.price)];
     const [graphRef, width] = useWidth();
     const [selectedDay, setHover] = useState<string | null>(null);
+    useEffect(() => { setHover(null); }, [chosen]);
     // A finger leaves the reading up so it can be read. On a phone it lies over what's below the chart, so scrolling on puts it away.
     const [touched, setTouched] = useState(false);
     useEffect(() => {
@@ -742,19 +746,18 @@ function TrendGraph({ phone, value, settling, filter, onFilter, mix, tcgplayer, 
     const late = graded && ebayLine.length > 0 && !!lineStart && (Date.parse(sourceStart) - Date.parse(lineStart)) > (Date.parse(today) - Date.parse(lineStart)) * LATE_SHARE;
     // With no Near Mint price to follow, a slab's graph is its own sales, so a range past the first of them would draw the same chart again.
     const offered = graded && histories && !tcgFirst ? RANGES.filter((days, index) => !index || days === range || isoDay(Date.parse(today) - RANGES[index - 1]! * DAY_MS) > (allDays[0]?.date ?? today)) : RANGES;
-    const views = !value.salesWaiting && <SaleSwitch label="Sales on the chart" shown={chosen} kinds={kinds} onFilter={next => { onFilter(next); setHover(null); }} chart />;
     const ranges = offered.length > 1 && <div className={styles.ranges} role="group" aria-label="Range">{offered.map(days => <button key={days} type="button" aria-pressed={range === days} onClick={() => { setRange(days); setHover(null); }}>{days === 365 ? "1Y" : `${days}D`}</button>)}</div>;
     const pace = !value.salesWaiting && <p className={styles.sentence}>{comparing && (["auction", "fixed"] as const).map(kind => dotsOf(kind) ? <i key={kind} className={styles.keyDot} data-kind={kind} /> : null)}{sentence}{late && <span data-hidden={comparing || undefined} aria-hidden={comparing || undefined}> The eBay line starts {dayLabel(sourceStart)}.</span>}</p>;
     // A phone keeps one line above the chart, its title and range, so the chart sits as high as it can. The rest follows it.
     const head = phone ? <div className={styles.graphHead} data-line><figcaption>{hover ? dayLabel(hover) : comparing ? "Sold on eBay" : "Price over time"}<span className={styles.chartCondition}>{what}</span></figcaption>{ranges}</div> : <>
         <div className={styles.graphHead}>
             <figcaption>{comparing ? "What it sold for on eBay" : "Price over time"} · {what}</figcaption>
-            <div className={styles.graphControls}>{views}{ranges}</div>
+            {ranges}
         </div>
         {pace}
         {moved}
     </>;
-    const foot = phone && <>{moved}{views}{pace}</>;
+    const foot = phone && <>{moved}{pace}</>;
     const waiting = !comparing && ((volume === null && !specific) || histories === null);
     if (chosen !== "all" && !specific) return <figure className={styles.graph}>{head}
         <p className={styles.pickCondition}>Choose a condition or grade above to see {chosen === "auction" ? "auction" : KIND_NAMES.fixed} prices. With every condition mixed, a worn copy sold at auction would look like a bargain.</p>{foot}</figure>;
@@ -955,11 +958,11 @@ function salesListed(value: CardValue) {
 type SalesByKind = Record<SaleKind, CheckedSale[]>;
 /** A kind this card has no sales of can't be shown alone, so every sale shows until one has some again. */
 const shownFilter = (filter: SaleFilter, kinds: SalesByKind): SaleFilter => filter !== "all" && kinds[filter].length ? filter : "all";
-function SaleSwitch({ label, shown, kinds, counts, chart, onFilter }: { label: string; shown: SaleFilter; kinds: SalesByKind; counts?: number; chart?: boolean; onFilter: (filter: SaleFilter) => void }) {
+function SaleSwitch({ label, shown, kinds, counts, onFilter }: { label: string; shown: SaleFilter; kinds: SalesByKind; counts: number; onFilter: (filter: SaleFilter) => void }) {
     return <div className={styles.views} role="group" aria-label={label}>{SALE_FILTERS.map(([key, name]) => {
         const count = key === "all" ? counts : kinds[key].length;
-        return <button key={key} type="button" data-view={chart ? key : undefined} aria-pressed={shown === key} disabled={count === 0} onClick={() => onFilter(key)}>
-            {name}{counts !== undefined && <> <span className={styles.filterCount}>{count!.toLocaleString("en-US")}</span></>}</button>;
+        return <button key={key} type="button" aria-pressed={shown === key} disabled={count === 0} onClick={() => onFilter(key)}>
+            {name} <span className={styles.filterCount}>{count.toLocaleString("en-US")}</span></button>;
     })}</div>;
 }
 
