@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { scanCardForValue, type CardScanResult, type PrintingOption } from "../../api";
+import { scanCardForValue, scanSearchText, type CardScanResult, type PrintingOption } from "../../api";
 import { liveCameraAvailable, photoFromFile, type CardPhoto } from "../../photo-capture.ts";
 import { CameraCapture } from "../value/CameraCapture";
 import { ScanButton } from "../value/ScanButton";
@@ -8,7 +8,10 @@ import { editionLabels, finishLabels } from "./search-fields.ts";
 import styles from "./FindScan.module.css";
 
 /** Only identifies a card. Find is still the only way to submit the deal search. */
-export function FindScan({ slot, again, large, setLarge, onPick }: { slot: HTMLDivElement | null; again: boolean; large: boolean; setLarge: (large: boolean) => void; onPick: (card: PrintingOption) => void }) {
+export function FindScan({ slot, again, large, setLarge, onRead, onMiss, onPick }: {
+    slot: HTMLDivElement | null; again: boolean; large: boolean; setLarge: (large: boolean) => void;
+    onRead: () => void; onMiss: (name: string) => void; onPick: (card: PrintingOption) => void;
+}) {
     const [camera, setCamera] = useState(false);
     const [reading, setReading] = useState(false);
     const [error, setError] = useState("");
@@ -25,6 +28,7 @@ export function FindScan({ slot, again, large, setLarge, onPick }: { slot: HTMLD
         else capture.current?.click();
     }
     async function read(source: CardPhoto | File) {
+        onRead();
         setCamera(false);
         setError("");
         setChoices(null);
@@ -37,7 +41,10 @@ export function FindScan({ slot, again, large, setLarge, onPick }: { slot: HTMLD
             if (request.signal.aborted) return;
             const result = await scanCardForValue(photo.dataUrl, request.signal);
             if (request.signal.aborted) return;
-            if (!result.options.length) setError("No match found. Scan again or type the card name.");
+            if (!result.options.length) {
+                onMiss(scanSearchText(result));
+                setError("No match found. Check the details above, then tap Find or scan again.");
+            }
             else if (result.options.length === 1 && !result.otherSet) onPick(result.options[0]!);
             else setChoices(result);
         } catch (reason) {

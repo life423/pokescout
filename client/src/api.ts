@@ -243,6 +243,13 @@ export interface CardScanResult {
     /** No match is in the set the photo showed, so nothing opens until the collector picks. */
     otherSet?: true;
 }
+/** An editable fallback when the scan read a title but found no printing. */
+export function scanSearchText({ reading, target }: CardScanResult) {
+    return [reading.name.replace(/[‘’ʼ]/g, "'"), reading.number, reading.set,
+        reading.firstEdition && "1st Edition", reading.shadowless && !reading.firstEdition && "Shadowless",
+        target?.kind === "graded" && `${target.grader} ${target.grade}`].filter(Boolean).join(" ");
+}
+
 /** One front photo: what the card is, the printings that fit, and the condition or slab grade to open on. */
 export function saveScanChoice(id: string, index: number) {
     return request("/api/value/scan/choice", { method: "POST", headers: { "Content-Type": "application/json" },

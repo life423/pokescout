@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ApiRequestError, findCardForValue, scanCardForValue, type CardFind, type CardScanResult, type PrintingOption } from "../../api";
+import { ApiRequestError, findCardForValue, scanCardForValue, scanSearchText, type CardFind, type CardScanResult, type PrintingOption } from "../../api";
 import { canScanCards, liveCameraAvailable, photoFromFile, type CardPhoto } from "../../photo-capture.ts";
 import { targetLabel, type ValueTarget } from "../../../../shared/market-value.ts";
 import { entryState, pushEntry } from "../../back.ts";
@@ -88,7 +88,9 @@ export function ValueLookup({ initialQuery, initialCard, moverTarget, initialFou
         if (!query) return;
         const controller = restart();
         glideIfOpening(() => { setScan(null); setTyped({ phase: "finding", text: query }); });
-        const id = ++searches.current, show = (result: CardFind) => setTyped({ phase: "done", text: query, result: card && moverTarget ? { ...result, target: moverTarget } : result, id });
+        const id = ++searches.current, show = (result: CardFind) => {
+            if (!controller.signal.aborted) setTyped({ phase: "done", text: query, result: card && moverTarget ? { ...result, target: moverTarget } : result, id });
+        };
         try { show(await findCardForValue(query, controller.signal, card, show)); }
         catch (reason) { if (!controller.signal.aborted) setTyped({ phase: "failed", text: query, card, error: reason instanceof Error ? reason.message : "That card couldn't be found. Try again." }); }
     }
@@ -102,7 +104,15 @@ export function ValueLookup({ initialQuery, initialCard, moverTarget, initialFou
         step();
         const controller = restart();
         glideIfOpening(() => { setTyped(null); setScan({ phase: "reading", photo }); });
-        const show = (result: CardScanResult) => setScan({ phase: "done", photo, result });
+        let prefilled = false;
+        const show = (result: CardScanResult) => {
+            if (controller.signal.aborted) return;
+            setScan({ phase: "done", photo, result });
+            if (!result.options.length && !prefilled) {
+                prefilled = true;
+                setText(current => current || scanSearchText(result));
+            }
+        };
         try { show(await scanCardForValue(photo.dataUrl, controller.signal, show)); }
         catch (reason) { if (!controller.signal.aborted) setScan({ phase: "failed", photo, error: reason instanceof Error ? reason.message : "The card couldn't be read. Try again.",
             unreadable: reason instanceof ApiRequestError && reason.code === "PHOTO_UNREADABLE" }); }
@@ -169,7 +179,10 @@ export function ValueLookup({ initialQuery, initialCard, moverTarget, initialFou
         </div>}
         {scanned && (scanned.options.length
             ? <CardValueLookup remember key={scanned.id} scanId={scanned.id} scanPhoto={scan?.photo?.dataUrl} card={reading!} preset={scanned.options} otherSet={scanned.otherSet && reading!.set} suggestions={scanSuggestions} editionFromPhoto={reading!.firstEdition || reading!.shadowless !== null} />
-            : <p className={styles.hint}>That card isn't in the price catalog. Try typing its name and set instead.</p>)}
+            : <div className={styles.hint}>
+                <p role="status">No exact match from the photo. {typing ? "Tap Check to see possible matches." : "Enter a card name or scan again."}</p>
+                {typing && <button type="button" className={styles.again} onClick={startScan}>Scan another card</button>}
+            </div>)}
         {idle && scanner && smallScan && <ExpandScan onExpand={() => { setSmallScan(false); ways.current?.querySelector<HTMLButtonElement>(":scope > div > button")?.focus({ preventScroll: true }); }} />}
         {idle && start}
     </section>;

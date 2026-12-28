@@ -6,7 +6,7 @@ import { fixtureServer } from "./fixture-server.mjs";
 
 test("Find keeps the search explicit when the scanner expands, fails or offers multiple printings", async t => {
     const server = await fixtureServer(t);
-    const browser = await chromium.launch({ channel: "chrome" });
+    const browser = await chromium.launch({ channel: "chrome", args: ["--disable-gpu"] });
     t.after(() => browser.close());
     const origin = server.resolvedUrls.local[0];
     const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, reducedMotion: "reduce" });
@@ -14,13 +14,20 @@ test("Find keeps the search explicit when the scanner expands, fails or offers m
     const asked = [], errors = [];
     page.on("pageerror", error => errors.push(error.message));
     const card = { name: "Charizard", number: "4/102", set: "Base Set", finish: "holo", edition: "unlimited", firstEdition: false, catalogId: "base1-4", image: null };
-    let options = [];
+    let options = [], otherSet = false;
+    const historyWrites = [];
     await page.route("**/*", route => {
         const url = new URL(route.request().url());
         if (url.origin !== new URL(origin).origin) return route.abort();
         if (/^\/favorites\/[\w-]+\.png$/.test(url.pathname)) return route.fulfill({ path: "client/public" + url.pathname });
         if (url.pathname === "/") return route.fulfill({ contentType: "text/html", body: '<main id="root"></main>' });
-        if (url.pathname === "/api/value/scan") return route.fulfill({ json: { id: "scan", reading: card, options } });
+        if (url.pathname === "/api/value/scan") return route.fulfill({ json: { id: "scan", reading: card, options, otherSet } });
+        if (url.pathname === "/api/history") {
+            if (route.request().method() !== "GET") historyWrites.push(route.request().method());
+            return route.fulfill({ json: { entries: [{ id: "00000000-0000-4000-8000-000000000001", kind: "find",
+                name: "Gengar", detail: "Fossil · 5/62", at: new Date().toISOString(), imageUrl: null,
+                result: { kind: "find", bestCents: 5000, copies: 2 } }] } });
+        }
         if (url.pathname === "/api/card-search/interpret") {
             asked.push(route.request().postDataJSON());
             return route.fulfill({ status: 503, json: { error: "Offline fixture" } });
@@ -91,13 +98,16 @@ test("Find keeps the search explicit when the scanner expands, fails or offers m
     const input = page.locator("form:has(#card-name) input[capture]");
     await input.setInputFiles(photo);
     await page.getByText(/No match found/).waitFor();
+    assert.equal(await page.locator("#card-name").inputValue(), "Charizard 4/102 Base Set");
+    assert.equal(asked.length, 0);
     options = [card];
     await input.setInputFiles(photo);
-    await page.waitForFunction(() => document.querySelector("#card-name").value.includes("Charizard"));
+    await page.waitForFunction(() => document.querySelector("#card-name").value.includes("Charizard Base Set 4/102"));
     assert.equal(asked.length, 0);
     await minimize.waitFor();
     for (const width of [320, 390, 432]) {
         await page.setViewportSize({ width, height: 844 });
+        if (process.env.POKESCOUT_SHOTS) await page.screenshot({ path: process.env.POKESCOUT_SHOTS + "/matched-" + width + ".png" });
         const title = await page.locator("#card-name").boundingBox();
         const submit = await find.boundingBox();
         assert.ok(title.y + title.height <= submit.y && title.x + title.width > submit.x, "card spans the field above Find");
@@ -116,5 +126,23 @@ test("Find keeps the search explicit when the scanner expands, fails or offers m
     assert.equal(asked.length, 1);
     assert.equal(asked[0].overrides.edition, "first-edition");
     assert.equal(asked[0].overrides.number, "4/102");
+    await page.getByText(/Offline fixture/).first().waitFor();
+    otherSet = true;
+    options = [{ ...card, name: "Rosa's Encouragement", number: "123/088", set: "Perfect Order", catalogId: "rosa" }];
+    await input.setInputFiles(photo);
+    const rosa = page.getByRole("button", { name: /Rosa's Encouragement/ });
+    await rosa.waitFor();
+    await page.getByText("Gengar", { exact: true }).first().waitFor();
+    assert.deepEqual(historyWrites, []);
+    assert.doesNotMatch(await page.locator("form:has(#card-name)").innerText(), /Charizard|4\/102|Base Set/);
+    if (process.env.POKESCOUT_SHOTS) await page.screenshot({ path: process.env.POKESCOUT_SHOTS + "/fresh.png" });
+    assert.equal(await page.locator("#card-name").inputValue(), "");
+    assert.equal(await page.getByText(/Offline fixture/).count(), 0);
+    assert.equal(asked.length, 1);
+    await rosa.tap();
+    assert.match(await page.locator("#card-name").inputValue(), /Rosa/);
+    await Promise.all([page.waitForResponse("**/api/card-search/interpret"), find.tap()]);
+    assert.equal(asked[1].overrides.number, "123/088");
+    assert.doesNotMatch(JSON.stringify(asked[1]), /Charizard|Base Set|first-edition/);
     assert.deepEqual(errors, []);
 });

@@ -270,6 +270,61 @@ test("A scan asks before it opens a card from another set", async t => {
         }
 });
 
+test("Prices keeps Rosa's scanned details editable and offers matching printings without retyping", async t => {
+    const server = await fixtureServer(t);
+    const browser = await chromium.launch({ channel: "chrome", args: ["--disable-gpu"] });
+    t.after(() => browser.close());
+    const origin = server.resolvedUrls.local[0];
+    const page = await browser.newPage({ hasTouch: true, reducedMotion: "reduce", viewport: { width: 390, height: 844 } });
+    page.setDefaultTimeout(7000);
+    const errors = [], queries = [], valuations = [];
+    page.on("pageerror", error => errors.push(error.message));
+    const reading = { name: "Rosa’s Encouragement", number: "123/088", set: null, finish: "holo",
+        firstEdition: false, shadowless: null, condition: null, slab: null };
+    const option = { catalogId: "pkmnprices-1", name: "Rosa's Encouragement", number: reading.number,
+        set: "ME03: Perfect Order", finish: "holo", firstEdition: false, edition: null, image: null };
+    await page.route("**/*", route => {
+        const url = new URL(route.request().url());
+        if (url.origin !== new URL(origin).origin) return route.abort();
+        if (url.pathname === "/") return route.fulfill({ contentType: "text/html", body: '<meta name="viewport" content="width=device-width,initial-scale=1"><main style="max-width:1080px;margin:auto;padding:16px"></main>' });
+        if (url.pathname === "/api/value/scan") return route.fulfill({ json: { reading, id: "rosa", target: null, options: [] } });
+        if (url.pathname === "/api/value/find") {
+            const { input } = route.request().postDataJSON();
+            queries.push(input);
+            return route.fulfill({ json: { input, options: [option, { ...option, catalogId: "pkmnprices-2", set: "Other set" }], notes: [], target: null, truncated: false } });
+        }
+        if (url.pathname === "/api/value" || url.pathname === "/api/value/prices") valuations.push(url.pathname);
+        if (url.pathname.startsWith("/api/")) return route.fulfill({ json: { days: [], picks: [], cards: [] } });
+        return route.continue();
+    });
+    await page.goto(origin);
+    await page.evaluate(async () => {
+        const { React, createRoot } = await import("/test/browser/raw-fixture.jsx");
+        const { ValueLookup } = await import("/client/src/components/value/ValueLookup.tsx");
+        createRoot(document.querySelector("main")).render(React.createElement(ValueLookup));
+    });
+    await page.locator('input[type="file"]').first().setInputFiles({ name: "rosa.jpg", mimeType: "image/jpeg", buffer: card() });
+    await page.getByText(/No exact match from the photo/).waitFor();
+    const query = "Rosa's Encouragement 123/088";
+    assert.equal(await page.getByRole("textbox", { name: "Card" }).inputValue(), query);
+    const check = page.getByRole("button", { name: /^Check/ });
+    for (const width of [320, 820, 1366, 390]) {
+        await page.setViewportSize({ width, height: 844 });
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+        assert.ok((await check.boundingBox()).height >= 44);
+        assert.ok(await page.getByRole("button", { name: "Scan another card" }).isVisible());
+        if (process.env.POKESCOUT_SHOTS) await page.screenshot({ path: process.env.POKESCOUT_SHOTS + "/rosa-" + width + ".png" });
+    }
+    assert.deepEqual(queries, []);
+    await check.tap();
+    const printings = page.getByRole("group", { name: "Printings" });
+    await printings.getByRole("button", { name: /Perfect Order/ }).waitFor();
+    assert.equal(await printings.getByRole("button").count(), 2);
+    assert.deepEqual(queries, [query]);
+    assert.deepEqual(valuations, []);
+    assert.deepEqual(errors, []);
+});
+
 /** A small plain JPEG: the photo only has to open. */
 function card() {
     return Buffer.from("/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==", "base64");

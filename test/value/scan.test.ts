@@ -17,6 +17,24 @@ test("scan: the model's reading is checked before it is used", () => {
     assert.equal(parseCardScan({ isCard: true, name: "X", condition: "Mint", finish: "gold", slab: { grader: "ACE", grade: "10" } }).condition, null);
 });
 
+test("scan: a printed possessive uses the catalog spelling and keeps the full number across set fallback", async () => {
+    const rosa = { ...option("ME03: Perfect Order"), name: "Rosa's Encouragement", number: "123/088" };
+    for (const set of [null, "Perfect Order", "Wrong Set"]) {
+        const queries: unknown[] = [];
+        const result = await scanForValue("data:image/jpeg;base64,AAAA", undefined, {
+            read: async () => reading({ name: "Rosa’s Encouragement", number: rosa.number, set, shadowless: null }),
+            printings: async query => {
+                queries.push(query);
+                return query.name === rosa.name && query.number === rosa.number && query.set !== "Wrong Set" ? [rosa] : [];
+            },
+        });
+        assert.deepEqual(result.options, [rosa]);
+        assert.equal(result.reading.name, "Rosa’s Encouragement");
+        assert.equal(!!result.otherSet, set === "Wrong Set");
+        assert.equal(queries.length, set === "Wrong Set" ? 2 : 1);
+    }
+});
+
 test("scan: every edition stays a choice, the one the photo points to first", () => {
     const order = (extra: Partial<CardScanReading>) => narrowByScan(choices, reading(extra)).map(item => [item.set, item.firstEdition]);
     assert.deepEqual(order({}), [["Base Set (Shadowless)", false], ["Base Set", false], ["Base Set (Shadowless)", true]]);

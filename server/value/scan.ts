@@ -131,12 +131,15 @@ export interface CardScanResult { id: string; reading: CardScanReading; options:
 export async function scanForValue(photo: string, signal?: AbortSignal, deps = { read: scanCard, printings: printingOptions }): Promise<CardScanResult> {
     const id = randomUUID();
     const reading = await withProviderContext({ searchId: id }, () => withAiUsageContext({ searchId: id }, () => deps.read(photo, signal)));
-    let options = await deps.printings({ name: reading.name, number: reading.number, set: reading.set }, signal);
+    // A transcription can use typographic apostrophes. The catalog searches the
+    // literal spelling, so send the same possessive as a keyboard search.
+    const name = reading.name.replace(/[‘’ʼ]/g, "'");
+    let options = await deps.printings({ name, number: reading.number, set: reading.set }, signal);
     // A misread set shouldn't sink a clear name and number.
-    if (!options.length && reading.set) options = await deps.printings({ name: reading.name, number: reading.number }, signal);
+    if (!options.length && reading.set) options = await deps.printings({ name, number: reading.number }, signal);
     options = await withBaseSetEditions(options, deps.printings, signal);
     if (options.length && maybeReprint(reading) && !options.some(option => option.set === CLASSIC_REPRINTS))
-        options = [...options, ...(await deps.printings({ name: reading.name, number: reading.number, set: CLASSIC_REPRINTS }, signal)).filter(option => option.set === CLASSIC_REPRINTS)];
+        options = [...options, ...(await deps.printings({ name, number: reading.number, set: CLASSIC_REPRINTS }, signal)).filter(option => option.set === CLASSIC_REPRINTS)];
     const matches = narrowByScan(options, reading);
     const otherSet = Boolean(reading.set && matches.length) && !matches.some(option => sameScannedSet(option.set, reading.set!));
     observe(() => rememberScan(id, {

@@ -483,9 +483,11 @@ export function CardSearch({ active = true, onShippingSettings, gate, startQuery
         setBoxWords(null); titleParts.current = { set: "", number: "" };
         originalIntent.current = null;
         changedAfterText.current.clear();
-        // The price and a picked condition or grade are the collector's own; everything else belonged to the last card.
-        const { minPrice, maxPrice, grader, grade, condition } = shown, kept = picked.current === choiceText("condition", shown);
-        manualFields.current = new Set((["minPrice", "maxPrice", ...(kept ? grader === "raw" ? ["condition"] as const : ["grader", "grade"] as const : [])] as const).filter(field => shown[field] !== initial[field] || field === "grade"));
+        // Favorites keep the collector's filters. A scan can still close over
+        // the old form while its reset is taking effect, so use fresh defaults.
+        const { minPrice, maxPrice, grader, grade, condition } = scan ? initial : shown;
+        const kept = !scan && picked.current === choiceText("condition", shown);
+        manualFields.current = new Set((["minPrice", "maxPrice", ...(kept ? grader === "raw" ? ["condition"] as const : ["grader", "grade"] as const : [])] as const).filter(field => !scan && (shown[field] !== initial[field] || field === "grade")));
         const edition = scan?.firstEdition ? "first-edition" : scan?.edition ?? "any";
         setForm({ ...initial, name, number, set, finish: cardFinish, edition, minPrice, maxPrice, ...(kept && { grader, grade, condition }) });
         if (scan) {
@@ -842,14 +844,16 @@ export function CardSearch({ active = true, onShippingSettings, gate, startQuery
         listingTypeNow.current = next; setListingType(next);
         if (next === "buy-now") { auctions.reset(); auctionWindow.current = 10; }
     }
-    function newSearch() {
+    function newSearch() { resetSearch(false); }
+    function resetSearch(forScan: boolean) {
+        finish.stop();
         setFromScan(false);
         auctionWindow.current = 10;
         controller.current?.abort(); controller.current = null;
         const current = ++seq.current;
         clearReviews();
         // Keep a collector's explicit choice across cards. A condition parsed from one query belongs to that card.
-        const keepCondition = shown.grader === "raw" && shown.condition !== "any" && picked.current === choiceText("condition", shown) ? shown.condition : null;
+        const keepCondition = !forScan && shown.grader === "raw" && shown.condition !== "any" && picked.current === choiceText("condition", shown) ? shown.condition : null;
         if (!keepCondition) picked.current = null;
         setEveryPrompt(false);
         setBoxWords(null); titleParts.current = { set: "", number: "" };
@@ -859,7 +863,9 @@ export function CardSearch({ active = true, onShippingSettings, gate, startQuery
         setForm(keepCondition ? { ...initial, condition: keepCondition } : initial); setPlan(null); setSelectedCatalogId(null);
         setChoicesOpen(true); setOpenOption(null); setResult(null); setSubmitted(""); setBusy(false); setCompletion(null);
         setAutoReviewNote(""); setSearchStopped(false); setDestinationChanged(false);
+        setLimitNote("");
         setCandidatesOpen(false); setShownCandidates(6);
+        if (forScan) return; // Keep focus on the scanner and the keyboard closed.
         requestAnimationFrame(() => {
             if (current !== seq.current) return;
             searchField.current?.focus();
@@ -1089,11 +1095,12 @@ export function CardSearch({ active = true, onShippingSettings, gate, startQuery
                     closeOption();
                 }
             }}>
-            <SearchBox topWhenLow boxRef={searchBar} fieldRef={searchField} text={boxText} words={words} prompts={suggesting ? [] : prompts} covers={suggesting ? [] : covers} list={suggesting ? finish.list : undefined} ready={!busy && !result && !suggesting && searchedName.length > 2} open={openOption} onEngage={engage} onOpen={openChoices} onText={text => { finish.start(); update("name", text); }}>
+            <SearchBox topWhenLow placeholder={largeScan ? "Type a card name" : undefined} boxRef={searchBar} fieldRef={searchField} text={boxText} words={words} prompts={suggesting ? [] : prompts} covers={suggesting ? [] : covers} list={suggesting ? finish.list : undefined} ready={!busy && !result && !suggesting && searchedName.length > 2} open={openOption} onEngage={engage} onOpen={openChoices} onText={text => { finish.start(); update("name", text); }}>
                 <SearchButton graded={graded} busy={busy} stage={phase} work={work}
                     partial={completion === "partial" || completion === "limited"} picks={recommendations.length} onStop={cancel} onShowPicks={() => { resultsHeading.current?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth", block: "start" }); resultsHeading.current?.focus({ preventScroll: true }); }} />
                 {active && scanner && !gate?.signedOut && !busy && !result && !plan && (!boxText || fromScan) && !openOption &&
-                    <FindScan slot={scanSlot} again={fromScan} large={largeScan} setLarge={setLargeScan} onPick={fillFromCard} />}
+                    <FindScan slot={scanSlot} again={fromScan} large={largeScan} setLarge={setLargeScan} onRead={() => resetSearch(true)}
+                        onMiss={name => { setForm({ ...initial, name }); setFromScan(true); setLargeScan(true); }} onPick={fillFromCard} />}
             </SearchBox>
             {scanner && <div ref={setScanSlot} />}
             {suggesting && <SuggestionPanel id={finish.id} items={suggestions} typed={boxText.trim()} active={finish.active} onPick={suggest} />}
