@@ -105,6 +105,8 @@ test("a keyboard that lies over the page leaves the question box whole above it,
         await whole(covered, "the whole box is above the keyboard");
         assert.ok(await question.evaluate(el => parseFloat(getComputedStyle(el).fontSize) >= 16), `${at}: an iPhone won't zoom in`);
         // A suggestion row makes the keyboard taller.
+        // The browser's own scroll to the typed line can carry the top of the box out of sight. That gets put right too.
+        await question.evaluate(el => { const panel = el.closest("article").parentElement; panel.scrollTop += el.getBoundingClientRect().top - panel.getBoundingClientRect().top + 40; });
         await keyboard(covered - 50);
         await whole(covered - 50, "it moves up when the keyboard grows");
         assert.equal(await page.evaluate(() => scrollY), 0, `${at}: the page behind stays`);

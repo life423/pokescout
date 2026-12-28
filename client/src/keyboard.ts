@@ -13,9 +13,10 @@ export function showWhole(box: HTMLElement, behavior: ScrollBehavior = "instant"
     let panel = box.parentElement;
     while (panel && !(panel.scrollHeight > panel.clientHeight && /auto|scroll/.test(getComputedStyle(panel).overflowY))) panel = panel.parentElement;
     const bottom = view ? view.offsetTop + view.height : window.innerHeight, rect = box.getBoundingClientRect();
-    // Never so far that its top goes out of sight.
-    const by = Math.min(rect.bottom + parseFloat(getComputedStyle(box).scrollMarginBottom) - bottom, rect.top - Math.max(view?.offsetTop ?? 0, panel?.getBoundingClientRect().top ?? 0));
-    if (by > 0) (panel ?? window).scrollBy({ top: by, behavior });
+    const above = rect.top - Math.max(view?.offsetTop ?? 0, panel?.getBoundingClientRect().top ?? 0);
+    // Never so far that its top goes out of sight, and back to it where the browser's own scroll to the typed line went past.
+    const by = above < 0 ? above : Math.min(rect.bottom + parseFloat(getComputedStyle(box).scrollMarginBottom) - bottom, above);
+    if (above < 0 || by > 0) (panel ?? window).scrollBy({ top: by, behavior });
 }
 
 /** Marks the page (data-keyboard on <html>) while a phone's on-screen keyboard is up, which no browser reports directly: a text box
