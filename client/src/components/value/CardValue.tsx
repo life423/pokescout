@@ -292,7 +292,7 @@ export function CardValuePanel({ scanned, scanPhoto, catalogId, finish, expected
         {inStore && !mint && <StoreOffer target={target} pokescout={salesHeld ? salesHeld.pokescout ?? null : undefined} settling={quotePending} onPick={pick} onClose={closeStore} />}
         {estimatesLead && estimates}
     </div>;
-    return <section ref={frame} className={styles.frame} aria-label="Card value" aria-busy={loading}>
+    return <section ref={frame} className={styles.frame} aria-label="Card value" aria-busy={loading || quotePending || (!error && !!current?.salesWaiting && salesAsked)}>
     <div className={styles.panel} data-scan={scanRaw || undefined} data-folds={foldSales || undefined}>
         <div className={styles.side}>
             {identity && <div className={styles.identity}>

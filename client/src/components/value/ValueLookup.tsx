@@ -167,7 +167,7 @@ export function ValueLookup({ initialQuery, initialCard, moverTarget, initialFou
         {scan && !scanned?.options.length && <div ref={scanRow} className={styles.scanned} aria-live="polite" tabIndex={-1}>
             {scan.photo && <img src={scan.photo.dataUrl} alt="Your photo of the card" />}
             <div>
-                {scan.phase === "reading" ? <><p className={styles.reading}>Reading the card…</p><p className={styles.small}>Name, number and printing from your photo</p></>
+                {scan.phase === "reading" ? <><p className={styles.reading} role="status">Reading the card…</p><p className={styles.small}>Name, number and printing from your photo</p></>
                     : scan.phase === "failed" ? <><p className={styles.problem} role="alert">{scan.error}</p>
                         <div className={styles.agains}>
                             {scan.photo && !scan.unreadable && <button type="button" className={styles.again} onClick={() => reread(scan.photo!)}>Try again</button>}

@@ -15,11 +15,15 @@
 .ways[data-scan="big"] .submit:not([aria-busy="true"]) { background: transparent; color: var(--text); box-shadow: inset 0 0 0 1px var(--border-control); }
 .ways[data-scan="big"] .submit:hover:not(:disabled) { background: var(--surface-hover); }
 .submit:disabled { opacity: .5; cursor: default; }
-/* While a card is being found the button fills with gold instead of greying out. */
-.submit[aria-busy="true"] { position: relative; isolation: isolate; overflow: hidden; opacity: 1; background: color-mix(in oklch, var(--section-value) 22%, var(--surface)); color: var(--section-value); }
-.submit[aria-busy="true"]::before { content: ""; position: absolute; z-index: -1; inset: 0; width: 100%; background: linear-gradient(90deg, transparent, color-mix(in oklch, var(--section-value) 30%, transparent)); animation: fill 1.6s var(--ease-out) infinite; }
-@keyframes fill { from { transform: translateX(-100%); } to { transform: translateX(0); } }
-@media (prefers-reduced-motion: reduce) { .submit[aria-busy="true"]::before { animation: none; } }
+/* Reuse SearchBox's masked foil edge. Only the angle moves, never the field. */
+.ways form button.submit[aria-busy="true"] { opacity: 1; background: var(--surface-panel); color: var(--section-value); box-shadow: none; }
+.lookup:has(.submit[aria-busy="true"], .reading[role="status"], section[aria-busy="true"]) .ways > form > :first-child {
+    &::before { opacity: 1; padding: 1px; }
+    --orbit-angle: 200deg;
+    &::after { opacity: 0; transition: none; }
+    @media (prefers-reduced-motion: no-preference) { animation: priceOrbit 2s linear infinite; }
+}
+@keyframes priceOrbit { to { --orbit-angle: 560deg; } }
 
 /* With a phone's keyboard up, there is room to move the box to the top. */
 :global(:root[data-keyboard]) .lookup { padding-bottom: 60vh; }
