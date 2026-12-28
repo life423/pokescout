@@ -43,7 +43,8 @@ test("Find keeps the search explicit when the scanner expands, fails or offers m
         createRoot(document.getElementById("root")).render(React.createElement(App));
     });
     const scan = page.getByRole("button", { name: /^Scan a card/ });
-    const find = page.locator("form:has(#card-name) button[type=submit]");
+    const submitSelector = "form:has(#card-name) button[type=submit]";
+    const find = page.locator(submitSelector);
     const camera = page.getByRole("button", { name: "Camera", exact: true });
     const checkBorder = async () => assert.ok(await page.locator("#card-name").evaluate(field => {
         const box = field.closest("form").firstElementChild;
@@ -54,8 +55,15 @@ test("Find keeps the search explicit when the scanner expands, fails or offers m
     await checkBorder();
     for (const width of [320, 768, 1366, 390]) {
         await page.setViewportSize({ width, height: 844 });
-        const box = await scan.boundingBox(), submit = await find.boundingBox();
-        assert.ok(box.height >= 44 && box.y >= submit.y + submit.height);
+        // A resize can reflow the form between two Playwright calls. Read both
+        // controls in the same layout, keeping the touch and overlap checks.
+        const { height, top, bottom } = await scan.evaluate((button, selector) => {
+            const submits = document.querySelectorAll(selector);
+            if (submits.length !== 1 || !submits[0].getClientRects().length) throw Error("Expected one visible Find button");
+            const box = button.getBoundingClientRect();
+            return { height: box.height, top: box.top, bottom: submits[0].getBoundingClientRect().bottom };
+        }, submitSelector);
+        assert.ok(height >= 44 && top >= bottom, `${width}px: scan height ${height}, top ${top}, submit bottom ${bottom}`);
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
         if (process.env.POKESCOUT_SHOTS) await page.screenshot({ path: process.env.POKESCOUT_SHOTS + "/find-" + width + ".png" });
     }
