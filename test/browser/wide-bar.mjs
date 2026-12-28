@@ -94,7 +94,7 @@ test("Large screens show every page in the bar with no menu; smaller ones keep t
 
     // Resizing from phone width back across breakpoints keeps the active pill centered on its tab.
     await page.setViewportSize({ width: 390, height: 900 });
-    await pages.getByRole("button", { name: "Value" }).click();
+    await pages.getByRole("button", { name: "Prices" }).click();
     for (const width of [820, 1280, 1440, 900, 1280]) {
         await page.setViewportSize({ width, height: 900 });
         await page.waitForFunction(() => {
