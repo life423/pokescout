@@ -8,6 +8,8 @@ import type { CardValue } from "../../shared/market-value.ts";
 import { FEATURES } from "../../shared/auctions/model.ts";
 import type { AuctionEvent, AuctionRequest } from "../../shared/auctions/types.ts";
 import type { AuctionSighting } from "../../server/auctions/snapshots.ts";
+import { passesPhotoChecks } from "../../server/search/deal-evaluation.ts";
+import { listingSourceFingerprint } from "../../server/search/listing-source.ts";
 
 const NOW = new Date("2026-12-21T00:00:00.000Z");
 const SEARCH = "0b0c7e8f-1d2e-4f3a-9b8c-7d6e5f4a3b2c";
@@ -292,4 +294,30 @@ test("the stronger grade goes to the copies that could lead before the ones too 
     const { deps } = fakes([details(1, 1, dear), details(2, 2)], { async strongGrade(look) { graded.push(look.listingId); return null; } });
     await run(deps);
     assert.deepEqual(graded, [idOf(2), idOf(1)]);
+});
+
+const sold = { ...worn, checkedAt: NOW.toISOString(), sales: [1, 2, 3].map(id => ({ id, price: 190 + id, soldOn: "2026-12-1" + id, saleType: "auction", condition: "MP", graph: true })) } as unknown as CardValue;
+/** A review complete enough for the real photo checks. */
+const full = (id: string, extra: Partial<ListingReview> = {}) => ({ ...mp(id), mode: "deep", reviewStage: "condition", conditionStatus: "complete", analysisOutcome: "assessed",
+    eligibleForComparison: true, reviewStatus: "complete", printingStatus: "supported", unresolvedFields: [], sourceFingerprint: "x", reviewedPhotoCount: 1,
+    printingAssessment: { release: "original-team-rocket", edition: "unlimited", confidence: "high", observations: [{ feature: "variant-stamp", value: "absent", evidence: "Clear", photoIndices: [1] }] },
+    conditionAssessment: { ...mp(id).conditionAssessment!, findings: [{ area: "corners", severity: "minor", detail: "Wear.", photoIndices: [1] }] }, ...extra }) as ListingReview;
+
+test("the real photo checks guard the lower list, and it keeps its forecast record", async () => {
+    const cases: [string, Partial<ListingDetails>, Partial<ListingReview>, number][] = [
+        ["sound", {}, {}, 1], ["seller names damage", { conditionNotes: ["Water damage on the back"] }, {}, 0],
+        ["another printing", {}, { identityStatus: "conflicting", verdict: "conflicting-evidence" }, 0],
+        ["low feedback", { seller: { username: "s", feedbackPercentage: 80, feedbackScore: 500 } }, {}, 0]];
+    for (const [name, listing, look, listed] of cases) {
+        const rows: any[] = [], row = details(1, 1, { aspects: { "Card Name": "Dark Charizard", Language: "English", Set: "Team Rocket", Finish: "Holo", Features: "Unlimited", "Card Number": "4/82" }, ...listing } as Partial<ListingDetails>);
+        const { deps } = fakes([row], { async value() { return sold; }, async review(input) { return full(input.listingId, { sourceFingerprint: listingSourceFingerprint(row), ...look }); },
+            passes: passesPhotoChecks, async learned() { const line = [0, 0, 0, 0, 0, 0, 0, 0, 0]; return { p25: line, p50: line, p75: line }; },
+            saveQuotes: project => rows.push(...project()) });
+        const cards = auctions(await run(deps, lpSearch));
+        assert.equal(cards.filter(card => card.oneLower).length, listed, name);
+        assert.equal(cards.filter(card => !card.oneLower).length, 0, name);
+        await new Promise(resolve => setImmediate(resolve));
+        // The forecast record still names the sales it was built from after the card is marked.
+        if (listed) assert.ok(rows.find(entry => entry.data.role === "worth").data.forecast.featureDay, "the learned forecast's sales stay on record");
+    }
 });

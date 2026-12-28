@@ -16,7 +16,7 @@ import { estimateFacts, saveFlowQuotes, type QuoteWriter } from "../value/flow-q
 import { aiSpendingFailure, SearchCostLimitError } from "../ai/spending.ts";
 import { recommendable } from "../search/listing-condition.ts";
 import { confirmedCard, createStrongGrader, gradeFromReserve, sellerWordsAllow, withCautiousGrade } from "../search/strong-grade.ts";
-import { auctionRoom } from "../../shared/auctions/room.ts";
+import { auctionRoom, stillLower } from "../../shared/auctions/room.ts";
 import { askedWorth, bestWorth, gradeNext, oneLower } from "./choose.ts";
 import { anyCondition, withDelivery } from "../../shared/deals.ts";
 import { CONDITION_NAMES, CONDITION_CODES, valueConditionForFilter, type ConditionCode } from "../../shared/photo-grade.ts";
@@ -385,8 +385,9 @@ export async function findAuctions(request: AuctionRequest, searchId: string, em
             }
             const card = cardFor(details, review);
             if (!card) return null;
-            return { card: matches ? card : { ...card, oneLower: true }, matches,
-                list: matches || (auctionRoom(card, now) ?? 0) > 0 };
+            // Marked in place: the record behind its forecast is filed under this very object.
+            if (!matches) card.oneLower = true;
+            return { card, matches, list: matches || stillLower(card, now) };
         };
         const show = (card: ShownCard, seller: ListingDetails["seller"]) => {
             const { method: _method, features: _features, ...auction } = card;
@@ -464,7 +465,8 @@ export async function findAuctions(request: AuctionRequest, searchId: string, em
             // Built again: the bid's time may just have been restated above.
             const built = cardFor(details, held(review, details));
             if (!built) return;
-            const card = at && !at.matches ? { ...built, oneLower: true } : built;
+            if (at && !at.matches) built.oneLower = true;
+            const card = built;
             leaders.push({ details, review, card, open, matches: !!at?.matches, best: bestWorth(value, card, criteria, open) });
             if (!open && at?.list) show(card, details.seller);
         };
