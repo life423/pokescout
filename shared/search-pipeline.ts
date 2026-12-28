@@ -20,7 +20,7 @@ export interface WorkflowOutcome {
 }
 /** What the searched slab has sold for lately. usual is Pokescout's own price, as on Check value; prices are the sales behind it, newest first. */
 export interface SalesSource { searchId: string; listingId: string; sourceFingerprint: string }
-export interface RecentSales { label: string; usual: number; count: number; days: number; prices: number[] }
+export interface RecentSales { label: string; usual: number; count: number; days: number; lastSaleDays?: number; prices: number[] }
 /** One live progress stream per search. The server runs every stage and the
  * browser only draws these events; replaying them rebuilds the same view. */
 export type SearchRunEvent =

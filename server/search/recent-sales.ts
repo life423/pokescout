@@ -3,7 +3,7 @@ import type { ListingReview } from "../../shared/listing-review.ts";
 import type { RecentSales } from "../../shared/search-pipeline.ts";
 import type { ValueTarget } from "../../shared/market-value.ts";
 import { salesBehind } from "../../shared/pokescout-price.ts";
-import { salesToPrice } from "../../shared/sale-price.ts";
+import { daysBetween, salesToPrice } from "../../shared/sale-price.ts";
 import { withPriceResearchSignal } from "../pricing/research-budget.ts";
 import { valueCard } from "../value/service.ts";
 import { parseCardSearch } from "./card-search.ts";
@@ -36,6 +36,7 @@ export async function recentSales(input: CardSearchRequest, review: ListingRevie
     const { used, days } = salesBehind(target, salesToPrice(sales), checkedAt.slice(0, 10));
     if (!pokescout || used.length < ENOUGH_SALES) return null;
     const result = { label: `${criteria.grader} ${criteria.grade}`, usual: pokescout.price, count: used.length, days,
+        lastSaleDays: Math.min(...used.map(sale => daysBetween(sale.soldOn, checkedAt.slice(0, 10)))),
         prices: used.sort((a, b) => b.soldOn.localeCompare(a.soldOn)).slice(0, SHOWN_SALES).map(sale => sale.price) };
     setImmediate(() => {
         try {

@@ -1,7 +1,8 @@
 import "../fixtures/isolated-data.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { againstUsual, arrivalText, copyTerms, pinnedCopies, salesScale } from "../../client/src/components/find/leader-facts.ts";
+import { lowestCheckedPick, salesCaution } from "../../client/src/components/find/price-context.ts";
+import { arrivalText, copyTerms, pinnedCopies, salesScale } from "../../client/src/components/find/leader-facts.ts";
 import type { Copy } from "../../client/src/components/find/cards-to-beat.ts";
 import { recentSales } from "../../server/search/recent-sales.ts";
 import { recordFindPrices } from "../../server/search/final-prices.ts";
@@ -18,11 +19,23 @@ test("the leader is always marked, and copies too close to it are left off", () 
     assert.equal(salesScale({ usual: 5, prices: [5] }, [copy("a", 5)])(5), 50);
 });
 
-test("a price is only called below or above when the gap is more than about 2%", () => {
-    assert.equal(againstUsual(407, 465).amount, "$58 below");
-    assert.equal(againstUsual(500, 465).amount, "$35 above");
-    assert.equal(againstUsual(8.5, 12).amount, "$3.50 below");
-    assert.equal(againstUsual(460, 465).amount, null);
+test("only checked matching slab offers count, with shipping included once", () => {
+    const slabLabel = { grader: "PSA", grade: "8", edition: "unlimited", finish: "holo" };
+    const quote = (id: string, total: number, label = slabLabel, availability = "ACTIVE", shipping: number | null = 6.13) =>
+        ({ offerChecked: true, result: { sourceFingerprint: id, slabLabel: label, refreshedTerms: { total, availability, shipping } } });
+    const picks = [126.13, 95, 80, 65, 50, 33].map((total, i) => ({ listing: { id: String(i), total, sourceFingerprint: String(i) } }));
+    const reviews = { 0: quote("0", 126.13), 1: quote("1", 95, { ...slabLabel, grade: "7" }),
+        2: quote("2", 80, { ...slabLabel, edition: "first-edition" }), 3: quote("3", 65, slabLabel, "UNKNOWN"),
+        4: quote("4", 50, slabLabel, "ACTIVE", null), 5: { ...quote("5", 33), offerChecked: false } };
+    assert.equal(lowestCheckedPick(picks as never, reviews as never), 126.13);
+    reviews[0].offerChecked = false;
+    assert.equal(lowestCheckedPick(picks as never, reviews as never), null);
+});
+
+test("thin and stale sales are flagged without adjusting the price", () => {
+    assert.equal(salesCaution(7, 180, 9), "Limited sales");
+    assert.equal(salesCaution(15, 90, 31), "Last sale 31 days ago");
+    assert.equal(salesCaution(10, 90, 1), null);
 });
 
 test("delivery dates read as days, whatever the time zone, and past ones are dropped", () => {
@@ -65,7 +78,7 @@ function sources(sales: unknown[], price: number | null = 465) {
 test("recent sales are the ones behind Check value's price for the same slab, newest first", async () => {
     const { asked, deps } = sources([sale(450, 2), sale(480, 9), sale(9, 5, "fixed_price", false), sale(465, 4), ...[1, 2, 3].map(day => sale(500, day))]);
     const found = await recentSales(criteria, review, new AbortController().signal, deps);
-    assert.deepEqual({ ...found, prices: found?.prices.slice(0, 2) }, { label: "PSA 9", usual: 465, count: 6, days: 180, prices: [480, 465] });
+    assert.deepEqual({ ...found, prices: found?.prices.slice(0, 2) }, { label: "PSA 9", usual: 465, count: 6, days: 180, lastSaleDays: 1, prices: [480, 465] });
     // Once the Buy It Now sales are old, a slab's price rests on its auctions too, and so do these.
     const old = sources([...[1, 2, 3, 4, 5].map(day => ({ ...sale(2400, day), soldOn: `2026-09-0${day}` })), ...[7, 8].map(day => sale(1450, day, "auction"))]);
     assert.equal((await recentSales(criteria, review, new AbortController().signal, old.deps))?.count, 7);

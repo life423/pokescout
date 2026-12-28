@@ -25,7 +25,7 @@ const review = i => { const row = listings[i], g = COPIES[i][1]; return { listin
 const entries = listings.map((_, i) => ({ result: review(i) }));
 // The second of the two finished picks is a 1st Edition.
 for (const [i, value] of [[0, "first-edition"], [1, "unlimited"]]) entries[i].result.resolvedIdentity =
-    [...(entries[i].result.resolvedIdentity ?? []).filter(fact => fact.field !== "edition"), { field: "edition", value, source: "photo", photoIndices: [1], evidence: "The stamp area.", sellerCorrections: [] }];
+    [...(entries[i].result.resolvedIdentity ?? []).filter(fact => fact.field !== "edition"), { field: "finish", value: "holo", source: "photo", photoIndices: [1], evidence: "Holo", sellerCorrections: [] }, { field: "edition", value, source: "photo", photoIndices: [1], evidence: "The stamp area.", sellerCorrections: [] }];
 // The third's seller calls it heavily played, which lowers the name of its condition and not its PSA 4.
 listings[3].condition = "Heavily played (Poor)";
 Object.assign(entries[3].result, { photoAssessment: entries[3].result.conditionAssessment, conditionAssessment: { ...entries[3].result.conditionAssessment, condition: "heavily-played" } });
@@ -165,7 +165,7 @@ test("an ungraded search shows its best copy so far, keeps it when stopped, and 
         if (width === 820) {
             await page.getByRole("button", { name: "Stop checking" }).click();
             await page.getByText("Search stopped.").waitFor();
-            assert.equal(await results.getByText("Estimated sale price", { exact: false }).count(), 0);
+            assert.equal(await results.getByText("Past sales estimate", { exact: false }).count(), 0);
             await card.getByText("$55.33", { exact: true }).first().waitFor();
             assert.equal(await heading.count(), 0);
             assert.equal(await page.getByText(/rechecked these prices/).count(), 0, "its price wasn't checked again");
@@ -234,7 +234,9 @@ test("an ungraded search shows its best copy so far, keeps it when stopped, and 
             // A 100% seller comes with how few buyers that is, on the closed card.
             await card.getByText("newer · 100% positive · 5 feedback").waitFor();
             // Sales in other conditions don't set the price shown for a Near Mint pick.
-            const estimate = results.locator("summary").filter({ hasText: "Estimated sale price" });
+            const estimate = results.locator("summary").filter({ hasText: "Past sales estimate" });
+            assert.match(await results.getByText(/Lowest matching pick/).innerText(), /\$64.99.*In stock when checked/);
+            await estimate.getByText("Limited sales").waitFor();
             await estimate.getByText("$84.00", { exact: true }).waitFor();
             assert.equal(await estimate.evaluate(el => el.scrollWidth <= el.clientWidth + 1), true);
             if (process.env.ESTIMATE_SHOTS) {

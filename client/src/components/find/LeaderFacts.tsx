@@ -1,5 +1,6 @@
 import { copyLabel, money, type Copy, type Spot } from "./cards-to-beat.ts";
-import { againstUsual, arrivalText, pinnedCopies, salesScale, type CopyTerms } from "./leader-facts.ts";
+import { salesCaution } from "./price-context.ts";
+import { arrivalText, pinnedCopies, salesScale, type CopyTerms } from "./leader-facts.ts";
 import type { RecentSales } from "../../../../shared/search-pipeline.ts";
 import { fallBack } from "./listing-photo.ts";
 import { usePhone } from "../../phone";
@@ -31,7 +32,8 @@ function PriceCheck({ sales, copies, spot }: { sales: RecentSales | undefined; c
         <h6>{spot.name} for sale</h6><p>Looking up what they sold for</p><div className={styles.chart} aria-hidden="true"><i className={styles.axis} /></div>
         <div className={styles.legend} aria-hidden="true">&nbsp;</div>
     </div>;
-    const lead = copies[0]!, scale = salesScale(sales, copies), at = (price: number) => `${scale(price).toFixed(2)}%`, gap = againstUsual(lead.price, sales.usual);
+    const lead = copies[0]!, scale = salesScale(sales, copies), at = (price: number) => `${scale(price).toFixed(2)}%`;
+    const caution = salesCaution(sales.count, sales.days, sales.lastSaleDays);
     const pins = pinnedCopies(copies, scale).sort((a, b) => a.price - b.price);
     // Share the available space while keeping each arrowhead at the exact asking price.
     const centers = pins.map((copy, index) => 0.36 * scale(copy.price) + 0.64 * (index + .5) * 100 / pins.length);
@@ -47,7 +49,7 @@ function PriceCheck({ sales, copies, spot }: { sales: RecentSales | undefined; c
     const offers = pins.map(copy => money(copy.price) + (copy.delivered ? " delivered" : " plus shipping")).join(", ");
     return <div className={styles.price}>
         <h6>{sales.label} for sale{delivered && <span>Shipping included</span>}</h6>
-        <p>{!lead.delivered ? "Shipping unknown" : gap.amount ? <><b>{gap.amount}</b> the sales estimate</> : "Close to the estimate"}</p>
+        <p>Past sales estimate <b>{money(sales.usual)}</b></p>
         <div className={styles.chart} role="img" aria-label={`Listed at ${offers}. Estimated value ${money(sales.usual)}. ${sales.count} sales in ${sales.days} days.`}>
             <i className={styles.axis} />
             <svg className={styles.guides} viewBox="0 0 100 24" preserveAspectRatio="none" aria-hidden="true">
@@ -63,7 +65,7 @@ function PriceCheck({ sales, copies, spot }: { sales: RecentSales | undefined; c
             <i className={styles.usual} style={{ left: at(sales.usual) }} />
             <span className={styles.usualText} style={{ left: `clamp(3.5rem, ${at(sales.usual)}, 100% - 3.5rem)` }}>Est. <b>{money(sales.usual)}</b></span>
         </div>
-        <div className={styles.legend}>{sales.count} sales in {sales.days} days</div>
+        <div className={styles.legend}>{sales.count} sales in {sales.days} days{caution && " · " + caution}</div>
     </div>;
 }
 

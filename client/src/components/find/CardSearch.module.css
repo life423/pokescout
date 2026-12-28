@@ -164,6 +164,8 @@
 }
 .resultsHeader p { color: var(--text-muted); font-size: var(--text-sm); }
 .timestamp { text-align: right; white-space: nowrap; }
+.checkedPrice { color: var(--text-soft); margin-bottom: var(--space-2); font-size: var(--text-sm); line-height: 1.5; }
+.checkedPrice strong { color: var(--text); white-space: nowrap; }
 .resultNotice { color: var(--text-muted); margin-bottom: var(--space-5); font-size: var(--text-sm); }
 
 .otherListings { display: grid; gap: var(--space-3); margin-top: var(--space-3); }
