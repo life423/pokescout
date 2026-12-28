@@ -31,7 +31,7 @@ function Page({ camera, start, empty }) {
     const [grades, setGrades] = useState(empty ? [] : SAMPLE);
     const myGrades = h("button", { type: "button", className: "harness-pill", onClick: () => setView("mine") }, "My grades");
     const photos = Object.fromEntries(shots.map(shot => [shot.kind, shot.image.dataUrl]));
-    if (capture) return h(GuidedCapture, { holder: "none", holo: true, startAt: capture, shots, onCancel: () => setCapture(null), onSend: bundle => {
+    if (capture) return h(GuidedCapture, { holder: "none", holo: true, backLast: true, startAt: capture, shots, onCancel: () => setCapture(null), onSend: bundle => {
         setShots(bundle.shots); setCapture(null); log({ bundle: bundle.shots.length });
     } });
     if (view === "result") return h("div", { style: { display: "grid", gap: 16 } },

@@ -1,5 +1,6 @@
 import { useState, type DragEvent } from "react";
 import { capturePlan, type ShotKind } from "../../../../shared/scanner/capture-plan.ts";
+import { gradeWalkthrough, GRADE_SLOTS } from "./grade-order";
 import { imageFiles } from "../../photo-capture.ts";
 import { CheckIcon } from "./icons.tsx";
 import { RemovedPhoto, RemovePhoto } from "./RemovePhoto.tsx";
@@ -15,19 +16,17 @@ const HOW: Partial<Record<ShotKind, string>> = {
     "corner-bottom-right": "Same, bottom right",
     tilt: "Tilt under a light until the foil shines",
 };
-/** The guide in three groups, so it's plain that the close-ups are of the front's corners. */
+/** The guide in four groups, so it's plain that the close-ups are of the front's corners. */
 const GROUPS: { title: string; note?: string; kinds: (step: { kind: ShotKind }) => boolean }[] = [
-    { title: "Whole card", kinds: step => step.kind === "front" || step.kind === "back" },
+    { title: "Whole card", kinds: step => step.kind === "front" },
     { title: "Front corners, up close", note: "Card face up, like photo 1.", kinds: step => step.kind.startsWith("corner-") },
-    { title: "Holo shine", kinds: step => step.kind === "tilt" },
+    { title: "Front at an angle", kinds: step => step.kind === "tilt" },
+    { title: "Back of the card", kinds: step => step.kind === "back" },
 ];
 const DIAGRAM: Partial<Record<ShotKind, string>> = {
     front: "front", back: "back", "corner-top-left": "tl", "corner-top-right": "tr", "corner-bottom-left": "bl", "corner-bottom-right": "br", tilt: "tilt",
 };
-const STEPS = capturePlan({ holder: "none", holo: true }).map(step => ({ ...step,
-    // In the guide the group heading says "front corners", so each corner needs only its place.
-    title: step.kind === "tilt" ? "Tilt (holo cards)" : step.guide === "corner" ? step.shortLabel : step.title,
-    spoken: step.title }));
+const STEPS = gradeWalkthrough(capturePlan({ holder: "none", holo: true })).map(step => ({ ...step, spoken: step.title }));
 export const GUIDE_STEPS: readonly ShotKind[] = STEPS.map(step => step.kind);
 
 /**
@@ -91,7 +90,7 @@ export function PhotoGuide({ photos, camera, onStep, onStart, onUpload, onFiles,
                 <ol className={styles.steps} start={STEPS.indexOf(steps[0]!) + 1}>
                     {steps.map(step => {
                         const index = STEPS.indexOf(step), photo = photos[step.kind];
-                        const extra = generic?.has(step.kind) ? "Close-up " + (index - 1) : null;
+                        const extra = generic?.has(step.kind) ? "Close-up " + (GRADE_SLOTS.indexOf(step.kind) - 1) : null;
                         return <li key={step.kind}>
                             <button type="button" className={styles.step} data-done={photo ? true : undefined} onClick={() => onStep(step.kind)}
                                 aria-label={`${index + 1}. ${extra ?? step.spoken}${step.required && !photo ? ", needed" : ""}: ${photo ? "taken, retake it" : camera ? "take it" : "add it"}`}>

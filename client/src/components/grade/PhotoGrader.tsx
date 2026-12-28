@@ -11,6 +11,7 @@ import { likelySamePrint } from "../../../../shared/scanner/face-match.ts";
 import type { ShotKind } from "../../../../shared/scanner/capture-plan.ts";
 import { assessShot, issueText } from "../../../../shared/scanner/quality.ts";
 import { GradeSetup } from "../scanner/GradeSetup";
+import { GRADE_SLOTS } from "../scanner/grade-order";
 import { GUIDE_STEPS } from "../scanner/PhotoGuide";
 import { GuidedCapture } from "../scanner/GuidedCapture";
 import { unchangedEvidence, type GradeReview } from "../scanner/ReviewScreen";
@@ -57,8 +58,8 @@ function allowanceText(allowance: PhotoGradeAllowance | null): string | null {
 const NEW_PLACE = (): GradesPlace => ({ top: 0, query: "", sort: "newest" });
 
 type Shots = Partial<Record<ShotKind, CapturedShot>>;
-const orderedShots = (shots: Shots) => GUIDE_STEPS.flatMap(kind => shots[kind] ?? []);
-const shotName = (shot: CapturedShot) => shot.unassigned ? "close-up " + (GUIDE_STEPS.indexOf(shot.kind) - 1) : shot.kind.replaceAll("-", " ");
+const orderedShots = (shots: Shots) => GRADE_SLOTS.flatMap(kind => shots[kind] ?? []);
+const shotName = (shot: CapturedShot) => shot.unassigned ? "close-up " + (GRADE_SLOTS.indexOf(shot.kind) - 1) : shot.kind.replaceAll("-", " ");
 /** Stays mounted while another page is open (`active` false), so photos taken for a grade and a grade in progress are kept. */
 export function PhotoGrader({ active = true }: { active?: boolean }) {
     const [shots, setShots] = useState<Shots>({}), [removed, setRemoved] = useState<CapturedShot>();
@@ -129,7 +130,7 @@ export function PhotoGrader({ active = true }: { active?: boolean }) {
     async function place(files: File[], kind?: ShotKind) {
         if (loading.current) return;
         const first = kind ?? pending?.kind;
-        const empty = GUIDE_STEPS.filter(key => !shots[key] && key !== first);
+        const empty = GRADE_SLOTS.filter(key => !shots[key] && key !== first);
         const slots = first ? [first, ...empty] : empty;
         if (!files.length || !slots.length) { setError(files.length ? "Choose a step to replace a photo." : "Choose a photo to upload."); return; }
         setError(null);

@@ -62,7 +62,7 @@ test("grade page: the photo guide opens the camera at a step, notes go with the 
     await page.getByText("0 of 7 taken").waitFor();
     assert.ok(await page.getByRole("button", { name: "Grade my card" }).first().isDisabled(), "grading waits for the front and back");
     await page.getByText("Add the front and back to grade").waitFor();
-    await page.getByRole("button", { name: /^2\. Back, needed: take it/ }).waitFor();
+    await page.getByRole("button", { name: /^7\. Back, needed: take it/ }).waitFor();
     // Notes: a chip adds its line and a second tap takes it out, typing adds more, and the count follows.
     const notes = page.getByLabel("Anything the photos might miss?");
     const chip = page.getByRole("button", { name: "Damage or dirt?" });
@@ -77,15 +77,15 @@ test("grade page: the photo guide opens the camera at a step, notes go with the 
     await page.getByText(/^\d+ \/ 500$/).waitFor();
     await audit(page, "1-empty");
 
-    // Step 3 opens the camera there; after it, the guide carries on with the front.
-    await page.getByRole("button", { name: /^3\. Front top left corner: take it/ }).click();
-    await page.getByText("Front top left corner · 3 of 7").waitFor();
-    await assertEnabled(page.getByRole("button", { name: /Take the top left photo/ }));
-    await page.getByRole("button", { name: /Take the top left photo/ }).click();
+    // Step 2 opens the camera there; after it, the guide carries on with the front.
+    await page.getByRole("button", { name: /^2\. Front top left corner: take it/ }).click();
+    await page.getByText("Front top left corner · 2 of 7").waitFor();
+    await assertEnabled(page.getByRole("button", { name: /Take the front top left photo/ }));
+    await page.getByRole("button", { name: /Take the front top left photo/ }).click();
     await page.getByText("Front · 1 of 7").waitFor();
     await assertEnabled(page.getByRole("button", { name: /Take the front photo/ }));
     await page.getByRole("button", { name: /Take the front photo/ }).click();
-    await page.getByText("Back · 2 of 7").waitFor();
+    await page.getByText("Front top right corner · 3 of 7").waitFor();
     assert.equal(await page.getByRole("button", { name: "Done" }).count(), 0, "no Done before the back");
     // Stepping out without the back: review offers it rather than a send.
     await page.keyboard.press("Escape");
@@ -101,7 +101,7 @@ test("grade page: the photo guide opens the camera at a step, notes go with the 
     await audit(page, "2-partway");
     // "Add more photos" opens at the first step still open, keeping every photo.
     await page.getByRole("button", { name: "Add more photos" }).click();
-    await page.getByText("Front top right corner · 4 of 7").waitFor();
+    await page.getByText("Front top right corner · 3 of 7").waitFor();
     await page.keyboard.press("Escape");
     await page.getByRole("heading", { name: "3 photos ready" }).waitFor();
     await page.getByRole("button", { name: "Send 3 photos" }).click();
@@ -126,7 +126,7 @@ test("grade page: on a computer the guide picks files and takes dropped photos",
     const errors = await mount(page, origin, { camera: false, start: "setup" });
     await page.getByRole("button", { name: "Choose photos" }).waitFor();
     assert.equal(await page.getByRole("button", { name: "Use existing photos" }).count(), 0);
-    await page.getByRole("button", { name: /^2\. Back, needed: add it/ }).click();
+    await page.getByRole("button", { name: /^7\. Back, needed: add it/ }).click();
     await page.getByText("Or drop photos anywhere on this card.").waitFor();
     await page.evaluate(() => {
         const target = document.querySelector("section"), data = new DataTransfer();

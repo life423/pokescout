@@ -110,10 +110,10 @@ test("a generic bulk view stays generic through re-upload and a targeted mobile 
     await page.getByText(/matches the other side/).waitFor();
     assert.ok(await button(page, "Grade my card").first().isDisabled());
     await picker.setInputFiles([back, extra]);
-    await button(page, /3\. Close-up 1/).waitFor();
+    await button(page, /2\. Close-up 1/).waitFor();
     await button(page, "Grade my card").first().tap();
     await button(page, "Retake close-up 1").tap();
-    await page.getByText("Close-up 1 · 3 of 7").waitFor();
+    await page.getByText("Close-up 1 · 2 of 7").waitFor();
     const review = page.getByRole("dialog", { name: "Your photos" });
     await button(page, "Back to your photos").tap();
     assert.equal(await button(review, "Grade my card").count(), 0);
@@ -138,7 +138,7 @@ test("the × on a photo in the guide takes it away, and Undo puts it back", asyn
         const { page, errors } = await openGrade(t, mobile);
         const [front, , back, extra] = await prints(page);
         await page.locator("input[type=file]").setInputFiles([front, back, extra]);
-        const row = button(page, /^2\. Back: taken, retake it/), cross = button(page, "Remove Back");
+        const row = button(page, /^7\. Back: taken, retake it/), cross = button(page, "Remove Back");
         await row.waitFor();
         const src = await row.locator("img").getAttribute("src"), box = await cross.boundingBox();
         assert.ok(box.width >= 44 && box.height >= 44);
@@ -187,7 +187,7 @@ test("a bulk view in slot seven keeps the entire visible frame and an unknown ta
     await page.locator("input[type=file]").setInputFiles([front, back, extra, next, extra, next, extra]);
     await button(page, "Grade my card").first().tap();
     await button(page, "Retake close-up 5").tap();
-    await page.getByText("Close-up 5 · 7 of 7").waitFor();
+    await page.getByText("Close-up 5 · 6 of 7").waitFor();
     await page.locator("video").waitFor();
     // Bright marker on the left of the preview, outside the old hidden card crop.
     await page.evaluate(() => window.paint("marker"));
@@ -205,7 +205,7 @@ test("a bulk view in slot seven keeps the entire visible frame and an unknown ta
     assert.ok(marker > 180, String(marker));
     assert.ok(await button(page, "Grade my card").first().isDisabled());
     await page.getByText(unclear.summary).waitFor();
-    await button(page, /7\. Close-up 5/).tap();
+    await button(page, /6\. Close-up 5/).tap();
     await button(page, "Back to your photos").tap();
     assert.ok(await button(page, "Grade my card").first().isDisabled());
     await button(page, "Retake the close-up 5 photo").tap();
@@ -293,6 +293,32 @@ async function checkLayout(page, name, sizes) {
     }
 }
 
+test("Grade keeps the front face up for all optional photos, then asks for the back", async t => {
+    const { page, posts, errors } = await openGrade(t, true, []);
+    await button(page, "Start grading").press("Enter");
+    await page.locator("video").waitFor();
+    await page.evaluate(() => window.paint("front"));
+    for (const [index, corner] of ["top-left", "top-right", "bottom-left", "bottom-right"].entries()) {
+        const name = corner.replace("-", " ");
+        await page.getByText("Front " + name + " corner · " + (index + 2) + " of 7").waitFor();
+        await page.locator('[data-corner="' + corner + '"] i').waitFor();
+        if (index === 1) await checkLayout(page, "grade-top-right", [[360,740],[390,844]]);
+        await button(page, "Take the front " + name + " photo").press("Enter");
+    }
+    await page.getByText("Front tilt · 6 of 7").waitFor();
+    await button(page, "Take the front tilt photo").tap();
+    await page.getByText("Back · 7 of 7").waitFor();
+    assert.equal(await button(page, "Skip").count(), 0);
+    await page.evaluate(() => window.paint("back"));
+    await page.getByText("7 photos added").waitFor();
+    const review = page.getByRole("dialog", { name: "Your photos" });
+    assert.deepEqual(await review.locator("li p").allTextContents(),
+        ["Front", "Front top left", "Front top right", "Front bottom left", "Front bottom right", "Front tilt", "Back"]);
+    await checkLayout(page, "grade-all", [[360,740],[390,844]]);
+    assert.equal(posts.length, 0);
+    assert.deepEqual(errors, []);
+});
+
 test("Grade waits for a changed face, reviews once, submits once and returns a requested back to review", async t => {
     const { page, posts, errors } = await openGrade(t, true, [retake, { error: "Try again shortly." }, graded]);
     const start = button(page, "Start grading");
@@ -304,17 +330,20 @@ test("Grade waits for a changed face, reviews once, submits once and returns a r
     await start.tap();
     await page.locator("video").waitFor();
     await page.evaluate(() => window.paint("front"));
-    await page.getByText("Back · 2 of 7").waitFor();
+    await button(page, "Skip").press("Enter");
+    await page.getByText("Front top right corner · 3 of 7").waitFor();
+    await button(page, "Skip to back").press("Enter");
+    await page.getByText("Back · 7 of 7").waitFor();
     await page.waitForTimeout(1100);
-    assert.ok(await page.getByText("Back · 2 of 7").isVisible(), "stationary front must not fill back");
+    assert.ok(await page.getByText("Back · 7 of 7").isVisible(), "stationary front must not fill back");
     for (const change of [12, -22]) {
         await page.evaluate(value => window.paint("front", value), change);
         await page.waitForTimeout(1150);
-        assert.ok(await page.getByText("Back · 2 of 7").isVisible(), "lighting alone must not trigger the back");
+        assert.ok(await page.getByText("Back · 7 of 7").isVisible(), "lighting alone must not trigger the back");
     }
     await page.evaluate(() => window.paint("front", 13, 7));
     await page.waitForTimeout(1250);
-    assert.ok(await page.getByText("Back · 2 of 7").isVisible(), "a stable shift must not fill the back");
+    assert.ok(await page.getByText("Back · 7 of 7").isVisible(), "a stable shift must not fill the back");
     await button(page, /Take the back photo/).tap();
     await page.getByText(/matches the other side/).waitFor();
     await page.evaluate(() => window.paint("back"));
@@ -327,12 +356,12 @@ test("Grade waits for a changed face, reviews once, submits once and returns a r
         await page.keyboard.press("Tab");
         assert.ok(await review.evaluate(el => el.contains(document.activeElement)));
     }
-    await button(review, "Take the top left photo").tap();
+    await button(review, "Take the front top left photo").tap();
     await page.locator("video").waitFor();
     await page.evaluate(() => window.paint("stripes"));
     await page.getByText(/Show both edges/).first().waitFor();
     await checkLayout(page, "grade-corner", [[844,390],[390,844]]);
-    await button(page, "Take the top left photo").tap();
+    await button(page, "Take the front top left photo").tap();
     await review.getByText(/Show both edges/).filter({ visible: true }).waitFor();
     await review.getByLabel("Notes for the grader").fill("Check the edge");
     await button(review, "Grade my card").tap();

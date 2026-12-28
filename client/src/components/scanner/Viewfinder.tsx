@@ -180,6 +180,8 @@ export function Viewfinder({ state, dispatch, camera, onRetryCamera, reference, 
         live_ && firstProblem ? issueText(context.kind, firstProblem) :
         moving ? "Hold still for a moment." :
             (!auto || sameFace === null) && step.autoCapture ? `Check the ${step.shortLabel.toLowerCase()} is showing and tap the shutter.` : step.tip);
+    const skipToBack = state.reviewAfterFaces && !state.reviewed && state.shots.front && !state.shots.back &&
+        !step.required && !state.plan.some(item => item.required && !state.shots[item.kind] && item.kind !== "back");
     const locked = auto && sameFace === false && !!live && usable(live);
     const unavailable = camera.status === "unavailable";
     const fileOnly = unavailable && camera.reason === "file";
@@ -191,7 +193,10 @@ export function Viewfinder({ state, dispatch, camera, onRetryCamera, reference, 
         <header className={styles.top}>
             <button type="button" className={styles.round} onClick={onBack} aria-label={state.reviewed ? "Back to your photos" : "Back"}><BackIcon /></button>
             <p className={styles.title} aria-live="polite">{step.title}{state.plan.length > 1 && ` · ${index + 1} of ${state.plan.length}`}</p>
-            {canFinishEarly(state) ? <button type="button" className={styles.done} onClick={() => dispatch({ type: "finish" })}>Done</button> : <span className={styles.spacer} />}
+            {canFinishEarly(state) ? <button type="button" className={styles.done} onClick={() => dispatch({ type: "finish" })}>Done</button> : skipToBack ?
+                <button type="button" className={styles.toBack} onClick={() => {
+                    for (const item of state.plan) if (!item.required && !state.shots[item.kind] && !state.skipped.includes(item.kind)) dispatch({ type: "skip" });
+                }}>Skip to back</button> : <span className={styles.spacer} />}
         </header>
         {state.plan.length > 1 && <ol className={styles.rail} aria-label="Progress">
             {state.plan.map((item, at) => {
@@ -209,7 +214,7 @@ export function Viewfinder({ state, dispatch, camera, onRetryCamera, reference, 
             </div>}
             {live_ && step.guide === "corner" && !step.unassigned && <>
                 <div className={styles.bracket} style={{ transform: CORNER_TRANSFORM[step.corner!] }} aria-hidden="true" />
-                <div className={styles.mini} data-corner={step.corner} aria-hidden="true"><i /></div>
+                <div className={styles.mini} data-grade={state.reviewAfterFaces || undefined} data-corner={step.corner} aria-hidden="true"><i /></div>
             </>}
             {flash && <div className={styles.flash} />}
             {camera.status === "starting" && !camera.again && <div className={styles.fallback}><p>Starting the camera…</p></div>}

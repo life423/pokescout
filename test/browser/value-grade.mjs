@@ -121,7 +121,7 @@ test("Value keeps price context through loading and retry, defaults to sales and
 
 test("Grade requires both sides and keeps notes through the result and owner history, with a clean reset", async t => {
     const server = await fixtureServer(t);
-    const browser = await chromium.launch({ channel: "chrome" });
+    const browser = await chromium.launch({ channel: "chrome", args: ["--disable-gpu"] });
     t.after(() => browser.close());
     const origin = server.resolvedUrls.local[0];
     const page = await browser.newPage();
@@ -181,15 +181,15 @@ test("Grade requires both sides and keeps notes through the result and owner his
     await chooser(front, first);
     await button(/^1\..*taken/).waitFor();
     assert.ok(await grade.isDisabled());
-    await chooser(button(/^2\. Back/i), first);
+    await chooser(button(/^7\. Back/i), first);
     await page.getByText(/matches the other side/).waitFor();
-    assert.equal(await button(/^2\..*taken/).count(), 0);
+    assert.equal(await button(/^7\..*taken/).count(), 0);
     assert.ok(await grade.isDisabled());
     assert.equal(submitted, undefined);
-    await chooser(button(/^2\. Back/i), await photo(1170));
-    await button(/^2\..*taken/).waitFor();
+    await chooser(button(/^7\. Back/i), await photo(1170));
+    await button(/^7\..*taken/).waitFor();
     await page.getByText(/matches the other side/).waitFor({ state: "hidden" });
-    await chooser(button(/^3\./), first);
+    await chooser(button(/^2\./), first);
     await button(/^Remove .*corner/i).click();
     await page.getByRole("textbox").fill("Scratch?");
     await grade.click();

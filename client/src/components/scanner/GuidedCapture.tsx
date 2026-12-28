@@ -4,6 +4,7 @@ import { captureReducer, initialCapture, resumeCapture, buildBundle, type Captur
 import type { CaptureBundle, CapturedShot } from "../../../../shared/scanner/capture-bundle.ts";
 import type { CaptureStep, Holder, ShotKind } from "../../../../shared/scanner/capture-plan.ts";
 import { bundleId, capturePlatform, referenceFor } from "./frames.ts";
+import { gradeWalkthrough, GRADE_SLOTS } from "./grade-order";
 import { SetupScreen } from "./SetupScreen.tsx";
 import { useCamera } from "./use-camera.ts";
 import { Viewfinder } from "./Viewfinder.tsx";
@@ -16,10 +17,11 @@ import styles from "./GuidedCapture.module.css";
  * what there is. Checks run on the phone and only ever advise. Hands back a CaptureBundle and
  * makes no network calls.
  */
-export function GuidedCapture({ holder = "none", holo = false, startAt, shots, grade, steps, onSend, onCancel, onSkip }: {
+export function GuidedCapture({ holder = "none", holo = false, startAt, shots, grade, backLast = !!grade, steps, onSend, onCancel, onSkip }: {
     holder?: Holder; holo?: boolean;
     /** Open the camera at this step instead of the holder question (the Grade page's photo guide). */
     startAt?: ShotKind;
+    backLast?: boolean;
     /** Photos already taken, kept when opening at a step. */
     shots?: readonly CapturedShot[];
     grade?: GradeReview;
@@ -29,8 +31,12 @@ export function GuidedCapture({ holder = "none", holo = false, startAt, shots, g
     /** With `steps`: every one of them was skipped. */
     onSkip?: () => void;
 }) {
-    const [state, dispatch] = useReducer(captureReducer, undefined, () => startAt
-        ? resumeCapture({ holder, holo, startAt, shots, at: new Date().toISOString(), reviewAfterFaces: !!grade, replace: grade?.replace, steps }) : initialCapture(holder, holo));
+    const [state, dispatch] = useReducer(captureReducer, undefined, () => {
+        if (!startAt) return initialCapture(holder, holo);
+        const resumed = resumeCapture({ holder, holo, startAt, shots, at: new Date().toISOString(), reviewAfterFaces: !!grade, replace: grade?.replace, steps });
+        // Assign generic upload names before moving the back to the end.
+        return backLast ? { ...resumed, plan: gradeWalkthrough(resumed.plan) } : resumed;
+    });
     // Started once and shared by every step, so moving between steps doesn't flash or ask again.
     const { camera, retry } = useCamera(state.screen === "shoot");
     const reference = referenceFor(state.shots[state.current === "front" ? "back" : "front"]?.image);
@@ -70,7 +76,8 @@ export function GuidedCapture({ holder = "none", holo = false, startAt, shots, g
     useEffect(() => { dialog.current?.focus(); }, [state.screen]);
 
     function send(current: CaptureState) {
-        onSend(buildBundle(current, { id: bundleId(), at: new Date().toISOString(), platform: capturePlatform() }));
+        const plan = backLast ? [...current.plan].sort((a, b) => GRADE_SLOTS.indexOf(a.kind) - GRADE_SLOTS.indexOf(b.kind)) : current.plan;
+        onSend(buildBundle({ ...current, plan }, { id: bundleId(), at: new Date().toISOString(), platform: capturePlatform() }));
     }
 
     const label = state.screen === "setup" ? "Set up the photos" : state.screen === "review" ? "Your photos" : "Take a photo";
