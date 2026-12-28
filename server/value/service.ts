@@ -27,7 +27,7 @@ import type { CatalogChoice } from "../../shared/search-plan.ts";
 import type { ListedCard } from "../../shared/movers/types.ts";
 import type { CardPrices, CardPrinting, CardValue, CheckedSale, ConditionEstimate, ConditionPrice, DailyPrice, DailyVolume, DropReason, SoldSale, ValueTarget } from "../../shared/market-value.ts";
 import { CONDITION_CODES, valueConditionForFilter } from "../../shared/photo-grade.ts";
-import { checkSales, needsRead, needsOriginalPhoto } from "./clean.ts";
+import { checkSales, needsRead, needsOriginalPhoto, mostlyReprints, ORIGINALS_FOR_MARKET } from "./clean.ts";
 import { finalQuote, type QuoteProjection } from "./final-quote.ts";
 import { rememberEstimateSales } from "./flow-quote.ts";
 import { READ_BATCH, readTitles } from "./condition.ts";
@@ -216,7 +216,9 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
                 salesCoverage: { sampled: sales.length, complete, ...(rows !== undefined && rows < OLDER.most && { older: true }) }, tcgplayer, conditions, mix: raw ? conditionMix(anySales) : {}, checkedAt: new Date().toISOString(), notes: [] };
             // Our own price: from the sales now, then with the market price of each condition JustTCG has one for, once it answers.
             // Mixed with a reprint, a condition none of whose sales is known to be this card has no price: TCGplayer's number alone is too little there.
-            const mixed = needsOriginalPhoto(printing, request.target);
+            // Where most checked sales are the reprint, TCGplayer's number stands alone only with enough confirmed originals behind the printing.
+            const originals = new Set([...salesIn.values()].flat().filter(sale => sale.counted && records.get(sale.id)?.shows === "this card").map(sale => sale.id));
+            const mixed = needsOriginalPhoto(printing, request.target) || originals.size < ORIGINALS_FOR_MARKET && mostlyReprints(usable, printing, request.target, reads, records);
             const priced = (market: readonly ConditionPrice[]) => {
                 if (request.target.kind === "graded") result.pokescout = pokescoutPrice(request.target, salesToPrice(checked), today, null);
                 else if (request.target.condition !== "any") {

@@ -200,14 +200,16 @@ test("printing layer: a silent sale that costs like a 1st Edition waits for its 
     assert.equal(checkSales(sales, darkCharizard, raw("any")).find(row => row.id === sales[6]!.id)!.reason, null, "an ordinary price never waits");
 });
 
-test("an old card's sales mixed with its anniversary reprint's: one whose picture shows the reprint is out, and nothing else changes", () => {
+test("an old card's sales mixed with its anniversary reprint's: one whose picture shows the reprint is out, and unchecked ones wait where half are reprints", () => {
     const sales = [1800, 1700, 120, 115, 110, 1750].map(price => dark(price, "Unlimited")), at = (shows: (SaleRecord["shows"])[]) => {
         const records = new Map(shows.flatMap((what, index) => what ? [[sales[index]!.id, { edition: null, graded: false, shows: what }] as const] : []));
         const checked = checkSales(sales, darkCharizard, raw("any"), new Map(), records);
         return sales.map(({ id }) => { const { reason, mismatch } = checked.find(row => row.id === id)!; return reason && `${reason} ${mismatch}`; });
     };
     const reprint = "wrong-card anniversary-reprint";
-    assert.deepEqual(at(["this card", undefined, "reprint"]), [null, null, reprint, null, null, null]);
+    const waits = "unclear-printing reprint-unconfirmed";
+    assert.deepEqual(at(["this card", undefined, "reprint"]), [null, waits, reprint, waits, waits, waits]);
+    assert.deepEqual(at(["this card", "this card", "reprint"]), [null, null, reprint, null, null, null]);
     assert.deepEqual(at(["this card", "this card"]), [null, null, null, null, null, null]);
     assert.deepEqual(at(["this card", "other"]).slice(2), [null, null, null, null]);
 });
@@ -492,4 +494,15 @@ test("Aquapolis Lugia requires an original photo even when the record store is u
     const records = new Map<number, SaleRecord>([[rows[0]!.id, { edition: null, graded: false, shows: "reprint" }],
         [rows[2]!.id, { edition: null, graded: false, shows: "this card" }]]);
     assert.deepEqual(checkSales(rows, lugia, raw("any"), new Map(), records).filter(row => row.counted).map(row => row.id), [rows[2]!.id]);
+});
+
+test("an unchecked sale waits only where at least half of the checked ones are the reprint, and never one named 1st Edition", () => {
+    const printing = { catalogId: "pkmnprices-1", cardId: 1, name: "Celebi", number: "106/105", set: "Neo Destiny", finish: "holo", edition: null, variant: "Holofoil", image: null } as const;
+    const sale = (id: number, title = "Shining Celebi 106/105 Neo Destiny") => ({ id, price: 100, soldOn: "2026-12-01", title, variant: "Holofoil", grader: null, grade: null, qualifier: null, currency: "USD", saleType: "fixed", attribution: "exact", itemId: null, url: null });
+    const sales = [sale(1), sale(2), sale(3), sale(4), sale(5, "Shining Celebi 106/105 Neo Destiny 1st Edition")];
+    const waiting = (shows: string[]) => checkSales(sales as never, printing as never, { kind: "raw", condition: "any" }, new Map(),
+        new Map(shows.map((what, index) => [index + 1, { edition: null, graded: false, shows: what }])) as never)
+        .filter(item => item.mismatch === "reprint-unconfirmed").map(item => item.id).sort();
+    assert.deepEqual(waiting(["reprint", "this card"]), [3, 4]);
+    assert.deepEqual(waiting(["reprint", "this card", "this card"]), []);
 });
