@@ -1098,7 +1098,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
             catch (error) { if (error instanceof StructuredAiResponseError) return null; throw error; }
         };
         signal?.throwIfAborted();
-        return withReviewCost(() => withShippingDestination(() => withProviderContext({ searchId, listingId }, () => withAiUsageContext({ searchId, listingId, rawSearch: criteria.grader === "raw" }, async () => {
+        return withReviewCost(() => withShippingDestination(() => withProviderContext({ searchId, listingId, feature: "find" }, () => withAiUsageContext({ searchId, listingId, find: true, rawSearch: criteria.grader === "raw" }, async () => {
             await dependencies.ready(); signal?.throwIfAborted();
             const details = mode === "verify" && criteria.grader === "raw"
                 ? await withProviderContext({ rawVerification: true }, () => dependencies.details(listingId, signal, false))

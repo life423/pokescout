@@ -32,7 +32,7 @@ function openToAnyBuyer(review: ListingReview): ListingReview {
 export function createAskSaver(overrides: Partial<typeof defaults> = {}) {
     const deps = { ...defaults, ...overrides };
     return (searchId: string, outcome: Pick<WorkflowOutcome, "criteria" | "reviews" | "evaluation">, data: CardSearchResponse): Promise<void> =>
-        withShippingDestination(() => withProviderContext({ searchId }, async () => {
+        withShippingDestination(() => withProviderContext({ searchId, feature: "find" }, async () => {
             const asked = parseCardSearch(outcome.criteria), destination = deps.destination();
             if (asked.grader !== "raw" || !destination) return;
             const criteria = { ...asked, condition: "any" as const, minPrice: null, maxPrice: null };

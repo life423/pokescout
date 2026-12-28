@@ -115,5 +115,5 @@ export async function checkListingPhoto(searchId: string, row: SearchListing, cr
     read: typeof readListingPhoto = readListingPhoto): Promise<PhotoCheck> {
     const url = photoCheckImageUrl(row.image ?? row.images?.[0]);
     if (!url) return { plausible: true };
-    return judgePhotoCheck(await withAiUsageContext({ searchId, listingId: row.id }, () => read(url, signal)), criteria, row.title);
+    return judgePhotoCheck(await withAiUsageContext({ searchId, find: true, listingId: row.id }, () => read(url, signal)), criteria, row.title);
 }

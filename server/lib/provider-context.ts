@@ -29,7 +29,13 @@ const context = new AsyncLocalStorage<ProviderContext>();
 // Nested listing work inherits its search without changing concurrent requests.
 export function withProviderContext<T>(value: ProviderContext, run: () => T): T {
     const outer = context.getStore(), feature = outer?.feature ?? value.feature;
-    return context.run({ ...outer, ...value, ...(feature && { feature }) }, run);
+    const find = feature === "find" || feature === "auctions";
+    const owner = find && outer?.feature ? outer.searchId : undefined;
+    const creditCap = find && outer?.creditCap !== undefined
+        ? Math.min(outer.creditCap, value.creditCap ?? outer.creditCap) : value.creditCap ?? outer?.creditCap;
+    return context.run({ ...outer, ...value, ...(feature && { feature }),
+        ...(owner && { searchId: owner, watchBudgetId: outer?.watchBudgetId }),
+        ...(creditCap !== undefined && { creditCap }) }, run);
 }
 
 export function getProviderContext(): ProviderContext {

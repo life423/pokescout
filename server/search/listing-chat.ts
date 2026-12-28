@@ -47,7 +47,7 @@ export function createListingChat(overrides: Partial<{ context: typeof readRevie
                 resolvedIdentity: report.resolvedIdentity, slabLabel: report.slabLabel, certificate: report.certificate,
                 condition: conditionOnly && report.conditionAssessment ? worn : report.conditionAssessment, concerns: report.remainingQuestions ?? report.warnings },
             history: input.history as ListingChatMessage[], question });
-        const output = await withAiUsageContext({ searchId, listingId, rawSearch: context.criteria.grader === "raw" }, () => dependencies.read({ prompt, instructions: conditionOnly ? instructions + CONDITION_ONLY : instructions, schema, schemaName: "listing_question_v1" }, signal));
+        const output = await withAiUsageContext({ searchId, listingId, find: true, rawSearch: context.criteria.grader === "raw" }, () => dependencies.read({ prompt, instructions: conditionOnly ? instructions + CONDITION_ONLY : instructions, schema, schemaName: "listing_question_v1" }, signal));
         if (!object(output) || typeof output.answer !== "string" || !output.answer.trim() || output.answer.length > 2400 ||
             !Array.isArray(output.photoIndices) || output.photoIndices.some(index => !Number.isInteger(index) || !allowedPhotos.has(index)))
             throw new Error("The card answer did not include usable evidence. Please try a more specific question.");

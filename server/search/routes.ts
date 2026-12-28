@@ -154,7 +154,7 @@ export function cardSearchRoutes({ shutdownSignal, followMs = FOLLOW_MS, pulseMs
             if (typeof permit !== "string") { res.status(permit.status).json(permit.body); return; }
             signal.throwIfAborted();
             const result = await waitForRoute(signal, () => withProviderContext({ searchId: permit, feature: "find" },
-                () => withAiUsageContext({ searchId: permit }, () => prepare(req.body, signal, photoDeadline))));
+                () => withAiUsageContext({ searchId: permit, find: true }, () => prepare(req.body, signal, photoDeadline))));
             read?.(res.locals.account?.id, input.trim(), null);
             if (!res.destroyed) res.json({ ...result, ...(access && { preparationId: permit }) });
         }
@@ -330,8 +330,9 @@ export function cardSearchRoutes({ shutdownSignal, followMs = FOLLOW_MS, pulseMs
             res.write(`${JSON.stringify(value)}\n`);
         };
         try {
-            const result = await waitForRoute(signal, () => search(req.body, signal,
-                streaming ? batch => emit({ type: "batch", data: batch }) : undefined, { searchId }));
+            const result = await waitForRoute(signal, () => withProviderContext({ searchId, feature: "find" },
+                () => withAiUsageContext({ searchId, find: true }, () => search(req.body, signal,
+                    streaming ? batch => emit({ type: "batch", data: batch }) : undefined, { searchId }))));
             // A search that finds no copies still counts as a search.
             if (!res.destroyed) {
                 if (streaming) { await emit({ type: "complete", data: result }); res.end(); }

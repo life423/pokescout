@@ -114,6 +114,31 @@ export async function browsePressure() {
     const usage = await monitor.read("EBAY", key);
     return usage && shouldPaceBrowse(usage) ? usage : null;
 }
+// A recent header is an upper bound, not a fresh grant to every concurrent
+// search. Spend its worst case once under the provider account's shared lease.
+// Never credit a failed or indeterminate call back into the current period.
+const serializeFindCredits = createKeyedLock();
+export async function reserveFindCredits(key: string | undefined, amount: number, margin: number, signal?: AbortSignal) {
+    if (!key || !Number.isSafeInteger(amount) || amount < 0) return false;
+    const file = path.join(DATA_DIR, "provider-usage", "find-" + createHash("sha256").update(key).digest("hex") + ".json");
+    return serializeFindCredits(file, () => withFileLease(file, async () => {
+        const sample = await monitor.read("PKMNPRICES", key);
+        if (!sample) return false;
+        let left = sample.remaining;
+        const reset = Date.parse(sample.resetsAt);
+        try {
+            const saved = JSON.parse(await readDataFile(file, "utf8"));
+            if (!Number.isSafeInteger(saved.left) || saved.left < 0 || !Number.isSafeInteger(saved.reset)) return false;
+            if (Date.parse(sample.observedAt) < saved.reset) left = Math.min(left, saved.left);
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        }
+        signal?.throwIfAborted();
+        if (reset <= Date.now() || left - amount < margin) return false;
+        await writeJsonAtomic(file, { left: left - amount, reset });
+        return true;
+    }, { signal, timeoutError: () => new Error("Price allowance busy") }));
+}
 /** PKMNPrices credits left today, from the latest response headers we saw (null when none came since the daily reset). */
 export async function pkmnPricesCreditsLeft(): Promise<number | null> {
     const key = process.env.PKMNPRICES_API_KEY?.trim();

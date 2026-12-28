@@ -8,7 +8,7 @@ import { writeJsonAtomic } from "../lib/atomic-json.ts";
 import { withFileLease } from "../lib/file-lease.ts";
 import { createKeyedLock } from "../lib/keyed-lock.ts";
 import { getBudgetContext, type ProviderContext } from "../lib/provider-context.ts";
-import { pkmnPricesCreditsLeft, recordProviderUsage } from "../lib/provider-usage.ts";
+import { reserveFindCredits, pkmnPricesCreditsLeft, recordProviderUsage } from "../lib/provider-usage.ts";
 import { PricingProviderError } from "./errors.ts";
 import { requireLiveProvider } from "../lib/saved-provider-evidence.ts";
 import type { PricingResearchUsage } from "../../shared/pricing-usage.ts";
@@ -196,7 +196,17 @@ export function createPriceResearchBudget({ directory, now = Date.now, providerK
                 feature: context.feature ?? "other", ...(script && { script }) };
             const cap = context.creditCap ?? Infinity;
             // PKMNPrices goes on into prepaid credits without a word once the day's are gone, so the stop has to be here.
-            if (context.dailyCreditsOnly) {
+            const find = context.feature === "find" || context.feature === "auctions";
+            if (find) {
+                // Avoid consuming the account allowance on a known local refusal.
+                // The authoritative check below repeats under the search lease.
+                const prior = await read(id);
+                if (prior.attempts.reduce((sum, value) => sum + spent(value), 0) + attempt.worstCase! > cap)
+                    throw new PriceResearchBudgetError(`This lookup reached its cap of ${cap} price credits; it shows what it already has.`, "LIMIT");
+                const allowed = await reserveFindCredits(providerKey, attempt.worstCase!, DAILY_MARGIN, signal).catch(() => false);
+                signal?.throwIfAborted();
+                if (!allowed) throw new PricingProviderError("Current daily price credits could not cover this request.", "CREDITS");
+            } else if (context.dailyCreditsOnly) {
                 const left = await creditsLeft().catch(() => null);
                 if (left !== null && left - attempt.worstCase! < DAILY_MARGIN) throw new PricingProviderError("Today's price credits are used up.", "CREDITS");
             }

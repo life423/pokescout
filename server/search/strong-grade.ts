@@ -160,7 +160,7 @@ export const withCautiousGrade = (review: ListingReview, criteria: CardSearchReq
 
 /** Run paid AI work on one copy as part of its search. */
 const charged = <T>(searchId: string, listingId: string, work: () => Promise<T>) =>
-    withProviderContext({ searchId, listingId }, () => withAiUsageContext({ searchId, listingId, rawSearch: true }, work));
+    withProviderContext({ searchId, listingId, feature: "find" }, () => withAiUsageContext({ searchId, listingId, rawSearch: true }, work));
 const usable = (result: Awaited<ReturnType<typeof gradeListingPhotos>> | null) => result?.status === "graded" && result.assessment ? result.assessment : null;
 /** The photos in which a check saw wear. */
 const wornPhotos = (assessment: ConditionAssessment | null | undefined) => [...new Set((assessment?.findings ?? [])

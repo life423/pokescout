@@ -144,6 +144,10 @@ test("[critical:auction-credits] Value spends at most 121 PKMNPrices credits und
     const prior = process.env.PKMNPRICES_API_KEY;
     t.after(() => { if (prior === undefined) delete process.env.PKMNPRICES_API_KEY; else process.env.PKMNPRICES_API_KEY = prior; });
     process.env.PKMNPRICES_API_KEY = "offline-test-placeholder";
+    const { recordProviderUsage } = await import("../../server/lib/provider-usage.ts");
+    await recordProviderUsage("PKMNPRICES", process.env.PKMNPRICES_API_KEY, {
+        limit: 500, remaining: 500, observedAt: new Date().toISOString(), resetsAt: new Date(Date.now()+3600000).toISOString()
+    });
     const searchId = randomUUID();
     let granted = 0, refusal: unknown = null;
     const { deps } = fakes([details(1)], {

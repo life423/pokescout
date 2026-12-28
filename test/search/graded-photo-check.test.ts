@@ -63,7 +63,7 @@ test("the photo check reads an 800 px eBay rendition and skips listings without 
     const withPhoto = { ...row, image: "https://i.ebayimg.com/images/g/abc/s-l500.jpg" };
     assert.equal((await checkListingPhoto(searchId, withPhoto, target, undefined, async url => {
         // The spending guard refuses paid AI without the search it belongs to.
-        assert.deepEqual(getBudgetContext(), { searchId, listingId: row.id });
+        assert.deepEqual(getBudgetContext(), { searchId, listingId: row.id, find: true });
         seen.push(url); return reading({ grade: "2" });
     })).plausible, false);
     assert.deepEqual(seen, ["https://i.ebayimg.com/images/g/abc/s-l800.jpg"]);

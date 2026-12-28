@@ -103,7 +103,7 @@ const TOKENS_PER_IMAGE = 3000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 interface Control { version: 1; paused: boolean; perSearchCapUsd: number | null; pauseReason?: string }
-interface Account { spentUsd: number; heldUsd: number; attempts: number; open: Record<string, number>; rawSearch?: boolean; learning?: boolean; buyNow?: boolean }
+interface Account { spentUsd: number; heldUsd: number; attempts: number; open: Record<string, number>; rawSearch?: boolean; learning?: boolean; buyNow?: boolean; find?: boolean }
 interface DailyBudget { day: string; committedUsd: number }
 interface Book { daily?: DailyBudget; version: 2; searches: Record<string, Account> }
 export interface AiReservation { searchId: string; attemptId: string; model: string; stage?: SearchSpendStage; budgetDay?: string; bounded?: boolean }
@@ -373,6 +373,13 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now,
                 current.rawSearch = true;
                 edit.dirty = true;
             }
+            // Direct graded reads and Ask can run without a parent Buy Now context.
+            // Keep their ceiling on restart without granting the raw Buy Now uplift.
+            if (current.find !== undefined && typeof current.find !== "boolean") return accounting("Invalid Find scope.");
+            if (context.find && !current.find) {
+                current.find = true;
+                edit.dirty = true;
+            }
             const limited = !aiLimitsOff();
             const raw = current.rawSearch === true;
             // Preparation shares the later search ID before its grader is
@@ -381,11 +388,12 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now,
             // Only a resolved standard payload can use the smaller hold.
             // Unspecified tiers retain the configured worst-case price.
             const processing = (body as { service_tier?: string }).service_tier === "default" ? requestTier(context, stage) : aiTier();
-            const estimate = raw || stage === "prepare" ? reserveRawRequestUsd(body, countedInputTokens, processing) : baseEstimate;
+            const bounded = raw || !!current.buyNow || !!current.find || stage === "prepare";
+            const estimate = bounded ? reserveRawRequestUsd(body, countedInputTokens, processing) : baseEstimate;
             const projected = money(current.spentUsd + current.heldUsd + estimate);
             const rawCap = rawCapFor(current, stage);
             // A graded Find search keeps its 25 cent limit when the stage ceilings below are off.
-            if ((raw || stage === "prepare" || current.buyNow) && projected > rawCap) {
+            if (bounded && projected > rawCap) {
                 if (wait && current.heldUsd > 0 && money(current.spentUsd + estimate) <= rawCap) throw new WaitForHolds();
                 throw new SearchCostLimitError();
             }
@@ -393,8 +401,9 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now,
                 if (wait && current.heldUsd > 0 && money(current.spentUsd + estimate) <= STAGE_CEILINGS[stage]) throw new WaitForHolds();
                 throw new SearchCostLimitError();
             }
-            if ((limited || raw) && settings.perSearchCapUsd !== null && projected > settings.perSearchCapUsd) {
+            if ((limited || bounded) && settings.perSearchCapUsd !== null && projected > settings.perSearchCapUsd) {
                 if (wait && current.heldUsd > 0 && money(current.spentUsd + estimate) <= settings.perSearchCapUsd) throw new WaitForHolds();
+                if (bounded) throw new SearchCostLimitError();
                 throw new AiSearchAllowanceError("This search has reached its AI spending cap. No paid request was sent.");
             }
             // Check the shared budget inside the same queue that persists the hold.
@@ -409,7 +418,7 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now,
             if (!Number.isFinite(committed) || committed > dailyAiLimit(process.env, now())) deny();
             const attemptId = randomUUID();
             const reservation: AiReservation = { searchId: context.searchId, attemptId, stage, budgetDay,
-                model: (body as { model: string }).model, ...(raw || stage === "prepare" ? { bounded: true } : {}) };
+                model: (body as { model: string }).model, ...(bounded ? { bounded: true } : {}) };
             // The global hold must bound even non-search calls, independent of
             // the legacy per-stage estimator and the account's credit status.
             if (pool) {
@@ -453,7 +462,7 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now,
             const configuredCap = settings?.perSearchCapUsd ?? null;
             const account = searchId ? records.searches[searchId] : undefined;
             const ceiling = rawCapFor(account);
-            const cap = account?.rawSearch || account?.buyNow ? Math.min(configuredCap ?? ceiling, ceiling) : configuredCap;
+            const cap = account?.rawSearch || account?.buyNow || account?.find ? Math.min(configuredCap ?? ceiling, ceiling) : configuredCap;
             return { configured: Boolean(settings), paused: settings?.paused ?? true, searchId: searchId ?? null, capUsd: cap,
                 committedUsd: money(spent + held), settledUsd: money(spent), heldUsd: money(held),
                 remainingUsd: searchId && cap !== null ? money(Math.max(0, cap - spent - held)) : null,
