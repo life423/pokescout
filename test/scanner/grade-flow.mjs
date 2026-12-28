@@ -295,8 +295,10 @@ async function checkLayout(page, name, sizes) {
 
 test("Grade waits for a changed face, reviews once, submits once and returns a requested back to review", async t => {
     const { page, posts, errors } = await openGrade(t, true, [retake, { error: "Try again shortly." }, graded]);
-    const start = button(page, "Start the photo guide");
+    const start = button(page, "Start grading");
     await start.waitFor();
+    const [picker] = await Promise.all([page.waitForEvent("filechooser"), button(page, "Use existing photos").tap()]);
+    await picker.setFiles([]);
     const bounds = await start.boundingBox();
     assert.ok(bounds.y + bounds.height <= 844, "start action in the first viewport");
     await start.tap();

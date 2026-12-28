@@ -78,8 +78,8 @@ export function PhotoGuide({ photos, camera, onStep, onStart, onUpload, onFiles,
                 <button type="button" className={`${styles.primary} ${styles.stacked}`} onClick={onGrade}>Grade my card</button>
                 {taken < STEPS.length && <button type="button" className={styles.secondary} onClick={onStart}>Add more photos</button>}
             </> : <>
-                <button type="button" className={ready ? styles.secondary : styles.primary} onClick={onStart}>{camera ? taken ? "Continue the guide" : "Start the photo guide" : "Choose photos"}</button>
-                {camera && <button type="button" className={styles.secondary} onClick={onUpload}>Upload instead</button>}
+                <button type="button" className={ready ? styles.secondary : styles.primary} onClick={onStart}>{camera ? taken ? "Continue the guide" : "Start grading" : "Choose photos"}</button>
+                {camera && <button type="button" className={styles.secondary} onClick={onUpload}>Use existing photos</button>}
             </>}
         </div>
         {onGrade && gradeNote && <p className={`${styles.gradeNote} ${styles.stacked}`}>{gradeNote}</p>}

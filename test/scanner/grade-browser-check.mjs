@@ -125,7 +125,7 @@ test("grade page: on a computer the guide picks files and takes dropped photos",
     const page = await (await browser.newContext({ viewport: { width: 1440, height: 1000 }, reducedMotion: "reduce" })).newPage();
     const errors = await mount(page, origin, { camera: false, start: "setup" });
     await page.getByRole("button", { name: "Choose photos" }).waitFor();
-    assert.equal(await page.getByRole("button", { name: "Upload instead" }).count(), 0);
+    assert.equal(await page.getByRole("button", { name: "Use existing photos" }).count(), 0);
     await page.getByRole("button", { name: /^2\. Back, needed: add it/ }).click();
     await page.getByText("Or drop photos anywhere on this card.").waitFor();
     await page.evaluate(() => {
