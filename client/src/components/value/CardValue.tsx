@@ -51,7 +51,7 @@ import type { RawConditionFilter } from "../../../../shared/card-search.ts";
 //   card's price change, not only the Movers lists'). It uses the prices the chart loads anyway. A slab has none.
 // - TCGplayer's prices show at once; the eBay side fills in when its sales are read.
 
-const popupPrice = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
+const chartMoney = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format;
 const money = (value: number) => value >= 1000 ? `$${Math.round(value).toLocaleString("en-US")}` : `$${value.toFixed(2)}`;
 const SALE_TYPES = { auction: "Auction", fixed_price: "Buy It Now", best_offer_accepted: "Buy It Now" } as const;
 const GRADERS = ["PSA", "CGC", "BGS", "SGC"] as const;
@@ -840,9 +840,9 @@ function TrendGraph({ phone, value, settling, filter, mix, tcgplayer, firstEditi
     const behind = (point: LinePoint) => point.latest ? `last ${point.count.toLocaleString("en-US")} sales` : `${point.count.toLocaleString("en-US")} ${point.count === 1 ? "sale" : "sales"}${point.window ? ` over ${point.window} days` : " so far"}`;
     const ebayBasis = ebayOn && `${specific || ebayOn.date === today ? "Weighted median" : "Rolling median"} · ${behind(ebayOn)}`;
     const reading = hover && [`${dayLabel(hover)}, ${what}`, ...comparing
-        ? [fixedOn && `Buy It Now ${money(fixedOn.price)}, ${behind(fixedOn)}`, auctionOn && `Auction ${money(auctionOn.price)}, ${behind(auctionOn)}`, ...dotsOn.map(dot => `${KIND_NAMES[dot.kind]} ${money(dot.sale.price)}, one sale`)]
-        : [oursOn && `Pokescout ${money(oursOn.price)}, ${basisText(oursOn, dayLabel, "", graded)}`,
-            ebayOn && `eBay ${money(ebayOn.price)}, ${ebayBasis}`, tcgOn && `${tcgName} ${money(tcgOn.price)}`, soldText]].filter(Boolean).join(". ");
+        ? [fixedOn && `Buy It Now ${chartMoney(fixedOn.price)}, ${behind(fixedOn)}`, auctionOn && `Auction ${chartMoney(auctionOn.price)}, ${behind(auctionOn)}`, ...dotsOn.map(dot => `${KIND_NAMES[dot.kind]} ${chartMoney(dot.sale.price)}, one sale`)]
+        : [oursOn && `Pokescout ${chartMoney(oursOn.price)}, ${basisText(oursOn, dayLabel, "", graded)}`,
+            ebayOn && `eBay ${chartMoney(ebayOn.price)}, ${ebayBasis}`, tcgOn && `${tcgName} ${chartMoney(tcgOn.price)}`, soldText]].filter(Boolean).join(". ");
     // A screen reader moves through the days like a slider and hears each day's reading.
     const slider = (value.pokescout || comparing) && { role: "slider", "aria-label": `${what} prices by day, since ${dayLabel(start)}`, "aria-valuemin": 0, "aria-valuemax": spanDays,
         "aria-valuenow": Math.round((Date.parse(hover ?? today) - Date.parse(start)) / DAY_MS), "aria-valuetext": reading || "Use the arrow keys to read each day",
@@ -888,7 +888,7 @@ function TrendGraph({ phone, value, settling, filter, mix, tcgplayer, firstEditi
                 <strong>{dayLabel(hover)}</strong>
                 {named.map(({ id, name, line }) => {
                     const point = on<DailyPrice>(line);
-                    return point && <span key={id} className={styles.lineName} data-line={id}>{name}<b>{popupPrice.format(point.price)}</b></span>;
+                    return point && <span key={id} className={styles.lineName} data-line={id}>{name}<b>{chartMoney(point.price)}</b></span>;
                 })}
                 {!named.some(({ line }) => on<DailyPrice>(line)) && <span>No price recorded</span>}
             </div>}
@@ -896,13 +896,13 @@ function TrendGraph({ phone, value, settling, filter, mix, tcgplayer, firstEditi
                 data-side={x(hover) > pad.left + plotW / 2 ? "left" : "right"}>
                 <strong>{dayLabel(hover)} · {what}</strong>
                 {comparing ? <>
-                    {fixedOn && <span><i className={styles.keyEbay} /><b>Buy It Now {money(fixedOn.price)}</b><small>{behind(fixedOn)}</small></span>}
-                    {auctionOn && <span><i className={styles.keyAuction} /><b>Auction {money(auctionOn.price)}</b><small>{behind(auctionOn)}</small></span>}
-                    {dotsOn.map((dot, index) => <span key={index}><i className={styles.keyDot} data-kind={dot.kind} /><b>{KIND_NAMES[dot.kind]} {money(dot.sale.price)}</b><small>one sale</small></span>)}
+                    {fixedOn && <span><i className={styles.keyEbay} /><b>Buy It Now {chartMoney(fixedOn.price)}</b><small>{behind(fixedOn)}</small></span>}
+                    {auctionOn && <span><i className={styles.keyAuction} /><b>Auction {chartMoney(auctionOn.price)}</b><small>{behind(auctionOn)}</small></span>}
+                    {dotsOn.map((dot, index) => <span key={index}><i className={styles.keyDot} data-kind={dot.kind} /><b>{KIND_NAMES[dot.kind]} {chartMoney(dot.sale.price)}</b><small>one sale</small></span>)}
                 </> : <>
-                    {oursOn && <span><i className={styles.keyPokescout} /><b>Pokescout {money(oursOn.price)}</b><small>{basisText(oursOn, dayLabel, "", graded)}</small></span>}
-                    {ebayOn && <span><i className={styles.keyEbay} />eBay {money(ebayOn.price)} <small>{ebayBasis}</small></span>}
-                    {tcgOn && <span><i className={styles.keyLine} />{tcgName} {money(tcgOn.price)}</span>}
+                    {oursOn && <span><i className={styles.keyPokescout} /><b>Pokescout {chartMoney(oursOn.price)}</b><small>{basisText(oursOn, dayLabel, "", graded)}</small></span>}
+                    {ebayOn && <span><i className={styles.keyEbay} />eBay {chartMoney(ebayOn.price)} <small>{ebayBasis}</small></span>}
+                    {tcgOn && <span><i className={styles.keyLine} />{tcgName} {chartMoney(tcgOn.price)}</span>}
                     <span><i />{soldText}</span>
                 </>}
             </div>}

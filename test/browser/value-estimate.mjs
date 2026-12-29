@@ -214,6 +214,19 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
         assert.equal(await tip.count(), 0);
     });
 
+    await t.test("a four-digit market price keeps its cents in the accessible chart reading", async () => {
+        const { page, chart, tip } = await open("four-digit", { hasTouch: true, viewport: { width: 390, height: 844 } });
+        await chart.press("End");
+        await tip.locator('[data-line="tcgplayer"] b').waitFor();
+        const result = await tip.evaluate(el => ({
+            price: el.querySelector('[data-line="tcgplayer"] b').innerText,
+            reading: el.closest("figure").querySelector('[role=slider]').getAttribute("aria-valuetext"),
+        }));
+        assert.equal(result.price, "$1,234.56");
+        assert.ok(result.reading.includes("TCGplayer Lightly Played " + result.price), result.reading);
+        await page.close();
+    });
+
     await t.test("touch follows the selected day without blocking vertical scrolling", async () => {
         for (const width of [320, 390, 820]) {
             const { page, chart, tip, reading } = await open("busy-recent", { hasTouch: true, viewport: { width, height: 844 } });
@@ -228,15 +241,33 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
             assert.match(first, /No eBay price yet/);
             assert.equal(await tip.getByText("eBay").count(), 0);
             assert.equal(await page.locator("[data-day-point]").count(), 2);
+            let previous = first;
             for (const x of [box.width / 2, box.width - 4]) {
                 await send("Move", x);
-                await page.waitForFunction(() => document.querySelectorAll("[data-day-point]").length === 3);
+                // Both positions have three points. Wait for the day to change, then sample one render.
+                await page.waitForFunction(last => {
+                    const plot = document.querySelector("figure svg[role=slider]");
+                    return plot?.querySelectorAll("[data-day-point]").length === 3 && plot.getAttribute("aria-valuetext") !== last;
+                }, previous);
+                const { day, prices, spoken } = await tip.evaluate(el => ({
+                    day: el.querySelector("strong").innerText,
+                    prices: Object.fromEntries([...el.querySelectorAll("[data-line]")].map(row => [row.dataset.line, row.querySelector("b").innerText])),
+                    spoken: el.closest("figure").querySelector("[role=slider]").getAttribute("aria-valuetext"),
+                }));
+                assert.ok(spoken.startsWith(day + ","), spoken);
+                assert.notEqual(spoken, previous);
+                previous = spoken;
+                if (x === box.width - 4) assert.equal(day, "Dec 20");
+                else if (width === 390) {
+                    assert.equal(day, "Dec 3");
+                    assert.equal(prices.tcgplayer, "$436.42");
+                }
                 const rect = await tip.boundingBox();
                 assert.ok(rect.x >= -0.5 && rect.x + rect.width <= width + 0.5 && rect.y >= 0 && rect.y + rect.height < box.y + 90);
-                for (const id of ["pokescout", "ebay", "tcgplayer"]) {
-                    const price = await tip.locator('[data-line="' + id + '"] b').innerText();
+                for (const [id, label] of [["pokescout", "Pokescout"], ["ebay", "eBay"], ["tcgplayer", "TCGplayer Lightly Played"]]) {
+                    const price = prices[id];
                     assert.match(price, /^\$[\d,]+\.\d{2}$/);
-                    assert.ok((await reading()).includes(price), price);
+                    assert.ok(spoken.includes(label + " " + price), `${day} ${label} ${price} vs ${spoken}`);
                 }
             }
             await send("End");

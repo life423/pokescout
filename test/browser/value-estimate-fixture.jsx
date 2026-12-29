@@ -46,7 +46,8 @@ const printing = { catalogId: "synthetic", name: "Sample Dragon", set: "Syntheti
 /** One case has a Near Mint and Lightly Played market price ten times too high, from today. In another every market price is
  * five times what copies sell for, so only the sales can tell. */
 const wrongBy = condition => caseName === "wrong-price" && (condition === "NM" || condition === "LP") ? 10 : caseName === "over-sales" ? 5 : 1;
-const tcgplayer = ["NM", "LP", "MP", "HP", "DMG"].map(condition => ({ condition, price: (trend(0) + 28) * FACTOR[condition] * wrongBy(condition), asOf: TODAY }));
+const tcgplayer = ["NM", "LP", "MP", "HP", "DMG"].map(condition => ({ condition,
+    price: caseName === "four-digit" && condition === "LP" ? 1234.56 : (trend(0) + 28) * FACTOR[condition] * wrongBy(condition), asOf: TODAY }));
 function value(target) {
     const factor = target.kind === "raw" ? FACTOR[target.condition] : 2.4;
     const sales = saleDays.map((back, i) => ({ id: i, counted: true, condition: target.condition === "any" ? "LP" : target.condition, conditionFrom: "title", title: caseName === "busy" ? `Sample Dragon 1/100 Synthetic Set Holo ${["Near Mint", "NM", "NM/M Condition"][i % 3]}` : "Synthetic sale " + (i + 1),
