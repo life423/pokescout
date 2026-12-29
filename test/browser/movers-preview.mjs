@@ -232,21 +232,48 @@ test("the selected condition follows the preview into See all", async t => {
     const picker = preview.getByRole("combobox", { name: "Mover condition" });
     assert.equal(await picker.inputValue(), "all");
     assert.equal(state.lists.at(-1).condition, "all");
-    for (const code of ["NM", "MP", "HP", "DMG", "LP"]) {
+    await picker.focus();
+    await picker.press("ArrowDown");
+    await preview.getByRole("listitem").first().waitFor();
+    assert.equal(await picker.inputValue(), "NM");
+    assert.equal(state.lists.at(-1).condition, "NM");
+    assert.ok(await picker.evaluate(el => el === document.activeElement));
+    for (const code of ["HP", "DMG", "LP", "MP"]) {
         await picker.selectOption(code);
         await preview.getByRole("listitem").first().waitFor();
         assert.equal(state.lists.at(-1).condition, code);
         assert.equal(await preview.getByRole("listitem").count(), 50);
     }
-    for (const width of [360, 820, 1440]) {
+    // The longest option stays visible and reachable at every breakpoint.
+    for (const width of [320, 390, 820, 1440]) {
         await page.setViewportSize({ width, height: 900 });
+        await page.waitForFunction(n => document.querySelectorAll("[aria-labelledby=movers-preview-title] li").length === n, width >= 1280 ? 100 : 50);
+        await picker.scrollIntoViewIfNeeded();
+        assert.equal(await picker.count(), 1);
+        assert.ok(await picker.evaluate(el => {
+            const r = el.getBoundingClientRect();
+            return r.height >= 44 && r.left >= 0 && r.right <= innerWidth && el.scrollWidth <= el.clientWidth + 1 &&
+                document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === el;
+        }), "condition picker fits at " + width);
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
         if (process.env.POKESCOUT_UI_AUDIT === "1") await page.screenshot({ path: "output/mixed-" + width + ".png" });
     }
     await page.setViewportSize({ width: 390, height: 844 });
+    const rows = preview.getByRole("listitem");
+    await page.waitForFunction(() => document.querySelectorAll("[aria-labelledby=movers-preview-title] li").length === 50);
+    await rows.nth(5).evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
+    const before = await page.evaluate(() => scrollY);
+    const touch = await page.context().newCDPSession(page);
+    for (const [type, y] of [["touchStart", 450], ["touchMove", 410], ["touchMove", 310], ["touchEnd", null]]) {
+        await touch.send("Input.dispatchTouchEvent", { type, touchPoints: y ? [{ x: 180, y }] : [] });
+    }
+    await page.waitForFunction(top => scrollY > top, before);
+    assert.equal(state.finds.length, 0, "scrolling a row never opens Prices");
+    assert.equal(await picker.inputValue(), "MP");
     await preview.getByRole("button", { name: "See all gainers" }).tap();
     await page.getByRole("list", { name: "Top movers" }).waitFor();
-    assert.equal(state.lists.at(-1).condition, "LP");
+    assert.equal(state.lists.at(-1).condition, "MP");
+    assert.equal(await page.getByRole("combobox", { name: "Mover condition" }).inputValue(), "MP");
     await page.getByRole("combobox", { name: "Mover condition" }).selectOption("all");
     await page.getByRole("list", { name: "Top movers" }).waitFor();
     assert.equal(state.lists.at(-1).condition, "all");
