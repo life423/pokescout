@@ -21,7 +21,14 @@ const SMALL_CROP = 500;
 const imageUrl = (crop: TrainingCrop) => `${base}/crops/${crop.sheetId}/${String(crop.index).padStart(2, "0")}/image`;
 const message = (e: unknown) => e instanceof Error ? e.message : "Something went wrong.";
 const matches = (crop: TrainingCrop, filter: Filter) => filter === "all" || (filter === "review" ? !crop.review : crop.review?.status === filter);
-const typing = (target: EventTarget | null) => target instanceof HTMLElement && (target.isContentEditable || ["INPUT", "SELECT", "TEXTAREA"].includes(target.tagName));
+const NON_TEXT_INPUTS = new Set(["checkbox", "radio", "button", "submit", "reset", "range", "file", "image", "color"]);
+const INTERACTIVE = 'button, a[href], summary, [role="button"], [role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="tab"], [role="link"], [role="option"], [role="switch"], input[type="checkbox"], input[type="radio"], input[type="button"], input[type="submit"], input[type="reset"]';
+const HIDDEN_TREE = '[inert], [aria-hidden="true"], [hidden]';
+const typing = (target: EventTarget | null): target is HTMLElement => target instanceof HTMLElement && (target.isContentEditable || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target instanceof HTMLInputElement && !NON_TEXT_INPUTS.has(target.type));
+const interactive = (target: EventTarget | null) => target instanceof Element && Boolean(target.closest(INTERACTIVE));
+const neutralFocus = (target: EventTarget | null) => target === null || target === window || target === document || target === document.body || target === document.documentElement;
+const modalOrMenuOpen = () => [...document.querySelectorAll('[aria-modal="true"], dialog[open], [role="dialog"], [role="alertdialog"], [aria-haspopup][aria-expanded="true"]')]
+    .some(element => !element.closest(HIDDEN_TREE));
 const hintText = (crop: TrainingCrop) => [crop.hints.grader && crop.hints.grade ? `${crop.hints.grader} ${crop.hints.grade}` : null, crop.hints.condition, crop.hints.side,
     crop.hints.holder, crop.hints.card].filter(Boolean).join(" · ");
 
@@ -36,6 +43,7 @@ export function TrainingReview() {
     const [saving, setSaving] = useState(false);
     const [notice, setNotice] = useState("");
     const [showPhoto, setShowPhoto] = useState(false);
+    const pageRef = useRef<HTMLElement>(null);
     const gradeInput = useRef<HTMLInputElement>(null);
 
     const load = useCallback(async (signal?: AbortSignal) => {
@@ -85,16 +93,26 @@ export function TrainingReview() {
     const set = useCallback((change: Partial<TrainingLabel>) => setDraft(value => value && { ...value, ...change }), []);
     const setCard = useCallback((change: Partial<TrainingLabel["card"]>) => setDraft(value => value && { ...value, card: { ...value.card, ...change } }), []);
 
-    // Shortcuts, except while typing in a field (Enter still confirms from a field; Esc leaves it).
+    // Shortcuts for the open crop, except while a dialog/menu is open, focus is outside the review, or a control owns the key.
     useEffect(() => {
         function onKey(event: KeyboardEvent) {
-            if (event.ctrlKey || event.metaKey || event.altKey || !current) return;
-            if (typing(event.target)) {
-                if (event.key === "Escape") (event.target as HTMLElement).blur();
-                if (event.key === "Enter" && (event.target as HTMLElement).tagName === "INPUT") { event.preventDefault(); void save({ status: "confirmed" }); }
+            const section = pageRef.current;
+            if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey || !current || !draft || !section) return;
+            if (section.closest(HIDDEN_TREE) || modalOrMenuOpen()) return;
+            const active = document.activeElement;
+            if (!neutralFocus(active) && (!(active instanceof Node) || !section.contains(active))) return;
+            if (!neutralFocus(event.target) && (!(event.target instanceof Node) || !section.contains(event.target))) return;
+            // Holding Enter must not submit the next crop through native form or button activation.
+            if (event.repeat && event.key === "Enter") { event.preventDefault(); return; }
+            const field = typing(event.target) ? event.target : typing(active) ? active : null;
+            if (field) {
+                if (event.key === "Escape") field.blur();
                 return;
             }
             const key = event.key.toLowerCase();
+            const checkOrRadio = (node: EventTarget | null) => node instanceof HTMLInputElement && (node.type === "checkbox" || node.type === "radio");
+            if (key === "enter" && (checkOrRadio(event.target) || checkOrRadio(active))) { event.preventDefault(); return; }
+            if (event.repeat || interactive(event.target) || interactive(active)) return;
             const conditions: Record<string, ConditionCode> = { "1": "NM", "2": "LP", "3": "MP", "4": "HP", "5": "DMG" };
             if (key === "enter") void save({ status: "confirmed" });
             else if (key === "arrowright" || key === "j") go(1);
@@ -114,7 +132,7 @@ export function TrainingReview() {
         }
         window.addEventListener("keydown", onKey);
         return () => window.removeEventListener("keydown", onKey);
-    }, [current, go, save, set]);
+    }, [current, draft, go, save, set]);
 
     if (error) return <section className={styles.page}><p className={styles.error} role="alert">{error}</p><button type="button" className={styles.button} onClick={() => void load()}>Try again</button></section>;
     if (!crops || !summary) return <section className={styles.page} aria-busy="true"><p className={styles.muted}>Loading training photos…</p></section>;
@@ -146,7 +164,7 @@ export function TrainingReview() {
 
     const auto = current.auto, hints = hintText(current);
     const slab = draft.holder === "slab";
-    return <section className={styles.page}>{header}
+    return <section ref={pageRef} className={styles.page}>{header}
         <div className={styles.layout}>
             <figure className={styles.figure}>
                 <div className={styles.imageFrame} data-kind={current.kind}>
