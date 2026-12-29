@@ -121,7 +121,11 @@ test("condition routes never substitute NM for missing or unknown conditions", a
         const read = async suffix => (await fetch(base + "?window=7d&direction=up" + suffix)).json();
         assert.deepEqual((await read("&condition=LP")).rows, lp["7d-up"]);
         assert.equal((await read("&condition=LP&min_price=100")).rows.length, 0);
-        assert.equal((await read("&condition=HP")).status, "pending");
+        const missing = await read("&condition=HP");
+        assert.equal(missing.status, "pending");
+        assert.equal(missing.conditionUnavailable, true);
+        assert.deepEqual(missing.rows, []);
+        assert.equal((await read("&condition=LP&min_price=100")).conditionUnavailable, undefined);
         assert.deepEqual((await read("&condition=NM")).rows, (await read("")).rows);
         assert.equal((await fetch(base + "?condition=bad")).status, 400);
     });

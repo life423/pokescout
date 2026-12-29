@@ -77,7 +77,9 @@ export interface MarketDay {
 
 export interface MoversResponse {
     archivedSubset?: boolean;
-    /** ready: rows come from the latest snapshot. pending: no scan has finished yet. */
+    /** A snapshot exists but cannot answer the selected condition and period. */
+    conditionUnavailable?: boolean;
+    /** Pending also covers unavailable lists for older clients. */
     status: "ready" | "pending";
     generatedAt: string | null;
     window: MoverWindow;

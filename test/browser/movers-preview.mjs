@@ -26,7 +26,8 @@ async function openApp(t, { width, movers, touch = width < 1000, hold = false })
             const sign = query.direction === "up" ? 1 : -1;
             const rows = state.movers === "none" || state.movers === "pending" ? [] : Array.from({ length: state.movers === "short" ? 12 : 56 }, (_, i) => ({ ...(query.condition === "all" ? { allConditions: true } : { condition: query.condition }), tcgplayerId: `${query.direction}-${i + 1}`, name: `${sign > 0 ? "Riser" : "Faller"} With A Rather Long Name ${i + 1}`,
                 set: "EX Hidden Legends", number: `${i + 1}/101`, printing: "Holofoil", price: 1234.5 - i, previousPrice: 1000, changePct: sign * (60 - i), changeUsd: sign * 234.5, sales7d: 9, sales30d: 30 }));
-            return route.fulfill({ json: { status: state.movers === "pending" ? "pending" : "ready", generatedAt: state.movers === "pending" ? null : "2026-12-23T13:10:00Z", window: query.window, direction: query.direction, minPrice: 20, rows } });
+            return route.fulfill({ json: { status: state.movers === "pending" ? "pending" : "ready", generatedAt: state.movers === "pending" ? null : "2026-12-23T13:10:00Z",
+                conditionUnavailable: state.conditionUnavailable, archivedSubset: state.archivedSubset, window: query.window, direction: query.direction, minPrice: 20, rows } });
         }
         if (url.pathname.startsWith("/api/flips")) return route.fulfill({ status: 503, json: { error: "Flips are unavailable right now." } });
         if (url.pathname === "/api/value/scan") return route.fulfill({ status: 503, json: { error: "Scanning is unavailable right now." } });
@@ -224,6 +225,24 @@ test("Movers keeps its place, and Flip its unsearched words, while another page 
     await go("Flip", "Flip a card");
     assert.equal(await box.inputValue(), "");
     assert.deepEqual(state.errors, []);
+});
+
+test("a partial archive never claims full coverage or promises a missing condition", async t => {
+    const { page, preview, state } = await openApp(t, { width: 390, movers: "short" });
+    await preview.getByRole("listitem").first().waitFor();
+    state.archivedSubset = true;
+    await preview.getByRole("combobox", { name: "Mover condition" }).selectOption("LP");
+    await preview.getByText("Limited to previously ranked printings.").waitFor();
+    await preview.getByRole("button", { name: "See all gainers" }).tap();
+    await page.getByRole("list", { name: "Top movers" }).waitFor();
+    assert.equal(await page.getByText(/That's all 12 cards/).count(), 0);
+    state.archivedSubset = false;
+    state.movers = "pending";
+    state.conditionUnavailable = true;
+    await page.getByRole("combobox", { name: "Mover condition" }).selectOption("HP");
+    await page.getByText("No saved comparison for this condition and period.").waitFor();
+    assert.equal(await page.getByRole("list", { name: "Top movers" }).count(), 0);
+    assert.deepEqual(state.finds, []);
 });
 
 test("mobile Movers clears the previous update time when a new condition fails", async t => {

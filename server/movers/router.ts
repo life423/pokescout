@@ -72,7 +72,7 @@ export function createMoversRouter(options: { store?: MoversStore; cacheMs?: num
                     const imageUrl = photos?.get(row.tcgplayerId + "|" + row.printing);
                     return { ...row, ...(imageUrl && { imageUrl }), ...(referencePhotoUrl && { referencePhotoUrl }) };
                 }) }
-            : { status: "pending", generatedAt: null, window, direction, minPrice, rows: [] };
+            : { status: "pending", ...(latest && { conditionUnavailable: true }), generatedAt: null, window, direction, minPrice, rows: [] };
         res.set("Cache-Control", "private, max-age=60").json(body);
     });
     return router;

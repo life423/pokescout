@@ -192,12 +192,15 @@ export function MoversPage({ onCheckValue, onSearch, onFindCard, load = fetchMov
 
         {data && !rows.length && <section className={styles.message}>
             <svg aria-hidden="true" className={styles.messageIcon} width="56" height="56" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M3 12h4l3-6 4 12 3-6h4" /></svg>
-            {data.status === "pending" ? <>
+            {data.conditionUnavailable ? <>
+                <h2>No saved comparison for this condition and period.</h2>
+                <p>Try another condition or time period.</p>
+            </> : data.status === "pending" ? <>
                 <h2>Movers update every morning</h2>
                 <p>The first list appears after the next daily price update.</p>
             </> : <>
-                <h2>A quiet day for prices</h2>
-                <p>No {all ? "" : label + " "}card at {money(minPrice).replace(".00", "")} and up {direction === "up" ? "rose" : "fell"} enough in the last {WINDOW_LABELS[period]} to make the list.</p>
+                <h2>No qualifying movers</h2>
+                <p>No {all ? "" : label + " "}card at {money(minPrice).replace(".00", "")} and up qualified in the saved {direction === "up" ? "gainers" : "losers"} list for the last {WINDOW_LABELS[period]}.</p>
                 {period !== "7d" && <button type="button" className={styles.primary} onClick={() => setPeriod("7d")}>See 7-day movers</button>}
             </>}
         </section>}
@@ -222,7 +225,7 @@ export function MoversPage({ onCheckValue, onSearch, onFindCard, load = fetchMov
                         </li>; })}
                     </ol>
                     {!showAll && rows.length > 50 && <button type="button" className={styles.more} onClick={() => setShowAll(true)}>Show 51 to {Math.min(100, rows.length)}</button>}
-                    {rows.length < 100 && rows.length === shown.length && <p className={styles.listEnd}>{listEndText(rows.length, direction, period, minPrice)}</p>}
+                    {!data.archivedSubset && rows.length < 100 && rows.length === shown.length && <p className={styles.listEnd}>{listEndText(rows.length, direction, period, minPrice)}</p>}
                 </section>
             </div>
 
