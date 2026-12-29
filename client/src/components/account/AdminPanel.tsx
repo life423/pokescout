@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { request } from "../../api";
 import { FLIP_SHOWN } from "../flips/shown.ts";
 import styles from "./AdminPanel.module.css";
@@ -28,6 +28,12 @@ function actionLabel(entry: Entry) {
     }
 }
 
+/** A double click, a double tap or a held Enter key is one request, however fast the first one was answered. */
+const once = {
+    onClickCapture: (e: MouseEvent) => { if (e.detail > 1) { e.preventDefault(); e.stopPropagation(); } },
+    onKeyDownCapture: (e: KeyboardEvent) => { if (e.repeat && e.key === "Enter") e.preventDefault(); },
+};
+
 function AccountDetails({ member, changed }: { member: Member; changed: () => void }) {
     const [history, setHistory] = useState<Search[] | null>(null);
     const [historyError, setHistoryError] = useState("");
@@ -47,13 +53,14 @@ function AccountDetails({ member, changed }: { member: Member; changed: () => vo
     }, [member.id, attempt]);
     const quantity = Number(amount);
     const valid = Number.isInteger(quantity) && quantity >= 1 && quantity <= 500;
-    async function change(action: string) {
+    async function change(action: string, confirmed = false) {
         const credit = action === "grant" || action === "revoke";
         if (credit && !valid) return;
         const body = credit ? { searches: quantity } : action === "block" ? { blocked: member.status === "active" } : { unlimited: !member.unlimited };
         const signature = action + JSON.stringify(body);
-        if ((action === "block" && body.blocked || credit && (quantity > 50 || action === "revoke")) && confirm !== signature) {
-            setConfirm(signature); setNotice(""); return;
+        // These run only from the Confirm button. Pressing the first button again just leaves the question up.
+        if (!confirmed && (action === "block" && body.blocked || credit && (quantity > 50 || action === "revoke"))) {
+            setConfirm(action); setNotice(""); return;
         }
         if (pending.current?.signature !== signature) pending.current = { signature, key: crypto.randomUUID() };
         setBusy(true); setConfirm(""); setNotice("");
@@ -64,18 +71,17 @@ function AccountDetails({ member, changed }: { member: Member; changed: () => vo
             setNotice("Change saved."); changed();
         } catch (e) { setNotice(message(e)); } finally { setBusy(false); }
     }
-    const confirmAction = confirm.split("{")[0];
     return <section className={styles.details} aria-label="Account details">
         <h3>{member.email}</h3>
-        <fieldset disabled={busy} className={styles.controls}><legend>Manage account</legend>
+        <fieldset disabled={busy} className={styles.controls} {...once}><legend>Manage account</legend>
             <label>Searches <input type="number" min="1" max="500" value={amount} onChange={e => { setAmount(e.target.value); setConfirm(""); }} /></label>
             <button disabled={!valid} onClick={() => change("grant")}>Grant searches</button>
             <button disabled={!valid || !member.paid} onClick={() => change("revoke")}>Revoke searches</button>
             <button disabled={member.environmentUnlimited} onClick={() => change("unlimited")}>{member.environmentUnlimited ? "Unlimited via environment" : member.unlimited ? "Turn off unlimited" : "Allow unlimited"}</button>
             <button disabled={member.self} onClick={() => change("block")}>{member.status === "active" ? "Block account" : "Unblock account"}</button>
-            {confirm && <div className={styles.confirm}><span>{confirmAction === "block" ? "Block this account and end its sessions?" :
-                `${confirmAction === "grant" ? "Grant" : "Revoke up to"} ${quantity} searches for this account?`}</span>
-                <button onClick={() => change(confirmAction)}>Confirm</button><button onClick={() => setConfirm("")}>Cancel</button></div>}
+            {confirm && <div className={styles.confirm}><span>{confirm === "block" ? "Block this account and end its sessions?" :
+                `${confirm === "grant" ? "Grant" : "Revoke up to"} ${quantity} searches for this account?`}</span>
+                <button onClick={() => change(confirm, true)}>Confirm</button><button onClick={() => setConfirm("")}>Cancel</button></div>}
         </fieldset>
         <p role="status">{busy ? "Saving…" : notice}</p>
         <h4>Recent searches</h4>
