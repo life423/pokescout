@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import path from "node:path";
 import { chromium } from "playwright-core";
 import { fixtureServer } from "./fixture-server.mjs";
 
@@ -70,7 +71,11 @@ for (const width of [390, 820, 1280]) test("Prices pending edge at " + width, as
     const first = await box.boundingBox();
     const angle = () => box.evaluate(el => getComputedStyle(el).getPropertyValue("--orbit-angle"));
     const start = await angle();
-    await page.screenshot({ path: "../prices-edge-" + width + ".png" });
+    if (process.env.POKESCOUT_SHOTS) await page.screenshot({ path: path.join(process.env.POKESCOUT_SHOTS, "prices-edge-" + width + ".png") });
+    await page.waitForFunction(previous => {
+        const el = document.querySelector('form[data-section="value"] > :first-child');
+        return el && getComputedStyle(el).getPropertyValue("--orbit-angle") !== previous;
+    }, start, { timeout: 3500 });
     assert.notEqual(await angle(), start);
     assert.deepEqual(await box.boundingBox(), first);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
