@@ -49,6 +49,8 @@ export interface HistoryEntry {
 
 /** One of the best copies a finished Find search showed. */
 export interface PastCopy {
+    /** Saved only for raw picks that passed the cited seller-back check. */
+    assessedBack?: true;
     itemId: string;
     title: string;
     url: string;

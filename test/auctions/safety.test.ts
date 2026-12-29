@@ -296,13 +296,13 @@ function checkedAuction(row = details(1), refreshed = row, mp = false, edition =
     deps.review = async (input, signal) => {
         const result = await base(input, signal);
         return { ...result, mode: "deep", reviewStage: "condition", reviewStatus: "complete", conditionStatus: "complete",
-            analysisOutcome: "assessed", eligibleForComparison: true, reviewedPhotoCount: 1, unresolvedFields: [],
-            photos: [{ index: 1, url: row.images[0]! }], sourceFingerprint: listingSourceFingerprint(row),
+            analysisOutcome: "assessed", eligibleForComparison: true, reviewedPhotoCount: 2, unresolvedFields: [],
+            photos: [{ index: 1, url: row.images[0]! }, { index: 2, url: "back.jpg" }], sourceFingerprint: listingSourceFingerprint(row),
             printingStatus: "not-required", printingAssessment: { release: "other", edition: null, confidence: "high",
                 observations: [{ feature: "variant-stamp", value: "absent", photoIndices: [1], evidence: "Clear stamp area" }] },
             resolvedIdentity: edition ? [{ field: "edition", value: edition, source: "photo", evidence: "Stamp area", photoIndices: [1] }] : [],
             conditionAssessment: { ...result.conditionAssessment!, grade: mp ? 5 : 7, condition: mp ? "moderately-played" : "near-mint",
-                findings: [{ area: "edges", detail: "Edge wear", severity: mp ? "moderate" : "minor", photoIndices: [1] }] } };
+                findings: [{ area: "edges", detail: "Edge wear", severity: mp ? "moderate" : "minor", photoIndices: [1] }, { area: "front", severity: "none-visible", photoIndices: [1], detail: "Front visible." }, { area: "back", severity: "none-visible", photoIndices: [2], detail: "Back visible." }] } };
     };
     return { deps, calls };
 }

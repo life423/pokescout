@@ -364,7 +364,7 @@ test("opening an unfinished Find search only reads the saved copy: nothing is re
     // "partial" is the state the live search page would retry.
     const outcome = { status: "partial", note: "", reviews: {}, evaluation: null, groups: [], criteria: { name: "Charizard", set: "Base Set", number: "4/102", grader: "raw" } } as unknown as WorkflowOutcome;
     const directory = await temp(), store = pastSearches(directory, undefined, undefined, soon), row = findRecord(uuid(7), data, outcome, new Date("2026-12-23T18:00:00Z"))!;
-    const copy = { itemId: "v1|100000000007|0", title: "Charizard", url: "https://www.ebay.com/itm/100000000007", imageUrl: null, condition: "near-mint", psa: 8, cgc: 8, slab: null, totalCents: 41_250 };
+    const copy = { assessedBack: true as const, itemId: "v1|100000000007|0", title: "Charizard", url: "https://www.ebay.com/itm/100000000007", imageUrl: null, condition: "near-mint", psa: 8, cgc: 8, slab: null, totalCents: 41_250 };
     await store.save("me", { ...row, copies: [{ seller: key("alice"), readAt: row.entry.at, copy }] });
     const files = async () => Promise.all((await fs.readdir(directory)).sort().map(async name => [name, await fs.readFile(path.join(directory, name), "utf8")]));
     const before = await files(), app = await server(store), real = globalThis.fetch, outside: string[] = [];

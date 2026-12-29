@@ -361,10 +361,10 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
                 eligibleForComparison: true, printingAssessment: { release: "original-base-set", edition: "unlimited", confidence: "high",
                     observations: [{ feature: "variant-stamp", value: "absent", evidence: "Clear view", photoIndices: [1] }] }, printingStatus: "supported", unresolvedFields: [], observations: [],
                 warnings: [], remainingQuestions: [], reviewStage: "condition", conditionStatus: "complete",
-                photos: [{ index: 1, url: "https://i.ebayimg.com/images/g/fixture/s-l1600.jpg" }],
-                reviewedPhotoCount: 1, availablePhotoCount: 1, photoCoverage: { attempted: 1, failed: 0, omitted: 0, duplicates: 0 },
+                photos: [{ index: 1, url: "https://i.ebayimg.com/images/g/fixture/s-l1600.jpg" }, { index: 2, url: "/favorites/base1-4.png?reverse" }],
+                reviewedPhotoCount: 2, availablePhotoCount: 2, photoCoverage: { attempted: 2, failed: 0, omitted: 0, duplicates: 0 },
                 conditionAssessment: { condition: "moderately-played", grade: 5, cgcGrade: 5.5, confidence: "medium",
-                    summary: "Edge wear.", findings: [{ area: "edges", severity: "moderate", detail: "Edge wear.", photoIndices: [1] }],
+                    summary: "Edge wear.", findings: [{ area: "edges", severity: "moderate", detail: "Edge wear.", photoIndices: [1] }, { area: "front", severity: "none-visible", photoIndices: [1], detail: "Front visible." }, { area: "back", severity: "none-visible", photoIndices: [2], detail: "Back visible." }],
                     coverage: { front: true, back: true, surface: true } },
                 refreshedTerms: { price: 19.99, shipping: 0, total: 19.99, shippingDestination: "12345", checkedAt, availability: "ACTIVE" } };
             const evaluation = { status: "complete", searchId, criteriaKey: dealCriteriaKey(criteria), shippingDestination: "12345",
@@ -381,7 +381,7 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
                 const other = { ...review, listingId: second, photos, reviewedPhotoCount: 6, availablePhotoCount: 6,
                     refreshedTerms: { ...review.refreshedTerms, price: 21, total: 21 },
                     conditionAssessment: { ...review.conditionAssessment, grade: 4, cgcGrade: 4.5, condition: "heavily-played",
-                        findings: [{ area: "edges", severity: "major", detail: "Extensive whitening and small chips along the back edges.", photoIndices: [1, 2, 3, 4, 5, 6] }] } };
+                        findings: [{ area: "edges", severity: "major", detail: "Extensive whitening and small chips along the back edges.", photoIndices: [1, 2, 3, 4, 5, 6] }, { area: "front", severity: "none-visible", photoIndices: [1], detail: "Front visible." }, { area: "back", severity: "none-visible", photoIndices: [2], detail: "Back visible." }] } };
                 outcome.reviews[second] = { result: other, offerChecked: true };
                 evaluation.recommendations.push({ listingId: second, label: "good-deal", reason: "Wear on back edges", total: 21, sourceFingerprint: "fixture" });
                 evaluation.evaluatedListingIds.push(second);

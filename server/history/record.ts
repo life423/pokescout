@@ -49,7 +49,7 @@ export function findRecord(searchId: string, data: CardSearchResponse, outcome: 
     const picks = rankOffers(data, outcome.reviews, criteria, true, outcome.evaluation).recommendations;
     const copies = picks.flatMap(({ listing }): SavedCopy[] => {
         const seller = sellerKey(listing.seller), review = outcome.reviews[listing.id]?.result, slab = review?.slabLabel, seen = review?.conditionAssessment;
-        return seller && listing.total !== null ? [{ seller, readAt: listing.checkedAt, copy: { itemId: listing.id, title: listing.title, url: listing.url, imageUrl: listing.images?.[0] ?? listing.image,
+        return seller && listing.total !== null ? [{ seller, readAt: listing.checkedAt, copy: { ...(!slab && { assessedBack: true as const }), itemId: listing.id, title: listing.title, url: listing.url, imageUrl: listing.images?.[0] ?? listing.image,
             condition: seen?.condition ?? null, ...(listing.condition && { sellerCondition: listing.condition }), psa: seen?.grade ?? null, cgc: seen?.cgcGrade ?? null, slab: slab ? `${slab.grader} ${slab.grade}` : null, totalCents: cents(listing.total)!, ...(listing.sourceFingerprint && { fingerprint: listing.sourceFingerprint }), ...evidence(listing, outcome.reviews[listing.id]?.result) } }] : [];
     });
     const card = outcome.groups.find(group => group.criteria.number === criteria.number && group.criteria.set === criteria.set)?.card ?? outcome.groups[0]?.card;
@@ -139,7 +139,8 @@ export function flipRecord(id: string, query: string, market: FlipMarket, seller
 
 /** Puts the copies that are left back into the result. */
 export function restore(search: PastSearch, copies: readonly SavedCopy["copy"][]): PastSearch {
-    if (search.kind === "find") return { ...search, copies: copies.filter((copy): copy is PastCopy => "totalCents" in copy) };
+    if (search.kind === "find") return { ...search, copies: copies.filter((copy): copy is PastCopy => "totalCents" in copy &&
+        (search.criteria.grader && search.criteria.grader !== "raw" || copy.assessedBack === true)) };
     if (search.kind !== "flip") return search;
     const byCard = new Map<string, FlipListing[]>();
     for (const copy of copies) if ("card" in copy) byCard.set(copy.card, [...byCard.get(copy.card) ?? [], copy.listing]);

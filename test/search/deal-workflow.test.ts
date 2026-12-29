@@ -14,7 +14,7 @@ import { createSearchInterpreter } from "../../server/search/interpret.ts";
 import type { CardSearchRequest, CardSearchResponse, SearchListing } from "../../shared/card-search.ts";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
 import { CONDITION_OUTSIDE_SEARCH, type ConditionAssessment, type ListingReview } from "../../shared/listing-review.ts";
-import { withCautiousGrade, withStrongGrade } from "../../server/search/strong-grade.ts";
+import { withStrongGrade } from "../../server/search/strong-grade.ts";
 import { prospect, rival, settled, type GradeStep } from "../../server/search/grade-need.ts";
 import { normalizeSavedCondition } from "../../server/search/review-context.ts";
 import { dealCriteriaKey, dealEvidenceKey, type DealEvaluation } from "../../shared/deals.ts";
@@ -49,7 +49,7 @@ function identity(row: SearchListing, identified: CatalogChoice, criteria: CardS
         resolvedCriteria: { ...criteria, name: identified.name, set: identified.set, number: identified.number, finish: identified.finishes[0] }, eligibleForComparison: deep && row.total != null,
         ...(deep && row.total == null && { awaitingDelivery: true }),
         ...(deep && { conditionAssessment: { condition: "near-mint" as const, grade: 8, cgcGrade: 8.5, summary: "Minor wear in the fixture", confidence: "high" as const,
-            coverage: { front: true, back: true, surface: true }, findings: [{ area: "surface" as const, severity: "minor" as const, detail: "Minor wear", photoIndices: [1] }] } }),
+            coverage: { front: true, back: true, surface: true }, findings: [{ area: "surface" as const, severity: "minor" as const, detail: "Minor wear", photoIndices: [1] }, { area: "front", severity: "none-visible", photoIndices: [1], detail: "Front visible." }, { area: "back", severity: "none-visible", photoIndices: [2], detail: "Back visible." }] } }),
         refreshedTerms: { price: row.price, shipping: row.shipping, total: row.total, shippingDestination: zip, checkedAt: at, availability: "ACTIVE" } };
 }
 function harness(cards: CatalogChoice[] = [card()], changes: Partial<CardSearchResponse> = {}) {
@@ -977,25 +977,34 @@ test("a full assessment outside the requested condition is excluded while the ot
     assert.deepEqual(outcome.evaluation!.evaluatedListingIds, [f.rows[1]!.id]);
 });
 
-test("a copy with one photo is checked only to fill up the picks, and then stays in the comparison", async () => {
+test("a front-only copy stays out of comparison even when fewer than five qualify", async () => {
     for (const others of [2, 8]) {
         const f = harness(Array.from({ length: others + 1 }, () => card())), review = f.services.review, one = f.rows[0]!;
         // The cheapest copy, and its title promises near mint. One photo can't prove that.
         one.images = [one.image!]; one.title += " NM";
-        f.rows.forEach((row, i) => { if (i) row.images = [row.image!, row.image! + "?back"]; });
+        f.rows.forEach((row, i) => { if (i) row.images = [row.image!, `https://i.ebayimg.com/images/g/back${i}/s-l1600.jpg`]; });
         f.services.review = async (...args) => {
             const value = await review(...args);
             return args[0].id === one.id ? { ...value, availablePhotoCount: 1, reviewedPhotoCount: 1, photoCoverage: { attempted: 1, failed: 0, omitted: 0, duplicates: 0 } } : value;
         };
-        const asked = regraded(f, f.rows.map(() => ["near-mint", 8]), exact(card())), grade = f.services.regrade!;
-        f.services.regrade = async (...args) => {
-            const strong = await grade(...args), checked = f.completed[args[0].id]!.result!;
-            return args[0].id === one.id ? withCautiousGrade({ ...checked, conditionAssessment: { ...checked.conditionAssessment!, coverage: { front: true, back: false, surface: true } } }, exact(card()), null) : strong;
+        const asked = regraded(f, f.rows.map(() => ["near-mint", 8]), exact(card()));
+        const compare = f.services.compare;
+        f.services.compare = async (...args) => {
+            const answer = (await compare(...args))!;
+            return { ...answer, recommendations: args[1].slice(0, 5).map((listingId, i) => {
+                const checked = f.completed[listingId]!.result!;
+                return { ...answer.recommendations[0]!, listingId, label: i ? "good-deal" as const : "best-overall" as const,
+                    sourceFingerprint: checked.sourceFingerprint!, total: checked.refreshedTerms!.total! };
+            }) };
         };
         const result = await runDealWorkflow(f.data, exact(card()), f.services, f.events, new AbortController().signal);
+        assert.ok(f.completed[one.id]?.result, "the first photo check is retained");
+        assert.equal(asked.includes(one.id), false, "no strong grade for the front alone");
         assert.equal(result.status, "complete");
-        assert.equal(asked.includes(one.id), others < 5, `${others} others`);
-        assert.equal(result.evaluation!.evaluatedListingIds.includes(one.id), others < 5, `${others} others`);
+        assert.equal(result.evaluation!.evaluatedListingIds.includes(one.id), false, `${others} others`);
+        const shown = result.evaluation!.recommendations.map(p => p.listingId);
+        assert.ok(!shown.includes(one.id));
+        if (others === 2) assert.deepEqual(shown.sort(), f.rows.slice(1).map(r => r.id).sort());
     }
 });
 

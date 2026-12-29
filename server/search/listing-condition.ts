@@ -1,3 +1,4 @@
+import { hasAssessedSides } from "../../shared/deals.ts";
 import { NEAR_MINT_FROM } from "../../shared/photo-grade.ts";
 import { separateDamageClaims, structuralDamage } from "./structural-damage.ts";
 import type { ConditionAssessment, ListingReview } from "../../shared/listing-review.ts";
@@ -227,7 +228,8 @@ export const possibleFolds = (assessment: ConditionAssessment) =>
     assessment.findings.filter(f => f.photoIndices.length && photoStructure(f.detail) === "unresolved");
 
 /** A raw copy is recommended only when Phase 2 could see what it graded. Others stay among the checked copies. */
-export function recommendable(review: Pick<ListingReview, "conditionAssessment" | "cautiousGrade">): boolean {
+export function recommendable(review: ListingReview): boolean {
+    if (!hasAssessedSides(review)) return false;
     const assessment = review.conditionAssessment;
     // It already counts as the worst its photos allow.
     if (review.cautiousGrade && assessment) return true;

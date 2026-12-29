@@ -299,9 +299,38 @@ test("the stronger grade goes to the copies that could lead before the ones too 
 const sold = { ...worn, checkedAt: NOW.toISOString(), sales: [1, 2, 3].map(id => ({ id, price: 190 + id, soldOn: "2026-12-1" + id, saleType: "auction", condition: "MP", graph: true })) } as unknown as CardValue;
 /** A review complete enough for the real photo checks. */
 const full = (id: string, extra: Partial<ListingReview> = {}) => ({ ...mp(id), mode: "deep", reviewStage: "condition", conditionStatus: "complete", analysisOutcome: "assessed",
-    eligibleForComparison: true, reviewStatus: "complete", printingStatus: "supported", unresolvedFields: [], sourceFingerprint: "x", reviewedPhotoCount: 1,
+    eligibleForComparison: true, reviewStatus: "complete", printingStatus: "supported", unresolvedFields: [], sourceFingerprint: "x", reviewedPhotoCount: 2, photos: [{ index: 1, url: "front.jpg" }, { index: 2, url: "back.jpg" }],
     printingAssessment: { release: "original-team-rocket", edition: "unlimited", confidence: "high", observations: [{ feature: "variant-stamp", value: "absent", evidence: "Clear", photoIndices: [1] }] },
-    conditionAssessment: { ...mp(id).conditionAssessment!, findings: [{ area: "corners", severity: "minor", detail: "Wear.", photoIndices: [1] }] }, ...extra }) as ListingReview;
+    conditionAssessment: { ...mp(id).conditionAssessment!, findings: [{ area: "corners", severity: "minor", detail: "Wear.", photoIndices: [1] }, { area: "front", severity: "none-visible", photoIndices: [1], detail: "Front visible." }, { area: "back", severity: "none-visible", photoIndices: [2], detail: "Back visible." }] }, ...extra }) as ListingReview;
+
+test("only auctions with usable seller backs reach final results or strong grading", async () => {
+    const cases = ["front only", "blur", "stock", "duplicate front", "worn", "clear", "front thumbnail"];
+    const rows = cases.map((name, i) => {
+        const row = details(i + 1, 1, { aspects: { "Card Name": "Dark Charizard", Language: "English", Set: "Team Rocket", Finish: "Holo", Features: "Unlimited", "Card Number": "4/82" } });
+        if (name !== "front only") row.images.push(name === "duplicate front" ? row.images[0]! :
+            name === "front thumbnail" ? row.images[0]!.replace("1600.jpg", "225.webp") : `https://i.ebayimg.com/images/g/back${i}/s-l1600.jpg`);
+        return row;
+    });
+    const graded: string[] = [];
+    const { deps } = fakes(rows, { passes: passesPhotoChecks, async value() { return sold; },
+        async strongGrade(r) { graded.push(r.listingId); return null; },
+        async review(input) {
+            const i = rows.findIndex(row => row.id === input.listingId), row = rows[i]!, name = cases[i];
+            const r = full(row.id, { sourceFingerprint: listingSourceFingerprint(row), reviewedPhotoCount: row.images.length,
+                photos: row.images.map((url, index) => ({ url, index: index + 1 })) });
+            r.conditionAssessment!.findings = [
+                { area: "front", severity: "none-visible", photoIndices: [1], detail: "Front visible." },
+                { area: "corners", severity: "minor", photoIndices: [1], detail: "Corner wear." },
+            ];
+            if (name !== "front only") r.conditionAssessment!.findings.push({ area: "back", photoIndices: [2],
+                severity: name === "blur" ? "unassessable" : name === "worn" ? "moderate" : "none-visible", detail: name! });
+            if (name === "stock") r.conditionConcerns = [{ kind: "stock-photo", photoIndices: [2], evidence: "Catalog back." }];
+            return r;
+        } });
+    const events = await run(deps, lpSearch);
+    assert.deepEqual(auctions(events).map(row => row.id).sort(), [idOf(5), idOf(6)]);
+    assert.deepEqual(graded.filter(id => ![idOf(5), idOf(6)].includes(id)), []);
+});
 
 test("the real photo checks guard the lower list, and it keeps its forecast record", async () => {
     const cases: [string, Partial<ListingDetails>, Partial<ListingReview>, number][] = [

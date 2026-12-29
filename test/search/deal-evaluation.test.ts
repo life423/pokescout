@@ -40,11 +40,43 @@ function review(details: ListingDetails, grade = 8): ListingReview {
         resolvedIdentity: [{ field: "edition", value: "Unlimited", source: "photo", photoIndices: [1], evidence: "Visible edition region", sellerCorrections: [] }],
         photoCoverage: { attempted: 2, failed: 0, omitted: 0, duplicates: 0 }, reviewStage: "condition", identityStatus: "confirmed", conditionStatus: "complete", limitations: "Photographed condition only.",
         conditionAssessment: { condition: grade >= 8 ? "near-mint" : "lightly-played", grade, cgcGrade: grade, confidence: "high", coverage: { front: true, back: true, surface: true }, summary: "Clean surfaces",
-            findings: [{ area: "edges", detail: grade >= 8 ? "Little visible edge whitening" : "Visible edge whitening", photoIndices: [2], severity: grade >= 8 ? "minor" : "moderate" }] },
+            findings: [{ area: "edges", detail: grade >= 8 ? "Little visible edge whitening" : "Visible edge whitening", photoIndices: [2], severity: grade >= 8 ? "minor" : "moderate" }, { area: "back", severity: "none-visible", photoIndices: [2], detail: "Back visible." }, { area: "front", severity: "none-visible", photoIndices: [1], detail: "Front visible." }] },
         refreshedTerms: { price: details.price, shipping: 0, total: details.price, shippingDestination: "10001", checkedAt: at, availability: "ACTIVE" } };
 }
 const pick = (listingId: string, reasonCode = "quality-for-price", comparisonListingId: string | null = null, findingIndex: number | null = 0) => ({ listingId, reasonCode, comparisonListingId, findingIndex });
 const request = (listingIds = [id(1), id(2)]) => ({ searchId, criteria, listingIds });
+
+test("a cheap front-only copy leaves both full and worn matches in the final picks", async () => {
+    const rows = [listing(1, 8), listing(2, 50), listing(3, 45)];
+    rows[0]!.images.pop();
+    const f = fixture(rows, [8, 8, 5], { select: async () => ({ picks: [pick(id(2)), pick(id(3))] }) });
+    const cheap = f.reviews.get(id(1))!;
+    cheap.cautiousGrade = true;
+    cheap.availablePhotoCount = cheap.reviewedPhotoCount = 1;
+    cheap.conditionAssessment!.findings = [{ area: "front", severity: "none-visible", detail: "Front only", photoIndices: [1] }];
+    const worn = f.reviews.get(id(3))!.conditionAssessment!;
+    worn.condition = "moderately-played";
+    worn.findings[1] = { area: "back", severity: "moderate", detail: "Visible whitening", photoIndices: [2] };
+    const result = await f.evaluate(request(rows.map(r => r.id)));
+    assert.deepEqual(result.recommendations.map(r => r.listingId).sort(), [id(2), id(3)]);
+    assert.ok(result.excludedListingIds.includes(id(1)));
+});
+
+test("only assessed seller backs compete, even when that leaves fewer than five", async () => {
+    const rows = Array.from({ length: 5 }, (_, i) => listing(i + 1, 100 + i));
+    const f = fixture(rows, rows.map(() => 8), { select: async () => ({ picks: [pick(id(4), "only-reviewed-match")] }) });
+    const review = (i: number) => f.reviews.get(id(i))!;
+    const findings = (i: number) => review(i).conditionAssessment!.findings;
+    findings(1).splice(1, 1); // The coverage flag alone (including an older cautious grade) cannot establish the back.
+    review(1).cautiousGrade = true;
+    review(2).conditionConcerns = [{ kind: "stock-photo", photoIndices: [2], evidence: "Catalog back." }];
+    findings(3)[1]!.severity = "unassessable";
+    findings(4).push({ area: "back", severity: "unassessable", photoIndices: [], detail: "Another angle has glare." });
+    findings(5)[1]!.photoIndices = [9]; // Not one of the downloaded photos.
+    const answer = await f.evaluate(request(rows.map(row => row.id)));
+    assert.deepEqual(answer.recommendations.map(p => p.listingId), [id(4)]);
+    assert.deepEqual(answer.evaluatedListingIds, [id(4)]);
+});
 
 test("five supported choices can be ranked without requiring each alternative to beat the winner", async () => {
     const rows = Array.from({ length: 5 }, (_, index) => listing(index + 1, 100 + index));
@@ -380,7 +412,7 @@ test("[critical:disclosure] a disclosed crease needs a positive photo finding or
         const f = fixture([row], [grade], { finalist: async () => ({ ...row, retrievedAt: at, conditionNotes: ["Seller description: There is a crease on the card"] }),
             select: async () => ({ picks: [pick(row.id, "only-reviewed-match")] }) });
         f.reviews.get(row.id)!.conditionAssessment!.findings = [{ area: "back", detail, severity: "major", photoIndices: [2] },
-            { area: "edges", detail: "Edge wear is visible.", severity: "moderate", photoIndices: [2] }];
+            { area: "edges", detail: "Edge wear is visible.", severity: "moderate", photoIndices: [2] }, { area: "front", severity: "none-visible", photoIndices: [1], detail: "Front visible." }];
         const result = await f.evaluate(request([row.id]));
         assert.equal(result.recommendations.length, expected, detail);
     }
@@ -592,7 +624,7 @@ test("accepted LP6 overall choice survives an unsupported MP5 cleaner claim whil
     best.conditionAssessment!.condition = "lightly-played";
     wrongAlternative.conditionAssessment!.condition = "moderately-played";
     wrongAlternative.conditionAssessment!.findings = [...Array.from({ length: 5 }, () => ({ area: "back" as const, detail: "Back center has a substantial scuffed patch", photoIndices: [2], severity: "major" as const })),
-        { area: "corners" as const, detail: "Corners show visible whitening", photoIndices: [1], severity: "moderate" as const }];
+        { area: "corners" as const, detail: "Corners show visible whitening", photoIndices: [1], severity: "moderate" as const }, { area: "front", severity: "none-visible", photoIndices: [1], detail: "Front visible." }];
     lower.conditionAssessment!.condition = "heavily-played";
     const before = JSON.stringify(accepted);
     const result = await f.evaluate(request(rows.map(row => row.id)));
@@ -1009,7 +1041,7 @@ test("five matching copies remain ranked after their stronger cheaper counterpar
 
 
 test("first pick with unassessable, out-of-range or unusable citation retains supported condition", async () => {
-    for (const findingIndex of [1, 99, 2]) {
+    for (const findingIndex of [3, 99, 4]) {
         const f = fixture([listing()], [8], { select: async (request: any) => {
             assert.match(request.instructions, /Never cite an unassessable finding/);
             return { picks: [pick(id(1), "bad-label", null, findingIndex)] };
@@ -1503,6 +1535,7 @@ function holoPair(visible: ListingReview, obscured: ListingReview) {
             { area: "corners", severity: "minor", detail: "Small corner nick", photoIndices: [2] },
             { area: "edges", severity: copy === visible ? "minor" : "none-visible", detail: "Back edges", photoIndices: [2] },
             { area: "surface", severity: copy === visible ? "minor" : "unassessable", detail: "Holo surface", photoIndices: [1] },
+            { area: "front", severity: "none-visible", photoIndices: [1], detail: "Front visible." }, { area: "back", severity: "none-visible", photoIndices: [2], detail: "Back visible." },
         ];
     }
 }

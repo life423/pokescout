@@ -258,8 +258,8 @@ test("stopping a raw search early after keeping copies does not claim no offer w
         detailChecks: 2, verified: [], candidates: rawListings, identityCandidateIds: rawListings.map(row => row.id) };
     const kept = (listingId, condition) => ({ result: { listingId, checkedAt, analysisOutcome: "assessed", reviewStage: "condition",
         verdict: "likely-match", identityTriage: "passed", printingStatus: "confirmed", eligibleForComparison: true,
-        conditionAssessment: { condition, grade: condition === "moderately-played" ? 5 : 2, cgcGrade: condition === "moderately-played" ? 5 : 2, confidence: "medium", summary: "Visible wear.", areas: {} },
-        photos: [{ index: 1, url: "/favorites/base1-4.png" }], observations: [], warnings: [] } });
+        conditionAssessment: { condition, grade: condition === "moderately-played" ? 5 : 2, cgcGrade: condition === "moderately-played" ? 5 : 2, confidence: "medium", summary: "Visible wear.", coverage: { front: true, back: true }, findings: [{ area: "front", severity: "none-visible", photoIndices: [1], detail: "Front visible." }, { area: "back", severity: "none-visible", photoIndices: [2], detail: "Back visible." }] },
+        photos: [{ index: 1, url: "/favorites/base1-4.png" }, { index: 2, url: "/favorites/base1-4.png?reverse" }], observations: [], warnings: [] } });
     const initialChunk = stream([
         { type: "batch", data: rawData, criteria: rawCriteria },
         reviewEvent(id(1), kept(id(1), "moderately-played")),

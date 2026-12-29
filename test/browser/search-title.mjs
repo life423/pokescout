@@ -16,8 +16,8 @@ function finished(criteria, data) {
     const review = { listingId: id, checkedAt, sourceFingerprint: "fixture", mode: "deep", verdict: "likely-match", analysisOutcome: "assessed", reviewStatus: "complete",
         identityStatus: "confirmed", eligibleForComparison: true, printingStatus: "supported", unresolvedFields: [], observations: [], warnings: [], remainingQuestions: [],
         printingAssessment: { release: "original-base-set", edition: "unlimited", confidence: "high", observations: [{ feature: "variant-stamp", value: "absent", evidence: "Clear view", photoIndices: [1] }] },
-        reviewStage: "condition", conditionStatus: "complete", photos: [{ index: 1, url: "https://i.ebayimg.com/images/g/fixture/s-l1600.jpg" }], reviewedPhotoCount: 1, availablePhotoCount: 1,
-        photoCoverage: { attempted: 1, failed: 0, omitted: 0, duplicates: 0 }, conditionAssessment: { condition: "moderately-played", grade: 5, confidence: "medium", summary: "Edge wear.", findings: [],
+        reviewStage: "condition", conditionStatus: "complete", photos: [{ index: 1, url: "https://i.ebayimg.com/images/g/fixture/s-l1600.jpg" }, { index: 2, url: "/favorites/base1-4.png?reverse" }], reviewedPhotoCount: 2, availablePhotoCount: 2,
+        photoCoverage: { attempted: 2, failed: 0, omitted: 0, duplicates: 0 }, conditionAssessment: { condition: "moderately-played", grade: 5, confidence: "medium", summary: "Edge wear.", findings: [{ area: "front", severity: "none-visible", photoIndices: [1], detail: "Front visible." }, { area: "back", severity: "none-visible", photoIndices: [2], detail: "Back visible." }],
             coverage: { front: true, back: true, surface: true } }, refreshedTerms: { ...terms, shippingDestination, checkedAt, availability: "ACTIVE" } };
     return { data: { ...data, candidates: [listing] }, outcome: { criteria, groups: [], status: "complete", note: "", reviews: { [id]: { result: review, offerChecked: true } },
         evaluation: { status: "complete", searchId, criteriaKey: dealCriteriaKey(criteria), shippingDestination, evaluatedListingIds: [id], marketComparisons: [], excludedListingIds: [],

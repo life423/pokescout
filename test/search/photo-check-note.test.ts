@@ -6,7 +6,8 @@ import type { ListingReview } from "../../shared/listing-review.ts";
 import { parseCardSearch } from "../../server/search/card-search.ts";
 import { judgePhotoCheck, type PhotoCheckReading } from "../../server/search/graded/photo-check.ts";
 
-const review = (fields: Partial<ListingReview>) => ({ result: { analysisOutcome: "assessed", verdict: "likely-match", ...fields } as ListingReview });
+const assessed = { coverage: { front: true, back: true }, findings: [{ area: "back", severity: "none-visible", photoIndices: [2], detail: "Back visible." }, { area: "front", severity: "none-visible", photoIndices: [1], detail: "Front visible." }] };
+const review = (fields: Partial<ListingReview>) => ({ result: { analysisOutcome: "assessed", verdict: "likely-match", photos: [{ index: 1, url: "front.jpg" }, { index: 2, url: "back.jpg" }], ...fields } as ListingReview });
 
 test("only supported progress gets a green check, even when a review produced a grade", () => {
     for (const entry of [
@@ -15,7 +16,19 @@ test("only supported progress gets a green check, even when a review produced a 
         review({ reviewStage: "condition", eligibleForComparison: false, conditionStatus: "complete" }),
     ]) assert.equal(photoCheckNote(entry).verdict, "unchecked");
     assert.equal(photoCheckNote(review({ reviewStage: "identity", identityStatus: "confirmed" })).verdict, "pass");
-    assert.equal(photoCheckNote(review({ reviewStage: "condition", conditionStatus: "complete", eligibleForComparison: true })).verdict, "pass");
+    assert.equal(photoCheckNote(review({ reviewStage: "condition", conditionStatus: "complete", eligibleForComparison: true })).verdict, "unchecked");
+});
+
+test("a seller claim or hidden back never earns a condition slot; a separate assessed back does", () => {
+    const back = assessed.findings[0]!;
+    const hidden = { ...back, severity: "unassessable", detail: "Opaque holder." };
+    const check = (...findings: unknown[]) => photoCheckNote(review({ reviewStage: "condition", conditionStatus: "complete",
+        eligibleForComparison: true, summary: "Seller says the back is clean.",
+        conditionAssessment: { condition: "near-mint", coverage: assessed.coverage, findings: [assessed.findings[1], ...findings] } as ListingReview["conditionAssessment"] }));
+    assert.deepEqual(check(), { verdict: "unchecked", note: "Back not shown" });
+    assert.deepEqual(check(hidden), { verdict: "unchecked", note: "Back not clear" });
+    assert.equal(check({ ...back, area: "edges" }).condition, undefined);
+    assert.equal(check({ ...hidden, photoIndices: [1] }, back).condition, "near-mint");
 });
 
 test("the right card in another condition is ruled out for that, never left open", () => {
@@ -32,9 +45,9 @@ test("the progress strip gives each checked listing a calm, plain reason", () =>
     assert.deepEqual(photoCheckNote({ error: "The title names card 9/130, a different card.", screened: true, otherCard: true }), { verdict: "fail", note: "Different card" });
     assert.deepEqual(photoCheckNote(review({ analysisOutcome: "no-usable-photos" })), { verdict: "left" });
     assert.deepEqual(photoCheckNote(review({})), { verdict: "pass", note: "Your card" });
-    assert.equal(photoCheckNote(review({ conditionAssessment: { condition: "near-mint" } as ListingReview["conditionAssessment"] })).note, "AI condition: Near mint");
-    assert.equal(photoCheckNote(review({ conditionAssessment: { condition: "near-mint" } as ListingReview["conditionAssessment"] })).condition, "near-mint");
-    assert.deepEqual(photoCheckNote(review({ conditionAssessment: { condition: "lightly-played", findings: [
+    assert.equal(photoCheckNote(review({ conditionAssessment: { ...assessed, condition: "near-mint" } as ListingReview["conditionAssessment"] })).note, "AI condition: Near mint");
+    assert.equal(photoCheckNote(review({ conditionAssessment: { ...assessed, condition: "near-mint" } as ListingReview["conditionAssessment"] })).condition, "near-mint");
+    assert.deepEqual(photoCheckNote(review({ conditionAssessment: { ...assessed, condition: "lightly-played", findings: [...assessed.findings,
         { area: "corners", severity: "none-visible" }, { area: "corners", severity: "minor" }, { area: "front", severity: "major" }, { area: "edges", severity: "none-visible" }] } as unknown as ListingReview["conditionAssessment"] })).findings,
         { corners: "Minor wear", edges: "Clean" });
     assert.equal(photoCheckNote(review({ preflightExcluded: true })).note, "Doesn't fit your search");
@@ -59,8 +72,8 @@ test("a copy that is still open says what comes next or what its photos leave ou
 
 test("a finished check that only lacks a delivery cost is kept", () => {
     const result = photoCheckNote(review({ reviewStage: "condition", identityStatus: "confirmed", conditionStatus: "complete", eligibleForComparison: false, awaitingDelivery: true,
-        conditionAssessment: { condition: "near-mint" } as ListingReview["conditionAssessment"] }));
-    assert.deepEqual(result, { verdict: "pass", note: "AI condition: Near mint", condition: "near-mint" });
+        conditionAssessment: { ...assessed, condition: "near-mint" } as ListingReview["conditionAssessment"] }));
+    assert.deepEqual(result, { verdict: "pass", note: "AI condition: Near mint", condition: "near-mint", findings: {} });
 });
 
 test("full checks are counted among the copies that still match", () => {

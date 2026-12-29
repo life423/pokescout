@@ -39,9 +39,9 @@ const run = [{ type: "batch", criteria, data: { searchId, query: "Ninetales", ch
 
 // The same three as an ungraded search in any condition and edition. The best one is a lightly played 1st Edition.
 const rawCriteria = { ...criteria, grader: "raw", grade: "" };
-const rawReviews = Object.fromEntries(listings.map((row, i) => { const { slabLabel: _, ...rest } = reviews[row.id].result; return [row.id, { screened: true, offerChecked: true, result: { ...rest, conditionStatus: "complete", printingAssessment: clearStampArea(), identityAnalysis: "full-photo-assessment",
+const rawReviews = Object.fromEntries(listings.map((row, i) => { const { slabLabel: _, ...rest } = reviews[row.id].result; return [row.id, { screened: true, offerChecked: true, result: { ...rest, photos: [...rest.photos, { index: 2, url: "/favorites/base1-4.png?reverse" }], reviewedPhotoCount: 2, availablePhotoCount: 2, photoCoverage: { ...rest.photoCoverage, attempted: 2 }, conditionStatus: "complete", printingAssessment: clearStampArea(), identityAnalysis: "full-photo-assessment",
     resolvedIdentity: [{ field: "edition", source: "photo", value: i ? "unlimited" : "first-edition", photoIndices: [1], evidence: "The stamp area.", sellerCorrections: [] }],
-    conditionAssessment: { condition: "lightly-played", grade: 6, cgcGrade: 6.5, summary: "Light wear.", confidence: "high", coverage: { front: true, back: true, surface: true }, findings: [{ area: "corners", severity: "minor", detail: "Light wear", photoIndices: [1] }] } } }]; }));
+    conditionAssessment: { condition: "lightly-played", grade: 6, cgcGrade: 6.5, summary: "Light wear.", confidence: "high", coverage: { front: true, back: true, surface: true }, findings: [{ area: "corners", severity: "minor", detail: "Light wear", photoIndices: [1] }, { area: "front", severity: "none-visible", photoIndices: [1], detail: "Front visible." }, { area: "back", severity: "none-visible", photoIndices: [2], detail: "Back visible." }] } } }]; }));
 const rawRun = run.trim().split("\n").map(line => {
     const event = JSON.parse(line);
     if (event.criteria) event.criteria = rawCriteria;

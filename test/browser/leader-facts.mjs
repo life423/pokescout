@@ -30,8 +30,8 @@ const evaluation = indexes => {
 const rawCriteria = { ...criteria, grader: "raw", grade: "", condition: "near-mint" };
 const rawReviews = Object.fromEntries(listings.map(row => {
     const { slabLabel: _, ...rest } = review(row);
-    return [row.id, { screened: true, offerChecked: true, result: { ...rest, conditionStatus: "complete", printingAssessment: clearStampArea(), identityAnalysis: "full-photo-assessment",
-        conditionAssessment: { condition: "near-mint", grade: 8, cgcGrade: 8.5, summary: "Minor wear", confidence: "high", coverage: { front: true, back: true, surface: true }, findings: [{ area: "surface", severity: "minor", detail: "Minor wear", photoIndices: [1] }] } } }];
+    return [row.id, { screened: true, offerChecked: true, result: { ...rest, photos: [...rest.photos, { index: 2, url: "/favorites/base1-4.png?reverse" }], reviewedPhotoCount: 2, availablePhotoCount: 2, photoCoverage: { ...rest.photoCoverage, attempted: 2 }, conditionStatus: "complete", printingAssessment: clearStampArea(), identityAnalysis: "full-photo-assessment",
+        conditionAssessment: { condition: "near-mint", grade: 8, cgcGrade: 8.5, summary: "Minor wear", confidence: "high", coverage: { front: true, back: true, surface: true }, findings: [{ area: "surface", severity: "minor", detail: "Minor wear", photoIndices: [1] }, { area: "front", severity: "none-visible", photoIndices: [1], detail: "Front visible." }, { area: "back", severity: "none-visible", photoIndices: [2], detail: "Back visible." }] } } }];
 }));
 const rawOutcome = () => {
     const deal = evaluation([0, 1, 2, 3]);

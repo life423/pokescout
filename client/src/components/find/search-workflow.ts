@@ -1,3 +1,4 @@
+import { assessedSides } from "../../../../shared/deals.ts";
 import type { SearchListing } from "../../../../shared/card-search.ts";
 import { CONDITION_OUTSIDE_SEARCH, PRICE_OUTSIDE_SEARCH, type ConditionAssessment, type ListingReview } from "../../../../shared/listing-review.ts";
 import type { InspectedArea } from "./search-progress-view.ts";
@@ -157,6 +158,11 @@ export function photoCheckNote(entry: ReviewEntry): { verdict: "pass" | "fail" |
             review.reviewStage === "condition" && review.eligibleForComparison === false && !review.awaitingDelivery)
             return { verdict: "unchecked", note: photoGap(review) };
         const assessment = review.conditionAssessment, condition = assessment?.condition;
+        if (assessment || review.reviewStage === "condition") {
+            const sides = assessedSides(review);
+            if (!sides.back) return { verdict: "unchecked", note: assessment?.findings?.some(f => f.area === "back") ? "Back not clear" : "Back not shown" };
+            if (!sides.front) return { verdict: "unchecked", note: "Front not clear" };
+        }
         return { verdict: "pass", note: condition ? `AI condition: ${condition[0]!.toUpperCase()}${condition.slice(1).replace(/-/g, " ")}` : "Your card",
             ...condition && { condition }, ...assessment?.findings?.length && { findings: lensFindings(assessment) } };
     }

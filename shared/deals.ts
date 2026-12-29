@@ -2,6 +2,7 @@ import { matchesRawCondition, labelGrades, type CardSearchRequest } from "./card
 import { CONDITION_OUTSIDE_SEARCH, variantStampState, type ListingOfferRefresh, type ListingReview } from "./listing-review.ts";
 import { setKey } from "./sets.ts";
 import { cents } from "./money.ts";
+import { normalizedPhoto } from "./listing-evidence.ts";
 import type { ConditionCode } from "./photo-grade.ts";
 
 type Slab = NonNullable<ListingReview["slabLabel"]>;
@@ -142,7 +143,33 @@ export function hasUnresolvedIdentityConflict(review: ListingReview): boolean {
                 identity.photoIndices.every(index => review.photos.some(photo => photo.index === index)))));
 }
 
+/** Coverage flags on older cautious grades can be synthetic. Use cited seller views. */
+export function assessedSides(review: ListingReview) {
+    const a = review.conditionAssessment;
+    const stock = review.conditionConcerns?.filter(issue => issue.kind === "stock-photo") ?? [];
+    const unknownStock = !stock.length && review.remainingQuestions?.some(q => /^A photo may be a stock image/.test(q));
+    const views = (side: "front" | "back") => {
+        if (unknownStock || !a?.coverage?.[side]) return [];
+        return (a.findings ?? []).flatMap(f => {
+            if (f.area !== side || !["none-visible", "trace", "minor", "moderate", "major"].includes(f.severity)) return [];
+            return (f.photoIndices ?? []).flatMap(i => {
+                if (!Number.isSafeInteger(i) || i < 1 || stock.some(c => !c.photoIndices.length || c.photoIndices.includes(i))) return [];
+                const url = review.photos?.find(p => p.index === i)?.url?.trim();
+                return url ? [normalizedPhoto(url)] : [];
+            });
+        });
+    };
+    const front = views("front");
+    return { front: front.length > 0, back: views("back").some(url => !front.includes(url)) };
+}
+
+export function hasAssessedSides(review: ListingReview): boolean {
+    const sides = assessedSides(review);
+    return sides.front && sides.back;
+}
+
 export function supportedReview(review: ListingReview, criteria: CardSearchRequest | null, final = false): boolean {
+    if (final && (!criteria?.grader || criteria.grader === "raw") && !hasAssessedSides(review)) return false;
     if (criteria?.grader === "raw" && variantStampState(review.printingAssessment, review.photos) !== "absent") return false;
     const fullCoverage = review.mode === "deep" && review.reviewStage === "condition" && review.identityStatus === "confirmed" &&
         (criteria?.grader && criteria.grader !== "raw" ? ["complete", "not-required"].includes(review.conditionStatus ?? "") : review.conditionStatus === "complete") &&

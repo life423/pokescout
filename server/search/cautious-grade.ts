@@ -21,7 +21,7 @@ export function cautiousAssessment(first: ConditionAssessment, strong?: Conditio
         !strong && first.grade === null && bothSides && first.findings.length > 0 && !wearHidden(first);
     const grade = Math.max(1, Math.min(PROVABLE, visible, strong?.grade ?? PROVABLE, bothSides ? PROVABLE : ONE_SIDE, creased ? CREASED : PROVABLE));
     const condition: typeof CONDITION_LABELS[number] = grade >= 4 ? "moderately-played" : grade === 3 ? "heavily-played" : "damaged";
-    return { ...first, condition, grade, cgcGrade: grade, confidence: "medium", coverage: { ...first.coverage, front: true, back: true },
+    return { ...first, condition, grade, cgcGrade: grade, confidence: "medium",
         summary: `Counted as ${condition.replace("-", " ")}, the best condition its photos prove.` };
 }
 

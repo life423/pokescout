@@ -65,15 +65,34 @@ test("a copy the stronger AI refuses counts as the best condition its photos pro
     assert.equal(cautiousAssessment({ ...seen(6), coverage: { front: true, back: false, surface: true }, findings: seen(6).findings.filter(item => item.area !== "back") }).grade, 3, "a side nobody saw");
 });
 
-test("a copy with one photo counts as heavily played at best, and costs no strong grade", async () => {
+test("unusable sides cannot start strong grading or qualify through a saved cautious grade", async () => {
+    for (const problem of ["blur", "stock", "duplicate", "same CDN photo", "missing front", "missing back"]) {
+        const r = review(seen(7));
+        const a = r.conditionAssessment!;
+        if (problem === "blur") a.findings.find(f => f.area === "back")!.severity = "unassessable";
+        if (problem === "stock") r.conditionConcerns = [{ kind: "stock-photo", photoIndices: [2], evidence: "Catalog back" }];
+        if (problem === "duplicate") r.photos[1]!.url = r.photos[0]!.url;
+        if (problem === "same CDN photo") {
+            r.photos[0]!.url = "https://i.ebayimg.com/images/g/front/s-l225.jpg";
+            r.photos[1]!.url = "https://i.ebayimg.com/images/g/front/s-l1600.webp?size=large";
+        }
+        if (problem === "missing front") a.findings = a.findings.filter(f => f.area !== "front");
+        if (problem === "missing back") a.findings = a.findings.filter(f => f.area !== "back");
+        assert.equal(recommendable({ ...r, cautiousGrade: true }), false, problem);
+        assert.equal(await createStrongGrader({ read: async () => ({ criteria, review: r }), images: assert.fail,
+            grade: assert.fail, save: assert.fail })(searchId, r.listingId, signal), null, problem);
+    }
+});
+
+test("a front-only copy never qualifies, even with a cautious grade", async () => {
     const front = (assessment: ConditionAssessment): ConditionAssessment => ({ ...assessment, coverage: { front: true, back: false, surface: true },
         findings: assessment.findings.filter(item => item.area !== "back") });
     const one = (assessment: ConditionAssessment) => review(assessment, { photos: [{ index: 1, url: "photo1.jpg" }], reviewedPhotoCount: 1 });
     for (const first of [front(seen(null)), front(seen(7)), { ...front(seen(null)), findings: [] }])
-        assert.deepEqual(outcome(await createStrongGrader({ read: async () => ({ criteria, review: one(first) }), save: async (_id, _criteria, value) => value,
-            marks: async () => ({ number: "58/102", hp: null }), grade: assert.fail })(searchId, one(first).listingId, signal)), [3, "heavily-played", true, true]);
+        assert.equal(await createStrongGrader({ read: async () => ({ criteria, review: one(first) }), save: assert.fail,
+            images: assert.fail, marks: assert.fail, grade: assert.fail })(searchId, one(first).listingId, signal), null);
     const creased = front(seen(null, { front: ["major", "A crease crosses the front."] }));
-    assert.equal((await ask(one(creased), refused()))!.conditionAssessment!.condition, "damaged");
+    assert.equal(await ask(one(creased), refused()), null);
     assert.equal(await createStrongGrader({ read: async () => ({ criteria, review: review(seen(7)) }), images: async () => [], save: assert.fail, number: assert.fail, grade: assert.fail })(searchId, "x", signal), null,
         "two photos that didn't load say nothing yet");
 });

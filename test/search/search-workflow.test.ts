@@ -11,7 +11,7 @@ import { applyOfferRefresh, autoReviewListings, mergeListingSnapshot, rankOffers
 import type { CardSearchResponse, SearchListing } from "../../shared/card-search.ts";
 import type { PastCopy } from "../../shared/history.ts";
 import type { WorkflowOutcome } from "../../shared/search-pipeline.ts";
-import { findRecord } from "../../server/history/record.ts";
+import { findRecord, restore } from "../../server/history/record.ts";
 import type { ListingReview } from "../../shared/listing-review.ts";
 import type { SearchPlan } from "../../shared/search-plan.ts";
 import { dealCriteriaKey, dealEvidenceKey, type DealEvaluation } from "../../shared/deals.ts";
@@ -41,9 +41,9 @@ test("chat opens on a verified graded pick while other offers are pending, but r
 const result = (rows = [row(1), row(2)]): CardSearchResponse => ({ searchId: "fixture", query: "Mewtwo", checkedAt: "2026-11-27T19:00:00Z", shippingDestination: "10001", totalFound: rows.length,
     identityCandidateIds: rows.map(row => row.id), searched: rows.length, detailChecks: rows.length, excluded: 0, verified: [], candidates: rows, best: null, notice: "Fixture" });
 const review = (id: string, total: number | null = 10): ListingReview => ({ listingId: id, checkedAt: "2026-11-27T19:00:00Z", verdict: "likely-match", summary: "Fixture", observations: [],
-    photos: [{ index: 1, url: "https://i.ebayimg.com/fixture.jpg" }], reviewedPhotoCount: 1, availablePhotoCount: 1,
-    photoCoverage: { attempted: 1, failed: 0, omitted: 0, duplicates: 0 }, reviewStage: "condition", identityStatus: "confirmed", conditionStatus: "complete", warnings: [], limitations: "Fixture",
-    eligibleForComparison: true, reviewStatus: "complete", analysisOutcome: "assessed", printingAssessment: clearStampArea(), printingStatus: "supported", mode: "deep", unresolvedFields: [], sourceFingerprint: "same-evidence", conditionAssessment: { condition: "near-mint", grade: 8, summary: "Clean surfaces", confidence: "high", coverage: { front: true, back: true, surface: true }, findings: [] }, refreshedTerms: { price: total, shipping: total === null ? null : 0, total, shippingDestination: "10001", checkedAt: "2026-11-27T19:00:00Z", availability: "ACTIVE" } });
+    photos: [{ index: 1, url: "https://i.ebayimg.com/fixture.jpg" }, { index: 2, url: "https://i.ebayimg.com/reverse.jpg" }], reviewedPhotoCount: 2, availablePhotoCount: 2,
+    photoCoverage: { attempted: 2, failed: 0, omitted: 0, duplicates: 0 }, reviewStage: "condition", identityStatus: "confirmed", conditionStatus: "complete", warnings: [], limitations: "Fixture",
+    eligibleForComparison: true, reviewStatus: "complete", analysisOutcome: "assessed", printingAssessment: clearStampArea(), printingStatus: "supported", mode: "deep", unresolvedFields: [], sourceFingerprint: "same-evidence", conditionAssessment: { condition: "near-mint", grade: 8, summary: "Clean surfaces", confidence: "high", coverage: { front: true, back: true, surface: true }, findings: [{ area: "front", severity: "none-visible", photoIndices: [1], detail: "Front visible." }, { area: "back", severity: "none-visible", photoIndices: [2], detail: "Back visible." }] }, refreshedTerms: { price: total, shipping: total === null ? null : 0, total, shippingDestination: "10001", checkedAt: "2026-11-27T19:00:00Z", availability: "ACTIVE" } });
 
 const referencePlan: SearchPlan = { input: "Mewtwo 10/102 Base Set", criteria: { name: "Mewtwo", number: "10/102", set: "Base Set" },
     year: null, source: "local", requiresReview: false, catalogStatus: "matched", notes: [], choices: [{ catalogId: "pkmnprices-123", name: "Mewtwo",
@@ -300,6 +300,18 @@ test("one reviewed current offer qualifies without a below-market valuation", ()
     assert.equal(rankOffers(result([row(1)]), reports, criteria).best, null, "AI must make the final choice even for one offer.");
     assert.equal(rankOffers(result([row(1)]), reports, criteria, true, decision(reports, ["1"], criteria)).best?.id, "1");
 });
+test("replaying a prior winner requires a current back citation, including after re-evaluation", () => {
+    const reports = { "1": checked("1", 29) }, criteria = { name: "Mewtwo", grader: "raw" as const };
+    const best = () => rankOffers(result([row(1)]), reports, criteria, true, decision(reports, ["1"], criteria)).best;
+    const review = reports["1"].result;
+    assert.equal(best()?.id, "1");
+    review.conditionAssessment!.findings[0]!.severity = "unassessable";
+    assert.equal(best(), null);
+    review.conditionAssessment!.findings[0]!.severity = "minor";
+    assert.equal(best()?.id, "1");
+    review.photos[0]!.url = "";
+    assert.equal(best(), null);
+});
 test("a pick goes into the person's history with its photos and condition notes", () => {
     const reports = { "1": checked("1", 29) }, criteria = { name: "Mewtwo" }, listing = { ...row(1), condition: "Lightly played (Excellent)", seller: { username: "alice", feedbackPercentage: 100, feedbackScore: 50 } };
     const saved = findRecord("fixture", result([listing]), { status: "complete", note: "", reviews: reports, evaluation: decision(reports, ["1"], criteria), groups: [], criteria } as unknown as WorkflowOutcome, new Date())!;
@@ -307,6 +319,10 @@ test("a pick goes into the person's history with its photos and condition notes"
     assert.ok(copy.photos!.some(photo => photo.url === listing.image));
     assert.equal(copy.notes!.summary, reports["1"].result.conditionAssessment!.summary);
     assert.equal(copy.sellerCondition, "Lightly played (Excellent)");
+    assert.equal(copy.assessedBack, true);
+    const prior = { ...copy, assessedBack: undefined };
+    const restored = restore(saved.search, [prior, copy]);
+    assert.deepEqual(restored.kind === "find" && restored.copies, [copy]);
     assert.doesNotMatch(JSON.stringify(saved), /alice/);
 });
 test("photo-resolved seller mistakes remain eligible but changed corrections invalidate a final decision", () => {
