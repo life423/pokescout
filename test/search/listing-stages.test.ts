@@ -638,7 +638,7 @@ test("both condition modes and repeat searches reuse one target-independent comb
     assert.equal(JSON.stringify(prompt).includes("criteria"), false);
 });
 
-test("an exact raw Buy It Now copy with one photo is checked like any other and counts as heavily played", async () => {
+test("an exact raw Buy It Now copy with one photo stays checked without a grade or recommendation", async () => {
     // Nidoqueen 23/64, December 25: four of these were left out unseen because "a condition check needs two views".
     const summary = { ...details, fromSearchSummary: true, images: details.images.slice(0, 1) }, front = condition();
     const seen = { ...identity(), printingAssessment: { ...originalPrinting(), observations: [...originalPrinting().observations,
@@ -652,9 +652,10 @@ test("an exact raw Buy It Now copy with one photo is checked like any other and 
     const full = await reviewer({ ...input, mode: "deep" });
     assert.deepEqual([full.gradeOpen, full.conditionAssessment?.grade, full.eligibleForComparison], [true, null, false]);
     assert.equal(cache.calls.length, 2, "no closer look: there is no other photo");
-    const kept = await createStrongGrader({ read: async () => ({ criteria, review: full }), save: async (_id, _criteria, value) => value,
-        marks: async () => ({ number: criteria.number!, hp: null }), grade: async () => assert.fail("a second side is needed") })(input.searchId, input.listingId, new AbortController().signal);
-    assert.deepEqual([kept?.conditionAssessment?.grade, kept?.conditionAssessment?.condition, kept?.cautiousGrade, kept?.eligibleForComparison], [3, "heavily-played", true, true]);
+    const kept = await createStrongGrader({ read: async () => ({ criteria, review: full }), save: assert.fail,
+        images: assert.fail, marks: assert.fail, grade: assert.fail })(input.searchId, input.listingId, new AbortController().signal);
+    assert.equal(kept, null);
+    assert.equal(full.eligibleForComparison, false);
 });
 
 test("one sampled photo, unresolved printing and download failures stay on their existing paths", async () => {

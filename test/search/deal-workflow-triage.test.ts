@@ -40,7 +40,10 @@ function harness(observed: CatalogChoice[], triaged: (CatalogChoice | undefined)
             photos: row.images!.map((url, index) => ({ url, index: index + 1 })), reviewedPhotoCount: 2, availablePhotoCount: 2,
             photoCoverage: { attempted: 2, failed: 0, omitted: 0, duplicates: 0 },
             ...(full && { conditionAssessment: { condition: "near-mint", grade: 8, cgcGrade: 8.5, confidence: "high", summary: "Minor edge touch.",
-                coverage: { front: true, back: true, surface: true }, findings: [{ area: "edges", severity: "minor", detail: "Minor edge touch.", photoIndices: [2] }] } }),
+                coverage: { front: true, back: true, surface: true }, findings: [
+                    { area: "edges", severity: "minor", detail: "Minor edge touch.", photoIndices: [2] },
+                    { area: "front", severity: "none-visible", detail: "Front visible.", photoIndices: [1] },
+                    { area: "back", severity: "minor", detail: "Minor edge touch on back.", photoIndices: [2] }] } }),
             refreshedTerms: { price: row.price, shipping: row.shipping, total: row.total, checkedAt: at, shippingDestination: zip, availability: "ACTIVE" },
         };
     };
@@ -68,6 +71,20 @@ function harness(observed: CatalogChoice[], triaged: (CatalogChoice | undefined)
     };
     return { data, rows, services, events, report, fullReads, assessmentTargets, compared, latest };
 }
+
+test("a corrected printing remains identified when missing back evidence prevents comparison", async () => {
+    const f = harness([neo], [celebrations]), read = f.services.review;
+    f.services.review = async (...args) => {
+        const r = await read(...args);
+        if (r.conditionAssessment) r.conditionAssessment.findings = r.conditionAssessment.findings.filter(f => f.area !== "back");
+        return r;
+    };
+    const result = await runDealWorkflow(f.data, broad, f.services, f.events, new AbortController().signal);
+    assert.equal(result.criteria.set, neo.set);
+    assert.equal(result.reviews[f.rows[0]!.id]?.result?.identifiedCard?.catalogId, neo.catalogId);
+    assert.equal(result.status, "no-eligible");
+    assert.equal(f.compared.length, 0);
+});
 
 test("a plausible catalog guess cannot become the target before full photos correct its printing", async () => {
     const f = harness([neo], [celebrations]);

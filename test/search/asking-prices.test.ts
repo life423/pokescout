@@ -29,7 +29,9 @@ function review(details: ListingDetails, condition = "near-mint", questions: str
         photos: details.images.map((url, index) => ({ index: index + 1, url })), availablePhotoCount: 2, reviewedPhotoCount: 2, resolvedIdentity: [],
         photoCoverage: { attempted: 2, failed: 0, omitted: 0, duplicates: 0 }, reviewStage: "condition", identityStatus: "confirmed", conditionStatus: "complete", limitations: "",
         conditionAssessment: { condition, grade, cgcGrade: grade, confidence: "high", coverage: { front: true, back: true, surface: true }, summary: "",
-            findings: [{ area: "edges", detail: "Edge wear", photoIndices: [2], severity: "minor" }] },
+            findings: [{ area: "edges", detail: "Edge wear", photoIndices: [2], severity: "minor" },
+                { area: "front", detail: "Clear front", photoIndices: [1], severity: "none-visible" },
+                { area: "back", detail: "Back edge wear", photoIndices: [2], severity: "minor" }] },
         refreshedTerms: { price: details.price, shipping: 0, total: details.price, shippingDestination: "10001", checkedAt: at, availability: "ACTIVE" } } as ListingReview;
 }
 const card = { id: 3, name: "Mewtwo", number: "10", total_set_number: "102", rarity: "Holo Rare", set: { id: 1, name: "Base Set" }, prices: [{ variant: "Holofoil" }] };
@@ -46,6 +48,13 @@ async function saved(rows: ListingDetails[], reviews: ListingReview[], { criteri
     return captured;
 }
 const brief = (rows: AskSummary[]) => rows.map(row => [row.condition, row.lowest, row.middle, row.sellers]);
+
+test("an edge finding alone cannot establish a two-sided condition for asking prices", async () => {
+    const rows = [listing(1, 100), listing(2, 60)];
+    const incomplete = review(rows[1]!);
+    incomplete.conditionAssessment!.findings = incomplete.conditionAssessment!.findings.filter(f => f.area === "edges");
+    assert.deepEqual(brief(await saved(rows, [review(rows[0]!), incomplete])), [["NM", 100, 100, 1]]);
+});
 
 test("a search with no picks still saves the day's asking prices from every copy it checked", async () => {
     const rows = [100, 110, 130].map((price, i) => listing(i + 1, price));

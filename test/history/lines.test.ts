@@ -14,7 +14,7 @@ import type { ListingDetails } from "../../server/ebay/listings.ts";
 import { sellerKey } from "../../server/db/observations.ts";
 import { cardOf, lines } from "../../server/history/lines.ts";
 import { putAway } from "../../server/history/put-away.ts";
-import { withAsked, type SavedSearch } from "../../server/history/record.ts";
+import { restore, withAsked, type SavedSearch } from "../../server/history/record.ts";
 import { historyRoutes } from "../../server/history/routes.ts";
 import { pastSearches } from "../../server/history/store.ts";
 import { getProviderContext } from "../../server/lib/provider-context.ts";
@@ -120,7 +120,16 @@ test("the list reads what each auction and unfinished search asked for from the 
 
 const copy = (n: number): PastCopy => ({ itemId: `v1|${n}|0`, title: `Copy ${n}`, url: `https://www.ebay.com/itm/${n}`, imageUrl: null, condition: "near-mint", psa: 8, cgc: 8, slab: null, totalCents: 68_900 });
 const saved = (entry: HistoryEntry): SavedSearch => ({ entry, search: entry.kind === "find" ? { kind: "find", criteria: { name: entry.name }, searched: 9, complete: true, copies: [] } : { kind: "value", value: {} as never },
-    copies: entry.kind === "find" ? [1, 2].map(n => ({ seller: sellerKey({ username: "alice" })!, readAt: entry.at, copy: copy(n) })) : [] });
+    copies: entry.kind === "find" ? [1, 2].map(n => ({ seller: sellerKey({ username: "alice" })!, readAt: entry.at, copy: { ...copy(n), assessedBack: true as const } })) : [] });
+
+test("restoring a search preserves its history without showing unverified legacy raw picks", () => {
+    const raw = { kind: "find" as const, criteria: { name: "Charizard" }, searched: 9, complete: true, copies: [] };
+    const checked = { ...copy(2), assessedBack: true as const };
+    assert.deepEqual(restore(raw, [copy(1), checked]), { ...raw, copies: [checked] });
+    const graded = { ...raw, criteria: { ...raw.criteria, grader: "PSA" as const } };
+    const slab = { ...copy(3), slab: "PSA 8" };
+    assert.deepEqual(restore(graded, [slab]), { ...graded, copies: [slab] });
+});
 async function app(recheck: (copy: PastCopy, lookup: string) => Promise<CopyNow>, entries: HistoryEntry[]) {
     const temp = () => fs.mkdtemp(path.join(os.tmpdir(), "lines-")), store = pastSearches(await temp(), undefined);
     for (const entry of entries) await store.save("me", saved(entry));

@@ -59,10 +59,16 @@ test("a missed listing is not grouped with a reviewed alternative", () => {
     assert.equal(decision({ ...review, refreshedTerms: { total: null } } as ListingReview, false, undefined, false), "no-lookup");
     assert.equal(decision(review, true), "finalist-dropped");
     assert.equal(decision({ ...review, eligibleForComparison: true }, false), "not-picked");
-    const graded = (confidence: string) => ({ ...review, eligibleForComparison: true, strongGrade: true, conditionAssessment: { condition: "lightly-played", grade: 6, confidence, summary: "Seen",
-        coverage: { front: true, back: true, surface: true }, findings: [{ area: "corners", severity: "minor", detail: "Seen", photoIndices: [1] }] } }) as unknown as ListingReview;
+    const graded = (confidence: string) => ({ ...review, eligibleForComparison: true, strongGrade: true,
+        photos: [{ index: 1, url: "front.jpg" }, { index: 2, url: "back.jpg" }],
+        conditionAssessment: { condition: "lightly-played", grade: 6, confidence, summary: "Seen",
+            coverage: { front: true, back: true, surface: true }, findings: [
+                { area: "front", severity: "none-visible", detail: "Clear front", photoIndices: [1] },
+                { area: "back", severity: "minor", detail: "Back corner nick", photoIndices: [2] },
+                { area: "corners", severity: "minor", detail: "Seen", photoIndices: [2] }] } }) as unknown as ListingReview;
     assert.equal(decision(graded("medium"), false), "not-picked");
     assert.equal(decision(graded("low"), false), "unsure-grade");
+    assert.equal(decision({ ...graded("medium"), photos: [] }, false), "unsure-grade");
 });
 test("a SQL failure never reaches callers or strands later batches", async () => {
     const writes: Observation[][] = [];
