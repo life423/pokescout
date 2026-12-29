@@ -350,8 +350,12 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
             }, width >= 1440, { timeout: 5000 }).catch(() => assert.fail(`the chart is ${width >= 1440 ? "" : "not "}beside the price at ${width}`));
             const history = page.getByRole("group", { name: "Price history" });
             const table = page.getByRole("region", { name: "TCGplayer prices by condition" });
-            const [plot, prices] = await Promise.all([history.boundingBox(), table.boundingBox()]);
-            assert.ok(prices.y >= plot.y + plot.height - 1, "chart precedes condition prices at " + width);
+            // The chart redraws across the phone breakpoint. Compare both edges in one layout frame.
+            const [plot, prices] = await history.or(table).evaluateAll(elements => {
+                const box = label => elements.find(el => el.getAttribute("aria-label") === label).getBoundingClientRect().toJSON();
+                return [box("Price history"), box("TCGplayer prices by condition")];
+            });
+            assert.ok(plot.height > 0 && prices.height > 0 && prices.top >= plot.bottom - 1, "chart precedes condition prices at " + width);
             await table.getByRole("button", { name: /^Lightly Played/, pressed: true }).waitFor();
             // Both in one look: the page can still be moving to its new width.
             const [ebay, tcg] = await page.evaluate(() => ["ebay", "tcgplayer"].map(source => document.querySelector(`div[data-source=${source}]`).getBoundingClientRect().y));
