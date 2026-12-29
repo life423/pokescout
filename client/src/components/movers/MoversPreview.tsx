@@ -47,9 +47,16 @@ function Side({ condition, direction, onOpen, onSeeAll, onDated }: { condition: 
     useEffect(() => {
         const controller = new AbortController();
         setResult("loading");
+        // A newly keyed list replaces the old snapshot. A retry can share a valid date with the other column.
+        if (attempt === 0) onDated(null);
         // An answer without a list counts as failed: this is an extra, and must never take Check value down with it.
         fetchMovers({ ...today(direction), condition }, controller.signal).then(
-            data => { if (!controller.signal.aborted) { setResult(Array.isArray(data.rows) ? data : "failed"); onDated(data.generatedAt ?? null); } },
+            data => {
+                if (controller.signal.aborted) return;
+                if (!Array.isArray(data.rows)) return setResult("failed");
+                setResult(data);
+                onDated(data.generatedAt ?? null);
+            },
             () => { if (!controller.signal.aborted) setResult("failed"); });
         return () => controller.abort();
     }, [direction, attempt, onDated, condition]);
