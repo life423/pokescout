@@ -330,10 +330,26 @@ test("Grade waits for a changed face, reviews once, submits once and returns a r
     await start.tap();
     await page.locator("video").waitFor();
     await page.evaluate(() => window.paint("front"));
+    // Focus Skip to back while the next camera view is still starting. Its
+    // metadata event must not redirect a keyboard user's Enter to the shutter.
+    await page.evaluate(() => {
+        function focusSkip(event) {
+            if (!(event.target instanceof HTMLVideoElement) || !document.querySelector('header [aria-live]')?.textContent.includes("3 of 7")) return;
+            document.removeEventListener("loadedmetadata", focusSkip, true);
+            const skip = [...document.querySelectorAll("button")].find(b => b.textContent === "Skip to back");
+            skip.focus();
+            window.focusedSkipBeforeReady = document.activeElement === skip;
+        }
+        document.addEventListener("loadedmetadata", focusSkip, true);
+    });
     await button(page, "Skip").press("Enter");
     await page.getByText("Front top right corner · 3 of 7").waitFor();
-    await button(page, "Skip to back").press("Enter");
+    await page.locator("video[data-playing]").waitFor();
+    assert.ok(await page.evaluate(() => window.focusedSkipBeforeReady), "Skip to back focused before camera readiness");
+    assert.ok(await button(page, "Skip to back").evaluate(el => document.activeElement === el), "camera did not steal Skip to back focus");
+    await page.keyboard.press("Enter");
     await page.getByText("Back · 7 of 7").waitFor();
+    await button(page, /Take the back photo/).and(page.locator(":focus")).waitFor();
     await page.waitForTimeout(1100);
     assert.ok(await page.getByText("Back · 7 of 7").isVisible(), "stationary front must not fill back");
     for (const change of [12, -22]) {

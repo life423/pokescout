@@ -86,7 +86,13 @@ export function Viewfinder({ state, dispatch, camera, onRetryCamera, reference, 
         observer.observe(element);
         return () => observer.disconnect();
     }, []);
-    useEffect(() => { if (ready) shutter.current?.focus({ preventScroll: true }); }, [ready]);
+    useEffect(() => {
+        const button = shutter.current;
+        if (!ready || !button) return;
+        // Camera metadata may arrive after the user has already focused a control.
+        const active = document.activeElement;
+        if (active === document.body || active === button.closest('[role="dialog"]')) button.focus({ preventScroll: true });
+    }, [ready]);
     useEffect(() => {
         const input = file.current;
         const cancelled = () => { picking.current = false; };
