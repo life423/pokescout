@@ -10,17 +10,17 @@ import { cutText, largestText } from "./cut-text.mjs";
 const searchId = "a23e726a-0323-442a-bd36-e57d5bed6015", zip = "60601", at = new Date().toISOString(),
     inDays = days => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
 const criteria = { name: "Erika's Clefable", number: "3/132", set: "Gym Heroes", condition: "any", grader: "raw", grade: "", finish: "holo", edition: "any", maxPrice: null, minPrice: null };
-const art = "https://i.ebayimg.com/images/g/x/s-l1600.jpg";
+const art = "https://i.ebayimg.com/images/g/x/s-l1600.jpg", back = "https://i.ebayimg.com/images/g/back/s-l1600.jpg";
 /** Total with shipping, and our grade. */
 const COPIES = [[55.33, 8], [64.99, 9], [38.5, 6], [21, 4], [72, 8], [30, 5], [44, 5], [48, 5]];
 const conditionFor = grade => grade >= 9 ? "mint" : grade >= 7 ? "near-mint" : grade >= 6 ? "lightly-played" : grade >= 4 ? "moderately-played" : "damaged";
-const listings = COPIES.map(([total, g], i) => ({ id: `v1|1200000000${10 + i}|0`, title: `Erika's Clefable 3/132 Gym Heroes Holo Rare Pokemon Card`, url: `https://www.ebay.com/itm/1`, image: art, images: [art, art], sourceFingerprint: String(i % 10).repeat(64), price: total - 5, shipping: 5, total,
+const listings = COPIES.map(([total, g], i) => ({ id: `v1|1200000000${10 + i}|0`, title: `Erika's Clefable 3/132 Gym Heroes Holo Rare Pokemon Card`, url: `https://www.ebay.com/itm/1`, image: art, images: [art, back], sourceFingerprint: String(i % 10).repeat(64), price: total - 5, shipping: 5, total,
   seller: { username: "sample", feedbackPercentage: 99.8, feedbackScore: 1200 }, condition: "Ungraded", checkedAt: at, detailStatus: "refreshed", match: "candidate", reasons: [], arrives: { from: inDays(4), to: inDays(8) }, returnDays: 30 }));
 // The best pick's seller is new.
 listings[1].seller = { username: "newer", feedbackPercentage: 100, feedbackScore: 5 };
 const review = i => { const row = listings[i], g = COPIES[i][1]; return { listingId: row.id, checkedAt: at, sourceFingerprint: row.sourceFingerprint, verdict: "likely-match", identityStatus: "confirmed", analysisOutcome: "assessed", mode: "deep", reviewStage: "condition", conditionStatus: "complete", reviewStatus: "complete", printingStatus: "not-required", summary: "Light wear on the back corners. The front is clean.", observations: [], warnings: [], remainingQuestions: [], unresolvedFields: [],
-  photos: [{ url: art, index: 1 }, { url: art, index: 2 }], limitations: "", reviewedPhotoCount: 2, availablePhotoCount: 2, photoCoverage: { attempted: 2, failed: 0, omitted: 0, duplicates: 0 }, eligibleForComparison: true, printingAssessment: clearStampArea(), identityAnalysis: "full-photo-assessment",
-  conditionAssessment: { condition: conditionFor(g), grade: g, cgcGrade: g + .5, summary: "Light wear on the back corners. The front is clean.", confidence: "high", coverage: { front: true, back: true, surface: true }, findings: ["front", "back", "corners", "edges", "surface"].map(area => ({ area, severity: area === "corners" ? "minor" : "none-visible", detail: area === "corners" ? "Slight whitening on two back corners." : "Clean.", photoIndices: [1] })) },
+  photos: [{ url: art, index: 1 }, { url: back, index: 2 }], limitations: "", reviewedPhotoCount: 2, availablePhotoCount: 2, photoCoverage: { attempted: 2, failed: 0, omitted: 0, duplicates: 0 }, eligibleForComparison: true, printingAssessment: clearStampArea(), identityAnalysis: "full-photo-assessment",
+  conditionAssessment: { condition: conditionFor(g), grade: g, cgcGrade: g + .5, summary: "Light wear on the back corners. The front is clean.", confidence: "high", coverage: { front: true, back: true, surface: true }, findings: ["front", "back", "corners", "edges", "surface"].map(area => ({ area, severity: area === "corners" ? "minor" : "none-visible", detail: area === "corners" ? "Slight whitening on two back corners." : "Clean.", photoIndices: [area === "back" || area === "corners" ? 2 : 1] })) },
   refreshedTerms: { price: row.price, shipping: row.shipping, total: row.total, shippingDestination: zip, checkedAt: at, availability: "ACTIVE" } }; };
 const entries = listings.map((_, i) => ({ result: review(i) }));
 // The second of the two finished picks is a 1st Edition.
@@ -50,7 +50,7 @@ test("an ungraded search shows its best copy so far, keeps it when stopped, and 
         page.on("pageerror", error => errors.push(error.message));
         await page.route("**/*", route => {
             const url = new URL(route.request().url());
-            if (url.href === art) return route.fulfill({ contentType: "image/svg+xml", body: picture });
+            if (url.href === art || url.href === back) return route.fulfill({ contentType: "image/svg+xml", body: url.href === back ? picture.replace("#b8522e", "#233f91") : picture });
             if (url.origin !== origin) return route.abort();
             if (url.pathname === "/") return route.fulfill({ contentType: "text/html", body: '<meta name="viewport" content="width=device-width,initial-scale=1"><main id="root" style="max-width:1576px;margin:auto;padding:16px"></main>' });
             if (url.pathname === "/api/card-search/interpret") return route.fulfill({ json: { input: criteria.name, criteria, choices: [], catalogStatus: "skipped", requiresReview: false } });
