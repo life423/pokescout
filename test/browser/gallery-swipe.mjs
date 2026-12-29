@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import path from "node:path";
 import { chromium } from "playwright-core";
 import { fixtureServer } from "./fixture-server.mjs";
 
@@ -63,7 +64,16 @@ for (const width of [390, 768, 1280]) test("Seller gallery Fit and pan at " + wi
         const left = await view.evaluate(el => el.scrollLeft);
         await swipe(-80);
         await check(1);
-        assert.ok(await view.evaluate(el => el.scrollLeft) > left);
+        const panned = await view.evaluate(el => el.scrollLeft);
+        assert.ok(panned > left);
+        // Finish a second pan at rest before tapping Fit. Chrome can suppress
+        // the click after an instantaneous simulated fling, even on the toolbar.
+        await send("Start", point(0));
+        await send("Move", point(60));
+        await page.waitForTimeout(180);
+        await send("End");
+        await check(1);
+        assert.ok(await view.evaluate(el => el.scrollLeft) < panned);
         await button("Fit photo to view").tap();
         await checkZoom("Fit");
         await send("Start", point(0));
@@ -76,6 +86,7 @@ for (const width of [390, 768, 1280]) test("Seller gallery Fit and pan at " + wi
     await page.keyboard.press("ArrowRight"); await check(2);
     await button("Zoom in").press("Enter");
     await checkZoom("150%");
+    if (process.env.POKESCOUT_SHOTS) await page.screenshot({ path: path.join(process.env.POKESCOUT_SHOTS, "gallery-zoom-" + width + ".png") });
     await button("Next seller photo").click(); await check(3);
     await checkZoom("Fit");
     await button("Previous seller photo").click(); await check(2);
