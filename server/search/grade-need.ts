@@ -2,6 +2,7 @@ import { type CardSearchRequest, type SearchListing, matchesRawCondition } from 
 import { sellerCeiling } from "../../shared/condition-wording.ts";
 import type { ListingReview } from "../../shared/listing-review.ts";
 import { hiddenInHolder } from "./cautious-grade.ts";
+import { recommendable } from "./listing-condition.ts";
 import { blamesReaderLogo } from "./listing-printing.ts";
 import { sellerRulesOut, sellerSaysOutside, sellerSaysWithin } from "./strong-grade.ts";
 
@@ -70,6 +71,22 @@ export type Settled = "ruled-out" | "misses" | "picks-full" | "filler" | "beaten
 export const onlyOneCondition = (criteria: Pick<CardSearchRequest, "condition">) =>
     !["any", "exclude-damaged", "lightly-played-or-better", "moderately-played-or-better"].includes(criteria.condition ?? "any");
 
+/** A first LP assessment can justify looking up shipping and getting a strong grade.
+ * It is neither a seller claim nor a substitute for the final printing and condition checks. */
+function supportedLP(review: ListingReview | undefined): boolean {
+    const assessment = review?.conditionAssessment;
+    if (!review || !assessment || review.reviewStage !== "condition" || review.reviewStatus !== "complete" ||
+        review.conditionStatus !== "complete" || review.unresolvedFields?.length ||
+        review.identityStatus !== "confirmed" || review.verdict !== "likely-match" || review.cautiousGrade ||
+        !(review.awaitingDelivery || review.eligibleForComparison) || review.conditionConcerns?.length ||
+        !matchesRawCondition("lightly-played", assessment) || !recommendable(review)) return false;
+    const views = (side: "front" | "back") => assessment.findings
+        .filter(f => f.area === side && f.severity !== "unassessable")
+        .flatMap(f => f.photoIndices).filter(i => review.photos.some(p => p.index === i));
+    const backs = views("back");
+    return views("front").some(front => backs.some(back => front !== back));
+}
+
 /** What a copy could turn out to be, from its title and, once there is one, its full check. */
 export function prospect(listing: Pick<SearchListing, "title" | "condition" | "images">, cents: number, criteria: Pick<CardSearchRequest, "condition" | "set">, review?: ListingReview): Prospect {
     const { title, condition } = listing, lastResort = sellerSaysOutside(title, condition, criteria);
@@ -80,6 +97,8 @@ export function prospect(listing: Pick<SearchListing, "title" | "condition" | "i
     if (onlyOneCondition(criteria)) {
         // Every copy that fits a search for one condition is as good as the next. The others may still fit, whatever their titles say.
         const claimed = sellerSaysWithin(title, condition, criteria);
+        if (!claimed && !lastResort && criteria.condition === "lightly-played" && supportedLP(review))
+            return { cents, best: 3, claimed, lastResort, longShot: false, promising: true, rivals: PICKS_WANTED };
         return { cents, best: 3, claimed, lastResort, longShot: !claimed, rivals: PICKS_WANTED };
     }
     const word = sellerCeiling(title, condition), ceiling = word === "near-mint" ? null : word;
@@ -159,5 +178,6 @@ export const priceForGrade = (cents: number, grade: number) => cents / STEP_PREM
 export function byProspect(a: Prospect, b: Prospect, criteria: Pick<CardSearchRequest, "condition">): number {
     const broad = !onlyOneCondition(criteria);
     const worth = (copy: Prospect) => copy.cents / STEP_PREMIUM ** (broad ? copy.claimed ? copy.best : copy.best - 1 : 0);
-    return Number(a.lastResort) - Number(b.lastResort) || (broad ? 0 : Number(b.claimed) - Number(a.claimed)) || worth(a) - worth(b) || a.cents - b.cents;
+    const priority = (copy: Prospect) => Number(copy.claimed || Boolean(copy.promising));
+    return Number(a.lastResort) - Number(b.lastResort) || (broad ? 0 : priority(b) - priority(a)) || worth(a) - worth(b) || a.cents - b.cents;
 }

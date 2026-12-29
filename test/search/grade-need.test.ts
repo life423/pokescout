@@ -1,6 +1,44 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { byProspect, DRY_STREAK, missed, prospect, settled, type Rival } from "../../server/search/grade-need.ts";
+import { byProspect, couldLead, DRY_STREAK, missed, prospect, settled, type Rival } from "../../server/search/grade-need.ts";
+import type { ListingReview } from "../../shared/listing-review.ts";
+
+test("an exact LP photo match can compete for a delivery lookup without LP in the title", () => {
+    const criteria = { condition: "lightly-played" as const, set: "Jungle" };
+    const row = { title: "Flareon Jungle 3/64 Unlimited Holo", condition: "Ungraded", images: ["front", "back"] };
+    const assessment: NonNullable<ListingReview["conditionAssessment"]> = {
+        condition: "lightly-played", grade: 6, cgcGrade: 6, confidence: "high", summary: "Light edge wear.",
+        coverage: { front: true, back: true, surface: true },
+        findings: (["front", "back", "edges"] as const).map(area => ({ area, photoIndices: [area === "back" ? 2 : 1],
+            severity: area === "edges" ? "minor" : "none-visible", detail: area === "edges" ? "Light edge wear." : "Clear." })),
+    };
+    const review = { reviewStage: "condition", reviewStatus: "complete", conditionStatus: "complete", identityStatus: "confirmed", verdict: "likely-match",
+        conditionAssessment: assessment, awaitingDelivery: true, photos: row.images.map((url, i) => ({ url, index: i + 1 })) } as ListingReview;
+    const rivals = [graded(67, 3)];
+    const candidate = prospect(row, 5600, criteria, review);
+    assert.equal(candidate.claimed, false);
+    assert.equal(couldLead(candidate, rivals), true);
+    assert.equal(settled(candidate, rivals, DRY_STREAK), false);
+    assert.equal(couldLead(candidate, [graded(55, 3)]), false);
+    assert.equal(settled(candidate, Array.from({ length: 5 }, () => graded(55, 3))), true);
+    const titleOnly = prospect({ ...row, title: row.title + " LP" }, 6100, criteria);
+    assert.ok(byProspect(candidate, titleOnly, criteria) < 0);
+    assert.ok(byProspect(candidate, prospect(row, 2000, criteria), criteria) < 0);
+    const delivered = { ...review, awaitingDelivery: false, eligibleForComparison: true };
+    assert.equal(settled(prospect(row, 6100, criteria, delivered), rivals, DRY_STREAK), false);
+    assert.equal(couldLead(prospect(row, 6800, criteria, delivered), rivals), false);
+    assert.equal(couldLead(prospect(row, 5600, nearMint, review), rivals), false);
+    for (const change of [{ identityStatus: "unresolved" }, { reviewStage: "identity" }, { cautiousGrade: true },
+        { unresolvedFields: ["language"] }, { unresolvedFields: ["number"] }, { conditionStatus: "insufficient-evidence" },
+        { conditionAssessment: { ...assessment, confidence: "low" } },
+        { conditionAssessment: { ...assessment, findings: assessment.findings.map(f => ({ ...f, photoIndices: [1] })) } },
+        { conditionAssessment: { ...assessment, condition: "moderately-played" } },
+        { conditionAssessment: { ...assessment, coverage: { ...assessment.coverage, back: false } } },
+        { conditionAssessment: { ...assessment, findings: assessment.findings.filter(f => f.area !== "back") } },
+        { photos: review.photos.slice(0, 1) }, { conditionConcerns: [{ kind: "stock-photo" }] }])
+        assert.equal(couldLead(prospect(row, 2000, criteria, { ...review, ...change } as ListingReview), rivals), false, JSON.stringify(change));
+    assert.equal(couldLead(prospect({ ...row, title: row.title + " HP" }, 2000, criteria, review), rivals), false);
+});
 
 const any = { condition: "any" as const }, nearMint = { condition: "near-mint" as const };
 const copy = (title: string, dollars: number, criteria: Parameters<typeof prospect>[2] = any, condition = "Near mint or better") =>
