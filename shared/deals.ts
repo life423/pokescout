@@ -144,7 +144,7 @@ export function hasUnresolvedIdentityConflict(review: ListingReview): boolean {
 }
 
 /** Coverage flags on older cautious grades can be synthetic. Use cited seller views. */
-export function assessedSides(review: ListingReview) {
+export function assessedSides(review: Pick<ListingReview, "conditionAssessment" | "conditionConcerns" | "remainingQuestions" | "photos">) {
     const a = review.conditionAssessment;
     const stock = review.conditionConcerns?.filter(issue => issue.kind === "stock-photo") ?? [];
     const unknownStock = !stock.length && review.remainingQuestions?.some(q => /^A photo may be a stock image/.test(q));

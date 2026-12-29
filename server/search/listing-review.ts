@@ -35,13 +35,13 @@ import { withoutConditionSpecifics, withoutConditionWording } from "../../shared
 import { FULL_PRINTING_SCHEMA, PRINTING_SCHEMA, validatePrintingAssessment, printingGateForSet, twinHoloGate, withoutReaderLogo, namedOriginal, unknownPrinting, alwaysStamped, observedBaseSetEdition, rawBaseSetEdition, shadowlessYearsOpen, copyrightPrint, anniversaryMarkState, editionStamps, isAnniversarySet } from "./listing-printing.ts";
 import { normalizeSavedCondition, readReviewContext, repeatsWithheldReview, saveReviewContext, withheldFullReview, type ReviewPhotoEvidence } from "./review-context.ts";
 import { normalizedPhoto } from "../../shared/listing-evidence.ts";
-import { DELIVERY_UNKNOWN, STOCK_PHOTO, withDelivery } from "../../shared/deals.ts";
+import { assessedSides, DELIVERY_UNKNOWN, STOCK_PHOTO, withDelivery } from "../../shared/deals.ts";
 import { cents, money } from "../../shared/money.ts";
 import { resolveObservedIdentity, normalizeObservedEdition } from "./catalog/observed-catalog.ts";
 import { labelEdition, psaBaseSetLabel, SLAB_LABEL_INSTRUCTIONS, SLAB_STATUSES, type SlabStatus } from "./graded/label-read.ts";
 import { plainText as norm } from "../../shared/text.ts";
 import { foilsArtworkOfReverses, namesAnotherExpansion, namesReverseStamp, promoNumber, reverseIsOnlyFoil, stampsItsReverses, titleNamesPromo } from "../../shared/sets.ts";
-import { claimsFirstEdition, numberInTitle } from "./listing-title.ts";
+import { claimsFirstEdition, foreignLanguageTitle, numberInTitle } from "./listing-title.ts";
 import { conflicts, disagree, explicitBaseSetEdition, normalizedValue, normalizeObservedFinish, same, TITLE_FINISH } from "./identity-values.ts";
 import { baseSlabEvidence, prepareSlabReading, slabAsLabelled, tidySlabAnswer, twoPrintings } from "./graded/slab-evidence.ts";
 import { checkSlab } from "./graded/eligibility.ts";
@@ -831,8 +831,27 @@ export function reconcileListingReading(reading: Extraction, details: ListingDet
     }
     const authoritative = new Map(resolvedIdentity.map(item => [item.field, item]));
     const photographedRaw = authoritative.has("grader") && normalizedValue("grader", authoritative.get("grader")!.value) === "raw";
+    // The Wizards promo prints #28. The catalog's /53 counts the series.
+    // Keep the seller's actual reading and require independent release evidence.
+    const surfingPromo = criteria.grader === "raw" && same("name", criteria.name, "Surfing Pikachu") &&
+        same("set", criteria.set, "Wizards Black Star Promos") && same("number", criteria.number, "28/53") &&
+        photographedRaw && front("name", criteria.name) && front("language", "English") && front("finish", "non-holo")?.source === "photo" &&
+        (criteria.finish === "any" || criteria.finish === "non-holo") &&
+        !stated.some(item => item.source === "photo" && !photos.some(p => p.index === item.photoIndex)) &&
+        !foreignLanguageTitle(details.title) && !/\b(?:psa|cgc|bgs|sgc|beckett|tag|ace|graded|reprint|evolutions)\b/i.test(details.title) &&
+        !effectiveIssues.length && reading.conditionAssessment &&
+        assessedSides({ conditionAssessment: reading.conditionAssessment, photos, remainingQuestions: [] }).back && shownWithout(
+            reading.conditionAssessment.findings.flatMap(f => f.photoIndices).filter(index => !photos.some(p => p.index === index)),
+            reading.conditionAssessment) &&
+        stated.some(item => item.field === "set" && same("set", item.value, criteria.set)) &&
+        !stated.some(item => item.field === "finish" && conflicts("finish", item.value, "non-holo") ||
+            item.field === "language" && conflicts("language", item.value, "English") ||
+            (item.field === "set" || item.field === "number" || item.field === "grader" || item.field === "name") &&
+                conflicts(item.field, item.value, criteria[item.field]));
     const observations: IdentityObservation[] = [...unique.values()].map(item => ({ ...item,
-        relation: requested[item.field] ? same(item.field, item.value, requested[item.field]!) ? "supports"
+        relation: surfingPromo && item.field === "number" && item.source === "photo" && /^#?0*28$/.test(item.value.trim()) &&
+            reading.conditionAssessment?.findings.some(f => f.area === "front" && f.severity !== "unassessable" && f.photoIndices.includes(item.photoIndex!)) ? "supports"
+            : requested[item.field] ? same(item.field, item.value, requested[item.field]!) ? "supports"
             : conflicts(item.field, item.value, requested[item.field]!) ? "conflicts" : "inconclusive" : "unrequested",
         ...(item.source !== "photo" && (authoritative.has(item.field) && conflicts(item.field, item.value, authoritative.get(item.field)!.value) || item.field === "grade" && photographedRaw)
             ? { relation: "inconclusive" as const, supersededByPhoto: true } : {}) }));

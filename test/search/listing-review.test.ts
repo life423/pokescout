@@ -4,6 +4,7 @@ import test from "node:test";
 import { createListingReviewer as createRealListingReviewer, ListingReviewError, reconcileListingReading, validateListingReading } from "../../server/search/listing-review.ts";
 import { clearStampArea, originalPrinting } from "./printing-fixture.ts";
 import { conflicts, same } from "../../server/search/identity-values.ts";
+import { recommendable } from "../../server/search/listing-condition.ts";
 import { parseCardSearch } from "../../server/search/card-search.ts";
 import { getAiUsageContext } from "../../server/ai/usage-context.ts";
 import { getProviderContext } from "../../server/lib/provider-context.ts";
@@ -24,6 +25,54 @@ const title = (field: IdentityField, value: string, evidence = value) => ({ fiel
 const reading = () => ({ observations: [photo("name", "Mewtwo"), photo("number", "10/102"), photo("language", "English"), title("finish", "holo", "Holo"), title("edition", "unlimited", "Unlimited")], issues: [],
     unreadableFields: ["set", "year", "grader", "grade"] as IdentityField[], printingAssessment: originalPrinting() });
 const photos = [{ index: 1, url: details.images[0]! }];
+
+test("Surfing Pikachu Wizards promo shows 28 on the card while the catalog lists 28/53", () => {
+    const name = "Surfing Pikachu", set = "Wizards Black Star Promos";
+    const target = parseCardSearch({ name, set, number: "28/53", finish: "non-holo" });
+    const listing = { ...details, title: "Surfing Pikachu #28 WOTC Promo Non-Holo", aspects: { Set: "WoTC Promo", "Card Number": "28" } };
+    const views = [...photos, { index: 2, url: "https://i.ebayimg.com/images/g/back/s-l1600.jpg" }];
+    const assessment: import("../../shared/listing-review.ts").ConditionAssessment = {
+        condition: "near-mint", grade: 8, cgcGrade: 8, summary: "Clean surfaces.", confidence: "high",
+        coverage: { front: true, back: true, surface: true },
+        findings: (["front", "back", "corners", "edges", "surface"] as const).map(area =>
+            ({ area, severity: "none-visible", detail: "Clear view.", photoIndices: [area === "back" ? 2 : 1] })),
+    };
+    const judge = (number = "28", language = "English", grader = "raw", seller: ListingDetails = listing, conditionAssessment = assessment, gallery = views, numberIndex = 1) =>
+        reconcileListingReading({ observations: [photo("name", name), { ...photo("number", number), photoIndex: numberIndex }, photo("language", language),
+            photo("grader", grader), photo("finish", "non-holo")], issues: [], conditionAssessment }, seller, target, gallery, at);
+    const good = judge();
+    assert.equal(good.eligibleForComparison, true, JSON.stringify(good.remainingQuestions));
+    assert.equal(good.resolvedIdentity?.find(o => o.field === "number")?.value, "28");
+    assert.equal(judge("#28").eligibleForComparison, true);
+    assert.equal(recommendable({ ...good, conditionAssessment: assessment }), true);
+    for (const index of [2, 99]) assert.equal(judge("28", "English", "raw", listing, assessment, views, index).eligibleForComparison, false);
+    assert.equal(judge("28", "English", "raw", { ...listing, title: "Surfing Pikachu #28", aspects: {} }).eligibleForComparison, false);
+    for (const title of ["Surfing Pikachu 111/108", "Surfing Pikachu #28 Reverse Holo", "Surfing Pikachu #28 Holo"])
+        assert.equal(judge("28", "English", "raw", { ...listing, title }).eligibleForComparison, false, title);
+    const duplicate = [...photos, { index: 2, url: photos[0]!.url.replace("1600", "500") }];
+    assert.equal(judge("28", "English", "raw", listing, assessment, duplicate).eligibleForComparison, false);
+    assert.equal(judge("28", "English", "raw", { ...listing, shipping: null }).eligibleForComparison, false);
+    for (const index of [1, 99]) {
+        const invalidBack = { ...assessment, findings: assessment.findings.map(f => f.area === "back" ? { ...f, photoIndices: [index] } : f) };
+        assert.equal(judge("28", "English", "raw", listing, invalidBack).eligibleForComparison, false);
+    }
+    assert.equal(same("number", "28", "28/53"), false);
+    for (const other of ["111/108", "28/54", "264/XY-P", "29"]) assert.equal(judge(other).eligibleForComparison, false, other);
+    assert.equal(judge("28", "Japanese").eligibleForComparison, false);
+    assert.equal(judge("28", "English", "PSA").eligibleForComparison, false);
+    assert.equal(judge("28", "English", "raw", { ...listing, title: "Surfing Pikachu 111/108 Evolutions" }).eligibleForComparison, false);
+    for (const Set of ["Black Star Promo", "Evolutions", "XY Black Star Promos"]) {
+        assert.equal(judge("28", "English", "raw", { ...listing, title: "Surfing Pikachu #28", aspects: { ...listing.aspects, Set } }).eligibleForComparison, false, Set);
+    }
+    for (const title of ["Surfing Pikachu WOTC Promo #28 PSA 9", "Japanese Surfing Pikachu #28", "Surfing Pikachu #28 Reprint"])
+        assert.equal(judge("28", "English", "raw", { ...listing, title }).eligibleForComparison, false, title);
+    for (const back of [[], [{ area: "back" as const, severity: "unassessable" as const, detail: "Hidden", photoIndices: [2] }]]) {
+        const hidden = { ...assessment, coverage: { ...assessment.coverage, back: false },
+            findings: [...assessment.findings.filter(f => f.area !== "back"), ...back] };
+        assert.equal(recommendable({ ...good, conditionAssessment: hidden }), false);
+        assert.equal(judge("28", "English", "raw", listing, hidden).eligibleForComparison, false);
+    }
+});
 
 test("EX set abbreviations match only the whole expansion name", () => {
     for (const set of ["Dragon", "Sandstorm", "Hidden Legends"]) {
