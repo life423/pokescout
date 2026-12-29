@@ -153,17 +153,29 @@ test("a slow, failed or empty list says so and keeps See all", async t => {
     const { page, state, preview } = await openApp(t, { width: 390, movers: "failed", hold: true });
     const loading = preview.getByRole("status");
     await loading.waitFor();
-    const waiting = (await loading.boundingBox()).height;
+    const { height: waiting, width: listWidth } = await loading.boundingBox();
+    assert.equal(await loading.locator("span").count(), 5);
     state.release();
     await preview.getByText("Movers didn't load.", { exact: false }).waitFor();
     state.movers = "short";
+    // Capture the first layout, before a transition from the error panel can settle.
+    await preview.evaluate(el => {
+        const observer = new MutationObserver(() => {
+            const list = el.querySelector("ol");
+            if (!list) return;
+            observer.disconnect();
+            window.firstListWidth = list.getBoundingClientRect().width;
+        });
+        observer.observe(el, { childList: true, subtree: true });
+    });
     await preview.getByRole("button", { name: "Try again" }).click();
     await preview.getByRole("listitem").first().waitFor();
     assert.equal(await preview.getByRole("listitem").count(), 12);
     await page.evaluate(() => document.fonts.ready);
     const firstFive = await preview.getByRole("listitem").evaluateAll(rows =>
         rows[4].getBoundingClientRect().bottom - rows[0].getBoundingClientRect().top);
-    assert.ok(Math.abs(firstFive - waiting) <= 8, "first five rows fit the loading preview");
+    assert.equal(await page.evaluate(() => window.firstListWidth), listWidth, "retry rows start at full width");
+    assert.ok(Math.abs(firstFive - waiting) <= 8, `first five rows fit the loading preview: ${waiting}px waiting, ${firstFive}px loaded`);
     state.movers = "none";
     await preview.getByRole("button", { name: "Losers", exact: true }).click();
     await preview.getByText("No card fell enough today to make the list.").waitFor();

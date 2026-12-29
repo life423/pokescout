@@ -58,7 +58,7 @@ function Side({ all, direction, onOpen, onSeeAll, onDated }: { all: boolean; dir
         {onSeeAll && <div className={styles.head}><h4><Arrow direction={direction} />{label}</h4>
             <button type="button" className={styles.all} aria-label={`See all ${label.toLowerCase()}`} onClick={onSeeAll}>See all</button></div>}
         {result === "loading" ? <div className={styles.loading} role="status" aria-label={`Loading ${label.toLowerCase()}`}>{Array.from({ length: LOADING_ROWS }, (_, index) => <span key={index} />)}</div>
-            : result === "failed" ? <div className={styles.message} role="alert"><p>Movers didn't load. Check your connection.</p><button type="button" className={styles.again} onClick={() => setAttempt(count => count + 1)}>Try again</button></div>
+            : result === "failed" ? <div key="error" className={styles.message} role="alert"><p>Movers didn't load. Check your connection.</p><button type="button" className={styles.again} onClick={() => setAttempt(count => count + 1)}>Try again</button></div>
             : !rows.length ? <p className={styles.message}>{result.status === "pending" ? "The first list appears after the next daily price update." : `No card ${direction === "up" ? "rose" : "fell"} enough today to make the list.`}</p>
             : <div className={list.ranked}><ol className={list.list} aria-label={`Today's ${label.toLowerCase()}`}>
                 {rows.map((row, index) => <li key={row.tcgplayerId + row.printing}>
