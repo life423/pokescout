@@ -11,7 +11,7 @@ import { createSearchInterpreter, SearchInterpretationError } from "../../server
 import { createSearchPlanner } from "../../server/search/plan.ts";
 import { parseSale, parseVolume } from "../../server/value/market-data.ts";
 import { createSalesStore, MAX_ROWS, storeKey } from "../../server/value/sales-store.ts";
-import type { readTitles } from "../../server/value/condition.ts";
+import { READ_BATCH, type readTitles } from "../../server/value/condition.ts";
 import { parseTarget, valueRoutes, VALUE_CREDIT_RESERVE } from "../../server/value/routes.ts";
 import { PriceResearchBudgetError } from "../../server/pricing/research-budget.ts";
 
@@ -29,6 +29,42 @@ test("the printing comes from the catalog's own variant label", () => {
 
 // A store that keeps everything in memory.
 const memory = () => { const saved = new Map<string, any>(); return { read: async (key: string) => saved.get(key) ?? null, write: async (key: string, value: any) => { saved.set(key, value); } }; };
+
+test("the valuation day limits streamed, saved and older sales before title reads and item deduplication", async () => {
+    const today = "2026-12-18";
+    const sale = (id: number, day: string, title = "Charizard 4/102 NM", item = id) => parseSale({
+        id, title, sold_at: day, price: id * 100, currency: "USD", sale_type: "fixed_price", attribution: "exact",
+        variant: "Holofoil", listing_url: `https://www.ebay.com/itm/${100000000000 + item}`,
+    })!;
+    const past = [sale(1, today), sale(2, "2026-12-17")];
+    const future = [sale(3, "2026-12-19", undefined, 1),
+        ...Array.from({ length: READ_BATCH }, (_, i) => sale(4 + i, "2026-12-19", "Charizard 4/102"))];
+    async function lookup(includeFuture: boolean) {
+        const asked: number[] = [], recalled: number[] = [];
+        let loads = 0;
+        const extra = includeFuture ? future : [];
+        const result = await valueCard({ catalogId: "pkmnprices-12927", target: { kind: "raw", condition: "NM" }, today, older: true },
+            undefined, {
+                get: async () => fixture("charizard-base-detail.json"), creditsLeft: async () => 10000,
+                sales: { current: async () => true, load: async (_query, onSales) => {
+                    const first = ++loads === 1;
+                    const sales = [...extra, ...past.slice(0, first ? 1 : 2)];
+                    onSales?.(sales);
+                    return { sales, first, rows: first ? sales.length : undefined, complete: !first };
+                } },
+                read: async batch => { asked.push(...batch.map(s => s.id)); return { reads: new Map(), failed: false }; },
+                records: async ids => { recalled.push(...ids); return new Map(); },
+            });
+        assert.equal(loads, 2);
+        return { asked, recalled, ids: result.sales.map(s => s.id), estimate: result.estimate,
+            coverage: result.salesCoverage, conditions: result.conditions, price: result.pokescout };
+    }
+    const baseline = await lookup(false);
+    assert.equal(baseline.estimate.salesUsed, 2);
+    const replay = await lookup(true);
+    assert.deepEqual(replay.asked, []);
+    assert.deepEqual(replay, baseline);
+});
 
 test("a card value from recorded responses, graded: no title reads are asked", async () => {
     const pages: Record<string, unknown> = { "/cards/12927?currency=usd": fixture("charizard-base-detail.json") };

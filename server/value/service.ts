@@ -139,10 +139,12 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
         }
         const band = standalone && request.target.kind === "raw" && request.target.condition !== "any"
             ? request.target.condition : undefined;
-        const graphDay = request.today ?? new Date().toISOString().slice(0, 10);
+        const today = request.today ?? new Date().toISOString().slice(0, 10);
+        // Keep the store intact. A later sale must not influence title reads, printing decisions or which duplicate wins.
+        const throughDay = (sale: SoldSale) => sale.soldOn <= today;
         // Overlap a single optional history read with the existing lookup.
         const history = band && !request.today && !Object.keys(deps).length && replayMode() === "off"
-            ? daySeries(printing, band, graphDay, null, readDays) : undefined;
+            ? daySeries(printing, band, today, null, readDays) : undefined;
         // A first look at the catalog photo takes seconds; the sales don't wait for it.
         const photo = photoForPrinting(printing, printing.edition, { signal, label, log, backup: backupFor(get) });
         photo.catch(() => {});
@@ -160,7 +162,7 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
             const waiting: SoldSale[] = [], early = new Set<number>(), started: ReturnType<typeof read>[] = [];
             return {
                 onSales(page: SoldSale[]) {
-                    for (const sale of needsRead(page, printing, request.target)) if (!early.has(sale.id)) { early.add(sale.id); waiting.push(sale); }
+                    for (const sale of needsRead(page.filter(throughDay), printing, request.target)) if (!early.has(sale.id)) { early.add(sale.id); waiting.push(sale); }
                     while (waiting.length >= READ_BATCH) {
                         const batch = read(waiting.splice(0, READ_BATCH), signal, { cardId: id, fresh: true });
                         batch.catch(() => {});
@@ -176,6 +178,7 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
         };
         const newest = pages();
         let { sales, complete, first, rows } = await store.load(query, newest.onSales);
+        sales = sales.filter(throughDay);
         signal?.throwIfAborted();
         const salesDone = performance.now();
         let asked = needsRead(sales, printing, request.target);
@@ -188,7 +191,6 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
         const [answers] = await Promise.all([newest.finish(asked, first === true), recallRecords()]);
         const reads = new Map(answers.flatMap(answer => [...answer.reads]));
         signal?.throwIfAborted();
-        const today = request.today ?? new Date().toISOString().slice(0, 10);
         const judged = () => {
             const unread = new Set(asked.filter(sale => !reads.has(sale.id)).map(sale => sale.id));
             const usable = sales.filter(sale => !unread.has(sale.id));
@@ -244,6 +246,7 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
             });
             if (!older) return false;
             ({ sales, complete, rows } = older);
+            sales = sales.filter(throughDay);
             asked = needsRead(sales, printing, request.target);
             const [answers] = await Promise.all([next.finish(asked.filter(sale => !reads.has(sale.id)), true), recallRecords()]);
             for (const answer of answers) for (const [saleId, value] of answer.reads) reads.set(saleId, value);
@@ -278,7 +281,7 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
             if (observation && (!limited || prior.at(-1)?.date !== today)) {
                 if (prior.at(-1)?.date === today) prior.pop();
                 prior.push({ date: today, evidence: "sales", ...observation, ...(limited && { limited: true }) });
-                if (history && !limited && liveDay === today && today === graphDay)
+                if (history && !limited && liveDay === today)
                     observe(() => dayObservation(printing, band, today, observation.price, observation));
             }
             result.pokescoutDays = prior;
