@@ -148,6 +148,26 @@ test("a promo numbered without a total is served for that exact number and print
     assert.equal(referenceForChoice(card, "any", "any", lib).referenceImage?.url, url);
 });
 
+for (const set of ["Arceus", "Platinum Arceus"]) test(`Movers keeps standalone AR1 and AR2 distinct in ${set}`, async () => {
+    const cards = ["AR1", "AR2"].map((number, i) => ({
+        ...row, catalogId: "tcgplayer-" + (101 + i), set, name: "Arceus", number,
+        edition: "unlimited", finish: "holo", digest: hash(Buffer.from(number)),
+    }));
+    const lib = createCatalogLibrary(async () => cards, async () => asset);
+    await lib.refresh();
+    for (const [i, card] of cards.entries()) {
+        const printing = moverPhotoPrinting({ ...card, tcgplayerId: String(101 + i), printing: "Holofoil" });
+        assert.equal(lib.lookupPrinting(printing), "/catalog/images/" + card.digest + ".webp", card.number);
+        for (const change of [{ number: i ? "AR1" : "AR2" }, { number: "1" }, { number: "AR1/99" },
+            { name: "Arceus V" }, { set: "Platinum" }, { finish: "reverse-holo" }, { edition: "first-edition" }])
+            assert.equal(lib.lookupPrinting({ ...printing, ...change }), undefined, JSON.stringify(change));
+    }
+    const wrong = { ...cards[0], set: "Base Set" };
+    const other = createCatalogLibrary(async () => [wrong], async () => asset);
+    await other.refresh();
+    assert.equal(other.lookupPrinting(moverPhotoPrinting({ ...wrong, tcgplayerId: "101", printing: "Holofoil" })), undefined);
+});
+
 test("catalog IDs cannot turn a partial number into a full fraction", async () => {
     const lib = createCatalogLibrary(async () => [row], async () => asset);
     await lib.refresh();

@@ -27,6 +27,8 @@ const validKey = (id: string, edition: string, finish: string) =>
 // A fraction ("17/130", "75a/98"), a promo number with no total ("BW19", "XY177a"), or a three-digit promo ("012").
 const cardNumber = (number: string, set: string) =>
     /^[A-Z]{0,5}\d{1,6}[a-z]?\/[A-Z]{0,5}\d{1,6}$/i.test(number) ||
+    // AR1 and AR2 are complete collector numbers in Arceus, not partial fractions.
+    (/^(?:(?:pl|platinum)[\s:-]+)?arceus$/i.test(set) && /^AR[12]$/i.test(number)) ||
     (/\bpromo(?:s|tional)?\b/i.test(set) && /^(?:[A-Z]{1,5}\d{1,4}[a-z]?|\d{3})$/i.test(number));
 const text = (s: string) => typeof s === "string" && s.trim().length > 0 && s.length <= 120 && !/[\u0000-\u001f]/.test(s);
 export const validFront = (r: CatalogFront) => validKey(r.catalogId, r.edition, r.finish) &&
