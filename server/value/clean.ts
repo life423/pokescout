@@ -75,7 +75,13 @@ export const identityProblem = (...args: Parameters<typeof findProblem>): DropRe
 function findProblem(sale: SoldSale, printing: CardPrinting, target: ValueTarget, read?: TitleRead, record?: SaleRecord): Problem | null {
     if (sale.currency !== "USD") return { reason: "not-usd" };
     const own = nameWords(printing), title = ownWords(sale.title, printing);
-    const numbers = title.match(/\b[a-z]*\d+[a-z]*\s*\/\s*[a-z]*\d+[a-z]*\b/ig) ?? [];
+    // A seller's "Condition: 9/10" is safe to ignore only beside an independent matching collector fraction.
+    const fraction = /\b[a-z]*\d+[a-z]*\s*\/\s*[a-z]*\d+[a-z]*\b/ig;
+    const withoutRating = target.kind === "raw"
+        ? title.replace(/\bcondition\s*:\s*(?:10|[1-9](?:\.5)?)\s*\/\s*10\b(?!\s*\/)/gi, " ") : title;
+    const remaining = withoutRating.match(fraction) ?? [];
+    const numbers = withoutRating !== title && !remaining.some(n => compareCardNumbers(n, printing.number) === true)
+        ? title.match(fraction) ?? [] : remaining;
     if (numbers.some(number => compareCardNumbers(number, printing.number) === false)) return { reason: "wrong-card", mismatch: "another-number" };
     if (printing.finish !== "reverse-holo" && /\breverse\b/i.test(title)) return { reason: "wrong-card", mismatch: "finish" };
     if (namesReprint(title, printing.set)) return { reason: "wrong-card", mismatch: "base-set-2" };

@@ -24,6 +24,24 @@ function sale(price: number, soldOn: string, extra: Partial<SoldSale> = {}): Sol
         variant: "Holofoil", attribution: "exact", sellerCountry: "US", url: null, itemId: String(100000000 + id), ...extra };
 }
 
+test("a labeled condition score alongside the correct collector fraction is not another card number", () => {
+    const check = (title: string) => checkSales([sale(300, TODAY, { title })], printing, raw("NM"))[0]!;
+    const stated = check("Charizard 4/102 Base Set Holo NM Condition: 9/10");
+    assert.equal(stated.reason, null);
+    assert.equal(stated.condition, "NM");
+    const unknown = check("Charizard 4/102 Base Set Holo Condition: 9/10");
+    assert.equal(unknown.reason, null);
+    assert.equal(unknown.condition, "unknown");
+    assert.equal(estimateValue([unknown], raw("NM"), TODAY).salesUsed, 0);
+    for (const title of [
+        "Charizard 4/102 NM #9/10",
+        "Charizard 4/102 NM 7/102 Condition: 9/10",
+        "Charizard 4/130 NM Condition: 9/10",
+        "Charizard NM Condition: 9/10",
+        "Charizard 4/102 1st Edition NM Condition: 9/10",
+    ]) assert.equal(check(title).reason, "wrong-card", title);
+});
+
 test("parses TCGplayer condition prices and sold sales from recorded responses", () => {
     const prices = parseConditionPrices(fixture("charizard-base-detail.json"), "Holofoil");
     assert.deepEqual(prices.map(row => [row.condition, row.price]), [["NM", 1000.69], ["LP", 520.93], ["MP", 371.21], ["HP", 270.86], ["DMG", 181.63]]);
