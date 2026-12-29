@@ -24,6 +24,12 @@ function sale(price: number, soldOn: string, extra: Partial<SoldSale> = {}): Sol
         variant: "Holofoil", attribution: "exact", sellerCountry: "US", url: null, itemId: String(100000000 + id), ...extra };
 }
 
+test("a condition score exception requires a complete catalog fraction and an ungraded target", () => {
+    const title = "Charizard 4/130 NM Condition: 9/10";
+    assert.equal(identityProblem(sale(300, TODAY, { title }), { ...printing, number: "4" }, raw("NM")), "wrong-card");
+    assert.equal(identityProblem(sale(300, TODAY, { title: "Charizard 4/102 PSA 8 Condition: 9/10", grader: "PSA", grade: "8" }), printing, psa8), "wrong-card");
+});
+
 test("a labeled condition score alongside the correct collector fraction is not another card number", () => {
     const check = (title: string) => checkSales([sale(300, TODAY, { title })], printing, raw("NM"))[0]!;
     const stated = check("Charizard 4/102 Base Set Holo NM Condition: 9/10");

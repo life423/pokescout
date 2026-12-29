@@ -77,7 +77,7 @@ function findProblem(sale: SoldSale, printing: CardPrinting, target: ValueTarget
     const own = nameWords(printing), title = ownWords(sale.title, printing);
     // A seller's "Condition: 9/10" is safe to ignore only beside an independent matching collector fraction.
     const fraction = /\b[a-z]*\d+[a-z]*\s*\/\s*[a-z]*\d+[a-z]*\b/ig;
-    const withoutRating = target.kind === "raw"
+    const withoutRating = target.kind === "raw" && normalizeCardNumber(printing.number)?.total != null
         ? title.replace(/\bcondition\s*:\s*(?:10|[1-9](?:\.5)?)\s*\/\s*10\b(?!\s*\/)/gi, " ") : title;
     const remaining = withoutRating.match(fraction) ?? [];
     const numbers = withoutRating !== title && !remaining.some(n => compareCardNumbers(n, printing.number) === true)
