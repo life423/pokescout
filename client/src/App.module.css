@@ -81,6 +81,8 @@
     /* Check value starts right under the bar, so a card's chart fits on the first screen. */
     .shell[data-page="value"] .main { padding-top: 0; }
     /* Phones: the header is only the name, on the page itself. The pages and the menu are in the dock (PhoneDock.module.css). */
+    /* Media queries update before React swaps the desktop controls for the nested dock. */
+    .header > nav, .header > .corner { display: none; }
     .header { border-bottom-color: transparent; }
 }
 

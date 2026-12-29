@@ -54,7 +54,24 @@ test("Find keeps the search explicit when the scanner expands, fails or offers m
     await scan.waitFor();
     await checkBorder();
     for (const width of [320, 768, 1366, 390]) {
+        if (width === 390) {
+            await page.getByRole("navigation", { name: "Tools and account" }).waitFor();
+            // Check the resize itself, before the phone dock replaces the desktop header.
+            await page.evaluate(() => {
+                function measure() {
+                    if (innerWidth !== 390) return;
+                    removeEventListener("resize", measure);
+                    window.phoneResizeWidth = document.documentElement.scrollWidth;
+                }
+                addEventListener("resize", measure);
+            });
+        }
         await page.setViewportSize({ width, height: 844 });
+        if (width === 390) {
+            const measured = await page.waitForFunction(() => window.phoneResizeWidth);
+            assert.equal(await measured.jsonValue(), width, "desktop header fits during phone resize");
+            await page.locator("[data-dock-shell]").getByRole("navigation", { name: "Workspace" }).waitFor();
+        }
         // A resize can reflow the form between two Playwright calls. Read both
         // controls in the same layout, keeping the touch and overlap checks.
         const { height, top, bottom } = await scan.evaluate((button, selector) => {
