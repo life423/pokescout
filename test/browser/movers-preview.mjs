@@ -226,6 +226,34 @@ test("Movers keeps its place, and Flip its unsearched words, while another page 
     assert.deepEqual(state.errors, []);
 });
 
+test("mobile Movers clears the previous update time when a new condition fails", async t => {
+    const { preview, state } = await openApp(t, { width: 390 });
+    const picker = preview.getByRole("combobox", { name: "Mover condition" });
+    const rows = preview.getByRole("listitem");
+    const stamp = preview.getByText(/Since .+ Updated /);
+    await stamp.waitFor();
+    assert.equal(await picker.inputValue(), "all");
+    assert.equal(await rows.count(), 50);
+
+    state.movers = "failed";
+    await picker.press("ArrowDown");
+    await preview.getByRole("alert").waitFor();
+    assert.equal(await picker.inputValue(), "NM");
+    assert.equal(state.lists.at(-1).condition, "NM");
+    assert.equal(await rows.count(), 0);
+    const stale = await stamp.count();
+
+    state.movers = "short";
+    await preview.getByRole("button", { name: "Try again" }).tap();
+    await rows.first().waitFor();
+    await stamp.waitFor();
+    assert.equal(await rows.count(), 12);
+    assert.equal(state.lists.at(-1).condition, "NM");
+    assert.deepEqual(state.finds, []);
+    assert.deepEqual(state.errors, []);
+    assert.equal(stale, 0, "a failed NM list must not display the All conditions timestamp");
+});
+
 test("the selected condition follows the preview into See all", async t => {
     const { page, preview, state } = await openApp(t, { width: 390 });
     await preview.getByRole("listitem").first().waitFor();
