@@ -142,6 +142,7 @@ function projectRun(run: AuditRun, elapsedMs: number, revision: number, counts: 
         timing: metrics.timing, slots: metrics.slots } }];
     // What the money went on: the paid checks of copies that ended with each decision.
     const spentOn: Record<string, { copies: number; usd: number }> = {};
+    let missingSellerKeys = 0;
     for (const [item, listing] of list) {
         const report = reviews[item]?.result;
         const rank = picks.findIndex(p => p.listingId === item) + 1;
@@ -154,7 +155,8 @@ function projectRun(run: AuditRun, elapsedMs: number, revision: number, counts: 
             entry.copies++; entry.usd = roundUsd(entry.usd + usd);
         }
         const seller = sellerKey(listing.seller);
-        if (!seller) continue;
+        // Without a seller key the decision cannot participate in seller erasure.
+        if (!seller) { missingSellerKeys++; continue; }
         const assessment = report?.conditionAssessment, step = metrics.gradeSteps?.get(item);
         rows.push({ table: "search_decisions", key: digest(key + item), search, item, seller, data: {
             revision, run: key, rank: rank || null, reason,
@@ -162,6 +164,7 @@ function projectRun(run: AuditRun, elapsedMs: number, revision: number, counts: 
             ...(assessment && { sellerCondition: listing.condition }),
             ...(step && { grading: gradingRow(step, run.startedAt) }), ...comparedRow(item, sent) } });
     }
+    if (data) rows[0]!.data.decisionsOmittedMissingSellerKey = missingSellerKeys;
     if (metrics.spend) rows[0]!.data.spend = { byCall: metrics.spend.byCall, byDecision: spentOn };
     return rows;
 }
