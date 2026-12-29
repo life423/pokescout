@@ -9,7 +9,9 @@ export async function withSearchFinish(body: unknown, signal?: AbortSignal, look
     // The search itself explains what is wrong with a request it can't read.
     try { criteria = parseCardSearch(body); } catch { return body; }
     if (criteria.grader !== "raw" || criteria.finish !== "any" || !criteria.set || !criteria.number || replayMode() !== "off") return body;
-    const finish = (await lookup(criteria.name, criteria.number, signal, criteria.set))?.exclusiveFinish;
+    const card = await lookup(criteria.name, criteria.number, signal, criteria.set);
+    if (!card) throw new SearchInputError("We couldn’t confirm this printing. Check the set and full number at the bottom of the card, or scan again.");
+    const finish = card.exclusiveFinish;
     if (!finish) throw new SearchInputError("Choose the card's finish first, so copies of the same printing are compared.");
     return { ...body as object, finish };
 }

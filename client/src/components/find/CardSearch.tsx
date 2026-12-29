@@ -10,7 +10,7 @@ import { ZipPrompt } from "./ZipPrompt";
 import { useCardPeek } from "./card-peek.ts";
 import { useReadingPlace } from "./reading-place.ts";
 import { tookText } from "./search-time.ts";
-import { choiceText, conditionNames, editionLabels, fieldsFromWords, finishLabels, initialSearch as initial, kindFields, type ChoiceKind, type SearchInput } from "./search-fields.ts";
+import { scanDetails, scannedGrade, scanReleaseYear, choiceText, conditionNames, editionLabels, fieldsFromWords, finishLabels, initialSearch as initial, kindFields, type ChoiceKind, type SearchInput } from "./search-fields.ts";
 import { compareCardNumbers } from "../../../../shared/card-number.ts";
 import { cardName, readSearchWords, wordFields, wordsFor, withWords } from "../../../../shared/search-words.ts";
 import { editionsOf, isTwoEditionSet } from "../../../../shared/catalog-photo.ts";
@@ -21,7 +21,7 @@ import { SuggestionPanel } from "../common/CardPicks.tsx";
 import { useSuggesting, useSuggestions } from "../common/smart-suggest.ts";
 import { FindScan } from "./FindScan";
 import { canScanCards } from "../../photo-capture.ts";
-import type { PrintingOption } from "../../api";
+import type { PrintingOption, ValueTarget } from "../../api";
 import { SearchBox, type SearchPrompt } from "./SearchBox";
 import type { ChosenSet } from "./SetPicks.tsx";
 import { SearchChoices } from "./SearchChoices";
@@ -469,7 +469,7 @@ export function CardSearch({ active = true, onShippingSettings, gate, startQuery
         }
         closeOption();
     }
-    function fillFromCard(card: Favorite | PrintingOption) {
+    function fillFromCard(card: Favorite | PrintingOption, target?: ValueTarget | null) {
         confirmedArtwork.current = null;
         const scan = "catalogId" in card ? card : null;
         setFromScan(!!scan);
@@ -489,7 +489,12 @@ export function CardSearch({ active = true, onShippingSettings, gate, startQuery
         const kept = !scan && picked.current === choiceText("condition", shown);
         manualFields.current = new Set((["minPrice", "maxPrice", ...(kept ? grader === "raw" ? ["condition"] as const : ["grader", "grade"] as const : [])] as const).filter(field => !scan && (shown[field] !== initial[field] || field === "grade")));
         const edition = scan?.firstEdition ? "first-edition" : scan?.edition ?? "any";
-        setForm({ ...initial, name, number, set, finish: cardFinish, edition, minPrice, maxPrice, ...(kept && { grader, grade, condition }) });
+        const slab = scan && scannedGrade(target);
+        setForm({ ...initial, name, number, set, finish: cardFinish, edition, minPrice, maxPrice, ...(kept && { grader, grade, condition }), ...slab });
+        if (slab) {
+            changedAfterText.current.add("grader");
+            changedAfterText.current.add("grade");
+        }
         if (scan) {
             setBoxWords({ name, set, number, year: undefined });
             for (const key of ["number", "set", "finish", "edition"] as const) if (key !== "edition" || edition !== "any") changedAfterText.current.add(key);
@@ -551,6 +556,7 @@ export function CardSearch({ active = true, onShippingSettings, gate, startQuery
         let body = { ...input, year: selection?.plan.year ?? 0, name: input.name.trim(), number: input.number.trim(), set: input.set.trim() };
         let preparationId = selection?.plan.preparationId;
         let catalogId = selection ? selection.catalogId ?? selectedCatalogId : null;
+        let scanChoice = selection?.plan.choices.find(card => card.catalogId === catalogId);
         setSubmitted(JSON.stringify(input));
         // Bring the progress into view. A search that is already over has none, and someone already scrolling down is not pulled back: the page stays put.
         const from = window.scrollY;
@@ -578,6 +584,11 @@ export function CardSearch({ active = true, onShippingSettings, gate, startQuery
                 }
                 if (!understood.ok) throw new Error(response.error || "Could not understand this card description. Your search details are preserved; try again.");
                 if (current !== seq.current || request.signal.aborted) return;
+                if (fromScan && !response.choices.length) {
+                    throw new Error(response.catalogStatus === "unavailable"
+                        ? "The catalog is unavailable. Try again later to confirm this scan."
+                        : "We couldn’t confirm this scan. Check the set and full card number, then edit the search or scan again.");
+                }
                 const prepared = reviewOnRetry(plan, requestText, response);
                 preparationId = prepared.preparationId;
                 originalIntent.current = intentForPlan(prepared);
@@ -595,6 +606,7 @@ export function CardSearch({ active = true, onShippingSettings, gate, startQuery
                     setChoicesOpen(prepared.requiresReview && !card);
                     setSelectedCatalogId(card?.catalogId ?? null);
                     catalogId = card?.catalogId ?? null;
+                    scanChoice = card;
                 }
                 if (prepared.requiresReview && !keptPick) {
                     setOpenOption(null);
@@ -604,6 +616,7 @@ export function CardSearch({ active = true, onShippingSettings, gate, startQuery
                 setOpenOption(null);
                 body = { ...next, year: prepared.year ?? 0 };
             }
+            if (fromScan) body.year = scanReleaseYear(scanChoice, body);
             setPhase("searching");
             // Switching printings after retrieval starts needs a new search, not a replay of this permit.
             if (preparationId) setPlan(previous => previous && { ...previous, preparationId: undefined });
@@ -1100,7 +1113,12 @@ export function CardSearch({ active = true, onShippingSettings, gate, startQuery
                     partial={completion === "partial" || completion === "limited"} picks={recommendations.length} onStop={cancel} onShowPicks={() => { resultsHeading.current?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth", block: "start" }); resultsHeading.current?.focus({ preventScroll: true }); }} />
                 {active && scanner && !gate?.signedOut && !busy && !result && !plan && (!boxText || fromScan) && !openOption &&
                     <FindScan slot={scanSlot} again={fromScan} large={largeScan} setLarge={setLargeScan} onRead={() => resetSearch(true)}
-                        onMiss={name => { setForm({ ...initial, name }); setFromScan(true); setLargeScan(true); }} onPick={fillFromCard} />}
+                        onMiss={(name, result) => {
+                            const details = scanDetails(result);
+                            changedAfterText.current = new Set(Object.keys(details) as (keyof SearchInput)[]);
+                            setForm({ ...initial, name, ...details });
+                            setFromScan(true); setLargeScan(true);
+                        }} onPick={fillFromCard} />}
             </SearchBox>
             {scanner && <div ref={setScanSlot} />}
             {suggesting && <SuggestionPanel id={finish.id} items={suggestions} typed={boxText.trim()} active={finish.active} onPick={suggest} />}
@@ -1171,7 +1189,7 @@ export function CardSearch({ active = true, onShippingSettings, gate, startQuery
                 ? plan.choices.some(card => fitsArtworkFilters(card, form))
                     ? "Check the artwork and card number. Select your printing or edit the search if it’s missing."
                     : "No printing fits these details. Check the set, card number, finish and edition."
-                : plan.truncated ? "Showing some matches. Add the set or card number if yours is missing." : plan.choices.length ? `We found ${plan.choices.length === 1 ? "a match" : `${plan.choices.length} matches`}. Pick yours to start comparing listings.` : graded ? "Add the set and card number. Graded copies are compared for one exact printing." : "Add a set or card number to narrow these results."}</p>
+                : plan.truncated ? "Showing some matches. Add the set or card number if yours is missing." : plan.choices.length ? `We found ${plan.choices.length === 1 ? "a match" : `${plan.choices.length} matches`}. Pick yours to start comparing listings.` : plan.criteria.set && plan.criteria.number ? "Check the set and full number against the bottom of the card. Edit either detail if it differs." : graded ? "Add the set and card number. Graded copies are compared for one exact printing." : "Add a set or card number to narrow these results."}</p>
             {plan.choices.length > 0 && <div className={styles.catalogChoices}>{plan.choices.map(card => {
                 const conflict = choiceConflict(card);
                 return <button key={card.catalogId} type="button" disabled={!!conflict} onClick={() => chooseCard(card)} aria-pressed={selectedCatalogId === card.catalogId}>

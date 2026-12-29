@@ -4,13 +4,13 @@ import { scanCardForValue, scanSearchText, type CardScanResult, type PrintingOpt
 import { liveCameraAvailable, photoFromFile, type CardPhoto } from "../../photo-capture.ts";
 import { CameraCapture } from "../value/CameraCapture";
 import { ScanButton } from "../value/ScanButton";
-import { editionLabels, finishLabels } from "./search-fields.ts";
+import { editionLabels, finishLabels, scannedGrade } from "./search-fields.ts";
 import styles from "./FindScan.module.css";
 
 /** Only identifies a card. Find is still the only way to submit the deal search. */
 export function FindScan({ slot, again, large, setLarge, onRead, onMiss, onPick }: {
     slot: HTMLDivElement | null; again: boolean; large: boolean; setLarge: (large: boolean) => void;
-    onRead: () => void; onMiss: (name: string) => void; onPick: (card: PrintingOption) => void;
+    onRead: () => void; onMiss: (name: string, result: CardScanResult) => void; onPick: (card: PrintingOption, target: CardScanResult["target"]) => void;
 }) {
     const [camera, setCamera] = useState(false);
     const [reading, setReading] = useState(false);
@@ -41,11 +41,15 @@ export function FindScan({ slot, again, large, setLarge, onRead, onMiss, onPick 
             if (request.signal.aborted) return;
             const result = await scanCardForValue(photo.dataUrl, request.signal);
             if (request.signal.aborted) return;
-            if (!result.options.length) {
-                onMiss(scanSearchText(result));
-                setError("No match found. Check the details above, then tap Find or scan again.");
+            if (result.reading.slab && !scannedGrade(result.target)) {
+                setError("Check the grading company and grade on the label. Find supports PSA, CGC and BGS.");
+                return;
             }
-            else if (result.options.length === 1 && !result.otherSet) onPick(result.options[0]!);
+            if (!result.options.length) {
+                onMiss(scanSearchText(result), result);
+                setError("No match found. Check the set and full number at the bottom of the card, then edit the search or scan again.");
+            }
+            else if (result.options.length === 1 && !result.otherSet) onPick(result.options[0]!, result.target);
             else setChoices(result);
         } catch (reason) {
             if (!request.signal.aborted) setError(reason instanceof Error ? reason.message : "Couldn’t read the card. Try again.");
@@ -63,7 +67,7 @@ export function FindScan({ slot, again, large, setLarge, onRead, onMiss, onPick 
         {error && <p role="alert">{error}</p>}
         {choices && <div role="group" aria-label="Choose a printing" className={styles.choices}>
             <strong>{choices.otherSet ? "Different set detected. Check the match." : "Which printing?"}</strong>
-            {choices.options.map((card, index) => <button type="button" key={index} onClick={() => { setChoices(null); onPick(card); }}>
+            {choices.options.map((card, index) => <button type="button" key={index} onClick={() => { setChoices(null); onPick(card, choices.target); }}>
                 {card.image && <img src={card.image} alt="" loading="lazy" />}
                 <span>{card.name} · {card.number}<small>{[card.set, card.firstEdition ? "1st Edition" : card.edition && editionLabels[card.edition], finishLabels[card.finish]].filter(Boolean).join(" · ")}</small></span>
             </button>)}

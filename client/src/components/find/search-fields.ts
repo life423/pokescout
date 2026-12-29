@@ -1,7 +1,37 @@
-import { conditionNames, type RawConditionFilter } from "../../../../shared/card-search.ts";
+import type { CardScanResult } from "../../api.ts";
+import type { CatalogChoice } from "../../../../shared/search-plan.ts";
+import { sameCardNumber } from "../../../../shared/card-number.ts";
+import { setsAgree } from "../../../../shared/sets.ts";
+import type { ValueTarget } from "../../../../shared/market-value.ts";
+import { labelGrades, conditionNames, type RawConditionFilter } from "../../../../shared/card-search.ts";
 import type { WordFields } from "../../../../shared/search-words.ts";
 
 export { conditionNames };
+
+// A scan can supply the catalog year even when the interpreted name has none.
+// Never transfer it from a different printing or replace a conflicting explicit year.
+export function scanReleaseYear(card: CatalogChoice | undefined, request: Pick<SearchInput, "set" | "number"> & { year: number }) {
+    if (!card || !request.set || !setsAgree(card.set, request.set) || !sameCardNumber(card.number, request.number) ||
+        card.number.includes("/") !== request.number.includes("/") ||
+        (request.year && card.year && request.year !== card.year)) {
+        throw new Error("The catalog printing doesn’t match this scan. Check the set, number and year before searching.");
+    }
+    return request.year || card.year || 0;
+}
+
+/** Find supports only a subset of the grading labels Prices can read. */
+export function scannedGrade(target?: ValueTarget | null) {
+    if (target?.kind !== "graded" || target.grader === "SGC" || !labelGrades(target.grader).includes(target.grade)) return null;
+    return { grader: target.grader, grade: target.grade };
+}
+
+// Keep the editable fallback text, but do not ask the interpreter to reconstruct
+// details already read from the photo. Editing the title releases these overrides.
+export function scanDetails({ reading, target }: Pick<CardScanResult, "reading" | "target">): Partial<SearchInput> {
+    return { ...(reading.set && { set: reading.set }), ...(reading.number && { number: reading.number }),
+        ...(reading.finish && { finish: reading.finish }), ...scannedGrade(target),
+        ...(reading.firstEdition ? { edition: "first-edition" } : reading.shadowless ? { edition: "shadowless" } : {}) };
+}
 
 /** A search as its form holds it: every detail is text, and "any", "raw" or empty means not chosen. */
 export type SearchInput = { name: string; number: string; set: string; finish: string; condition: string; grader: string; grade: string; edition: string; minPrice: string; maxPrice: string };

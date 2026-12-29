@@ -5,7 +5,9 @@ import type { ValueTarget } from "../../shared/market-value.ts";
 import { randomUUID } from "node:crypto";
 import { withAiUsageContext } from "../ai/usage-context.ts";
 import { withProviderContext } from "../lib/provider-context.ts";
-import { setsAgree } from "../../shared/sets.ts";
+import { sameCardNumber } from "../../shared/card-number.ts";
+import { sameCatalogName } from "../identity/catalog-name.ts";
+import { knownExpansionName, observedSetName, setsAgree } from "../../shared/sets.ts";
 import { sameSet } from "../search/catalog/pkmnprices-catalog.ts";
 import { CLASSIC_REPRINTS, hasClassicReprint } from "./dated-catalog.ts";
 import { printingOptions, setNames, ValueInputError, withBaseSetEditions, type PrintingOption } from "./service.ts";
@@ -14,7 +16,7 @@ import { printingOptions, setNames, ValueInputError, withBaseSetEditions, type P
 // card is and a rough condition. No grading rubric, no close-ups: the full grade stays on the
 // Grade a card tab. The reading then goes through the same printing search as typed text.
 
-export const CARD_SCAN_SCHEMA_NAME = "card_value_scan_v1";
+export const CARD_SCAN_SCHEMA_NAME = "card_value_scan_v2";
 const nullableText = { type: ["string", "null"], maxLength: 100 };
 export const CARD_SCAN_SCHEMA = {
     type: "object", additionalProperties: false,
@@ -42,10 +44,13 @@ export const CARD_READING_RULES = `- name: the card's name exactly as printed, w
 export const CARD_SCAN_INSTRUCTIONS = `A collector photographed the front of one trading card with a phone to look up its market value. Read the card itself; never guess beyond what the photo shows.
 - isCard: false when there is no trading card in the photo, or it is too blurry, dark or cut off to read; then say why in "problem" in one short sentence the collector can act on, like "The card number is cut off; take the photo again with the whole card in frame."
 ${CARD_READING_RULES}
+- footer: for modern cards with a printed three-letter expansion code and numeric fraction, transcribe only CODE LANGUAGE NUMBER/TOTAL from the bottom edge, preserving zeros. Include partial text if cut off. Never infer this from artwork, name or memory. For other formats use null.
+- labelIdentity: only for the same format on a grading label, copy CODE LANGUAGE #NUMBER, excluding the certificate. Read the company and grade separately into slab. Never copy from the footer to fill gaps. Otherwise null.
 - problem: null when the card was read cleanly.`;
 
 export interface CardScanReading {
     name: string; number: string | null; set: string | null; finish: PrintingOption["finish"] | null; firstEdition: boolean; shadowless: boolean | null;
+    printedFooter?: true;
     slab: { grader: "PSA" | "CGC" | "BGS" | "SGC" | "other"; grade: string | null } | null; condition: ConditionCode | null;
 }
 export class CardScanUnreadable extends Error {}
@@ -120,9 +125,34 @@ export function readCardPhoto(photo: unknown): string {
     return photo as string;
 }
 
+// Only the interactive scan asks for literal evidence. Training uses the original schema.
+const photoSchema = { ...CARD_SCAN_SCHEMA, required: [...CARD_SCAN_SCHEMA.required, "footer", "labelIdentity"],
+    properties: { ...CARD_SCAN_SCHEMA.properties, footer: nullableText, labelIdentity: nullableText } };
+
 export async function scanCard(photo: string, signal?: AbortSignal, run = runCardScan): Promise<CardScanReading> {
-    return parseCardScan(await run({ instructions: CARD_SCAN_INSTRUCTIONS, schema: CARD_SCAN_SCHEMA, schemaName: CARD_SCAN_SCHEMA_NAME,
-        prompt: JSON.stringify({ task: "read-card-for-value" }), images: [photo] }, signal));
+    const output = await run({ instructions: CARD_SCAN_INSTRUCTIONS, schema: photoSchema, schemaName: CARD_SCAN_SCHEMA_NAME,
+        prompt: JSON.stringify({ task: "read-card-for-value" }), images: [photo] }, signal);
+    const reading = parseCardScan(output);
+    const { footer, labelIdentity } = output as { footer?: string | null; labelIdentity?: string | null };
+    if (!footer && !labelIdentity) {
+        // English SV and ME expansions print a code next to the fraction. A guessed
+        // expansion and number alone cannot stand in for that line.
+        const name = reading.set && observedSetName(reading.set);
+        if (!name || !(setsAgree(name, "151") || knownExpansionName("SV " + name) || knownExpansionName("ME " + name))) return reading;
+    }
+    const bottom = /^([A-Z]{3})\s+EN\s+(\d{1,3}\/\d{1,3})$/i.exec(footer?.trim() ?? "");
+    const set = bottom && observedSetName(bottom[1]!);
+    if (!bottom || !set || set === bottom[1] || bottom[2]!.split("/").some(part => Number(part) === 0))
+        throw new CardScanUnreadable("Check the English set code and full card number. Scan again with the bottom edge in focus.");
+    const number = bottom[2]!;
+    if (labelIdentity) {
+        const label = /^([A-Z]{3})\s+EN\s+#?(\d{1,3})$/i.exec(labelIdentity.trim());
+        if (!label || label[1]!.toUpperCase() !== bottom[1]!.toUpperCase() || !sameCardNumber(label[2], number))
+            throw new CardScanUnreadable("Check the set code and number on the slab against the card. Scan both together.");
+        if (!scanTarget(reading))
+            throw new CardScanUnreadable("Scan again with the grading company and printed grade in focus.");
+    }
+    return { ...reading, printedFooter: true, set, number };
 }
 
 /** `otherSet`: no match is in the set the photo showed, so nothing opens until the collector picks. */
@@ -130,16 +160,21 @@ export interface CardScanResult { id: string; reading: CardScanReading; options:
 /** Photo to printing choices in one call: the reading, the printings that fit it, and the selection to open on. */
 export async function scanForValue(photo: string, signal?: AbortSignal, deps = { read: scanCard, printings: printingOptions }): Promise<CardScanResult> {
     const id = randomUUID();
-    const reading = await withProviderContext({ searchId: id }, () => withAiUsageContext({ searchId: id }, () => deps.read(photo, signal)));
+    const { printedFooter, ...reading } = await withProviderContext({ searchId: id }, () => withAiUsageContext({ searchId: id }, () => deps.read(photo, signal)));
     // A transcription can use typographic apostrophes. The catalog searches the
     // literal spelling, so send the same possessive as a keyboard search.
     const name = reading.name.replace(/[‘’ʼ]/g, "'");
     let options = await deps.printings({ name, number: reading.number, set: reading.set }, signal);
     // A misread set shouldn't sink a clear name and number.
-    if (!options.length && reading.set) options = await deps.printings({ name, number: reading.number }, signal);
+    if (!printedFooter && !options.length && reading.set) options = await deps.printings({ name, number: reading.number }, signal);
     options = await withBaseSetEditions(options, deps.printings, signal);
     if (options.length && maybeReprint(reading) && !options.some(option => option.set === CLASSIC_REPRINTS))
         options = [...options, ...(await deps.printings({ name, number: reading.number, set: CLASSIC_REPRINTS }, signal)).filter(option => option.set === CLASSIC_REPRINTS)];
+    if (printedFooter && reading.set) {
+        const set = reading.set;
+        options = options.filter(card => sameCatalogName(card.name, name) && setsAgree(card.set, set) &&
+            card.number.includes("/") && sameCardNumber(card.number, reading.number) && (!reading.finish || reading.finish === card.finish));
+    }
     const matches = narrowByScan(options, reading);
     const otherSet = Boolean(reading.set && matches.length) && !matches.some(option => sameScannedSet(option.set, reading.set!));
     observe(() => rememberScan(id, {
