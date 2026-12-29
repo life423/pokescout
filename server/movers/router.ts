@@ -4,7 +4,8 @@ import { isMoverDirection, isMoverWindow, listKey, type MoversResponse, type Mov
 import { archivedLists } from "./mixed.ts";
 import { MIN_PRICE } from "./rank.ts";
 import { createMoversStore, type MoversStore } from "./store.ts";
-import { verifiedPhoto } from "./images.ts";
+import { printingPhoto } from "../../shared/catalog-photo.ts";
+import type { PhotoPrinting } from "../../shared/catalog-photo-gap.ts";
 import { moverPhotoPrinting, rowEdition } from "../../shared/movers/photo.ts";
 import { catalogLibrary } from "../db/catalog-images.ts";
 import { savedPictures } from "../db/saved-card-pictures.ts";
@@ -13,6 +14,20 @@ import { savedPictures } from "../db/saved-card-pictures.ts";
 // GET /?window=7d&direction=up&limit=50|100&min_price=20
 
 const FLOORS = [20, 50, 100, 250, 500];
+
+// The reviewed scan table has no finish column. Only fill gaps for the original
+// Base Set where the full number identifies the finish. Keep variant names intact.
+function reviewedBaseScan(printing: PhotoPrinting, name: string) {
+    const { number, set, edition, finish } = printing;
+    if (!number || !/^base set$/i.test(set) || !/^\d{1,3}\/102$/.test(number)) return;
+    const position = Number(number.split("/")[0]);
+    if (finish !== (position <= 16 ? "holo" : "non-holo")) return;
+    const suffix = name.match(/\((\d+[a-z]?)\)\s*$/i);
+    if (suffix && Number(suffix[1]) !== position) return;
+    if (/[★δ♀♂]/i.test(name)) return;
+    if (edition !== "first-edition" && edition !== "unlimited" && edition !== "shadowless") return;
+    return printingPhoto({ name: printing.name, set, number }, edition);
+}
 
 export function createMoversRouter(options: { store?: MoversStore; cacheMs?: number; now?: () => number } = {}) {
     const store = options.store ?? createMoversStore();
@@ -70,8 +85,7 @@ export function createMoversRouter(options: { store?: MoversStore; cacheMs?: num
             ? { status: "ready", ...(archivedSubset && { archivedSubset }), generatedAt: latest.generatedAt, window, direction, minPrice,
                 rows: lists[listKey(window, direction)].filter(row => row.price >= minPrice).slice(0, limit).map(row => {
                     const printing = moverPhotoPrinting(row), referencePhotoUrl = catalogLibrary.lookupPrinting(printing) ?? savedPictures.lookup(printing, rowEdition(row));
-                    // The all-conditions lists have no picture fill of their own. A reviewed scan costs nothing to add here.
-                    const imageUrl = photos?.get(row.tcgplayerId + "|" + row.printing) ?? row.imageUrl ?? verifiedPhoto(row);
+                    const imageUrl = photos?.get(row.tcgplayerId + "|" + row.printing) ?? row.imageUrl ?? reviewedBaseScan(printing, row.name);
                     return { ...row, ...(imageUrl && { imageUrl }), ...(referencePhotoUrl && { referencePhotoUrl }) };
                 }) }
             : { status: "pending", ...(latest && { conditionUnavailable: true }), generatedAt: null, window, direction, minPrice, rows: [] };

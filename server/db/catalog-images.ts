@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { RequestHandler } from "express";
 import sql from "mssql";
-import { compareCardNumbers, normalizeCardNumber } from "../../shared/card-number.ts";
+import { normalizeCardNumber } from "../../shared/card-number.ts";
 import type { PhotoPrinting } from "../../shared/catalog-photo-gap.ts";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
 import { referenceEdition, type PhotoEdition } from "../../shared/catalog-photo.ts";
@@ -25,22 +25,24 @@ const validKey = (id: string, edition: string, finish: string) =>
     /^(?:(?:pkmnprices|tcgplayer)-[1-9]\d{0,14}|tcgdex-[a-z]+(?:\d+(?:\.5)?)?p?-[A-Z]{0,4}\d{1,4})$/.test(id) && ["first-edition","unlimited","shadowless"].includes(edition)
     && ["non-holo","holo","reverse-holo"].includes(finish);
 // A fraction ("17/130", "75a/98"), a promo number with no total ("BW19", "XY177a"), or a three-digit promo ("012").
-const cardNumber = /^(?:[A-Z]{0,5}\d{1,6}[a-z]?\/[A-Z]{0,5}\d{1,6}|[A-Z]{1,5}\d{1,4}[a-z]?|\d{3})$/i;
+const cardNumber = (number: string, set: string) =>
+    /^[A-Z]{0,5}\d{1,6}[a-z]?\/[A-Z]{0,5}\d{1,6}$/i.test(number) ||
+    (/\bpromo(?:s|tional)?\b/i.test(set) && /^(?:[A-Z]{1,5}\d{1,4}[a-z]?|\d{3})$/i.test(number));
 const text = (s: string) => typeof s === "string" && s.trim().length > 0 && s.length <= 120 && !/[\u0000-\u001f]/.test(s);
 export const validFront = (r: CatalogFront) => validKey(r.catalogId, r.edition, r.finish) &&
     r.language === "en" && text(r.name) && text(r.set) && digestPattern.test(r.digest) &&
-    cardNumber.test(r.number) &&
+    cardNumber(r.number, r.set) &&
     Number.isInteger(r.width) && r.width >= 200 && r.width <= 1600 &&
     Number.isInteger(r.height) && r.height >= 280 && r.height <= 2200 && [undefined, "scan", "made"].includes(r.origin);
 const normalize = (s: string) => s.normalize("NFC").trim().toLowerCase().replace(/\s+/g, " ");
 const setName = (s: string) => normalize(s).replace(/^base$/, "base set");
-const plainName = (s: string) => s.normalize("NFKD").toLowerCase().replace(/[^a-z0-9]+/g, "");
+const plainName = (s: string) => s.normalize("NFKD").toLowerCase().replace(/[^a-z0-9★δ♀♂]+/g, "");
 const imageUrl = (r: CatalogFront) => "/catalog/images/" + r.digest + ".webp";
 const cacheMs = 120_000;
 /** About 20 MB of pictures at 100 KB each. */
 const CACHED_IMAGES = 200;
 function printingKey(row: Pick<PhotoPrinting, "name" | "set" | "number" | "edition" | "finish">) {
-    if (!row.edition || !row.finish || !row.number || !cardNumber.test(row.number.replace(/^#/, ""))) return;
+    if (!row.edition || !row.finish || !row.number || !cardNumber(row.number.replace(/^#/, ""), row.set)) return;
     // Catalogs differ on punctuation ("Unown [A]", "Lt. Surge's"), so a name is compared by its letters and digits.
     return JSON.stringify([plainName(row.name), setName(row.set), normalizeCardNumber(row.number), row.edition, row.finish]);
 }
@@ -86,16 +88,23 @@ export function createCatalogLibrary(load: () => Promise<CatalogFront[]>, read: 
         if (now() >= expires) void refresh();
         const found = (r: CatalogFront) => ({ url: imageUrl(r), edition: r.edition, finish: r.finish, ...(r.origin === "made" && { made: true as const }) });
         // A picture filed under the free catalog's id serves this printing whichever catalog found the card.
-        const shared = printings.get(printingKey({ ...card, edition, finish }) ?? "");
+        const identity = printingKey({ ...card, edition, finish });
+        if (!identity) return;
+        const shared = printings.get(identity);
         const r = card.catalogId && validKey(card.catalogId, edition, finish) ? index.get(key(card.catalogId,edition,finish)) : undefined;
-        if (r && normalize(r.name) === normalize(card.name) && setName(r.set) === setName(card.set)
-            && cardNumber.test(card.number) && compareCardNumbers(r.number,card.number) === true)
+        if (r && normalize(r.name) === normalize(card.name) && printingKey(r) === identity)
             return found(r);
+        if (card.catalogId?.startsWith("tcgplayer-")) return;
         if (shared?.catalogId.startsWith("tcgdex-")) return found(shared);
     }
     function replacement(hash: string) {
         const old = retired.get(hash);
-        return old && (index.get(key(old.catalogId, old.edition, old.finish)) ?? printings.get(printingKey(old)!));
+        if (!old) return;
+        const identity = printingKey(old)!;
+        const current = index.get(key(old.catalogId, old.edition, old.finish));
+        if (current) return printingKey(current) === identity ? current : undefined;
+        const shared = printings.get(identity);
+        if (!old.catalogId.startsWith("tcgplayer-") && !shared?.catalogId.startsWith("tcgplayer-")) return shared;
     }
     // Sleeping SQL must not keep a browser waiting for a decorative resource.
     async function available<T>(task: Promise<T>): Promise<T | null> {
@@ -146,10 +155,13 @@ export function createCatalogLibrary(load: () => Promise<CatalogFront[]>, read: 
     };
     function lookupPrinting(printing: PhotoPrinting) {
         const identity = printingKey(printing);
-        if (!identity) return;
+        if (!identity || !printing.edition || !printing.finish) return;
         if (now() >= expires) void refresh();
+        // The same printed text can appear on distinct TCGplayer products.
+        const product = printing.tcgplayerId && index.get(key("tcgplayer-" + printing.tcgplayerId, printing.edition, printing.finish));
+        if (product) return printingKey(product) === identity ? imageUrl(product) : undefined;
         const row = printings.get(identity);
-        return row ? imageUrl(row) : undefined;
+        return row && !row.catalogId.startsWith("tcgplayer-") ? imageUrl(row) : undefined;
     }
     return { refresh, lookup, lookupPrinting, metadata, image };
 }

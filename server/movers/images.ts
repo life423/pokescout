@@ -144,7 +144,7 @@ export function pkmnPricesImageLookup(get: (path: string, maxAgeHours?: number) 
  * card's failure; a failed lookup is retried next run.
  */
 /** A reviewed scan of this exact printing (e.g. Fossil Lapras Unlimited), when one exists. */
-export function verifiedPhoto(row: MoverRow): string | null {
+function verifiedPhoto(row: MoverRow): string | null {
     const edition = rowEdition(row);
     return edition && row.number ? printingPhoto({ name: nameWords(row.name), number: row.number, set: row.set, image: null }, edition) : null;
 }

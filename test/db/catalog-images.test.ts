@@ -148,6 +148,12 @@ test("a promo numbered without a total is served for that exact number and print
     assert.equal(referenceForChoice(card, "any", "any", lib).referenceImage?.url, url);
 });
 
+test("catalog IDs cannot turn a partial number into a full fraction", async () => {
+    const lib = createCatalogLibrary(async () => [row], async () => asset);
+    await lib.refresh();
+    assert.equal(lib.lookup({ ...choice, number: "050" }, row.edition, row.finish), undefined);
+});
+
 test("a variant keeps its own picture beside the ordinary card, under lettered and three-digit numbers too", async () => {
     const ordinary = { ...row, catalogId: "tcgdex-bw11-19", name: "Charizard", set: "Legendary Treasures", number: "19/113", edition: "unlimited", finish: "holo" };
     const variants = [["226672", "Charizard - 19/113 (Cosmos Holo)", "Miscellaneous Cards & Products", "019/113"], ["148344", "Karen", "Alternate Art Promos", "XY177a"],
@@ -156,8 +162,12 @@ test("a variant keeps its own picture beside the ordinary card, under lettered a
     const lib = createCatalogLibrary(async () => [ordinary, ...variants], async () => asset);
     await lib.refresh();
     for (const v of [ordinary, ...variants])
-        assert.equal(lib.lookupPrinting(moverPhotoPrinting({ tcgplayerId: "1", name: v.name, set: v.set, number: v.number, printing: "Holofoil" })), "/catalog/images/" + v.digest + ".webp", v.number);
-    assert.equal(lib.lookupPrinting(moverPhotoPrinting({ tcgplayerId: "1", name: "Karen", set: "Alternate Art Promos", number: "XY177", printing: "Holofoil" })), undefined);
+        assert.equal(lib.lookupPrinting(moverPhotoPrinting({ tcgplayerId: v === ordinary ? "1" : v.catalogId.slice("tcgplayer-".length), name: v.name, set: v.set, number: v.number, printing: "Holofoil" })), "/catalog/images/" + v.digest + ".webp", v.number);
+    const special = moverPhotoPrinting({ tcgplayerId: "226672", name: variants[0].name, set: variants[0].set, number: "19/113", printing: "Holofoil" });
+    for (const change of [{ tcgplayerId: "1" }, { tcgplayerId: undefined }, { name: "Charizard" }, { number: "19/114" }, { finish: "reverse-holo" }])
+        assert.equal(lib.lookupPrinting({ ...special, ...change }), undefined, JSON.stringify(change));
+    assert.equal(lib.lookupPrinting(moverPhotoPrinting({ tcgplayerId: "148344", name: "Karen", set: "Alternate Art Promos", number: "XY177", printing: "Holofoil" })), undefined);
+    assert.equal(lib.lookupPrinting(moverPhotoPrinting({ tcgplayerId: "88067", name: "Pikachu ★", set: "Nintendo Promos", number: "012", printing: "Holofoil" })), undefined);
 });
 
 test("a picture whose bytes don't match its digest is refused, and read again next time", async t => {
@@ -190,6 +200,7 @@ test("a replaced picture's old address leads to the one now used for the same pr
     const lib = createCatalogLibrary(async () => [
         { ...row, digest: old, retired: true }, { ...row, digest: moved, catalogId: "tcgdex-base1-50", retired: true },
         { ...row, digest: gone, edition: "unlimited", retired: true }, { ...row, retired: false },
+        { ...row, digest: "d".repeat(64), catalogId: "tcgplayer-123", retired: true },
     ], async () => asset);
     const server = express().get("/catalog/images/:digest.webp", lib.image).listen(0, "127.0.0.1");
     t.after(() => server.close());
@@ -203,5 +214,6 @@ test("a replaced picture's old address leads to the one now used for the same pr
     }
     // Hidden with nothing in its place: another edition's picture never stands in.
     assert.equal((await open(gone)).status, 404);
+    assert.equal((await open("d".repeat(64), "manual")).status, 404, "no redirect from a retired variant to a generic scan");
     assert.equal(referenceForChoice(choice, "first-edition", "non-holo", lib).referenceImage?.url, url);
 });

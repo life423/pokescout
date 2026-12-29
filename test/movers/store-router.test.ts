@@ -52,6 +52,19 @@ const memoryStore = (value: MoversSnapshot | null): MoversStore & { loads: numbe
     return store;
 };
 
+test("a special name or conflicting finish cannot inherit the ordinary reviewed scan", async () => {
+    const card = { ...row(1, 300, 5), name: "Charizard", set: "Base Set", number: "004/102", condition: "LP" as const };
+    const mismatches = [{ name: "Charizard (Cosmos Holo)" }, { printing: "Cosmos Holofoil" }, { printing: "Reverse Holofoil" },
+        { printing: "Normal" }, { number: "4/100" }, { name: "Charizard (5)" }];
+    const saved = { ...snapshot(), conditionLists: { LP: { ...emptyLists(), "7d-up": [card, ...mismatches.map(change => ({ ...card, ...change }))] } } };
+    await serve(memoryStore(saved), async base => {
+        const { rows } = await (await fetch(base + "?condition=LP")).json() as MoversResponse;
+        assert.equal(rows.length, 1 + mismatches.length);
+        assert.match(rows[0]!.imageUrl!, /^https:/);
+        assert.deepEqual(rows.slice(1).map(r => r.imageUrl), mismatches.map(() => undefined));
+    });
+});
+
 test("all-conditions rows get a reviewed scan and never cause a price lookup or an AI check", async t => {
     // A reviewed scan exists for this printing; the other two rows have none.
     const charizard = { ...row(1, 300, 5), name: "Charizard", set: "Base Set", number: "004/102" };
