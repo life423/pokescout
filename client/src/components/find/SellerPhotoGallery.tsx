@@ -51,6 +51,7 @@ export function SellerPhotoGallery({ images, title, captions = {}, loading = fal
     const [selectedUrl, setSelectedUrl] = useState<string | null>(null);
     const [open, setOpen] = useState(false);
     const [zoom, setZoom] = useState(1);
+    const zoomText = zoom === 1 ? "Fit" : Math.round(zoom * 100) + "%";
     const [dragging, setDragging] = useState(false);
     const [viewportSize, setViewportSize] = useState({ width: 0, height: 0 });
     const [naturalSize, setNaturalSize] = useState<{ url: string; width: number; height: number } | null>(null);
@@ -209,9 +210,10 @@ export function SellerPhotoGallery({ images, title, captions = {}, loading = fal
                     <div className={styles.zoomCanvas} style={{ width: Math.max(viewportSize.width, fitWidth * zoom), height: Math.max(viewportSize.height, fitHeight * zoom) }}>{url && <GalleryImage key={url} url={url} alt={`Enlarged seller photo ${index + 1} of ${urls.length}: ${title}`} eager
                         style={{ width: fitWidth * zoom, height: fitHeight * zoom }} onReady={size => setNaturalSize({ url, ...size })} />}</div>
                 </div>
-                <div className={styles.modalToolbar}>{controls(true)}<div className={styles.zoomControls} aria-label="Photo zoom">
+                <div className={styles.modalToolbar}>{controls(true)}<div className={styles.zoomControls} role="group" aria-label="Photo zoom">
+                    <span className={styles.zoomStatus} role="status" aria-atomic="true">{zoom === 1 ? "Photo fits the view" : "Zoom " + zoomText}</span>
                     <button type="button" onClick={() => setZoom(value => Math.max(1, value - .5))} disabled={zoom <= 1} aria-label="Zoom out">−</button>
-                    <button type="button" onClick={() => setZoom(1)} aria-label="Fit photo to view">{zoom === 1 ? "Fit" : `${Math.round(zoom * 100)}%`}</button>
+                    <button type="button" onClick={() => setZoom(1)} aria-label={zoom === 1 ? "Fit photo to view" : zoomText + " zoom. Fit photo to view"}>{zoomText}</button>
                     <button type="button" onClick={() => setZoom(value => Math.min(4, value + .5))} disabled={zoom >= 4} aria-label="Zoom in">+</button>
                 </div>{url && <a href={url} target="_blank" rel="noopener noreferrer">Open original ↗</a>}</div>
                 <p className={styles.hint}>{window.matchMedia("(pointer: coarse)").matches ? zoom > 1 ? "Drag to move around the photo." : urls.length > 1 ? "Swipe to change photos. Zoom in to inspect details." : "Zoom in to inspect details."

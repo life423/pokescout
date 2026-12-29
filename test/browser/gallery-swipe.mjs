@@ -24,12 +24,19 @@ for (const width of [390, 768, 1280]) test("Seller gallery Fit and pan at " + wi
     await opener.click();
     const dialog = page.getByRole("dialog"), view = dialog.getByRole("region");
     const button = name => dialog.getByRole("button", { name });
+    const zoomGroup = dialog.getByRole("group", { name: "Photo zoom" });
+    async function checkZoom(text) {
+        const name = text === "Fit" ? "Fit photo to view" : text + " zoom. Fit photo to view";
+        assert.equal(await zoomGroup.getByRole("button", { name, exact: true }).innerText(), text);
+        assert.equal(await zoomGroup.getByRole("status").textContent(), text === "Fit" ? "Photo fits the view" : "Zoom " + text);
+    }
     async function check(index) {
         await dialog.getByText(index + " / 3", { exact: true }).waitFor();
         await view.locator("img").evaluate(img => img.decode());
         assert.match(await view.locator("img").getAttribute("src"), new RegExp("/" + ["front","back","detail"][index-1] + "/"));
     }
     await check(1);
+    await checkZoom("Fit");
     await view.focus();
     if (width < 1000) {
         const session = await page.context().newCDPSession(page);
@@ -52,11 +59,13 @@ for (const width of [390, 768, 1280]) test("Seller gallery Fit and pan at " + wi
         await send("End");
         await check(1);
         for (let i = 0; i < 3; i++) await button("Zoom in").click();
+        await checkZoom("250%");
         const left = await view.evaluate(el => el.scrollLeft);
         await swipe(-80);
         await check(1);
         assert.ok(await view.evaluate(el => el.scrollLeft) > left);
-        await button("Fit photo to view").click();
+        await button("Fit photo to view").tap();
+        await checkZoom("Fit");
         await send("Start", point(0));
         await send("Move", point(-100));
         await page.keyboard.press("Escape");
@@ -65,9 +74,10 @@ for (const width of [390, 768, 1280]) test("Seller gallery Fit and pan at " + wi
         await opener.click(); await check(1);
     }
     await page.keyboard.press("ArrowRight"); await check(2);
-    await button("Zoom in").click();
+    await button("Zoom in").press("Enter");
+    await checkZoom("150%");
     await button("Next seller photo").click(); await check(3);
-    assert.equal(await button("Fit photo to view").innerText(), "Fit");
+    await checkZoom("Fit");
     await button("Previous seller photo").click(); await check(2);
     await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "hidden" });
