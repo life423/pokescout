@@ -69,6 +69,30 @@ test("respects MOVERS_RUN_HOUR_CT", async () => {
     assert.equal(runs, 1);
 });
 
+test("a failed snapshot read waits for the next check without scanning", async () => {
+    const store = memoryStore(snap("2026-12-20T13:02:00Z"));
+    let reads = 0, runs = 0;
+    store.load = async () => {
+        if (++reads === 1) throw new Error("snapshot temporarily unavailable");
+        return store.value;
+    };
+    const warnings: string[] = [];
+    const schedule = startMoversSchedule({
+        env: { MOVERS_ENABLED: "true" }, store, now: at("2026-12-20T18:00:00Z"),
+        run: async () => { runs++; return okRun; },
+        log: { ...quiet, warn: (...args) => warnings.push(args.join(" ")) },
+    });
+    try {
+        await schedule.check();
+        assert.equal(runs, 0);
+        assert.equal(reads, 1);
+        assert.match(warnings.join(" "), /snapshot temporarily unavailable/);
+        await schedule.check();
+        assert.ok(reads >= 2, "retry the snapshot read even after the daily run hour");
+        assert.equal(runs, 0);
+    } finally { schedule.stop(); }
+});
+
 test("skips when today's snapshot already exists", async () => {
     let runs = 0;
     const run = async () => { runs++; return okRun; };

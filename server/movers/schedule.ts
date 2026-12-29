@@ -134,7 +134,7 @@ export function startMoversSchedule(options: ScheduleOptions = {}): MoversSchedu
         }
         running = (async () => {
             try {
-                const latest = await store.load().catch(() => null);
+                const latest = await store.load();
                 if (latest) everSaved = true;
                 if (latest && (early || centralDay(new Date(latest.generatedAt)) === today)) {
                     if (!early) attemptedDay = today;
