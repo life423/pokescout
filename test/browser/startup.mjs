@@ -1,7 +1,24 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { Server } from "node:http";
+import { fixtureServer } from "./fixture-server.mjs";
 import { chromium } from "playwright-core";
 import { build } from "vite";
+
+test("the fixture asks the OS for a loopback port and serves JSX on the advertised origin", async t => {
+    const listen = t.mock.method(Server.prototype, "listen");
+    const server = await fixtureServer(t);
+    const binding = listen.mock.calls.find(call => call.this === server.httpServer);
+    listen.mock.restore();
+    assert.equal(binding?.arguments[0], 0, "do not recycle Vite's default development port");
+    const { address, port } = server.httpServer.address();
+    assert.equal(address, "127.0.0.1");
+    assert.equal(server.resolvedUrls.local[0], `http://127.0.0.1:${port}/`);
+    const response = await fetch(new URL("test/browser/raw-fixture.jsx", server.resolvedUrls.local[0]), { redirect: "error" });
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get("content-type"), /javascript/);
+    assert.match(await response.text(), /createRoot/);
+});
 
 test("a failed entry script offers a delayed manual retry that disappears when React mounts", async t => {
     // Use the built document and extracted stylesheet. Loading CSS through the

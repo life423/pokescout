@@ -1,4 +1,5 @@
 import { createServer } from "vite";
+import { once } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
 import path from "node:path";
 
@@ -21,7 +22,13 @@ export async function fixtureServer(t, { sniper = false, flip = false } = {}) {
             include: ["react", "react-dom", "react-dom/client", "react/jsx-runtime", "react/jsx-dev-runtime"],
         },
         esbuild: { jsx: "automatic" }, logLevel: "error", server: { host: "127.0.0.1", port: 0, hmr: false } });
-    await server.listen();
+    // Vite 6's server.listen() treats port 0 as the shared dev port (5173).
+    // Its HTTP listener still initializes Vite and lets Node bind atomically.
+    const listening = once(server.httpServer, "listening");
+    server.httpServer.listen(0, "127.0.0.1");
+    await listening;
+    const { port } = server.httpServer.address();
+    server.resolvedUrls = { local: [`http://127.0.0.1:${port}/`], network: [] };
     // Keep the failing module and status in TAP, even if Chrome reports
     // only "Failed to fetch dynamically imported module" for its parent.
     server.httpServer.prependListener("request", (req, res) => {
