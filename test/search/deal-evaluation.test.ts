@@ -2,7 +2,7 @@ import { PHOTO_GRADES_SHOWN } from "../../shared/photo-grades.ts";
 import { clearStampArea } from "./printing-fixture.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createDealEvaluator, parseDealSales, loadDealMarketComparisons, MARKET_CONTEXT_BUDGET_MS } from "../../server/search/deal-evaluation.ts";
+import { createDealEvaluator, parseDealSales, loadDealMarketComparisons, MARKET_CONTEXT_BUDGET_MS, passesPhotoChecks } from "../../server/search/deal-evaluation.ts";
 import { checkCase, type FindCase } from "../../scripts/find-cases.ts";
 import { sentComparisons } from "../../server/db/search-audit.ts";
 import { parseCardSearch } from "../../server/search/card-search.ts";
@@ -528,6 +528,32 @@ test("only owner-saved receipts for identical criteria can authorize comparison"
     const result = await evaluate(request());
     assert.equal(result.status, "insufficient-evidence"); assert.deepEqual(result.evaluatedListingIds, []);
 });
+test("a raw edition correction must cite the reviewed gallery even with both sides assessed", () => {
+    const row = listing();
+    row.title = "1999 Mewtwo 10/102 Base Set 1st Edition Holo";
+    row.aspects.Edition = "1st Edition";
+    const saved = review(row);
+    const assessment = saved.conditionAssessment!;
+    assessment.findings.push(
+        { area: "front", severity: "none-visible", detail: "Full front visible", photoIndices: [1] },
+        { area: "back", severity: "none-visible", detail: "Full back visible", photoIndices: [2] });
+    const edition = saved.resolvedIdentity![0]!;
+    const eligible = () => passesPhotoChecks(row, saved, criteria, Date.parse(at));
+    assert.equal(eligible(), true, "the reviewed front can correct seller wording");
+    edition.value = "1st Edition";
+    assert.equal(eligible(), false, "the wrong edition cannot qualify");
+    edition.value = "Unlimited";
+    for (const side of ["front", "back"] as const) {
+        assessment.coverage[side] = false;
+        assert.equal(eligible(), false, side);
+        assessment.coverage[side] = true;
+    }
+    for (const indices of [[], [3], [1, 3]]) {
+        edition.photoIndices = indices;
+        assert.equal(eligible(), false, "an absent photo cannot override the seller's edition");
+    }
+});
+
 test("missing numeric grade, initial-only evidence or unresolved printing cannot be a deal", async () => {
     for (const edit of [{ mode: "initial" }, { printingStatus: "unresolved" }, { printingStatus: "conflicting" }, { unresolvedFields: ["edition"] },
         { analysisOutcome: "invalid-response" }, { conditionAssessment: { ...review(listing()).conditionAssessment, grade: null } },

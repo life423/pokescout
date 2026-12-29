@@ -135,6 +135,9 @@ function input(value: unknown) {
  * The auctions search (server/auctions) shows an auction only when it passes these too. */
 export function passesPhotoChecks(details: ListingDetails, review: ListingReview, criteria: Required<CardSearchRequest>, now: number): boolean {
     if (criteria.grader === "raw") {
+        // A saved edition correction can override seller wording only with its original photo evidence.
+        if (criteria.edition !== "any" && review.resolvedIdentity?.some(fact => fact.field === "edition" && fact.source === "photo" &&
+            (!fact.photoIndices.length || fact.photoIndices.some(index => !review.photos.some(photo => photo.index === index))))) return false;
         const assessment = review.conditionAssessment;
         if (!recommendable(review) || assessment?.findings.some(observedCrease) && ((assessment.grade ?? 10) > 3 || (assessment.cgcGrade ?? 10) > 3)) return false;
         // Check the held title before choosing, and the full seller disclosure on the fresh finalist details.
