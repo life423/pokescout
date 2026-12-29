@@ -310,9 +310,9 @@ test("back-only finish evidence is discarded while explicit front finish evidenc
 test("review refreshes server-selected listing/photos and retains original usage attribution", async () => {
     let reads = 0;
     const review = createListingReviewer({ ready: async () => {}, now: () => new Date(at),
-        details: async id => { assert.equal(id, details.id); assert.deepEqual(getProviderContext(), { searchId, listingId: id }); return details; },
+        details: async id => { assert.equal(id, details.id); assert.deepEqual(getProviderContext(), { searchId, listingId: id, feature: "find" }); return details; },
         images: async urls => { assert.deepEqual(urls, details.images); return [{ url: urls[0]!, dataUrl: "data:image/jpeg;base64,fixture" }]; },
-        read: async body => { reads++; assert.deepEqual(getAiUsageContext(), { searchId, listingId: details.id, rawSearch: true });
+        read: async body => { reads++; assert.deepEqual(getAiUsageContext(), { searchId, listingId: details.id, find: true, rawSearch: true });
             assert.match(body.instructions, /untrusted data/); assert.doesNotMatch(body.prompt, /criteria|requested/);
             assert.equal(body.images.length, 1); return reading(); },
     });

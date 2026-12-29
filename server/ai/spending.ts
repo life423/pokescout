@@ -33,7 +33,7 @@ export class AiSearchAllowanceError extends AiSpendingError {
 /** A local search limit still permits comparing completed reviews. A provider
  * or account-wide stop must halt the whole workflow instead. */
 export class SearchCostLimitError extends AiSearchAllowanceError {
-    constructor() { super("This search has reached its review budget."); }
+    constructor(message = "This search has reached its review budget.") { super(message); }
 }
 
 // Preparation and the resulting listing search share one ledger entry.
@@ -403,8 +403,8 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now,
             }
             if ((limited || bounded) && settings.perSearchCapUsd !== null && projected > settings.perSearchCapUsd) {
                 if (wait && current.heldUsd > 0 && money(current.spentUsd + estimate) <= settings.perSearchCapUsd) throw new WaitForHolds();
-                if (bounded) throw new SearchCostLimitError();
-                throw new AiSearchAllowanceError("This search has reached its AI spending cap. No paid request was sent.");
+                const message = "This search has reached its AI spending cap. No paid request was sent.";
+                throw bounded ? new SearchCostLimitError(message) : new AiSearchAllowanceError(message);
             }
             // Check the shared budget inside the same queue that persists the hold.
             const daily = await dailyBudget(records);
