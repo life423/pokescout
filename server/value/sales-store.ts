@@ -81,20 +81,31 @@ export function storeKey(query: SalesQuery) {
     return `value-sales:v1:${query.cardId}:${scope}:${query.variant?.toLowerCase() ?? "all"}`;
 }
 
+/** Null is a confirmed end. Undefined means the page cannot advance our saved boundary. */
+function continuation(body: Json, seen: Set<string>): string | null | undefined {
+    // Older responses ended with a top-level null cursor. Never let it override pagination metadata.
+    if (!Object.hasOwn(body, "pagination") && !Object.hasOwn(body, "has_more") && body.next_cursor === null) return null;
+    if (body.pagination?.has_more === false) return null;
+    const next = body.pagination?.next_cursor;
+    if (body.pagination?.has_more !== true || typeof next !== "string" || !next.trim() || seen.has(next)) return undefined;
+    return next;
+}
+
 /** Pages of sales, newest first, following the cursor until `enough` says stop or the pages run out. */
-async function readPages(get: Get, path: (cursor: string | null) => string, enough: (rows: Json[]) => boolean, maxPages: number, onPage?: (rows: Json[]) => void) {
-    const rows: Json[] = [], seen = new Set<string>();
-    let cursor: string | null = null, end = false, nextCursor: string | null = null;
+async function readPages(get: Get, path: (cursor: string | null) => string, enough: (rows: Json[]) => boolean, maxPages: number, onPage?: (rows: Json[]) => void, start: string | null = null) {
+    const rows: Json[] = [], seen = new Set<string>(start ? [start] : []);
+    let cursor = start, end = false, nextCursor: string | null = start;
     for (let page = 0; page < maxPages; page++) {
         let body: unknown;
         try { body = await get(path(cursor), SOLD_PAGE_HOURS); }
         catch (error) { if (error instanceof PriceResearchBudgetError && error.reason === "LIMIT") break; throw error; }
         if (!object(body) || !Array.isArray(body.data)) break;
+        const next = continuation(body, seen);
+        if (next === undefined) return { rows, end: false, nextCursor: cursor, invalid: true };
         const added = body.data.filter(object);
         rows.push(...added);
         onPage?.(added);
-        const next: unknown = body.pagination?.next_cursor;
-        if (!body.pagination?.has_more || typeof next !== "string" || !next || seen.has(next)) { end = true; break; }
+        if (next === null) { end = true; break; }
         nextCursor = next;
         if (enough(rows)) break;
         seen.add(next); cursor = next;
@@ -120,14 +131,16 @@ const merge = (held: readonly SoldSale[], fresh: readonly SoldSale[]) => sorted(
 
 export function createSalesStore({ get = pkmnPricesGet as Get, store = cacheStore, now = () => Date.now(), keep = keepSales as Keep,
     cachedPage = (path: string) => readCache<Json>(`pkmnprices:${path}`, Infinity) } = {}) {
-    async function fill(query: SalesQuery, onSales?: (sales: SoldSale[]) => void): Promise<Saved> {
+    async function fill(query: SalesQuery, onSales?: (sales: SoldSale[]) => void) {
         const params = baseQuery(query);
-        const { rows, end, nextCursor } = await readPages(get, cursor => pathFor(query, params, cursor),
+        const { rows, end, nextCursor, invalid } = await readPages(get, cursor => pathFor(query, params, cursor),
             rows => rows.length >= rowLimit(query), rowLimit(query) / PAGE_SIZE,
             onSales && (page => onSales(parsed(page, query.variant))));
+        if (invalid && !nextCursor) return null;
         const stamp = new Date(now()).toISOString();
-        return { version: 1, checkpoint: newest(rows), filledAt: stamp, refreshedAt: stamp, complete: end, sales: sorted(parsed(rows, query.variant)),
+        const sample: Saved = { version: 1, checkpoint: newest(rows), filledAt: stamp, refreshedAt: stamp, complete: end, sales: sorted(parsed(rows, query.variant)),
             backfill: nextCursor ? { cursor: nextCursor, rows: rows.length } : null };
+        return { sample, paused: invalid };
     }
     // Older versions did not save a cursor. Recover only from the original
     // cached pages, and only when every parsed row is still present in the
@@ -141,9 +154,8 @@ export function createSalesStore({ get = pkmnPricesGet as Get, store = cacheStor
             const parsedRows = parsed(body.data.filter(object), query.variant);
             if (!parsedRows.length || parsedRows.some(sale => !held.has(sale.id))) return undefined;
             rows += body.data.length;
-            const next = body.pagination?.next_cursor;
-            if (!body.pagination?.has_more) return null;
-            if (typeof next !== "string" || !next || seen.has(next)) return undefined;
+            const next = continuation(body, seen);
+            if (next == null) return next;
             if (rows >= rowLimit(query)) return { cursor: next, rows };
             seen.add(next); cursor = next;
             const cachedNext = await cachedPage(pathFor(query, params, cursor));
@@ -151,10 +163,11 @@ export function createSalesStore({ get = pkmnPricesGet as Get, store = cacheStor
         }
         return undefined;
     }
-    async function refresh(query: SalesQuery, saved: Saved): Promise<Saved> {
+    async function refresh(query: SalesQuery, saved: Saved): Promise<Saved | null> {
         const params = baseQuery(query);
         params.set("since", saved.checkpoint!);
-        const { rows, end, nextCursor } = await readPages(get, cursor => pathFor(query, params, cursor), () => false, REFRESH_PAGES);
+        const { rows, end, nextCursor, invalid } = await readPages(get, cursor => pathFor(query, params, cursor), () => false, REFRESH_PAGES);
+        if (invalid) return null;
         const checkpoint = newest(rows) ?? saved.checkpoint;
         const gaps: Gap[] = !end && nextCursor ? [{ since: saved.checkpoint!, cursor: nextCursor }] : [];
         // Then the sales earlier top-ups stopped short of, with as many pages again between them.
@@ -164,7 +177,7 @@ export function createSalesStore({ get = pkmnPricesGet as Get, store = cacheStor
             const behind = baseQuery(query);
             behind.set("since", gap.since);
             // The new sales above are paid for, so a page that fails here only leaves this gap for the next top-up.
-            const more = await readPages(get, cursor => { pages--; return pathFor(query, behind, cursor ?? gap.cursor); }, () => false, pages)
+            const more = await readPages(get, cursor => { pages--; return pathFor(query, behind, cursor); }, () => false, pages, undefined, gap.cursor)
                 .catch(() => ({ rows: [], end: false, nextCursor: null }));
             rows.push(...more.rows);
             if (!more.end) gaps.push({ since: gap.since, cursor: more.nextCursor ?? gap.cursor });
@@ -187,10 +200,15 @@ export function createSalesStore({ get = pkmnPricesGet as Get, store = cacheStor
         return shared(`${key}:${maxRows}`, () => locked(key, () => lease(key, async () => {
             const saved = await store.read(key);
             const age = (stamp: string) => now() - Date.parse(stamp);
-            let next: Saved;
+            let next: Saved | null, paused = false;
             if (saved?.version === 1 && age(saved.refreshedAt) < REFRESH_HOURS * 3_600_000) next = saved;
             else if (saved?.version === 1 && saved.checkpoint) next = await refresh(query, saved);
-            else next = await fill(query, onSales);
+            else {
+                const filled = await fill(query, onSales);
+                next = filled?.sample ?? null;
+                paused = !!filled?.paused;
+            }
+            if (!next) return { sales: saved?.sales ?? [], complete: false, ...(!saved && { first: true }) };
             if (!next.complete && next.backfill === undefined) {
                 const backfill = await recover(query, next);
                 if (backfill !== undefined) next = { ...next, backfill };
@@ -207,23 +225,24 @@ export function createSalesStore({ get = pkmnPricesGet as Get, store = cacheStor
             // but the shared drive is slow, so the next page is asked for while the last one is written.
             let writing: Promise<unknown> = Promise.resolve();
             try {
-                while (!next.complete && next.backfill && next.backfill.rows < maxRows) {
-                    const boundary = next.backfill;
+                const seen = new Set<string>();
+                while (!paused && !next.complete && next.backfill && next.backfill.rows < maxRows) {
+                    const boundary: NonNullable<Saved["backfill"]> = next.backfill;
                     let body: unknown;
                     // A cursor page already purchased is immutable for this
                     // backfill. Reuse it even after a crash or cache TTL expiry.
                     try { body = await get(pathFor(query, baseQuery(query), boundary.cursor), Infinity); }
                     catch (error) { if (error instanceof PriceResearchBudgetError && error.reason === "LIMIT") break; throw error; }
                     if (!object(body) || !Array.isArray(body.data)) break;
-                    const following = body.pagination?.next_cursor;
-                    const complete = !body.pagination?.has_more;
-                    if (!complete && (typeof following !== "string" || !following || following === boundary.cursor)) break;
+                    seen.add(boundary.cursor);
+                    const following = continuation(body, seen);
+                    if (following === undefined) break;
                     const added = parsed(body.data.filter(object), query.variant);
                     onSales?.(added);
-                    const pending = new Set(next.unmirrored ?? next.sales.map(sale => sale.id));
+                    const pending: Set<number> = new Set(next.unmirrored ?? next.sales.map(sale => sale.id));
                     for (const sale of added) pending.add(sale.id);
-                    next = { ...next, complete, sales: merge(next.sales, added), unmirrored: [...pending],
-                        backfill: complete ? null : { cursor: following, rows: boundary.rows + body.data.length } };
+                    next = { ...next, complete: following === null, sales: merge(next.sales, added), unmirrored: [...pending],
+                        backfill: following === null ? null : { cursor: following, rows: boundary.rows + body.data.length } };
                     const held = next;
                     writing = writing.then(() => store.write(key, held));
                     writing.catch(() => {});
