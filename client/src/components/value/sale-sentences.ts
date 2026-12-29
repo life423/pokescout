@@ -53,9 +53,9 @@ export function saleSample(value: Pick<CardValue, "estimate" | "salesCoverage" |
         }).format(new Date(last));
         return windowDays ? count + " · last " + windowDays + " days" : count;
     }
-    if (!first || !last) return count + " · limited sample";
+    if (!first || !last) return count;
     const period = new Intl.DateTimeFormat("en-US", {
         month: "short", day: "numeric", year: first.slice(0, 4) === today.slice(0, 4) ? undefined : "numeric", timeZone: "UTC",
     }).formatRange(new Date(first), new Date(last));
-    return count + " · " + period + " · limited sample";
+    return count + " · " + period;
 }

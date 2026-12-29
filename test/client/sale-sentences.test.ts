@@ -52,7 +52,17 @@ test("an eBay price whose newest sale is over a month old gives that sale's date
     assert.equal(sample(true, "2025-12-30"), "1 sale · newest Dec 30, 2025");
     assert.equal(sample(true, "2026-11-22", "2026-08-01"), "2 sales · newest Nov 22");
     assert.equal(sample(true, "2026-11-23", "2026-08-01"), "2 sales · last 180 days", "a month old still counts as recent");
-    assert.match(sample(false, "2026-09-04", "2026-08-01"), /^2 sales · Aug 1\s*–\s*Sep 4 · limited sample$/);
+    assert.match(sample(false, "2026-09-04", "2026-08-01"), /^2 sales · Aug 1\s*–\s*Sep 4$/);
+});
+
+test("partial eBay coverage shows the used count and only observed dates", () => {
+    const sample = (...days: string[]) => saleSample({
+        checkedAt: "2026-12-28T18:00:00Z", salesCoverage: { complete: false, sampled: 120 },
+        estimate: { salesUsed: 45, windowDays: 180 },
+        sales: [...days.map(soldOn => ({ soldOn, counted: true })), { soldOn: "2026-06-01", counted: false }],
+    } as Parameters<typeof saleSample>[0]);
+    assert.equal(sample(), "45 sales");
+    assert.match(sample("2026-12-28", "2026-11-29"), /^45 sales · Nov 29\s*–\s*Dec 28$/);
 });
 
 test("the day is Chicago's, so an evening lookup doesn't call yesterday's sale two days old", () => {

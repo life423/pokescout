@@ -9,7 +9,7 @@ test("Value keeps price context through loading and retry, defaults to sales and
     t.after(() => browser.close());
     const origin = server.resolvedUrls.local[0];
     const printing = { catalogId: "fixture", name: "Dark Charizard", set: "Team Rocket", number: "4/82", finish: "holo", edition: "first-edition" };
-    const tcgplayer = [{ condition: "LP", price: 433.30 }, { condition: "HP", price: 433.30 }, { condition: "DMG", price: 433.30 }];
+    const tcgplayer = [{ condition: "LP", asOf: "2026-12-19", price: 433.30 }, { condition: "HP", price: 433.30 }, { condition: "DMG", price: 433.30 }];
     const sales = Array.from({ length: 10 }, (_, i) => ({ id: String(i), counted: true, condition: "LP", title: "Dark Charizard 4/82 Team Rocket Holo 1st Edition",
         price: 550 - i, soldOn: "2026-12-" + (19-i), url: "https://example.invalid/item/" + i }));
     const answer = { printing, tcgplayer, target: { kind: "raw", condition: "any" }, sales: [...sales, { ...sales[0], id: "other", soldOn: "2026-10-21", counted: false, reason: "wrong-card" }],
@@ -59,8 +59,28 @@ test("Value keeps price context through loading and retry, defaults to sales and
     await page.getByText(/Team Rocket · 1st Edition · 4\/82/).waitFor();
     assert.equal(await page.getByText(/433\.30/).count(), 0);
     const audit = async phase => {
-        for (const width of [360, 390, 820, 1440, 2560]) {
+        for (const width of [320, 360, 390, 820, 1440, 2560]) {
             await page.setViewportSize({ width, height: 900 });
+            if (phase === "sales" && width === 390) await page.getByText(/^10 sales · Dec 10\s*–\s*19$/).waitFor();
+            if (phase === "tcgplayer") {
+                await page.getByText("By condition · Dec 19", { exact: true }).waitFor();
+                const week = page.getByText("7 days · 1 sale · Sold for $410.00", { exact: true });
+                await week.waitFor();
+                assert.equal(await page.getByText(/JustTCG/).count(), 0);
+                assert.ok(await week.evaluate(el => {
+                    const box = el.parentElement.getBoundingClientRect();
+                    const [a, b] = [...el.parentElement.querySelectorAll("span")].map(item => item.getBoundingClientRect());
+                    if (innerWidth > 640 && el.parentElement.querySelector("strong")?.textContent !== "TCGplayer") return false;
+                    const first = el.parentElement.firstElementChild.getBoundingClientRect();
+                    return Math.abs(first.left - box.left) < 1 && a.left >= box.left && b.right <= box.right + 1 &&
+                        (innerWidth > 390 || (b.top >= a.bottom && Math.abs(b.left - box.left) < 1));
+                }), "periods use the available space at " + width);
+                for (const source of ["ebay", "tcgplayer"]) {
+                    const price = page.locator(`div[data-source="${source}"] p[data-reveal]`);
+                    assert.ok(await price.evaluate(el => el.getBoundingClientRect().height <= Math.ceil(parseFloat(getComputedStyle(el).lineHeight))),
+                        source + " price fits one line at " + width);
+                }
+            }
             assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), phase + width);
             if (process.env.POKESCOUT_UI_AUDIT === "1") await page.screenshot({ path: "output/" + phase + width + ".png", fullPage: true });
         }
@@ -100,7 +120,7 @@ test("Value keeps price context through loading and retry, defaults to sales and
     };
     await checkAccent(sold, "--foil-gold");
     // The estimate window can be much wider than the evidence, especially on a fresh install.
-    assert.equal(await page.getByText(/^10 sales · Dec 10\s*–\s*19 · limited sample$/).count(), 1);
+    assert.equal(await page.getByText(/^10 sales · Dec 10\s*–\s*19$/).count(), 1);
     await audit("sales");
     assert.equal(await page.getByText(/No raw sales to chart/).count(), 0);
     await sold.press("End");

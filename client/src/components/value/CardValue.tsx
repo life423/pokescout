@@ -271,7 +271,7 @@ export function CardValuePanel({ scanned, scanPhoto, catalogId, finish, expected
     </div>;
     const choices = <Choices target={target} mint={mint} onPick={pick} onMint={() => choose(NEAR_MINT, { asMint: true })} />;
     const activity = !mint && current?.sold && <div className={styles.marketActivity} aria-live="polite">
-        <strong>JustTCG</strong>
+        {!phone && <strong>TCGplayer</strong>}
         {quotePending ? <span>Loading sales…</span>
             : quote?.periods?.some(window => window.sales !== null) ? quote.periods.filter(window => window.sales !== null).map(window => <span key={window.days}>
                 {[`${window.days} days`, salesCount(window), averageText(window)].filter(Boolean).join(" · ")}
@@ -1036,7 +1036,7 @@ function Sources({ activity, value, tcgplayer: settled, tcgSales, filter, onFilt
             <button id={`${id}-tcg-tab`} data-source="tcgplayer" type="button" role="tab" tabIndex={tab === "tcgplayer" ? 0 : -1} aria-controls={`${id}-tcg-panel`} aria-selected={tab === "tcgplayer"} onClick={() => setTab("tcgplayer")}><SourceIcon source="tcgplayer" />TCGplayer</button>
         </div>
         <section id={`${id}-tcg-panel`} className={styles.source} data-source="tcgplayer" hidden={tab !== "tcgplayer"} role="tabpanel" aria-labelledby={`${id}-tcg-tab`}>
-            <div className={styles.sourceHead}><h4>TCGplayer prices and sales</h4><p className={styles.sourceNote}>By condition{asOf ? ` · ${dayLabel(asOf.slice(0, 10))}` : ""} · via PKMNPrices{Array.isArray(tcgSales) && !graded ? " and JustTCG" : ""}</p></div>
+            <div className={styles.sourceHead}><h4>TCGplayer prices and sales</h4><p className={styles.sourceNote}>By condition{asOf ? ` · ${dayLabel(asOf.slice(0, 10))}` : ""}</p></div>
             <div className={styles.sourceBody}>{activity}{graded ? <p className={styles.sourceNote}>TCGplayer doesn't price graded cards.</p> : <>
                 {tcgplayer.length ? <>
                     <p className={styles.sourceNote} role="status">{tcgSales === "loading" ? "Loading sale totals…" : tcgSales ? "Market price, then sale totals. TCGplayer's individual sales aren't available." : "Sale totals aren't available for this card right now."}</p>
