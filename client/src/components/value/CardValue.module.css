@@ -132,6 +132,25 @@
 .graphBox [data-quiet] { opacity: .5; stroke-width: 1.8; }
 .pokescoutPoint { fill: var(--line-pokescout); stroke: var(--chart-ground); stroke-width: 1.5; }
 .tip { position: absolute; top: 0; left: var(--day); transform: translateX(-50%); display: grid; gap: 2px; min-width: 11rem; max-width: 17rem; padding: var(--space-2) var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--surface-raised); font-size: var(--text-sm); font-variant-numeric: tabular-nums; pointer-events: none; }
+.dayPopup {
+    --half: min(50%, 8.5rem);
+    position: absolute; z-index: 3; pointer-events: none;
+    width: min(100%, 17rem); left: clamp(var(--half), var(--day), 100% - var(--half));
+    top: 0;
+    transform: translate(-50%, max(calc(-100% - var(--space-2)), calc(56px + var(--status-inset, 0px) - var(--plot-top, 100vh))));
+    display: grid; gap: 2px; padding: var(--space-2) var(--space-3);
+    background: var(--surface-raised); box-shadow: var(--lift); border: 1px solid var(--border-control);
+    border-radius: var(--radius-control); font-size: var(--text-sm); font-variant-numeric: tabular-nums;
+}
+.dayPopup .lineName { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0 var(--space-2); color: var(--name); font-size: inherit; }
+.dayPopup b { color: var(--text); }
+.graphBox circle[data-day-point] { stroke-width: 2; }
+@media (max-width: 40rem) {
+    .dayPopup { width: 100%; left: 50%; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 4px; padding: 4px 8px; font-size: .8125rem; }
+    .dayPopup strong { width: 100%; }
+    .dayPopup .lineName { flex-direction: column; }
+    .graph:has(.dayPopup) .readout { opacity: 0; }
+}
 .tip strong { font-weight: 700; }
 .tip span { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
 .tip small { color: var(--text-muted); font-size: var(--text-xs); }

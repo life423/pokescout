@@ -86,6 +86,15 @@ const answers = {
 };
 window.fetch = async (url, init) => {
     const { pathname, searchParams } = new URL(url, location.origin);
+    if (caseName === "current-only") {
+        if (pathname === "/api/value/history") return Response.json({ days: [] });
+        if (pathname === "/api/value/prices") return Response.json({ printing, tcgplayer: [] });
+        if (pathname === "/api/value") return Response.json({
+            printing, target: JSON.parse(init.body).target, pokescout: null, tcgplayer: [], sales: [], otherSaleIds: [],
+            conditions: [], mix: {}, notes: [], checkedAt: TODAY + "T12:00:00Z",
+            estimate: { price: 19.50, estimated: true, salesUsed: 1, inCondition: 1, windowDays: 30, basis: "Current estimate" },
+        });
+    }
     if (pathname === "/api/value") { const { target, remember } = JSON.parse(init.body), older = JSON.parse(init.body).older;
         if (older) { await new Promise(resolve => setTimeout(resolve, 150)); if ((window.olderCalls = (window.olderCalls ?? 0) + 1) === 1) return Response.json({ error: "Unavailable" }, { status: 502 }); otherCount += 100; }
         if (remember) (window.saved ??= []).push(target.condition); }

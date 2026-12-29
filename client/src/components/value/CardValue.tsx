@@ -51,6 +51,7 @@ import type { RawConditionFilter } from "../../../../shared/card-search.ts";
 //   card's price change, not only the Movers lists'). It uses the prices the chart loads anyway. A slab has none.
 // - TCGplayer's prices show at once; the eBay side fills in when its sales are read.
 
+const popupPrice = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 const money = (value: number) => value >= 1000 ? `$${Math.round(value).toLocaleString("en-US")}` : `$${value.toFixed(2)}`;
 const SALE_TYPES = { auction: "Auction", fixed_price: "Buy It Now", best_offer_accepted: "Buy It Now" } as const;
 const GRADERS = ["PSA", "CGC", "BGS", "SGC"] as const;
@@ -308,7 +309,6 @@ export function CardValuePanel({ scanned, scanPhoto, catalogId, finish, expected
             {sentence}
             {phone && !scanned && <>{editions?.guessed && <p className={styles.basis}>Edition picked from your photo. Tap it to change it.</p>}{fromScan}</>}
             {!phone && !scanRaw && price}
-            {!scanRaw && comparison}
             {!phone && <>{fromScan}{!scanned && choices}{activity}</>}
         </div>
         <div ref={chartColumn} className={styles.side} style={{ minHeight: !mint && loading && held.chart || undefined }}>
@@ -318,7 +318,7 @@ export function CardValuePanel({ scanned, scanPhoto, catalogId, finish, expected
                     : current ? <TrendGraph key={targetKey(current.target)} phone={phone} value={current} settling={quotePending} filter="all" mix={rawAnswer?.mix ?? null} tcgplayer={tcgplayer} firstEdition={firstEdition} />
                     : loading && <div className={styles.graphWait} aria-hidden="true" />}
             </div>
-            {scanRaw && comparison}
+            {comparison}
             {scanRaw && !error && salesHeld?.pokescout
                 ? <details className={styles.scanDetails}><summary>Price details and store offer</summary>{price}</details>
                 : (phone || scanRaw) && !mint && price}
@@ -724,7 +724,8 @@ function TrendGraph({ phone, value, settling, filter, mix, tcgplayer, firstEditi
     const prices = [...series.flatMap(item => item.line.map(point => point.price)), ...shownDots.map(dot => dot.sale.price)];
     const [graphRef, width] = useWidth();
     const [selectedDay, setHover] = useState<string | null>(null);
-    // A finger leaves the reading up so it can be read. On a phone it lies over what's below the chart, so scrolling on puts it away.
+    // A tap leaves the day visible until the next scroll, blur or dismissal.
+    const bubble = useRef<HTMLDivElement>(null);
     const [touched, setTouched] = useState(false);
     useEffect(() => {
         if (!touched || !selectedDay) return;
@@ -733,6 +734,14 @@ function TrendGraph({ phone, value, settling, filter, mix, tcgplayer, firstEditi
         return () => window.removeEventListener("scroll", away);
     }, [touched, selectedDay]);
     const hover = selectedDay && selectedDay >= start && selectedDay <= today ? selectedDay : null;
+    const compactTip = phone || touched;
+    useLayoutEffect(() => {
+        const tip = bubble.current;
+        if (!tip || !hover || !compactTip) return;
+        const plot = tip.parentElement!.getBoundingClientRect();
+        // Prefer the space above the plot. If it has scrolled offscreen, stay below the sticky header.
+        tip.style.setProperty("--plot-top", plot.top + "px");
+    }, [hover, compactTip, width]);
     const what = targetLabel(value.target);
     const tcgName = condition === "any" ? `TCGplayer, ${Object.keys(shares).join(" + ") || "condition"} mix` : `TCGplayer ${what}`;
     const noVolume = !specific && volume === "failed";
@@ -798,11 +807,17 @@ function TrendGraph({ phone, value, settling, filter, mix, tcgplayer, firstEditi
         }
         return isoDay(Date.parse(start) + Math.min(spanDays, Math.max(0, offset)) * DAY_MS);
     };
-    const follow = (event: React.PointerEvent<SVGSVGElement>) => { setTouched(event.pointerType === "touch"); setHover(dayAt(event.clientX, event.currentTarget.getBoundingClientRect())); };
+    const follow = (event: React.PointerEvent<SVGSVGElement>) => {
+        if (!event.isPrimary) return;
+        if (event.pointerType === "touch" && event.type === "pointerdown") event.currentTarget.setPointerCapture(event.pointerId);
+        setTouched(event.pointerType === "touch");
+        setHover(dayAt(event.clientX, event.currentTarget.getBoundingClientRect()));
+    };
     const step = (event: React.KeyboardEvent<SVGSVGElement>) => {
         const move = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1, Home: -spanDays, End: spanDays }[event.key];
         if (event.key === "Escape") { if (hover) event.preventDefault(); setHover(null); return; }
         if (move === undefined) return;
+        setTouched(false);
         event.preventDefault();
         const from = hover ?? today;
         if (readable) {
@@ -851,7 +866,7 @@ function TrendGraph({ phone, value, settling, filter, mix, tcgplayer, firstEditi
         <div ref={graphRef} className={styles.graphBox} style={{ minHeight: phone ? PHONE_CHART : 240 }}>
             {/* Drawn only once its width is known, so it never paints at a guessed size first. */}
             {width > 0 && <svg key={comparing ? "kinds" : "all"} viewBox={`0 0 ${W} ${H}`} width="100%" role="img" tabIndex={0} aria-label={`${what} prices since ${dayLabel(start)}. Use the arrow keys to read each day.`} {...slider}
-                onPointerMove={follow} onPointerDown={follow} onPointerLeave={event => { if (event.pointerType === "mouse") setHover(null); }} onKeyDown={step} onBlur={() => setHover(null)}>
+                onPointerMove={follow} onPointerDown={follow} onPointerCancel={() => setHover(null)} onPointerLeave={event => { if (event.pointerType === "mouse") setHover(null); }} onKeyDown={step} onBlur={() => setHover(null)}>
                 {ticks.map(tick => <g key={tick}><line className={styles.grid} x1={pad.left} x2={W - pad.right} y1={y(tick)} y2={y(tick)} />
                     <text className={styles.axis} x={pad.left - 8} y={y(tick) + 4} textAnchor="end">{axisMoney(tick)}</text></g>)}
                 {series.map(item => item.line.length > 1 && <polyline key={item.id} className={item.look} data-quiet={quiet(item.id === "auction" ? "auction" : "fixed")} points={path(item.line)} />)}
@@ -861,9 +876,23 @@ function TrendGraph({ phone, value, settling, filter, mix, tcgplayer, firstEditi
                 {placed.map((dot, index) => dot.label && <text key={index} className={styles.dotLabel} data-kind={dot.kind} x={dot.label.x} y={dot.label.y} textAnchor={dot.label.anchor}>{dot.label.text}</text>)}
                 {!phone && ends.map(end => <text key={end.id} className={styles.lineName} data-line={end.id} y={end.y - 3}><tspan x={W - pad.right + 8}>{end.name}</tspan><tspan x={W - pad.right + 8} dy={15}>{end.price > yMax ? "↑ " : end.price < yMin ? "↓ " : ""}{dollars(end.price)}</tspan></text>)}
                 {hover && <line className={styles.guide} x1={x(hover)} x2={x(hover)} y1={pad.top} y2={pad.top + plotH} />}
+                {hover && series.map(item => {
+                    const point = on(item.line);
+                    return point && <circle key={item.id + hover} className={styles.lineName} data-line={item.id} data-day-point=""
+                        cx={x(hover)} cy={y(point.price)} r={4.5} />;
+                })}
                 {dates.map((date, index) => <text key={date} className={styles.axis} x={x(date)} y={H - 6} textAnchor={dates.length === 1 ? "middle" : index === 0 ? "start" : index === dates.length - 1 ? "end" : "middle"}>{tickLabel(date)}</text>)}
             </svg>}
-            {hover && !phone && <div className={styles.tip} style={{ "--day": `${x(hover) / W * 100}%` } as React.CSSProperties} role={slider ? undefined : "status"} aria-hidden={slider ? true : undefined}
+            {hover && compactTip && <div ref={bubble} className={styles.dayPopup} data-side="above"
+                style={{ "--day": `${x(hover) / W * 100}%` } as React.CSSProperties} role={slider ? undefined : "status"} aria-hidden={slider ? true : undefined}>
+                <strong>{dayLabel(hover)}</strong>
+                {named.map(({ id, name, line }) => {
+                    const point = on<DailyPrice>(line);
+                    return point && <span key={id} className={styles.lineName} data-line={id}>{name}<b>{popupPrice.format(point.price)}</b></span>;
+                })}
+                {!named.some(({ line }) => on<DailyPrice>(line)) && <span>No price recorded</span>}
+            </div>}
+            {hover && !compactTip && <div className={styles.tip} style={{ "--day": `${x(hover) / W * 100}%` } as React.CSSProperties} role={slider ? undefined : "status"} aria-hidden={slider ? true : undefined}
                 data-side={x(hover) > pad.left + plotW / 2 ? "left" : "right"}>
                 <strong>{dayLabel(hover)} · {what}</strong>
                 {comparing ? <>

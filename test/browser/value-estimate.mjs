@@ -214,6 +214,68 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
         assert.equal(await tip.count(), 0);
     });
 
+    await t.test("touch follows the selected day without blocking vertical scrolling", async () => {
+        for (const width of [320, 390, 820]) {
+            const { page, chart, tip, reading } = await open("busy-recent", { hasTouch: true, viewport: { width, height: 844 } });
+            await chart.evaluate(el => el.scrollIntoView({ block: "center" }));
+            const box = await chart.boundingBox();
+            const session = await page.context().newCDPSession(page);
+            const send = (type, x, y = 90) => session.send("Input.dispatchTouchEvent", { type: "touch" + type,
+                touchPoints: x == null ? [] : [{ x: box.x + x, y: box.y + y }] });
+            await send("Start", 42);
+            await tip.waitFor();
+            const first = await reading();
+            assert.match(first, /No eBay price yet/);
+            assert.equal(await tip.getByText("eBay").count(), 0);
+            assert.equal(await page.locator("[data-day-point]").count(), 2);
+            for (const x of [box.width / 2, box.width - 4]) {
+                await send("Move", x);
+                await page.waitForFunction(() => document.querySelectorAll("[data-day-point]").length === 3);
+                const rect = await tip.boundingBox();
+                assert.ok(rect.x >= -0.5 && rect.x + rect.width <= width + 0.5 && rect.y >= 0 && rect.y + rect.height < box.y + 90);
+                for (const id of ["pokescout", "ebay", "tcgplayer"]) {
+                    const price = await tip.locator('[data-line="' + id + '"] b').innerText();
+                    assert.match(price, /^\$[\d,]+\.\d{2}$/);
+                    assert.ok((await reading()).includes(price), price);
+                }
+            }
+            await send("End");
+            assert.match(await reading(), /^Dec 20/);
+            assert.notEqual(await reading(), first);
+            assert.ok(await chart.evaluate(el => {
+                const x = el.querySelector("line[class*=guide]").getAttribute("x1");
+                return [...el.querySelectorAll("[data-day-point]")].every(dot => dot.getAttribute("cx") === x);
+            }), "all source dots align with the day guide");
+            await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+            if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + "/scrub-" + width + ".png" });
+            await send("Start", 80);
+            await send("Cancel");
+            await tip.waitFor({ state: "detached" });
+            const top = await page.evaluate(() => scrollY);
+            await send("Start", 120, 130);
+            await send("Move", 120, 95);
+            await send("Move", 120, 20);
+            await send("End");
+            await page.waitForFunction(y => scrollY > y, top, { timeout: 2000 });
+            await tip.waitFor({ state: "detached" });
+            await page.close();
+        }
+    });
+
+    await t.test("a current estimate alone has cents today and no prices on earlier days", async () => {
+        const { page, chart, tip } = await open("current-only", { hasTouch: true, viewport: { width: 390, height: 844 } }, "img");
+        const { width } = await chart.boundingBox();
+        await chart.tap({ position: { x: 50, y: 70 } });
+        await tip.getByText("No price recorded").waitFor();
+        assert.equal(await chart.locator("polyline, [data-day-point]").count(), 0);
+        assert.doesNotMatch(await tip.innerText(), /\$/);
+        await chart.tap({ position: { x: width - 4, y: 70 } });
+        await tip.getByText("$19.50", { exact: true }).waitFor();
+        assert.equal(await tip.locator("[data-line]").count(), 1);
+        assert.equal(await chart.locator('[data-day-point][data-line="ebay"]').count(), 1);
+        await page.close();
+    });
+
     await t.test("a tap reads a day, stays after the finger lifts and moves nothing", async () => {
         const { page, chart, reading, tip } = await open("full", { hasTouch: true, viewport: { width: 820, height: 1100 } });
         await chart.scrollIntoViewIfNeeded();
@@ -228,10 +290,10 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
         assert.ok(await tip.isVisible());
         assert.equal((await figure.boundingBox()).height, height);
         const [box, tipBox] = [await chart.boundingBox(), await tip.boundingBox()];
-        assert.ok(tipBox.y >= box.y + box.height, "the tooltip sits below the chart, clear of the finger");
+        assert.ok(tipBox.y >= 0 && tipBox.y + tipBox.height < box.y + 80, "the popup stays above the touch");
         assert.ok(tipBox.x >= 0 && tipBox.x + tipBox.width <= 820, "the tooltip stays on the screen");
         assert.equal(await place(), before, "a reading moves nothing below the chart");
-        // The reading lies over what is below the chart, so scrolling on puts it away.
+        // Scrolling on puts the reading away.
         await tip.waitFor();
         await page.evaluate(() => window.scrollBy(0, 60));
         await tip.waitFor({ state: "detached" });
@@ -255,10 +317,19 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
                 const [price, chart] = ["[class*=ours]", "figure"].map(part => document.querySelector(part)?.getBoundingClientRect());
                 return price?.width > 0 && chart?.width > 0 && chart.x > price.right === beside;
             }, width >= 1440, { timeout: 5000 }).catch(() => assert.fail(`the chart is ${width >= 1440 ? "" : "not "}beside the price at ${width}`));
+            const history = page.getByRole("group", { name: "Price history" });
+            const table = page.getByRole("region", { name: "TCGplayer prices by condition" });
+            const [plot, prices] = await Promise.all([history.boundingBox(), table.boundingBox()]);
+            assert.ok(prices.y >= plot.y + plot.height - 1, "chart precedes condition prices at " + width);
+            await table.getByRole("button", { name: /^Lightly Played/, pressed: true }).waitFor();
             // Both in one look: the page can still be moving to its new width.
             const [ebay, tcg] = await page.evaluate(() => ["ebay", "tcgplayer"].map(source => document.querySelector(`div[data-source=${source}]`).getBoundingClientRect().y));
             assert.equal(ebay, tcg, "the two sources share a row at " + width);
         }
+        const table = page.getByRole("region", { name: "TCGplayer prices by condition" });
+        await table.getByRole("button", { name: /^Near Mint/ }).click();
+        await table.getByRole("button", { name: /^Near Mint/, pressed: true }).waitFor();
+        await page.getByRole("group", { name: "Price history" }).locator("figure").waitFor();
         await page.close();
     });
 

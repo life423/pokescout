@@ -123,7 +123,8 @@ test("a phone says its condition and price in a sentence that changes them, with
     assert.match(await title.innerText(), /^[A-Z][a-z]{2} \d+/);
     assert.notDeepEqual(await prices(), today);
     assert.equal(await place(), before);
-    assert.equal(await busy.locator("figure [data-side]").count(), 0, "no reading covers what follows the chart");
+    const popup = await busy.locator('figure [data-side="above"]').boundingBox();
+    assert.ok(popup.y >= 0 && popup.y + popup.height < (await chart.boundingBox()).y + 80, "the reading stays above the pointer");
     await chart.press("Escape");
     assert.match(await title.innerText(), /^Price over time/);
     assert.deepEqual(await prices(), today);
