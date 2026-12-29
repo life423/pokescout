@@ -22,10 +22,10 @@ type Card = Pick<CatalogChoice, "name" | "set" | "number"> & { catalogId?: strin
 const key = (id: string, edition: string, finish: string) => [id, edition, finish].join("/");
 const digestPattern = /^[a-f0-9]{64}$/;
 const validKey = (id: string, edition: string, finish: string) =>
-    /^(?:pkmnprices-[1-9]\d{0,14}|tcgdex-[a-z]+(?:\d+(?:\.5)?)?p?-[A-Z]{0,4}\d{1,4})$/.test(id) && ["first-edition","unlimited","shadowless"].includes(edition)
+    /^(?:(?:pkmnprices|tcgplayer)-[1-9]\d{0,14}|tcgdex-[a-z]+(?:\d+(?:\.5)?)?p?-[A-Z]{0,4}\d{1,4})$/.test(id) && ["first-edition","unlimited","shadowless"].includes(edition)
     && ["non-holo","holo","reverse-holo"].includes(finish);
-// A fraction ("17/130"), or a promo number with its letters and no total ("BW19").
-const cardNumber = /^(?:[A-Z]{0,5}\d{1,6}\/[A-Z]{0,5}\d{1,6}|[A-Z]{1,5}\d{1,4})$/i;
+// A fraction ("17/130", "75a/98"), a promo number with no total ("BW19", "XY177a"), or a three-digit promo ("012").
+const cardNumber = /^(?:[A-Z]{0,5}\d{1,6}[a-z]?\/[A-Z]{0,5}\d{1,6}|[A-Z]{1,5}\d{1,4}[a-z]?|\d{3})$/i;
 const text = (s: string) => typeof s === "string" && s.trim().length > 0 && s.length <= 120 && !/[\u0000-\u001f]/.test(s);
 export const validFront = (r: CatalogFront) => validKey(r.catalogId, r.edition, r.finish) &&
     r.language === "en" && text(r.name) && text(r.set) && digestPattern.test(r.digest) &&

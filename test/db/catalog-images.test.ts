@@ -148,6 +148,18 @@ test("a promo numbered without a total is served for that exact number and print
     assert.equal(referenceForChoice(card, "any", "any", lib).referenceImage?.url, url);
 });
 
+test("a variant keeps its own picture beside the ordinary card, under lettered and three-digit numbers too", async () => {
+    const ordinary = { ...row, catalogId: "tcgdex-bw11-19", name: "Charizard", set: "Legendary Treasures", number: "19/113", edition: "unlimited", finish: "holo" };
+    const variants = [["226672", "Charizard - 19/113 (Cosmos Holo)", "Miscellaneous Cards & Products", "019/113"], ["148344", "Karen", "Alternate Art Promos", "XY177a"],
+        ["148342", "Hex Maniac - 75a/98", "Alternate Art Promos", "075a/098"], ["88067", "Pikachu", "Nintendo Promos", "012"]]
+        .map(([id, name, set, number]) => ({ ...ordinary, catalogId: "tcgplayer-" + id, name: name!, set: set!, number: number!, digest: hash(Buffer.from(id!)) }));
+    const lib = createCatalogLibrary(async () => [ordinary, ...variants], async () => asset);
+    await lib.refresh();
+    for (const v of [ordinary, ...variants])
+        assert.equal(lib.lookupPrinting(moverPhotoPrinting({ tcgplayerId: "1", name: v.name, set: v.set, number: v.number, printing: "Holofoil" })), "/catalog/images/" + v.digest + ".webp", v.number);
+    assert.equal(lib.lookupPrinting(moverPhotoPrinting({ tcgplayerId: "1", name: "Karen", set: "Alternate Art Promos", number: "XY177", printing: "Holofoil" })), undefined);
+});
+
 test("a picture whose bytes don't match its digest is refused, and read again next time", async t => {
     let reads = 0;
     const lib = createCatalogLibrary(async () => [row], async () => ++reads === 1 ? blank : asset);
