@@ -24,8 +24,8 @@ async function openApp(t, { width, movers, touch = width < 1000, hold = false })
             await held;
             if (state.movers === "failed") return route.fulfill({ status: 503, json: { error: "Movers are unavailable right now." } });
             const sign = query.direction === "up" ? 1 : -1;
-            const rows = state.movers === "none" || state.movers === "pending" ? [] : Array.from({ length: 12 }, (_, i) => ({ tcgplayerId: `${query.direction}-${i + 1}`, name: `${sign > 0 ? "Riser" : "Faller"} With A Rather Long Name ${i + 1}`,
-                set: "EX Hidden Legends", number: `${i + 1}/101`, printing: "Holofoil", price: 1234.5 - i, previousPrice: 1000, changePct: sign * (40 - i), changeUsd: sign * 234.5, sales7d: 9, sales30d: 30 }));
+            const rows = state.movers === "none" || state.movers === "pending" ? [] : Array.from({ length: state.movers === "short" ? 12 : 56 }, (_, i) => ({ tcgplayerId: `${query.direction}-${i + 1}`, name: `${sign > 0 ? "Riser" : "Faller"} With A Rather Long Name ${i + 1}`,
+                set: "EX Hidden Legends", number: `${i + 1}/101`, printing: "Holofoil", price: 1234.5 - i, previousPrice: 1000, changePct: sign * (60 - i), changeUsd: sign * 234.5, sales7d: 9, sales30d: 30 }));
             return route.fulfill({ json: { status: state.movers === "pending" ? "pending" : "ready", generatedAt: state.movers === "pending" ? null : "2026-12-23T13:10:00Z", window: query.window, direction: query.direction, minPrice: 20, rows } });
         }
         if (url.pathname.startsWith("/api/flips")) return route.fulfill({ status: 503, json: { error: "Flips are unavailable right now." } });
@@ -52,7 +52,7 @@ test("on a phone, Movers opens from Check value's start screen and leaves once a
     assert.deepEqual((await names()).map(name => name.trim()), TABS.phone);
     const rows = preview.getByRole("listitem");
     await rows.first().waitFor();
-    assert.equal(await rows.count(), 5);
+    assert.equal(await rows.count(), 50);
     const source = await preview.getByText("TCGplayer market prices, Near Mint").boundingBox();
     assert.ok(source.y < (await rows.first().boundingBox()).y, "whose prices these are comes before them");
     const name = preview.getByText("Riser With A Rather Long Name 1", { exact: true });
@@ -61,11 +61,14 @@ test("on a phone, Movers opens from Check value's start screen and leaves once a
     await preview.getByText("Faller With A Rather Long Name 1", { exact: true }).waitFor();
     assert.deepEqual([state.lists.at(-1).window, state.lists.at(-1).direction], ["24h", "down"]);
 
+    assert.equal(await rows.count(), 50);
+    assert.match(await rows.last().innerText(), /Faller With A Rather Long Name 50/);
+    assert.deepEqual(state.lists.map(query => query.limit), ["100", "100"]);
     // See all: the whole list, same side, Prices still lit; Back returns to the start screen on that side.
     await preview.getByRole("button", { name: "See all losers" }).click();
     await page.getByRole("heading", { level: 1, name: /^Biggest losers/ }).waitFor();
     await page.getByRole("list", { name: "Top movers" }).getByRole("listitem").first().waitFor();
-    assert.equal(await page.getByRole("list", { name: "Top movers" }).getByRole("listitem").count(), 12);
+    assert.equal(await page.getByRole("list", { name: "Top movers" }).getByRole("listitem").count(), 50);
     assert.match(await tabs.locator('[aria-current="page"]').innerText(), /Prices/);
     await page.goBack();
     await preview.getByText("Faller With A Rather Long Name 1", { exact: true }).waitFor();
@@ -130,7 +133,7 @@ test("the start screen fits every width: one side at a time, both on a large scr
     for (const width of [360, 390, 640, 641, 820, 1279, 1280, 1440, 1900, 2560]) {
         await page.setViewportSize({ width, height: 900 });
         const both = width >= 1280;
-        await page.waitForFunction(count => document.querySelectorAll("[aria-labelledby=movers-preview-title] li").length === count, both ? 10 : 5);
+        await page.waitForFunction(count => document.querySelectorAll("[aria-labelledby=movers-preview-title] li").length === count, both ? 100 : 50);
         // The bar redraws a moment after the resize.
         await tabs.getByRole("button", { name: "Movers" }).waitFor({ state: width <= 640 ? "detached" : "visible" });
         assert.equal(await preview.getByRole("group", { name: "Direction" }).count(), both ? 0 : 1);
@@ -153,13 +156,14 @@ test("a slow, failed or empty list says so and keeps See all", async t => {
     const waiting = (await loading.boundingBox()).height;
     state.release();
     await preview.getByText("Movers didn't load.", { exact: false }).waitFor();
-    state.movers = undefined;
+    state.movers = "short";
     await preview.getByRole("button", { name: "Try again" }).click();
     await preview.getByRole("listitem").first().waitFor();
-    // The stand-in font is wider and wraps the rows, and on a busy machine the real one can come in after the first frames.
-    await page.waitForFunction(height => Math.abs(document.querySelector("[aria-labelledby=movers-preview-title] :is(ul, ol)").getBoundingClientRect().height - height) <= 8, waiting, { timeout: 5000 }).catch(() => {});
-    const list = (await preview.getByRole("list").boundingBox()).height;
-    assert.ok(Math.abs(list - waiting) <= 8, `the page doesn't jump when the list arrives: ${waiting} then ${list}`);
+    assert.equal(await preview.getByRole("listitem").count(), 12);
+    await page.evaluate(() => document.fonts.ready);
+    const firstFive = await preview.getByRole("listitem").evaluateAll(rows =>
+        rows[4].getBoundingClientRect().bottom - rows[0].getBoundingClientRect().top);
+    assert.ok(Math.abs(firstFive - waiting) <= 8, "first five rows fit the loading preview");
     state.movers = "none";
     await preview.getByRole("button", { name: "Losers", exact: true }).click();
     await preview.getByText("No card fell enough today to make the list.").waitFor();
@@ -216,6 +220,7 @@ test("the selected condition follows the preview into See all", async t => {
     const all = preview.getByRole("button", { name: "All conditions" });
     await all.tap();
     await preview.getByRole("listitem").first().waitFor();
+    assert.equal(await preview.getByRole("listitem").count(), 50);
     assert.equal(state.lists.at(-1).condition, "all");
     assert.equal(await all.getAttribute("aria-pressed"), "true");
     for (const width of [360, 820, 1440]) {

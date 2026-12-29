@@ -9,12 +9,13 @@ import list from "./MoversPage.module.css";
 import { useBackOnline } from "../../back-online.ts";
 import styles from "./MoversPreview.module.css";
 
-const COUNT = 5;
+const COUNT = 50;
+const LOADING_ROWS = 5;
 const today = (direction: MoverDirection): MoversQuery => ({ window: "24h", direction, minPrice: 20 });
 type Load = MoversResponse | "loading" | "failed";
 interface Actions { onOpen: (row: MoverRow) => void; onSeeAll: () => void }
 
-/** Check value's start screen: the day's biggest movers, five a side. A phone shows one side at a time and opens on the
+/** Check value's start screen: the day's biggest movers, up to 50 per side. A phone shows one side at a time and opens on the
  * side last looked at; a large screen has room for both. "See all" opens the Movers page on the same list. */
 export function MoversPreview({ onOpen, onSeeAll }: Actions) {
     const [all, setAll] = useState(() => !!loadQuery().allConditions);
@@ -56,7 +57,7 @@ function Side({ all, direction, onOpen, onSeeAll, onDated }: { all: boolean; dir
     return <div className={`${list.page} ${styles.side}`} data-direction={direction}>
         {onSeeAll && <div className={styles.head}><h4><Arrow direction={direction} />{label}</h4>
             <button type="button" className={styles.all} aria-label={`See all ${label.toLowerCase()}`} onClick={onSeeAll}>See all</button></div>}
-        {result === "loading" ? <div className={styles.loading} role="status" aria-label={`Loading ${label.toLowerCase()}`}>{Array.from({ length: COUNT }, (_, index) => <span key={index} />)}</div>
+        {result === "loading" ? <div className={styles.loading} role="status" aria-label={`Loading ${label.toLowerCase()}`}>{Array.from({ length: LOADING_ROWS }, (_, index) => <span key={index} />)}</div>
             : result === "failed" ? <div className={styles.message} role="alert"><p>Movers didn't load. Check your connection.</p><button type="button" className={styles.again} onClick={() => setAttempt(count => count + 1)}>Try again</button></div>
             : !rows.length ? <p className={styles.message}>{result.status === "pending" ? "The first list appears after the next daily price update." : `No card ${direction === "up" ? "rose" : "fell"} enough today to make the list.`}</p>
             : <div className={list.ranked}><ol className={list.list} aria-label={`Today's ${label.toLowerCase()}`}>
