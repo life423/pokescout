@@ -26,6 +26,7 @@ test("Movers header controls switch direction, period and price at every width; 
         const { MoversPage } = await import("/client/src/components/movers/MoversPage.tsx");
         window.queries = [];
         const row = (n, query) => ({ tcgplayerId: String(1000 + n), name: `Card ${n}`, set: "Fixture Set", number: `${n}/100`, printing: "Holofoil",
+            ...(query.condition === "all" ? { allConditions: true } : { condition: query.condition }),
             price: query.minPrice + 100 - n, previousPrice: 50, changePct: (query.direction === "up" ? 1 : -1) * (60 - n), changeUsd: query.direction === "up" ? 10 : -10, sales7d: 9, sales30d: 30 });
         const load = async query => { window.queries.push(query); return { status: "ready", generatedAt: "2026-12-21T13:03:00Z", window: query.window, direction: query.direction, minPrice: query.minPrice,
             rows: Array.from({ length: 12 }, (_, i) => row(i + 1, query)) }; };
@@ -42,7 +43,15 @@ test("Movers header controls switch direction, period and price at every width; 
     assert.deepEqual(heights.map(([top]) => top), ["1", "2", "3", null, null]);
     assert.ok(heights[2][1] > heights[3][1] + 10, `top rows are taller: ${JSON.stringify(heights)}`);
     assert.match(await list.locator("li > button").first().getAttribute("aria-label"), /^No\. 1\. Card 1,/);
-    assert.deepEqual(await last(), { window: "24h", direction: "up", minPrice: 20 }, "the page opens on the last 24 hours");
+    const picker = page.getByRole("combobox", { name: "Mover condition" });
+    const defaults = { window: "24h", direction: "up", minPrice: 20 };
+    assert.deepEqual(await last(), { ...defaults, condition: "all" }, "open on all conditions for the last 24 hours");
+    assert.equal(await picker.inputValue(), "all");
+    await picker.selectOption("NM");
+    await page.waitForFunction(() => window.queries.at(-1)?.condition === "NM");
+    await list.waitFor();
+    assert.deepEqual(await last(), { ...defaults, condition: "NM" }, "Near Mint keeps the same list filters");
+    assert.equal(await picker.inputValue(), "NM");
     await page.getByRole("button", { name: "Losers" }).filter({ visible: true }).click();
     assert.equal((await last()).window, "24h", "one tap shows the day's losers");
     assert.equal(await page.getByRole("heading", { level: 1 }).filter({ visible: true }).innerText(), "Biggest losers");
@@ -87,6 +96,7 @@ test("Movers header controls switch direction, period and price at every width; 
     await floor.click();
     await page.getByRole("menuitemradio", { name: "$20 and up" }).click();
     assert.equal((await last()).minPrice, 20);
+    assert.equal((await last()).condition, "NM");
     assert.match(await heading.innerText(), /Biggest gainers/);
     assert.deepEqual(errors, []);
 });

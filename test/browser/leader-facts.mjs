@@ -178,9 +178,16 @@ test("a graded search shows what its leader usually sells for and what comes wit
         await page.send([reviewed(0, 1), reviewed(1, 2), { type: "preview", evaluation: evaluation([0, 1]) }, fromCopy(1)]);
         await expand(page);
         await page.box.getByText("Past sales estimate").waitFor();
+        const searchStop = page.getByRole("button", { name: "Stop and show what's found", exact: true });
+        const progressStop = page.getByRole("button", { name: "Stop checking", exact: true });
+        await progressStop.waitFor();
+        await searchStop.waitFor();
+        assert.equal(await page.getByRole("button", { name: /Stop/ }).count(), 2);
         await page.send([outcome([0, 1], "limited")]);
-        await page.getByRole("button", { name: /Stop/ }).waitFor({ state: "detached" });
+        await searchStop.waitFor({ state: "detached" });
+        await progressStop.waitFor({ state: "detached" });
         await finished(page, 2);
+        assert.equal(await page.getByRole("button", { name: /Stop/ }).count(), 0);
         assert.equal(await page.getByText("✓ Best pick").count(), 0);
         assert.equal(await page.getByText(/not checked|listings set aside/i).count(), 0);
         await page.shot("limited");

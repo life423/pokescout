@@ -19,7 +19,10 @@ async function open(t, { stopAnswers = [], lose = false, listing = false } = {})
     page.setDefaultTimeout(7000);
     const state = { stops: [], reads: [], watches: [], errors: [] };
     page.on("pageerror", error => state.errors.push(error.message));
-    await page.addInitScript(() => localStorage.setItem("movers-list", JSON.stringify({ condition: "NM" })));
+    // The old-browser case also visits about:blank, where storage is unavailable.
+    await page.addInitScript(appOrigin => {
+        if (location.origin === appOrigin) localStorage.setItem("movers-list", JSON.stringify({ condition: "NM" }));
+    }, new URL(origin).origin);
     await page.route("**/*", route => {
         const url = new URL(route.request().url());
         if (url.origin !== new URL(origin).origin) return route.abort();
