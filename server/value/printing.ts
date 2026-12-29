@@ -42,10 +42,7 @@ export function isThisCard(sale: SoldSale, printing: CardPrinting) {
     if (namesCard(sale.title, printing.name) || namesNumber(sale.title, printing.number)) return true;
     return sale.attribution === "exact";
 }
-/** Whether an edition the title names is this printing's. A Shadowless copy's title may also say "Unlimited". */
-function matches(edition: Edition, printing: CardPrinting) {
-    return edition === own(printing) || (printing.edition === "shadowless" && edition === "unlimited");
-}
+const NEGATED_SHADOWLESS = /\b(?:not|non|no)[\s-]+(?:a[\s-]+)?shadowless\b/i;
 const premium = (printing: CardPrinting) => own(printing) === "unlimited";
 const logMedian = (prices: number[]) => {
     const sorted = prices.map(Math.log).sort((a, b) => a - b), middle = Math.floor(sorted.length / 2);
@@ -74,10 +71,15 @@ export function decidePrintings(sales: readonly SoldSale[], printing: CardPrinti
             calls.set(sale.id, { ok: false, reason: "wrong-card", mismatch: "another-edition" });
             continue;
         }
+        // Only the catalog label aliases Unlimited to Shadowless. A seller can explicitly rule it out.
+        if (own(printing) === "shadowless" && NEGATED_SHADOWLESS.test(sale.title)) {
+            calls.set(sale.id, { ok: false, reason: "wrong-card", mismatch: "another-edition" });
+            continue;
+        }
         const said = named(sale);
         // The title names an edition: that settles it, but a label of another finish is still another card.
         if (said) {
-            const fits = matches(said, printing);
+            const fits = said === own(printing);
             calls.set(sale.id, fits && (!sale.variant || sameFinish(sale.variant, printing.variant)) ? { ok: true, from: "title" } : { ok: false, reason: "wrong-card", mismatch: fits ? "finish" : "another-edition" });
             continue;
         }

@@ -259,6 +259,18 @@ test("a saved record is used only when it is whole", async () => {
     assert.deepEqual(await readRecords([1, 2, 3, 4, 5], async () => saved), new Map([[1, { edition: "unlimited", graded: false }], [3, { edition: null, graded: true }]]));
 });
 
+test("Shadowless pricing rejects conflicting titles even with the catalog's Unlimited label", () => {
+    const card: CardPrinting = { ...printing, set: "Base Set (Shadowless)", edition: "shadowless", variant: "Unlimited Holofoil" };
+    const row = (label: string, price: number) => sale(price, TODAY, { title: `Charizard 4/102 NM ${label}`, variant: card.variant });
+    const sales = [row("Not Shadowless", 80), row("Non-Shadowless", 85), row("Unlimited", 90),
+        row("Shadowless Unlimited", 500), row("No Shadow", 500), row("", 500)];
+    const checked = checkSales(sales, card, raw("NM"));
+    const estimate = estimateValue(checked, raw("NM"), TODAY);
+    assert.equal(estimate.salesUsed, 3);
+    assert.equal(estimate.price, 500);
+    for (const s of sales.slice(0, 3)) assert.equal(checked.find(x => x.id === s.id)?.mismatch, "another-edition");
+});
+
 test("printing layer: Shadowless takes an unlabeled sale only when its title says Shadowless", () => {
     const shadowless: CardPrinting = { ...printing, catalogId: "pkmnprices-19079", cardId: 19079, name: "Blastoise", number: "2/102", set: "Base Set (Shadowless)", edition: "shadowless", variant: "Unlimited Holofoil" };
     const unlabeled = (title: string) => sale(500, "2026-12-10", { title, variant: null, attribution: "unknown" });
