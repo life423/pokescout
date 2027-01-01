@@ -54,7 +54,7 @@ jobs:
           if [ "$head" != "$GITHUB_SHA" ]; then echo "A newer commit ($head) will deploy instead."; echo "skip=true" >> "$GITHUB_OUTPUT"; fi
       # These IDs name the app registration that may push images and update the app; they are not secrets.
       - if: steps.newest.outputs.skip != 'true'
-        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
         with:
           client-id: 2871fb3e-51e9-4a82-b413-1a3f2aebb4e8
           tenant-id: 808b31a7-6937-4142-b032-cfec1b35815b
